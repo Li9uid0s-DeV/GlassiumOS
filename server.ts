@@ -5102,7 +5102,12 @@ Only output <os_action> if the user is asking to change an OS setting or open an
     res: express.Response,
     engine: 'ultraviolet' | 'scramjet'
   ) => {
-    const prefix = engine === 'ultraviolet' ? '/uv/service/' : '/scramjet/';
+    const prefix =
+      engine === 'ultraviolet'
+        ? '/uv/service/'
+        : req.originalUrl.includes('/scramjet/service/')
+        ? '/scramjet/service/'
+        : '/scramjet/';
     const rawIdx = req.originalUrl.indexOf(prefix);
     const encodedPart = rawIdx !== -1 ? req.originalUrl.slice(rawIdx + prefix.length) : '';
     if (!encodedPart) {
@@ -5290,7 +5295,16 @@ Only output <os_action> if the user is asking to change an OS setting or open an
   };
 
   app.use('/uv/service', (req, res) => handleServerSideUvOrScramjet(req, res, 'ultraviolet'));
-  app.use('/scramjet', (req, res) => handleServerSideUvOrScramjet(req, res, 'scramjet'));
+  app.use('/scramjet', (req, res, next) => {
+    if (
+      /^\/(?:scramjet\.(?:config|all|sync|bundle|handler|client|sw|worker|codecs)\.js|scramjet\.wasm\.wasm)$/i.test(
+        req.path
+      )
+    ) {
+      return next();
+    }
+    return handleServerSideUvOrScramjet(req, res, 'scramjet');
+  });
 
   // =========================================================================
   // Game Hub Catalog (GB-Math, TGLSC, Lumin, CloudMoon, Ultimate Game Stash),

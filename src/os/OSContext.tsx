@@ -141,6 +141,11 @@ export interface OSContextValue {
   setAccentColor: (c: AccentColor) => void;
   customThemeHex: string | null;
   setCustomThemeHex: (hex: string | null) => void;
+  darkModeColorHex: string;
+  setDarkModeColorHex: (hex: string) => void;
+  lightModeColorHex: string;
+  setLightModeColorHex: (hex: string) => void;
+  isWallpaperBright: boolean;
   activeThemeRgb: [number, number, number];
   resolvedAccentHex: string;
   resolvedAccentRgb: string;
@@ -339,7 +344,7 @@ const APP_DEFAULTS: Record<AppId, { title: string; icon: string; width: number; 
   sysmon: { title: 'System Monitor', icon: 'Activity', width: 740, height: 520 },
   calendar: { title: 'Calendar', icon: 'Calendar', width: 820, height: 550 },
   synth: { title: 'Music', icon: 'Music', width: 880, height: 580 },
-  entertainment: { title: 'Entertainment (動画・アニメ・映画)', icon: 'Tv', width: 940, height: 620 },
+  chat: { title: 'Glassium Chat', icon: 'MessageSquare', width: 940, height: 620 },
   weather: { title: 'Weather', icon: 'CloudSun', width: 840, height: 580 },
   clock: { title: 'Clock', icon: 'Clock', width: 780, height: 540 },
   ai: { title: 'AI Assistant', icon: 'Sparkles', width: 860, height: 600 },
@@ -489,6 +494,8 @@ export function OSProvider({ children }: { children: ReactNode }) {
           { id: 'desk-2', name: 'デスクトップ 2' },
         ];
   });
+  const desktopsRef = useRef<VirtualDesktop[]>(desktops);
+  desktopsRef.current = desktops;
   const [activeDesktopId, setActiveDesktopId] = useState<string>('desk-1');
   const [taskViewOpen, setTaskViewOpen] = useState<boolean>(false);
 
@@ -575,6 +582,12 @@ export function OSProvider({ children }: { children: ReactNode }) {
   const [customThemeHex, setCustomThemeHex] = useState<string | null>(
     (persistedSettings.customThemeHex as string | null) ?? null
   );
+  const [darkModeColorHex, setDarkModeColorHex] = useState<string>(
+    (persistedSettings.darkModeColorHex as string) ?? '#0b0f19'
+  );
+  const [lightModeColorHex, setLightModeColorHex] = useState<string>(
+    (persistedSettings.lightModeColorHex as string) ?? '#f8fafc'
+  );
   const [language, setLanguageState] = useState<OSLanguage>(() => {
     return loadPersisted<OSLanguage>('glassium-os-lang-v2', 'ja');
   });
@@ -592,6 +605,7 @@ export function OSProvider({ children }: { children: ReactNode }) {
   const [customWallpaperBright, setCustomWallpaperBright] = useState<boolean>(false);
   const [customWallpaperRgb, setCustomWallpaperRgb] = useState<[number, number, number] | null>(null);
   const [liveCanvasRgb, setLiveCanvasRgb] = useState<[number, number, number] | null>(null);
+  const [liveCanvasBright, setLiveCanvasBright] = useState<boolean | null>(null);
   const [dynamicWorldTick, setDynamicWorldTick] = useState<number>(0);
 
   // UI Styles & Shell Modes
@@ -764,16 +778,16 @@ export function OSProvider({ children }: { children: ReactNode }) {
     batterySaver: false,
     doNotDisturb: false,
   });
+  const androidQuickRef = useRef(androidQuickSettings);
+  androidQuickRef.current = androidQuickSettings;
   const [volume, setVolume] = useState<number>(persistedSettings.volume ?? 80);
   const [brightness, setBrightness] = useState<number>(persistedSettings.brightness ?? 95);
   const [soundEnabled, setSoundEnabled] = useState<boolean>(persistedSettings.soundEnabled ?? true);
 
   const toggleAndroidQuick = useCallback((key: 'wifi' | 'bluetooth' | 'flashlight' | 'airplane' | 'batterySaver' | 'doNotDisturb') => {
-    setAndroidQuickSettings((prev) => {
-      const next = { ...prev, [key]: !prev[key] };
-      triggerDynamicIsland(`${key.toUpperCase()} ${next[key] ? 'Enabled' : 'Disabled'}`, 'Quick Settings', 'SlidersHorizontal');
-      return next;
-    });
+    const nextVal = !androidQuickRef.current[key];
+    setAndroidQuickSettings((prev) => ({ ...prev, [key]: !prev[key] }));
+    triggerDynamicIsland(`${key.toUpperCase()} ${nextVal ? 'Enabled' : 'Disabled'}`, 'Quick Settings', 'SlidersHorizontal');
   }, [triggerDynamicIsland]);
 
   const [locked, setLocked] = useState(false);
@@ -844,8 +858,7 @@ export function OSProvider({ children }: { children: ReactNode }) {
 
   const setTheme = useCallback((t: Theme) => {
     setThemeModeState((prev) => {
-      if (prev === 'dynamic') return 'dynamic';
-      if (prev === 'dynamic-dark' || prev === 'dynamic-light') {
+      if (prev === 'dynamic' || prev === 'dynamic-dark' || prev === 'dynamic-light') {
         return t === 'dark' ? 'dynamic-dark' : 'dynamic-light';
       }
       return t;
@@ -868,77 +881,7 @@ export function OSProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  // Sync theme when themeMode is 'system' (OSに合わせる) or 'sunset-sunrise' (日没・日の出に合わせる) or 'dynamic-*'
-  useEffect(() => {
-    if (themeMode === 'dark' || themeMode === 'light') {
-      setThemeState(themeMode);
-      setQuickSettings((q) => ({ ...q, darkMode: themeMode === 'dark' }));
-      return;
-    }
-
-    if (themeMode === 'dynamic-dark') {
-      setThemeState('dark');
-      setQuickSettings((q) => ({ ...q, darkMode: true }));
-      return;
-    }
-
-    if (themeMode === 'dynamic-light') {
-      setThemeState('light');
-      setQuickSettings((q) => ({ ...q, darkMode: false }));
-      return;
-    }
-
-    if (themeMode === 'dynamic') {
-      return;
-    }
-
-    if (themeMode === 'system') {
-      if (typeof window === 'undefined' || !window.matchMedia) return;
-      const mq = window.matchMedia('(prefers-color-scheme: dark)');
-      const applySystemPreference = (isDark: boolean) => {
-        const resolved: Theme = isDark ? 'dark' : 'light';
-        setThemeState(resolved);
-        setQuickSettings((q) => ({ ...q, darkMode: isDark }));
-      };
-      applySystemPreference(mq.matches);
-      const handler = (e: MediaQueryListEvent) => applySystemPreference(e.matches);
-      mq.addEventListener('change', handler);
-      return () => mq.removeEventListener('change', handler);
-    }
-
-    if (themeMode === 'sunset-sunrise') {
-      const computeSunTheme = () => {
-        let hour = new Date().getHours() + new Date().getMinutes() / 60;
-        try {
-          const raw = localStorage.getItem('glasis_dynamic_world_wallpaper_v1');
-          if (raw) {
-            const parsed = JSON.parse(raw);
-            if (parsed?.timeOfDay === 'dawn' || parsed?.timeOfDay === 'day') hour = 12;
-            else if (parsed?.timeOfDay === 'dusk' || parsed?.timeOfDay === 'night') hour = 21;
-          }
-        } catch {
-          // ignore
-        }
-        // Sunrise ~06:00 to Sunset ~17:30 -> Light mode; Sunset to Sunrise -> Dark mode
-        const isDaylight = hour >= 6.0 && hour < 17.5;
-        const resolved: Theme = isDaylight ? 'light' : 'dark';
-        setThemeState(resolved);
-        setQuickSettings((q) => ({ ...q, darkMode: resolved === 'dark' }));
-      };
-      computeSunTheme();
-      const timer = setInterval(computeSunTheme, 30000);
-      const onWorldChange = () => computeSunTheme();
-      window.addEventListener('glassium-dynamic-world-change', onWorldChange);
-      window.addEventListener('glasis-dynamic-env-changed', onWorldChange);
-      return () => {
-        clearInterval(timer);
-        window.removeEventListener('glassium-dynamic-world-change', onWorldChange);
-        window.removeEventListener('glasis-dynamic-env-changed', onWorldChange);
-      };
-    }
-  }, [themeMode]);
-
-  // Listen to dynamic world & Bing wallpaper updates so Dynamic Accent Color reacts immediately
+  // Listen to dynamic world & Bing wallpaper updates so Dynamic Theme & Accent Color react immediately
   useEffect(() => {
     const onWorldUpdate = () => setDynamicWorldTick((t) => t + 1);
     window.addEventListener('glassium-dynamic-world-change', onWorldUpdate);
@@ -996,7 +939,7 @@ export function OSProvider({ children }: { children: ReactNode }) {
           weightSum += w;
         }
         const avgLum = totalLum / count;
-        setCustomWallpaperBright(avgLum > 145);
+        setCustomWallpaperBright(avgLum >= 128);
         if (weightSum > 0) {
           setCustomWallpaperRgb([
             Math.round(rSum / weightSum),
@@ -1015,14 +958,11 @@ export function OSProvider({ children }: { children: ReactNode }) {
     };
   }, [customWallpapers, selectedCustomId]);
 
-  const isWallpaperBright = selectedCustomId
-    ? customWallpaperBright
-    : Boolean(WALLPAPERS[wallpaper]?.isBright);
-
   // Sample live desktop 2D wallpaper canvas if available for genuine continuous dynamic color extraction
   useEffect(() => {
     if (selectedCustomId) {
       setLiveCanvasRgb(null);
+      setLiveCanvasBright(null);
       return;
     }
     const sampleDesktopCanvas = () => {
@@ -1043,6 +983,8 @@ export function OSProvider({ children }: { children: ReactNode }) {
             let gSum = 0;
             let bSum = 0;
             let wSum = 0;
+            let totalLum = 0;
+            let validCount = 0;
             for (let i = 0; i < data.length; i += 4) {
               const r = data[i];
               const g = data[i + 1];
@@ -1050,6 +992,8 @@ export function OSProvider({ children }: { children: ReactNode }) {
               const a = data[i + 3];
               if (a < 32) continue;
               const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+              totalLum += lum;
+              validCount += 1;
               const sat = Math.max(r, g, b) - Math.min(r, g, b);
               const toneWeight = lum > 18 && lum < 240 ? 1.6 : 0.35;
               const w = (sat * 1.4 + 12) * toneWeight;
@@ -1058,7 +1002,8 @@ export function OSProvider({ children }: { children: ReactNode }) {
               bSum += b * w;
               wSum += w;
             }
-            if (wSum > 50) {
+            if (wSum > 50 && validCount > 0) {
+              setLiveCanvasBright(totalLum / validCount >= 128);
               setLiveCanvasRgb([
                 Math.round(rSum / wSum),
                 Math.round(gSum / wSum),
@@ -1072,6 +1017,7 @@ export function OSProvider({ children }: { children: ReactNode }) {
         // WebGL without preserveDrawingBuffer or tainted canvas - fallback to continuous palette math
       }
       setLiveCanvasRgb(null);
+      setLiveCanvasBright(null);
     };
 
     const t1 = window.setTimeout(sampleDesktopCanvas, 350);
@@ -1262,6 +1208,108 @@ export function OSProvider({ children }: { children: ReactNode }) {
     return [56, 189, 248];
   }, [selectedCustomId, customWallpaperRgb, liveCanvasRgb, wallpaper, auroraColor, nebulaPreset, dynamicWorldTick]);
 
+  // Determine whether the current background/wallpaper tone is closer to White (bright) or Black (dark)
+  const isWallpaperBright = useMemo<boolean>(() => {
+    void dynamicWorldTick;
+    if (selectedCustomId) {
+      return customWallpaperBright;
+    }
+    if (liveCanvasBright !== null) {
+      return liveCanvasBright;
+    }
+    if (wallpaper === 'dynamic-world') {
+      const now = new Date();
+      let hour = now.getHours() + now.getMinutes() / 60;
+      let weatherMode = 'auto';
+      try {
+        const raw =
+          localStorage.getItem('glasis_dynamic_world_wallpaper_v1') ||
+          localStorage.getItem('glasis_dynamic_env_v1');
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed.weather && parsed.weather !== 'auto') weatherMode = parsed.weather;
+          if (parsed.timeOfDay === 'dawn') hour = 6.5;
+          else if (parsed.timeOfDay === 'day') hour = 12.5;
+          else if (parsed.timeOfDay === 'dusk') hour = 18.2;
+          else if (parsed.timeOfDay === 'night') hour = 22.0;
+        }
+      } catch {
+        // ignore
+      }
+      if (weatherMode === 'Thunderstorm' || weatherMode === 'Aurora') return false;
+      return hour >= 6.0 && hour < 17.5;
+    }
+    if (WALLPAPERS[wallpaper]?.isBright !== undefined) {
+      return Boolean(WALLPAPERS[wallpaper]?.isBright);
+    }
+    const [r, g, b] = wallpaperBaseRgb;
+    const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+    return lum >= 132;
+  }, [selectedCustomId, customWallpaperBright, liveCanvasBright, wallpaper, wallpaperBaseRgb, dynamicWorldTick]);
+
+  // Sync theme when themeMode is:
+  // - 'dark' / 'light' (Fixed Dark / Light)
+  // - 'dynamic' (Unified Dynamic: auto-detects Black vs White base from background tone)
+  // - 'dynamic-dark' / 'dynamic-light' (Dynamic with manual Black / White base override)
+  // - 'system' (OS連動: strictly follows prefers-color-scheme)
+  // - 'sunset-sunrise' (時間連動: strictly follows clock time 06:00-17:59 Light / 18:00-05:59 Dark)
+  useEffect(() => {
+    if (themeMode === 'dark' || themeMode === 'light') {
+      setThemeState(themeMode);
+      setQuickSettings((q) => ({ ...q, darkMode: themeMode === 'dark' }));
+      return;
+    }
+
+    if (themeMode === 'dynamic-dark') {
+      setThemeState('dark');
+      setQuickSettings((q) => ({ ...q, darkMode: true }));
+      return;
+    }
+
+    if (themeMode === 'dynamic-light') {
+      setThemeState('light');
+      setQuickSettings((q) => ({ ...q, darkMode: false }));
+      return;
+    }
+
+    if (themeMode === 'dynamic') {
+      // Background closer to white -> White ('light') base; closer to black -> Black ('dark') base
+      const resolved: Theme = isWallpaperBright ? 'light' : 'dark';
+      setThemeState(resolved);
+      setQuickSettings((q) => ({ ...q, darkMode: resolved === 'dark' }));
+      return;
+    }
+
+    if (themeMode === 'system') {
+      if (typeof window === 'undefined' || !window.matchMedia) return;
+      const mq = window.matchMedia('(prefers-color-scheme: dark)');
+      const applySystemPreference = (isDark: boolean) => {
+        const resolved: Theme = isDark ? 'dark' : 'light';
+        setThemeState(resolved);
+        setQuickSettings((q) => ({ ...q, darkMode: isDark }));
+      };
+      applySystemPreference(mq.matches);
+      const handler = (e: MediaQueryListEvent) => applySystemPreference(e.matches);
+      mq.addEventListener('change', handler);
+      return () => mq.removeEventListener('change', handler);
+    }
+
+    if (themeMode === 'sunset-sunrise') {
+      const computeTimeTheme = () => {
+        const now = new Date();
+        const hour = now.getHours() + now.getMinutes() / 60;
+        // 06:00 to 17:59 -> Light mode; 18:00 to 05:59 -> Dark mode
+        const isDaylight = hour >= 6.0 && hour < 18.0;
+        const resolved: Theme = isDaylight ? 'light' : 'dark';
+        setThemeState(resolved);
+        setQuickSettings((q) => ({ ...q, darkMode: resolved === 'dark' }));
+      };
+      computeTimeTheme();
+      const timer = setInterval(computeTimeTheme, 30000);
+      return () => clearInterval(timer);
+    }
+  }, [themeMode, isWallpaperBright]);
+
   // Compute resolved accent color (supports 'dynamic', preset IDs, OR any arbitrary '#rrggbb' hex color)
   const { resolvedAccentHex, resolvedAccentRgb } = useMemo(() => {
     const toHex = (n: number) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, '0');
@@ -1284,11 +1332,7 @@ export function OSProvider({ children }: { children: ReactNode }) {
       return null;
     };
 
-    const isDynamicThemeMode =
-      themeMode === 'dynamic' || themeMode === 'dynamic-dark' || themeMode === 'dynamic-light';
-
     if (accentColor !== 'dynamic') {
-      // Check if user selected an arbitrary custom hex color (e.g. '#ff4081')
       if (accentColor.startsWith('#')) {
         const customRgb = parseArbitraryHex(accentColor);
         if (customRgb) {
@@ -1305,17 +1349,8 @@ export function OSProvider({ children }: { children: ReactNode }) {
       }
     }
 
-    // In standard Dark / Light / System modes (non-dynamic), keep the accent color static if set to 'dynamic'
-    if (!isDynamicThemeMode && !customThemeHex) {
-      return {
-        resolvedAccentHex: '#06b6d4',
-        resolvedAccentRgb: '6, 182, 212',
-      };
-    }
-
-    // Dynamic mode: use customThemeHex if explicitly set, otherwise continuous wallpaperBaseRgb
-    const customOverrideRgb = customThemeHex ? parseArbitraryHex(customThemeHex) : null;
-    let [r, g, b] = customOverrideRgb ?? wallpaperBaseRgb;
+    // Dynamic accent color: extracted from wallpaperBaseRgb
+    let [r, g, b] = wallpaperBaseRgb;
     const avg = (r + g + b) / 3;
     r = Math.round(avg + (r - avg) * 1.28);
     g = Math.round(avg + (g - avg) * 1.28);
@@ -1335,9 +1370,9 @@ export function OSProvider({ children }: { children: ReactNode }) {
       resolvedAccentHex: `#${toHex(r)}${toHex(g)}${toHex(b)}`,
       resolvedAccentRgb: `${r}, ${g}, ${b}`,
     };
-  }, [accentColor, customThemeHex, wallpaperBaseRgb, theme, themeMode]);
+  }, [accentColor, wallpaperBaseRgb, theme]);
 
-  // Active OS-wide theme RGB (combines customThemeHex, chosen accent color, or continuous wallpaper RGB)
+  // Active OS-wide theme RGB for Dynamic mode ONLY (combines customThemeHex or continuous wallpaperBaseRgb — NEVER hijacked by accentColor!)
   const activeThemeRgb = useMemo<[number, number, number]>(() => {
     const parseHex = (raw: string): [number, number, number] | null => {
       const clean = raw.trim().replace(/^#/, '');
@@ -1354,20 +1389,26 @@ export function OSProvider({ children }: { children: ReactNode }) {
       const parsed = parseHex(customThemeHex);
       if (parsed) return parsed;
     }
-    if (accentColor !== 'dynamic') {
-      const parts = resolvedAccentRgb.split(',').map((s) => Number(s.trim()));
-      if (parts.length === 3 && parts.every((n) => !Number.isNaN(n))) {
-        return [parts[0], parts[1], parts[2]];
-      }
-    }
     return wallpaperBaseRgb;
-  }, [customThemeHex, accentColor, resolvedAccentRgb, wallpaperBaseRgb]);
+  }, [customThemeHex, wallpaperBaseRgb]);
 
   // Sync CSS variables & data attributes with custom slider, theme, wallpaper tone, OS-wide theme surface, and Liquid Glass tint
   useEffect(() => {
     const root = document.documentElement;
     const isDynamicSurface =
       themeMode === 'dynamic' || themeMode === 'dynamic-dark' || themeMode === 'dynamic-light';
+
+    const parseHexRgb = (raw: string, fallback: [number, number, number]): [number, number, number] => {
+      const clean = raw.trim().replace(/^#/, '');
+      if (/^[0-9a-fA-F]{6}$/.test(clean)) {
+        return [
+          parseInt(clean.slice(0, 2), 16),
+          parseInt(clean.slice(2, 4), 16),
+          parseInt(clean.slice(4, 6), 16),
+        ];
+      }
+      return fallback;
+    };
 
     root.setAttribute('data-theme', theme);
     root.setAttribute('data-theme-mode', isDynamicSurface ? 'dynamic' : theme);
@@ -1383,7 +1424,6 @@ export function OSProvider({ children }: { children: ReactNode }) {
 
     const [tr, tg, tb] = activeThemeRgb;
     root.style.setProperty('--os-theme-rgb', `${tr}, ${tg}, ${tb}`);
-    root.style.setProperty('--os-glass-tint-rgb', `${tr}, ${tg}, ${tb}`);
 
     root.style.setProperty('--theme-blur', `${blurAmount}px`);
     root.style.setProperty('--theme-opacity', `${(100 - transparency) / 100}`);
@@ -1392,60 +1432,90 @@ export function OSProvider({ children }: { children: ReactNode }) {
     root.style.setProperty('--glass-specular', `${glassSpecular / 100}`);
     root.style.setProperty('--glass-wobble', `${glassWobble / 100}`);
 
+    // Compute translucent alpha for genuine Liquid Glass windows (scaled by transparency slider)
+    const glassScale = Math.max(0.28, Math.min(0.92, transparency / 100));
+
     if (!isDynamicSurface) {
-      // Standard static Dark Mode & Light Mode: colors NEVER change dynamically with wallpaper
+      // Standard Dark Mode & Light Mode (including OS連動 and 時間連動):
+      // Uses user-specified darkModeColorHex / lightModeColorHex completely independent of accentColor and wallpaper!
       if (theme === 'dark') {
-        root.style.setProperty('--os-dynamic-surface', 'rgba(11, 15, 25, 0.86)');
-        root.style.setProperty('--os-dynamic-surface-solid', '#0b0f19');
-        root.style.setProperty('--os-dynamic-surface-elevated', 'rgba(19, 26, 42, 0.82)');
-        root.style.setProperty('--os-dynamic-surface-panel', 'rgba(255, 255, 255, 0.05)');
-        root.style.setProperty('--os-dynamic-surface-hover', 'rgba(255, 255, 255, 0.10)');
-        root.style.setProperty('--os-dynamic-titlebar', 'rgba(8, 12, 22, 0.78)');
+        const [dr, dg, db] = parseHexRgb(darkModeColorHex, [11, 15, 25]);
+        const er = Math.min(255, dr + 12);
+        const eg = Math.min(255, dg + 14);
+        const eb = Math.min(255, db + 20);
+        const htr = Math.max(0, dr - 3);
+        const htg = Math.max(0, dg - 3);
+        const htb = Math.max(0, db - 4);
+        const surfAlpha = Number((0.54 * (glassScale / 0.78)).toFixed(2));
+        const elevAlpha = Number((0.62 * (glassScale / 0.78)).toFixed(2));
+        const titleAlpha = Number((0.46 * (glassScale / 0.78)).toFixed(2));
+
+        root.style.setProperty('--os-glass-tint-rgb', `${dr}, ${dg}, ${db}`);
+        root.style.setProperty('--os-dynamic-surface', `rgba(${dr}, ${dg}, ${db}, ${Math.min(0.84, surfAlpha)})`);
+        root.style.setProperty('--os-dynamic-surface-solid', `rgb(${dr}, ${dg}, ${db})`);
+        root.style.setProperty('--os-dynamic-surface-elevated', `rgba(${er}, ${eg}, ${eb}, ${Math.min(0.86, elevAlpha)})`);
+        root.style.setProperty('--os-dynamic-surface-panel', 'rgba(255, 255, 255, 0.06)');
+        root.style.setProperty('--os-dynamic-surface-hover', 'rgba(255, 255, 255, 0.11)');
+        root.style.setProperty('--os-dynamic-titlebar', `rgba(${htr}, ${htg}, ${htb}, ${Math.min(0.76, titleAlpha)})`);
 
         root.style.setProperty(
           '--os-glass-window-bg',
-          'linear-gradient(135deg, rgba(255, 255, 255, 0.14) 0%, rgba(15, 23, 42, 0.65) 48%, rgba(255, 255, 255, 0.06) 100%)'
+          `linear-gradient(135deg, rgba(255, 255, 255, 0.18) 0%, rgba(${dr}, ${dg}, ${db}, ${Math.min(0.76, surfAlpha)}) 46%, rgba(255, 255, 255, 0.10) 100%)`
         );
         root.style.setProperty(
           '--os-glass-taskbar-bg',
-          'linear-gradient(135deg, rgba(255, 255, 255, 0.18) 0%, rgba(15, 23, 42, 0.62) 50%, rgba(255, 255, 255, 0.10) 100%)'
+          `linear-gradient(135deg, rgba(255, 255, 255, 0.18) 0%, rgba(${dr}, ${dg}, ${db}, 0.62) 50%, rgba(255, 255, 255, 0.10) 100%)`
         );
         root.style.setProperty(
           '--os-glass-bg',
-          'linear-gradient(135deg, rgba(255, 255, 255, 0.14) 0%, rgba(15, 23, 42, 0.45) 55%, rgba(255, 255, 255, 0.08) 100%)'
+          `linear-gradient(135deg, rgba(255, 255, 255, 0.16) 0%, rgba(${dr}, ${dg}, ${db}, 0.48) 55%, rgba(255, 255, 255, 0.08) 100%)`
         );
-        root.style.setProperty('--os-glass-border', 'rgba(255, 255, 255, 0.22)');
-        root.style.setProperty('--os-glass-specular', 'rgba(255, 255, 255, 0.22)');
+        root.style.setProperty('--os-glass-border', 'rgba(255, 255, 255, 0.24)');
+        root.style.setProperty('--os-glass-specular', 'rgba(255, 255, 255, 0.34)');
       } else {
-        root.style.setProperty('--os-dynamic-surface', 'rgba(255, 255, 255, 0.90)');
-        root.style.setProperty('--os-dynamic-surface-solid', '#f8fafc');
-        root.style.setProperty('--os-dynamic-surface-elevated', 'rgba(241, 245, 249, 0.92)');
+        const [lr, lg, lb] = parseHexRgb(lightModeColorHex, [248, 250, 252]);
+        const er = Math.min(255, lr + 5);
+        const eg = Math.min(255, lg + 4);
+        const eb = Math.min(255, lb + 3);
+        const htr = Math.max(0, lr - 6);
+        const htg = Math.max(0, lg - 6);
+        const htb = Math.max(0, lb - 5);
+        const surfAlpha = Number((0.64 * (glassScale / 0.78)).toFixed(2));
+        const elevAlpha = Number((0.72 * (glassScale / 0.78)).toFixed(2));
+        const titleAlpha = Number((0.56 * (glassScale / 0.78)).toFixed(2));
+
+        root.style.setProperty('--os-glass-tint-rgb', `${lr}, ${lg}, ${lb}`);
+        root.style.setProperty('--os-dynamic-surface', `rgba(${lr}, ${lg}, ${lb}, ${Math.min(0.88, surfAlpha)})`);
+        root.style.setProperty('--os-dynamic-surface-solid', `rgb(${lr}, ${lg}, ${lb})`);
+        root.style.setProperty('--os-dynamic-surface-elevated', `rgba(${er}, ${eg}, ${eb}, ${Math.min(0.90, elevAlpha)})`);
         root.style.setProperty('--os-dynamic-surface-panel', 'rgba(15, 23, 42, 0.05)');
         root.style.setProperty('--os-dynamic-surface-hover', 'rgba(15, 23, 42, 0.09)');
-        root.style.setProperty('--os-dynamic-titlebar', 'rgba(248, 250, 252, 0.86)');
+        root.style.setProperty('--os-dynamic-titlebar', `rgba(${htr}, ${htg}, ${htb}, ${Math.min(0.82, titleAlpha)})`);
 
         root.style.setProperty(
           '--os-glass-window-bg',
-          'linear-gradient(135deg, rgba(255, 255, 255, 0.84) 0%, rgba(241, 245, 249, 0.72) 48%, rgba(255, 255, 255, 0.78) 100%)'
+          `linear-gradient(135deg, rgba(255, 255, 255, 0.78) 0%, rgba(${lr}, ${lg}, ${lb}, ${Math.min(0.82, surfAlpha)}) 48%, rgba(255, 255, 255, 0.66) 100%)`
         );
         root.style.setProperty(
           '--os-glass-taskbar-bg',
-          'linear-gradient(135deg, rgba(255, 255, 255, 0.86) 0%, rgba(241, 245, 249, 0.76) 52%, rgba(255, 255, 255, 0.80) 100%)'
+          `linear-gradient(135deg, rgba(255, 255, 255, 0.84) 0%, rgba(${lr}, ${lg}, ${lb}, 0.72) 52%, rgba(255, 255, 255, 0.74) 100%)`
         );
         root.style.setProperty(
           '--os-glass-bg',
-          'linear-gradient(135deg, rgba(255, 255, 255, 0.80) 0%, rgba(241, 245, 249, 0.68) 55%, rgba(255, 255, 255, 0.74) 100%)'
+          `linear-gradient(135deg, rgba(255, 255, 255, 0.78) 0%, rgba(${lr}, ${lg}, ${lb}, 0.64) 55%, rgba(255, 255, 255, 0.68) 100%)`
         );
-        root.style.setProperty('--os-glass-border', 'rgba(15, 23, 42, 0.14)');
-        root.style.setProperty('--os-glass-specular', 'rgba(255, 255, 255, 0.88)');
+        root.style.setProperty('--os-glass-border', 'rgba(15, 23, 42, 0.16)');
+        root.style.setProperty('--os-glass-specular', 'rgba(255, 255, 255, 0.92)');
       }
       return;
     }
 
-    // Dynamic Mode ('dynamic' | 'dynamic-dark' | 'dynamic-light'): blend activeThemeRgb into OS surfaces and Liquid Glass
-    const blendFactor = theme === 'dark' ? 0.30 : 0.16;
-    const elevFactor = theme === 'dark' ? 0.38 : 0.12;
-    const titleFactor = theme === 'dark' ? 0.26 : 0.19;
+    // Dynamic Mode ('dynamic' | 'dynamic-dark' | 'dynamic-light'):
+    // Blends activeThemeRgb (wallpaper color) into Black base (when theme === 'dark') or White base (when theme === 'light')
+    root.style.setProperty('--os-glass-tint-rgb', `${tr}, ${tg}, ${tb}`);
+    const blendFactor = theme === 'dark' ? 0.30 : 0.18;
+    const elevFactor = theme === 'dark' ? 0.38 : 0.14;
+    const titleFactor = theme === 'dark' ? 0.26 : 0.20;
 
     if (theme === 'dark') {
       const sr = Math.round(6 * (1 - blendFactor) + tr * blendFactor);
@@ -1457,29 +1527,31 @@ export function OSProvider({ children }: { children: ReactNode }) {
       const htr = Math.round(4 * (1 - titleFactor) + tr * titleFactor);
       const htg = Math.round(6 * (1 - titleFactor) + tg * titleFactor);
       const htb = Math.round(12 * (1 - titleFactor) + tb * titleFactor);
+      const surfAlpha = Number((0.56 * (glassScale / 0.78)).toFixed(2));
+      const elevAlpha = Number((0.64 * (glassScale / 0.78)).toFixed(2));
+      const titleAlpha = Number((0.48 * (glassScale / 0.78)).toFixed(2));
 
-      root.style.setProperty('--os-dynamic-surface', `rgba(${sr}, ${sg}, ${sb}, 0.84)`);
+      root.style.setProperty('--os-dynamic-surface', `rgba(${sr}, ${sg}, ${sb}, ${Math.min(0.84, surfAlpha)})`);
       root.style.setProperty('--os-dynamic-surface-solid', `rgb(${sr}, ${sg}, ${sb})`);
-      root.style.setProperty('--os-dynamic-surface-elevated', `rgba(${er}, ${eg}, ${eb}, 0.78)`);
-      root.style.setProperty('--os-dynamic-surface-panel', `rgba(${tr}, ${tg}, ${tb}, 0.11)`);
+      root.style.setProperty('--os-dynamic-surface-elevated', `rgba(${er}, ${eg}, ${eb}, ${Math.min(0.86, elevAlpha)})`);
+      root.style.setProperty('--os-dynamic-surface-panel', `rgba(${tr}, ${tg}, ${tb}, 0.12)`);
       root.style.setProperty('--os-dynamic-surface-hover', `rgba(${tr}, ${tg}, ${tb}, 0.18)`);
-      root.style.setProperty('--os-dynamic-titlebar', `rgba(${htr}, ${htg}, ${htb}, 0.74)`);
+      root.style.setProperty('--os-dynamic-titlebar', `rgba(${htr}, ${htg}, ${htb}, ${Math.min(0.76, titleAlpha)})`);
 
-      // Tinted Liquid Glass variables (preserves refractive glass transparency while tinting glass color)
       root.style.setProperty(
         '--os-glass-window-bg',
-        `linear-gradient(135deg, rgba(${tr}, ${tg}, ${tb}, 0.24) 0%, rgba(${sr}, ${sg}, ${sb}, 0.68) 48%, rgba(${tr}, ${tg}, ${tb}, 0.16) 100%)`
+        `linear-gradient(135deg, rgba(${tr}, ${tg}, ${tb}, 0.26) 0%, rgba(${sr}, ${sg}, ${sb}, ${Math.min(0.74, surfAlpha)}) 48%, rgba(${tr}, ${tg}, ${tb}, 0.18) 100%)`
       );
       root.style.setProperty(
         '--os-glass-taskbar-bg',
-        `linear-gradient(135deg, rgba(${tr}, ${tg}, ${tb}, 0.28) 0%, rgba(${htr}, ${htg}, ${htb}, 0.66) 52%, rgba(${tr}, ${tg}, ${tb}, 0.20) 100%)`
+        `linear-gradient(135deg, rgba(${tr}, ${tg}, ${tb}, 0.28) 0%, rgba(${htr}, ${htg}, ${htb}, 0.64) 52%, rgba(${tr}, ${tg}, ${tb}, 0.20) 100%)`
       );
       root.style.setProperty(
         '--os-glass-bg',
-        `linear-gradient(135deg, rgba(${tr}, ${tg}, ${tb}, 0.22) 0%, rgba(${sr}, ${sg}, ${sb}, 0.56) 55%, rgba(${tr}, ${tg}, ${tb}, 0.14) 100%)`
+        `linear-gradient(135deg, rgba(${tr}, ${tg}, ${tb}, 0.22) 0%, rgba(${sr}, ${sg}, ${sb}, 0.54) 55%, rgba(${tr}, ${tg}, ${tb}, 0.14) 100%)`
       );
-      root.style.setProperty('--os-glass-border', `rgba(${tr}, ${tg}, ${tb}, 0.34)`);
-      root.style.setProperty('--os-glass-specular', `rgba(${Math.min(255, tr + 90)}, ${Math.min(255, tg + 90)}, ${Math.min(255, tb + 90)}, 0.28)`);
+      root.style.setProperty('--os-glass-border', `rgba(${tr}, ${tg}, ${tb}, 0.36)`);
+      root.style.setProperty('--os-glass-specular', `rgba(${Math.min(255, tr + 95)}, ${Math.min(255, tg + 95)}, ${Math.min(255, tb + 95)}, 0.34)`);
     } else {
       const sr = Math.round(252 * (1 - blendFactor) + tr * blendFactor);
       const sg = Math.round(253 * (1 - blendFactor) + tg * blendFactor);
@@ -1490,30 +1562,33 @@ export function OSProvider({ children }: { children: ReactNode }) {
       const htr = Math.round(246 * (1 - titleFactor) + tr * titleFactor);
       const htg = Math.round(248 * (1 - titleFactor) + tg * titleFactor);
       const htb = Math.round(252 * (1 - titleFactor) + tb * titleFactor);
+      const surfAlpha = Number((0.64 * (glassScale / 0.78)).toFixed(2));
+      const elevAlpha = Number((0.72 * (glassScale / 0.78)).toFixed(2));
+      const titleAlpha = Number((0.56 * (glassScale / 0.78)).toFixed(2));
 
-      root.style.setProperty('--os-dynamic-surface', `rgba(${sr}, ${sg}, ${sb}, 0.88)`);
+      root.style.setProperty('--os-dynamic-surface', `rgba(${sr}, ${sg}, ${sb}, ${Math.min(0.86, surfAlpha)})`);
       root.style.setProperty('--os-dynamic-surface-solid', `rgb(${sr}, ${sg}, ${sb})`);
-      root.style.setProperty('--os-dynamic-surface-elevated', `rgba(${er}, ${eg}, ${eb}, 0.86)`);
+      root.style.setProperty('--os-dynamic-surface-elevated', `rgba(${er}, ${eg}, ${eb}, ${Math.min(0.88, elevAlpha)})`);
       root.style.setProperty('--os-dynamic-surface-panel', `rgba(${tr}, ${tg}, ${tb}, 0.10)`);
       root.style.setProperty('--os-dynamic-surface-hover', `rgba(${tr}, ${tg}, ${tb}, 0.16)`);
-      root.style.setProperty('--os-dynamic-titlebar', `rgba(${htr}, ${htg}, ${htb}, 0.82)`);
+      root.style.setProperty('--os-dynamic-titlebar', `rgba(${htr}, ${htg}, ${htb}, ${Math.min(0.80, titleAlpha)})`);
 
       root.style.setProperty(
         '--os-glass-window-bg',
-        `linear-gradient(135deg, rgba(${tr}, ${tg}, ${tb}, 0.20) 0%, rgba(${sr}, ${sg}, ${sb}, 0.74) 48%, rgba(${tr}, ${tg}, ${tb}, 0.14) 100%)`
+        `linear-gradient(135deg, rgba(${tr}, ${tg}, ${tb}, 0.22) 0%, rgba(${sr}, ${sg}, ${sb}, ${Math.min(0.78, surfAlpha)}) 48%, rgba(${tr}, ${tg}, ${tb}, 0.14) 100%)`
       );
       root.style.setProperty(
         '--os-glass-taskbar-bg',
-        `linear-gradient(135deg, rgba(${tr}, ${tg}, ${tb}, 0.24) 0%, rgba(${htr}, ${htg}, ${htb}, 0.72) 52%, rgba(${tr}, ${tg}, ${tb}, 0.16) 100%)`
+        `linear-gradient(135deg, rgba(${tr}, ${tg}, ${tb}, 0.24) 0%, rgba(${htr}, ${htg}, ${htb}, 0.70) 52%, rgba(${tr}, ${tg}, ${tb}, 0.16) 100%)`
       );
       root.style.setProperty(
         '--os-glass-bg',
-        `linear-gradient(135deg, rgba(${tr}, ${tg}, ${tb}, 0.18) 0%, rgba(${sr}, ${sg}, ${sb}, 0.66) 55%, rgba(${tr}, ${tg}, ${tb}, 0.12) 100%)`
+        `linear-gradient(135deg, rgba(${tr}, ${tg}, ${tb}, 0.18) 0%, rgba(${sr}, ${sg}, ${sb}, 0.62) 55%, rgba(${tr}, ${tg}, ${tb}, 0.12) 100%)`
       );
       root.style.setProperty('--os-glass-border', `rgba(${tr}, ${tg}, ${tb}, 0.30)`);
-      root.style.setProperty('--os-glass-specular', `rgba(255, 255, 255, 0.88)`);
+      root.style.setProperty('--os-glass-specular', `rgba(255, 255, 255, 0.90)`);
     }
-  }, [theme, themeMode, accentColor, customThemeHex, activeThemeRgb, resolvedAccentHex, resolvedAccentRgb, wallpaperBaseRgb, language, uiStyle, shellMode, designEngine, isWallpaperBright, blurAmount, transparency, cornerRadius, glassCurvature, glassSpecular, glassWobble]);
+  }, [theme, themeMode, accentColor, customThemeHex, darkModeColorHex, lightModeColorHex, activeThemeRgb, resolvedAccentHex, resolvedAccentRgb, wallpaperBaseRgb, language, uiStyle, shellMode, designEngine, isWallpaperBright, blurAmount, transparency, cornerRadius, glassCurvature, glassSpecular, glassWobble]);
 
   // Persist Settings
   useEffect(() => {
@@ -1529,6 +1604,8 @@ export function OSProvider({ children }: { children: ReactNode }) {
           themeMode,
           accentColor,
           customThemeHex,
+          darkModeColorHex,
+          lightModeColorHex,
           language,
           desktopIconSize,
           gridSnapEnabled,
@@ -1573,6 +1650,9 @@ export function OSProvider({ children }: { children: ReactNode }) {
     theme,
     themeMode,
     accentColor,
+    customThemeHex,
+    darkModeColorHex,
+    lightModeColorHex,
     language,
     desktopIconSize,
     gridSnapEnabled,
@@ -1700,39 +1780,37 @@ export function OSProvider({ children }: { children: ReactNode }) {
   const setDesktopIconSize = useCallback(
     (newSize: DesktopIconSize) => {
       playSound('click');
-      setDesktopIconSizeState((oldSize) => {
-        const oldPreset = DESKTOP_ICON_SIZE_PRESETS[oldSize] ?? DESKTOP_ICON_SIZE_PRESETS.medium;
-        const newPreset = DESKTOP_ICON_SIZE_PRESETS[newSize] ?? DESKTOP_ICON_SIZE_PRESETS.medium;
-        const vw = typeof window !== 'undefined' ? window.innerWidth : 1200;
-        const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
-        const maxCols = Math.max(2, Math.floor((vw - 24) / newPreset.cellW));
-        const maxRows = Math.max(3, Math.floor((vh - 76) / newPreset.cellH));
+      const oldPreset = DESKTOP_ICON_SIZE_PRESETS[desktopIconSize] ?? DESKTOP_ICON_SIZE_PRESETS.medium;
+      const newPreset = DESKTOP_ICON_SIZE_PRESETS[newSize] ?? DESKTOP_ICON_SIZE_PRESETS.medium;
+      const vw = typeof window !== 'undefined' ? window.innerWidth : 1200;
+      const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+      const maxCols = Math.max(2, Math.floor((vw - 24) / newPreset.cellW));
+      const maxRows = Math.max(3, Math.floor((vh - 76) / newPreset.cellH));
 
-        setDesktopIconPositions((prev) => {
-          const next: Record<string, { x: number; y: number }> = {};
-          const occupied = new Set<string>();
-          Object.entries(prev).forEach(([key, pos]) => {
-            let col = Math.max(0, Math.min(maxCols - 1, Math.round((pos.x - 16) / oldPreset.cellW)));
-            let row = Math.max(0, Math.min(maxRows - 1, Math.round((pos.y - 16) / oldPreset.cellH)));
-            while (occupied.has(`${col},${row}`)) {
-              row += 1;
-              if (row >= maxRows) {
-                row = 0;
-                col += 1;
-              }
+      setDesktopIconSizeState(newSize);
+      setDesktopIconPositions((prev) => {
+        const next: Record<string, { x: number; y: number }> = {};
+        const occupied = new Set<string>();
+        Object.entries(prev).forEach(([key, pos]) => {
+          let col = Math.max(0, Math.min(maxCols - 1, Math.round((pos.x - 16) / oldPreset.cellW)));
+          let row = Math.max(0, Math.min(maxRows - 1, Math.round((pos.y - 16) / oldPreset.cellH)));
+          while (occupied.has(`${col},${row}`)) {
+            row += 1;
+            if (row >= maxRows) {
+              row = 0;
+              col += 1;
             }
-            occupied.add(`${col},${row}`);
-            next[key] = {
-              x: 16 + col * newPreset.cellW,
-              y: 16 + row * newPreset.cellH,
-            };
-          });
-          return next;
+          }
+          occupied.add(`${col},${row}`);
+          next[key] = {
+            x: 16 + col * newPreset.cellW,
+            y: 16 + row * newPreset.cellH,
+          };
         });
-        return newSize;
+        return next;
       });
     },
-    [playSound]
+    [playSound, desktopIconSize]
   );
 
   const updateDesktopIconPosition = useCallback(
@@ -1860,29 +1938,27 @@ export function OSProvider({ children }: { children: ReactNode }) {
 
   const createDesktop = useCallback(() => {
     playSound('open');
-    setDesktops((prev) => {
-      const nextNum = prev.length + 1;
-      const newDesk: VirtualDesktop = {
-        id: `desk-${Date.now()}`,
-        name: `デスクトップ ${nextNum}`,
-      };
-      setActiveDesktopId(newDesk.id);
-      return [...prev, newDesk];
-    });
+    const nextNum = desktopsRef.current.length + 1;
+    const newDesk: VirtualDesktop = {
+      id: `desk-${Date.now()}`,
+      name: `デスクトップ ${nextNum}`,
+    };
+    setDesktops((prev) => [...prev, newDesk]);
+    setActiveDesktopId(newDesk.id);
   }, [playSound]);
 
   const removeDesktop = useCallback((id: string) => {
     playSound('click');
-    setDesktops((prev) => {
-      if (prev.length <= 1) return prev;
-      const remaining = prev.filter((d) => d.id !== id);
-      const fallbackId = remaining[0].id;
-      setWindows((ws) =>
-        ws.map((w) => (w.desktopId === id ? { ...w, desktopId: fallbackId } : w))
-      );
-      setActiveDesktopId((curr) => (curr === id ? fallbackId : curr));
-      return remaining;
-    });
+    const current = desktopsRef.current;
+    if (current.length <= 1) return;
+    const remaining = current.filter((d) => d.id !== id);
+    if (remaining.length === current.length || remaining.length === 0) return;
+    const fallbackId = remaining[0].id;
+    setDesktops(remaining);
+    setWindows((ws) =>
+      ws.map((w) => (w.desktopId === id ? { ...w, desktopId: fallbackId } : w))
+    );
+    setActiveDesktopId((curr) => (curr === id ? fallbackId : curr));
   }, [playSound]);
 
   const moveWindowToDesktop = useCallback((winId: string, desktopId: string) => {
@@ -2268,13 +2344,16 @@ export function OSProvider({ children }: { children: ReactNode }) {
     [openApp]
   );
 
+  const quickSettingsRef = useRef(quickSettings);
+  quickSettingsRef.current = quickSettings;
+
   const toggleQuick = useCallback((key: 'wifi' | 'bluetooth' | 'darkMode') => {
-    setQuickSettings((q) => {
-      const next = { ...q, [key]: !q[key] };
-      if (key === 'darkMode') setThemeState(next.darkMode ? 'dark' : 'light');
-      return next;
-    });
-  }, []);
+    const nextVal = !quickSettingsRef.current[key];
+    setQuickSettings((q) => ({ ...q, [key]: nextVal }));
+    if (key === 'darkMode') {
+      setTheme(nextVal ? 'dark' : 'light');
+    }
+  }, [setTheme]);
 
   const addCustomWallpaper = useCallback((name: string, dataUrl: string) => {
     const id = `custom-${Date.now()}`;
@@ -2511,6 +2590,11 @@ export function OSProvider({ children }: { children: ReactNode }) {
     setAccentColor,
     customThemeHex,
     setCustomThemeHex,
+    darkModeColorHex,
+    setDarkModeColorHex,
+    lightModeColorHex,
+    setLightModeColorHex,
+    isWallpaperBright,
     activeThemeRgb,
     resolvedAccentHex,
     resolvedAccentRgb,
@@ -2640,7 +2724,6 @@ export function OSProvider({ children }: { children: ReactNode }) {
     setDesktopIconSize,
     gridSnapEnabled,
     setGridSnapEnabled,
-    isWallpaperBright,
     deskNotes,
     addDeskNote,
     updateDeskNote,

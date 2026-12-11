@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchMultiSourceWeatherConsensus } from './weatherConsensus';
 import { getRustCore, isRustWasmActive } from './rustWasmCore';
 
@@ -328,21 +328,29 @@ export function DynamicWorldWallpaper({
   const [nowDate, setNowDate] = useState<Date>(() => new Date());
   const wasmReady = isRustWasmActive();
 
-  const updateConfig = (patch: Partial<DynamicEnvironmentConfig>) => {
-    setConfig((prev) => {
-      const next = { ...prev, ...patch };
+  const configRef = useRef<DynamicEnvironmentConfig>(config);
+  useEffect(() => {
+    configRef.current = config;
+  }, [config]);
+
+  const updateConfig = useCallback((patch: Partial<DynamicEnvironmentConfig>) => {
+    const next = { ...configRef.current, ...patch };
+    configRef.current = next;
+    setConfig(next);
+    window.requestAnimationFrame(() => {
       saveDynamicEnvironmentConfig(next);
-      return next;
     });
-  };
+  }, []);
 
   useEffect(() => {
     const onExternalUpdate = (e: Event) => {
       const detail = (e as CustomEvent<DynamicEnvironmentConfig>).detail;
-      if (detail) {
-        setConfig((prev) => ({ ...prev, ...detail }));
-        if (detail.customLocationName) setCustomInputDraft(detail.customLocationName);
-      }
+      if (!detail) return;
+      const merged = { ...configRef.current, ...detail };
+      if (JSON.stringify(merged) === JSON.stringify(configRef.current)) return;
+      configRef.current = merged;
+      setConfig(merged);
+      if (detail.customLocationName) setCustomInputDraft(detail.customLocationName);
     };
     window.addEventListener('glasis-dynamic-env-changed', onExternalUpdate);
     return () => window.removeEventListener('glasis-dynamic-env-changed', onExternalUpdate);
@@ -415,21 +423,21 @@ export function DynamicWorldWallpaper({
     const isSnowingNow = effectiveWeather === 'Snow' || effectiveWeather === 'HeavySnow';
     const isWinterCold = effectiveSeason === 'winter' || effectiveEvent === 'christmas';
     const timer = window.setInterval(() => {
-      setConfig((prev) => {
-        if (!prev.autoSnowAccumulate) return prev;
-        let nextSnow = prev.snowAccumulation;
-        if (effectiveWeather === 'HeavySnow') {
-          nextSnow = Math.min(100, +(prev.snowAccumulation + 2.5).toFixed(1));
-        } else if (isSnowingNow) {
-          nextSnow = Math.min(100, +(prev.snowAccumulation + 1.2).toFixed(1));
-        } else if (!isWinterCold && (effectiveWeather === 'Sunny' || effectiveWeather === 'Sunshower') && prev.snowAccumulation > 0) {
-          nextSnow = Math.max(0, +(prev.snowAccumulation - 0.5).toFixed(1));
-        }
-        if (nextSnow === prev.snowAccumulation) return prev;
-        const updated = { ...prev, snowAccumulation: nextSnow };
-        saveDynamicEnvironmentConfig(updated);
-        return updated;
-      });
+      const prev = configRef.current;
+      if (!prev.autoSnowAccumulate) return;
+      let nextSnow = prev.snowAccumulation;
+      if (effectiveWeather === 'HeavySnow') {
+        nextSnow = Math.min(100, +(prev.snowAccumulation + 2.5).toFixed(1));
+      } else if (isSnowingNow) {
+        nextSnow = Math.min(100, +(prev.snowAccumulation + 1.2).toFixed(1));
+      } else if (!isWinterCold && (effectiveWeather === 'Sunny' || effectiveWeather === 'Sunshower') && prev.snowAccumulation > 0) {
+        nextSnow = Math.max(0, +(prev.snowAccumulation - 0.5).toFixed(1));
+      }
+      if (nextSnow === prev.snowAccumulation) return;
+      const updated = { ...prev, snowAccumulation: nextSnow };
+      configRef.current = updated;
+      setConfig(updated);
+      saveDynamicEnvironmentConfig(updated);
     }, 2500);
     return () => clearInterval(timer);
   }, [config.autoSnowAccumulate, effectiveWeather, effectiveSeason, effectiveEvent]);
@@ -458,30 +466,39 @@ export function DynamicWorldWallpaper({
       effectiveWeather === 'Snow' ||
       effectiveWeather === 'HeavySnow' ||
       effectiveWeather === 'Sunshower';
-    window.dispatchEvent(
-      new CustomEvent('glassium-weather-pill-state', {
-        detail: {
-          active: isPrecipitation || config.snowAccumulation >= 25,
-          location: locInfo.displayLabel,
-          weather: effectiveWeather,
-          weatherLabel: WEATHER_MODE_LABELS[effectiveWeather] || effectiveWeather,
-          tempC: liveTempC,
-          snowAccumulation: Math.round(config.snowAccumulation),
-          alertText:
-            effectiveWeather === 'HeavySnow'
-              ? '大雪・吹雪アラート'
-              : effectiveWeather === 'Snow'
-              ? '降雪・路面凍結注意'
-              : effectiveWeather === 'Thunderstorm'
-              ? '雷雨・強風アラート'
-              : effectiveWeather === 'HeavyRain'
-              ? '豪雨アラート'
-              : isPrecipitation
-              ? '降水アラート (傘推奨)'
-              : `積雪 ${Math.round(config.snowAccumulation)}%`,
-        },
-      })
-    );
+    const alertMsg =
+      effectiveWeather === 'HeavySnow'
+        ? '大雪・吹雪アラート'
+        : effectiveWeather === 'Snow'
+        ? '降雪・路面凍結注意'
+        : effectiveWeather === 'Thunderstorm'
+        ? '雷雨・強風アラート'
+        : effectiveWeather === 'HeavyRain'
+        ? '豪雨アラート'
+        : isPrecipitation
+        ? '降水アラート (傘推奨)'
+        : `積雪 ${Math.round(config.snowAccumulation)}%`;
+
+    const rafId = window.requestAnimationFrame(() => {
+      window.dispatchEvent(
+        new CustomEvent('glassium-weather-pill-state', {
+          detail: {
+            active: isPrecipitation || config.snowAccumulation >= 25,
+            location: locInfo.displayLabel,
+            locationLabel: locInfo.displayLabel,
+            weather: effectiveWeather,
+            condition: effectiveWeather,
+            weatherLabel: WEATHER_MODE_LABELS[effectiveWeather] || effectiveWeather,
+            tempC: liveTempC,
+            temperatureC: liveTempC,
+            snowAccumulation: Math.round(config.snowAccumulation),
+            alertText: alertMsg,
+            alertMessage: alertMsg,
+          },
+        })
+      );
+    });
+    return () => window.cancelAnimationFrame(rafId);
   }, [effectiveWeather, locInfo.displayLabel, liveTempC, config.snowAccumulation]);
 
   // Store latest resolved state in ref for 60fps canvas animation loop

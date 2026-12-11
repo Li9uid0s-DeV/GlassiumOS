@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { OSProvider } from './os/OSContext';
 import { Desktop } from './os/Desktop';
 import { GlassFilters } from './os/GlassFilters';
@@ -65,6 +65,12 @@ class RootErrorBoundary extends React.Component<
 }
 
 function App() {
+  useEffect(() => {
+    fetch('https://glassiumos-backend-2.onrender.com/', { mode: 'no-cors' }).catch(() => {
+      // Background warmup best-effort
+    });
+  }, []);
+
   return (
     <RootErrorBoundary>
       <OSProvider>

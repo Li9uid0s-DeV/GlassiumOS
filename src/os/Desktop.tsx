@@ -479,7 +479,15 @@ export function Desktop() {
     const onWeatherPill = (e: Event) => {
       const detail = (e as CustomEvent).detail;
       if (detail) {
-        setWeatherPillState(detail);
+        setWeatherPillState({
+          active: Boolean(detail.active),
+          locationLabel: String(detail.locationLabel ?? detail.location ?? ''),
+          weatherLabel: String(detail.weatherLabel ?? detail.weather ?? ''),
+          condition: String(detail.condition ?? detail.weather ?? ''),
+          temperatureC: Number(detail.temperatureC ?? detail.tempC ?? 0),
+          snowAccumulation: Number(detail.snowAccumulation ?? 0),
+          alertMessage: String(detail.alertMessage ?? detail.alertText ?? detail.weatherLabel ?? ''),
+        });
       }
     };
     const onGarageBandPill = (e: Event) => {

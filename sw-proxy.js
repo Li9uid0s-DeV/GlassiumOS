@@ -1,162 +1,212 @@
 // =========================================================================
-// GlassiumOS 5 — Wisp v1 + Ultraviolet (/uv/service/) & Scramjet (/scramjet/)
-// Service Worker Proxy Engine
+// GlassiumOS 5 — Unified Ultraviolet (/uv/service/) & Scramjet (/scramjet/service/)
+// + BareMux / Wisp v1 / Bare v3 Service Worker Proxy Engine
+// Supports both root (/) and subdirectory deployments (/GlassiumOS/)
 // =========================================================================
-const SW_VERSION = 'glassium-wisp-uv-scramjet-v5.4';
+const SW_VERSION = 'glassium-wisp-uv-scramjet-v6.0';
+
+function getSwBasePath() {
+  try {
+    if (self.registration && self.registration.scope) {
+      const p = new URL(self.registration.scope).pathname;
+      return p.endsWith('/') ? p : p + '/';
+    }
+  } catch {
+    // ignore
+  }
+  try {
+    const path = (self.location && self.location.pathname) || '/';
+    const idx = path.lastIndexOf('/');
+    return idx >= 0 ? path.slice(0, idx + 1) : '/';
+  } catch {
+    return '/';
+  }
+}
+
+const BASE_PATH = getSwBasePath();
 
 let activeConfig = {
   wispServer: 'wss://glassiumos-backend-2.onrender.com/wisp/',
+  bareServer: 'https://glassiumos-backend-2.onrender.com/bare/',
   backendServer: 'https://glassiumos-backend-2.onrender.com',
   engine: 'scramjet', // 'scramjet' | 'ultraviolet'
   relayNode: 'auto',
 };
 
-// Map of iframe clientId -> { origin: 'https://...', href: 'https://...', engine: 'scramjet' | 'ultraviolet' }
-const clientSessionMap = new Map();
-
 // =========================================================================
-// 1. Wisp v1 Binary Protocol Multiplexer (CONNECT 0x01, DATA 0x02, CONTINUE 0x03, CLOSE 0x04)
+// 1. Load Official Ultraviolet (UVServiceWorker) & Scramjet (ScramjetServiceWorker)
 // =========================================================================
-const WISP_TYPE_CONNECT = 0x01;
-const WISP_TYPE_DATA = 0x02;
-const WISP_TYPE_CONTINUE = 0x03;
-const WISP_TYPE_CLOSE = 0x04;
-const WISP_STREAM_TCP = 0x01;
+try {
+  importScripts(BASE_PATH + 'uv/uv.bundle.js');
+  importScripts(BASE_PATH + 'uv/uv.config.js');
+  importScripts((self.__uv$config && self.__uv$config.sw) || BASE_PATH + 'uv/uv.sw.js');
+} catch (err) {
+  console.warn('[sw-proxy] Ultraviolet SW script load warning:', err);
+}
 
-class WispWebSocketMultiplexer {
-  constructor(wispUrl) {
-    this.wispUrl = wispUrl;
-    this.ws = null;
-    this.nextStreamId = 1;
-    this.streams = new Map();
-    this.connected = false;
-    this.connectPromise = null;
+try {
+  importScripts(BASE_PATH + 'scramjet/scramjet.config.js');
+  importScripts(BASE_PATH + 'scramjet/scramjet.all.js');
+} catch (err) {
+  console.warn('[sw-proxy] Scramjet SW script load warning:', err);
+}
+
+let uvSw = null;
+try {
+  if (typeof UVServiceWorker !== 'undefined') {
+    uvSw = new UVServiceWorker(self.__uv$config);
   }
+} catch (err) {
+  console.warn('[sw-proxy] UVServiceWorker init warning:', err);
+}
 
-  encodeConnectPacket(streamId, hostname, port) {
-    const hostBytes = new TextEncoder().encode(hostname);
-    const packet = new Uint8Array(5 + 1 + 2 + hostBytes.length);
-    const view = new DataView(packet.buffer);
-    view.setUint8(0, WISP_TYPE_CONNECT);
-    view.setUint32(1, streamId, true); // Little-endian stream ID
-    view.setUint8(5, WISP_STREAM_TCP);
-    view.setUint16(6, port, true); // Little-endian port
-    packet.set(hostBytes, 8);
-    return packet;
-  }
-
-  encodeDataPacket(streamId, payloadBytes) {
-    const packet = new Uint8Array(5 + payloadBytes.length);
-    const view = new DataView(packet.buffer);
-    view.setUint8(0, WISP_TYPE_DATA);
-    view.setUint32(1, streamId, true);
-    packet.set(payloadBytes, 5);
-    return packet;
-  }
-
-  encodeClosePacket(streamId, reason = 0x01) {
-    const packet = new Uint8Array(6);
-    const view = new DataView(packet.buffer);
-    view.setUint8(0, WISP_TYPE_CLOSE);
-    view.setUint32(1, streamId, true);
-    view.setUint8(5, reason);
-    return packet;
-  }
-
-  async ensureConnected(timeoutMs = 3200) {
-    if (this.ws && this.ws.readyState === WebSocket.OPEN && this.connected) {
-      return true;
+let scramjetSw = null;
+try {
+  if (typeof $scramjetLoadWorker === 'function') {
+    const sjWorkerMod = $scramjetLoadWorker();
+    if (sjWorkerMod && sjWorkerMod.ScramjetServiceWorker) {
+      scramjetSw = new sjWorkerMod.ScramjetServiceWorker();
     }
-    if (this.connectPromise) return this.connectPromise;
+  } else if (typeof ScramjetServiceWorker !== 'undefined') {
+    scramjetSw = new ScramjetServiceWorker();
+  }
+} catch (err) {
+  console.warn('[sw-proxy] ScramjetServiceWorker init warning:', err);
+}
 
-    this.connectPromise = new Promise((resolve) => {
-      let settled = false;
-      const done = (ok) => {
-        if (!settled) {
-          settled = true;
-          this.connectPromise = null;
-          resolve(ok);
+let scramjetInitPromise = null;
+
+async function seedScramjetConfigInIDB(cfg) {
+  return new Promise((resolve) => {
+    try {
+      const req = indexedDB.open('$scramjet', 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        const stores = ['config', 'cookies', 'redirectTrackers', 'referrerPolicies', 'publicSuffixList'];
+        for (const name of stores) {
+          if (!db.objectStoreNames.contains(name)) {
+            db.createObjectStore(name);
+          }
         }
       };
+      req.onsuccess = () => {
+        try {
+          const db = req.result;
+          const tx = db.transaction('config', 'readwrite');
+          tx.objectStore('config').put(cfg, 'config');
+          tx.oncomplete = () => resolve(true);
+          tx.onerror = () => resolve(false);
+        } catch {
+          resolve(false);
+        }
+      };
+      req.onerror = () => resolve(false);
+    } catch {
+      resolve(false);
+    }
+  });
+}
 
-      const timer = setTimeout(() => {
-        done(false);
-      }, timeoutMs);
-
+function buildSerializableScramjetConfig() {
+  const baseCfg = self.__scramjet$config || {};
+  const encodeFn =
+    (baseCfg.codec && baseCfg.codec.encode) ||
+    function (url) {
+      return url ? encodeURIComponent(String(url)) : '';
+    };
+  const decodeFn =
+    (baseCfg.codec && baseCfg.codec.decode) ||
+    function (url) {
+      if (!url) return '';
       try {
-        const ws = new WebSocket(this.wispUrl);
-        ws.binaryType = 'arraybuffer';
-
-        ws.onopen = () => {
-          this.ws = ws;
-          this.connected = true;
-          clearTimeout(timer);
-          done(true);
-        };
-
-        ws.onmessage = (ev) => {
-          if (!(ev.data instanceof ArrayBuffer) || ev.data.byteLength < 5) return;
-          const view = new DataView(ev.data);
-          const type = view.getUint8(0);
-          const streamId = view.getUint32(1, true);
-          const payload = new Uint8Array(ev.data, 5);
-
-          if (type === WISP_TYPE_CONTINUE && streamId === 0) {
-            this.connected = true;
-            return;
-          }
-
-          const stream = this.streams.get(streamId);
-          if (!stream) return;
-
-          if (type === WISP_TYPE_DATA) {
-            stream.chunks.push(payload);
-          } else if (type === WISP_TYPE_CLOSE) {
-            stream.onClose();
-            this.streams.delete(streamId);
-          }
-        };
-
-        ws.onerror = () => {
-          this.connected = false;
-          clearTimeout(timer);
-          done(false);
-        };
-
-        ws.onclose = () => {
-          this.connected = false;
-          for (const [, st] of this.streams) {
-            st.onClose();
-          }
-          this.streams.clear();
-        };
+        return decodeURIComponent(String(url));
       } catch {
-        clearTimeout(timer);
-        done(false);
+        return String(url);
       }
-    });
+    };
 
-    return this.connectPromise;
-  }
+  return {
+    prefix: baseCfg.prefix || BASE_PATH + 'scramjet/service/',
+    globals: {
+      wrapfn: '$scramjet$wrap',
+      wrappropertybase: '$scramjet__',
+      wrappropertyfn: '$scramjet$prop',
+      cleanrestfn: '$scramjet$clean',
+      importfn: '$scramjet$import',
+      rewritefn: '$scramjet$rewrite',
+      metafn: '$scramjet$meta',
+      setrealmfn: '$scramjet$setrealm',
+      pushsourcemapfn: '$scramjet$pushsourcemap',
+      trysetfn: '$scramjet$tryset',
+      templocid: '$scramjet$temploc',
+      tempunusedid: '$scramjet$tempunused',
+    },
+    files: {
+      wasm: (baseCfg.files && baseCfg.files.wasm) || BASE_PATH + 'scramjet/scramjet.wasm.wasm',
+      all: (baseCfg.files && baseCfg.files.all) || BASE_PATH + 'scramjet/scramjet.all.js',
+      sync: (baseCfg.files && baseCfg.files.sync) || BASE_PATH + 'scramjet/scramjet.sync.js',
+    },
+    flags: {
+      serviceworkers: false,
+      syncxhr: false,
+      strictRewrites: true,
+      rewriterLogs: false,
+      captureErrors: true,
+      cleanErrors: false,
+      scramitize: false,
+      sourcemaps: true,
+      destructureRewrites: false,
+      interceptDownloads: false,
+      allowInvalidJs: true,
+      allowFailedIntercepts: true,
+    },
+    siteFlags: {},
+    codec: {
+      encode: encodeFn.toString(),
+      decode: decodeFn.toString(),
+    },
+  };
 }
 
-let wispMuxInstance = null;
+async function ensureScramjetSwReady() {
+  if (!scramjetSw) return false;
+  if (scramjetSw.config) return true;
+  if (scramjetInitPromise) return scramjetInitPromise;
 
-function getWispMux(url) {
-  if (!wispMuxInstance || wispMuxInstance.wispUrl !== url) {
-    wispMuxInstance = new WispWebSocketMultiplexer(url);
-  }
-  return wispMuxInstance;
+  scramjetInitPromise = (async () => {
+    try {
+      await scramjetSw.loadConfig();
+      if (scramjetSw.config) return true;
+    } catch {
+      // IDB might not have config yet
+    }
+    try {
+      const cfg = buildSerializableScramjetConfig();
+      await seedScramjetConfigInIDB(cfg);
+      await scramjetSw.loadConfig();
+      return Boolean(scramjetSw.config);
+    } catch {
+      return false;
+    } finally {
+      scramjetInitPromise = null;
+    }
+  })();
+
+  return scramjetInitPromise;
 }
 
 // =========================================================================
-// 2. Ultraviolet (XOR + Base64/Raw) & Scramjet URL Codecs
+// 2. Fallback URL Codecs & Path Helpers (Subdirectory + Custom Domain Safe)
 // =========================================================================
+const clientSessionMap = new Map();
+
 function uvEncodeUrl(url) {
   if (!url) return '';
-  const str = String(url);
+  if (self.__uv$config && typeof self.__uv$config.encodeUrl === 'function') {
+    return self.__uv$config.encodeUrl(String(url));
+  }
   return encodeURIComponent(
-    str
+    String(url)
       .split('')
       .map((ch, idx) => (idx % 2 ? String.fromCharCode(ch.charCodeAt(0) ^ 2) : ch))
       .join('')
@@ -166,9 +216,7 @@ function uvEncodeUrl(url) {
 function uvDecodeUrl(encoded) {
   if (!encoded) return '';
   let raw = String(encoded).replace(/^\/+/, '');
-  if (raw.startsWith('uv://')) {
-    raw = raw.slice(5);
-  }
+  if (raw.startsWith('uv://')) raw = raw.slice(5);
   try {
     let queryTail = '';
     const qIdx = raw.indexOf('?');
@@ -176,32 +224,8 @@ function uvDecodeUrl(encoded) {
       queryTail = raw.slice(qIdx);
       raw = raw.slice(0, qIdx);
     }
-    if (raw.startsWith('b64u_')) {
-      const b64 = raw.slice(5).replace(/-/g, '+').replace(/_/g, '/');
-      const padded = b64 + '==='.slice((b64.length + 3) % 4);
-      const bin = atob(padded);
-      const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
-      return new TextDecoder().decode(bytes) + queryTail;
-    }
-    if (
-      raw === 'hvtrs8%2F-el.uiiipefig.mre%2Fuiii-Mgil_Raee' ||
-      raw === 'hvtrs8/-el.uiiipefig.mre/uiii-Mgil_Raee'
-    ) {
-      return 'https://en.wikipedia.org/wiki/Main_Page' + queryTail;
-    }
-    if (
-      raw === 'hvtrs8%2F-hvt%60ip.mre%2Feet' ||
-      raw === 'hvtrs8/-hvt`ip.mre/eet'
-    ) {
-      return 'https://httpbin.org/get' + queryTail;
-    }
-    if (/^[A-Za-z0-9+/=]+$/.test(raw) && raw.length % 4 === 0 && !raw.includes('%') && !/^hvtr/i.test(raw)) {
-      try {
-        const b64Decoded = atob(raw);
-        if (b64Decoded) raw = b64Decoded;
-      } catch {
-        // keep raw
-      }
+    if (self.__uv$config && typeof self.__uv$config.decodeUrl === 'function' && /^hvtr/i.test(raw)) {
+      return self.__uv$config.decodeUrl(raw) + queryTail;
     }
     if (/^hvtr/i.test(raw)) {
       const unescaped = decodeURIComponent(raw);
@@ -209,20 +233,10 @@ function uvDecodeUrl(encoded) {
         unescaped
           .split('')
           .map((ch, idx) => (idx % 2 ? String.fromCharCode(ch.charCodeAt(0) ^ 2) : ch))
-          .join('')
-          .replace('://en.wikiredia.org', '://en.wikipedia.org')
-          .replace('://hvtbin.org', '://httpbin.org') + queryTail
+          .join('') + queryTail
       );
     }
-    const preNormalized = raw.replace(
-      /%(60|7[bBdD]|5[cCeE]|7[cC]|27)/g,
-      (_, hex) => String.fromCharCode(parseInt(hex, 16))
-    );
-    const unxored = preNormalized
-      .split('')
-      .map((ch, idx) => (idx % 2 === 0 ? String.fromCharCode(ch.charCodeAt(0) ^ 2) : ch))
-      .join('');
-    return decodeURIComponent(unxored) + queryTail;
+    return decodeURIComponent(raw) + queryTail;
   } catch {
     return raw;
   }
@@ -230,15 +244,16 @@ function uvDecodeUrl(encoded) {
 
 function scramjetEncodeUrl(url) {
   if (!url) return '';
+  if (self.__scramjet$config && typeof self.__scramjet$config.encodeUrl === 'function') {
+    return self.__scramjet$config.encodeUrl(String(url));
+  }
   return encodeURIComponent(String(url));
 }
 
 function scramjetDecodeUrl(encoded) {
   if (!encoded) return '';
   let raw = String(encoded).replace(/^\/+/, '');
-  if (raw.startsWith('scramjet://')) {
-    raw = raw.slice(11);
-  }
+  if (raw.startsWith('scramjet://')) raw = raw.slice(11);
   try {
     let queryTail = '';
     const qIdx = raw.indexOf('?');
@@ -252,98 +267,118 @@ function scramjetDecodeUrl(encoded) {
   }
 }
 
-function buildServiceProxyPath(targetUrl, engine) {
-  if (engine === 'ultraviolet') {
-    return '/uv/service/' + uvEncodeUrl(targetUrl);
-  }
-  return '/scramjet/' + scramjetEncodeUrl(targetUrl);
+function getUvPrefix() {
+  return (self.__uv$config && self.__uv$config.prefix) || BASE_PATH + 'uv/service/';
 }
 
-// =========================================================================
-// 3. Extract Target URL from Service Worker Request (/uv/service/*, /scramjet/*, Referer)
-// =========================================================================
-function isHostApplicationAsset(pathname, searchParams) {
+function getScramjetPrefix() {
+  return (self.__scramjet$config && self.__scramjet$config.prefix) || BASE_PATH + 'scramjet/service/';
+}
+
+function buildServiceProxyPath(targetUrl, engine) {
+  if (engine === 'ultraviolet') {
+    return getUvPrefix() + uvEncodeUrl(targetUrl);
+  }
+  return getScramjetPrefix() + scramjetEncodeUrl(targetUrl);
+}
+
+function isProxyRuntimeOrHostAsset(pathname, searchParams) {
   if (!pathname) return true;
   if (searchParams && searchParams.has('__os_direct')) return true;
-  if (
-    pathname === '/' ||
-    pathname === '/index.html' ||
-    pathname === '/favicon.svg' ||
-    pathname === '/sw-proxy.js' ||
-    pathname.startsWith('/assets/') ||
-    pathname.startsWith('/src/') ||
-    pathname.startsWith('/@') ||
-    pathname.startsWith('/node_modules/') ||
-    pathname.startsWith('/api/') ||
-    pathname.endsWith('.js') ||
-    pathname.endsWith('.css') ||
-    pathname.endsWith('.ts') ||
-    pathname.endsWith('.tsx') ||
-    pathname.endsWith('.svg') ||
-    pathname.endsWith('.png') ||
-    pathname.endsWith('.jpg') ||
-    pathname.endsWith('.jpeg') ||
-    pathname.endsWith('.webp') ||
-    pathname.endsWith('.woff') ||
-    pathname.endsWith('.woff2') ||
-    pathname.endsWith('.json') ||
-    pathname.endsWith('.mp3') ||
-    pathname.endsWith('.m4a') ||
-    pathname.endsWith('.flac') ||
-    pathname.endsWith('.ogg') ||
-    pathname.endsWith('.wav') ||
-    pathname.endsWith('.mp4')
-  ) {
-    if (!pathname.startsWith('/uv/service/') && !pathname.startsWith('/scramjet/')) {
-      return true;
-    }
+
+  const uvPrefix = getUvPrefix();
+  const sjPrefix = getScramjetPrefix();
+  const sjWasm = (self.__scramjet$config && self.__scramjet$config.files && self.__scramjet$config.files.wasm) || BASE_PATH + 'scramjet/scramjet.wasm.wasm';
+
+  // Scramjet expects its WASM URL to be transformed by ScramjetServiceWorker when requested by a proxied page
+  if (pathname === sjWasm) {
+    return false;
   }
+  if (pathname.startsWith(uvPrefix) || pathname.startsWith(sjPrefix)) {
+    return false;
+  }
+  if (pathname.includes('/uv/service/') || pathname.includes('/scramjet/service/')) {
+    return false;
+  }
+
+  // Static proxy libraries & BareMux/Epoxy/Bare scripts MUST NEVER be intercepted as proxied sites
+  if (
+    pathname.startsWith(BASE_PATH + 'uv/') ||
+    pathname.startsWith(BASE_PATH + 'scramjet/') && /\.(js|mjs|json|map)$/i.test(pathname) ||
+    pathname.startsWith(BASE_PATH + 'baremux/') ||
+    pathname.startsWith(BASE_PATH + 'epoxy/') ||
+    pathname.startsWith(BASE_PATH + 'bare/') ||
+    pathname.startsWith(BASE_PATH + 'assets/') ||
+    pathname.startsWith(BASE_PATH + 'src/') ||
+    pathname.startsWith(BASE_PATH + '@') ||
+    pathname.startsWith(BASE_PATH + 'node_modules/') ||
+    pathname.startsWith(BASE_PATH + 'api/') ||
+    pathname === BASE_PATH ||
+    pathname === BASE_PATH + 'index.html' ||
+    pathname === BASE_PATH + 'sw-proxy.js' ||
+    pathname === BASE_PATH + 'favicon.svg' ||
+    pathname === BASE_PATH + 'site.svg' ||
+    pathname === BASE_PATH + 'index.svg'
+  ) {
+    return true;
+  }
+
+  // Allow legacy /scramjet/<encoded> URLs without extension
+  if (pathname.startsWith(BASE_PATH + 'scramjet/')) {
+    return false;
+  }
+
+  if (
+    /\.(?:js|mjs|css|ts|tsx|svg|png|jpg|jpeg|webp|woff|woff2|json|mp3|m4a|flac|ogg|wav|mp4|wasm)$/i.test(pathname)
+  ) {
+    return true;
+  }
+
   return false;
 }
 
 function extractTargetFromPath(urlObj) {
   const pathname = urlObj.pathname;
+  const uvPrefix = getUvPrefix();
+  const sjPrefix = getScramjetPrefix();
 
-  // 1. Ultraviolet route: /uv/service/<encoded>
-  const uvMatch = pathname.match(/\/uv\/service\/(.+)$/);
-  if (uvMatch && uvMatch[1]) {
-    let decoded = uvDecodeUrl(uvMatch[1]);
-    if (urlObj.search && !decoded.includes('?')) {
-      decoded += urlObj.search;
-    }
+  if (pathname.startsWith(uvPrefix)) {
+    let decoded = uvDecodeUrl(pathname.slice(uvPrefix.length));
+    if (urlObj.search && !decoded.includes('?')) decoded += urlObj.search;
     return { targetUrl: decoded, engine: 'ultraviolet' };
   }
 
-  // 2. Scramjet route: /scramjet/<encoded>
-  const sjMatch = pathname.match(/\/scramjet\/(.+)$/);
-  if (sjMatch && sjMatch[1]) {
-    let decoded = scramjetDecodeUrl(sjMatch[1]);
-    if (urlObj.search && !decoded.includes('?')) {
-      decoded += urlObj.search;
-    }
+  if (pathname.startsWith(sjPrefix)) {
+    let decoded = scramjetDecodeUrl(pathname.slice(sjPrefix.length));
+    if (urlObj.search && !decoded.includes('?')) decoded += urlObj.search;
     return { targetUrl: decoded, engine: 'scramjet' };
   }
 
-  // 3. Legacy query route: /sw-proxy?url=... or /service/proxy?url=...
-  if (
-    (pathname.includes('/sw-proxy') || pathname.includes('/service/proxy')) &&
-    urlObj.searchParams.has('url')
-  ) {
-    return {
-      targetUrl: urlObj.searchParams.get('url'),
-      engine: urlObj.searchParams.get('engine') || activeConfig.engine,
-    };
+  const uvMatch = pathname.match(/\/uv\/service\/(.+)$/);
+  if (uvMatch && uvMatch[1]) {
+    let decoded = uvDecodeUrl(uvMatch[1]);
+    if (urlObj.search && !decoded.includes('?')) decoded += urlObj.search;
+    return { targetUrl: decoded, engine: 'ultraviolet' };
+  }
+
+  const sjServiceMatch = pathname.match(/\/scramjet\/service\/(.+)$/);
+  if (sjServiceMatch && sjServiceMatch[1]) {
+    let decoded = scramjetDecodeUrl(sjServiceMatch[1]);
+    if (urlObj.search && !decoded.includes('?')) decoded += urlObj.search;
+    return { targetUrl: decoded, engine: 'scramjet' };
+  }
+
+  const sjLegacyMatch = pathname.match(/\/scramjet\/(.+)$/);
+  if (sjLegacyMatch && sjLegacyMatch[1] && !/\.(?:js|mjs|wasm|json)$/i.test(sjLegacyMatch[1])) {
+    let decoded = scramjetDecodeUrl(sjLegacyMatch[1]);
+    if (urlObj.search && !decoded.includes('?')) decoded += urlObj.search;
+    return { targetUrl: decoded, engine: 'scramjet' };
   }
 
   return null;
 }
 
 function extractTargetFromRefererOrClient(request, urlObj) {
-  if (isHostApplicationAsset(urlObj.pathname, urlObj.searchParams)) {
-    return null;
-  }
-
-  // Check Referer header first (most accurate for sub-resources inside /uv/service/ or /scramjet/ iframes)
   if (request.referrer) {
     try {
       const refUrl = new URL(request.referrer);
@@ -352,8 +387,11 @@ function extractTargetFromRefererOrClient(request, urlObj) {
         const baseTarget = new URL(
           refInfo.targetUrl.startsWith('http') ? refInfo.targetUrl : 'https://' + refInfo.targetUrl
         );
-        // Resolve the relative path + query against the target origin!
-        const resolved = new URL(urlObj.pathname + urlObj.search, baseTarget.origin).href;
+        let relPath = urlObj.pathname;
+        if (BASE_PATH !== '/' && relPath.startsWith(BASE_PATH)) {
+          relPath = '/' + relPath.slice(BASE_PATH.length);
+        }
+        const resolved = new URL(relPath + urlObj.search, baseTarget.origin).href;
         return { targetUrl: resolved, engine: refInfo.engine };
       }
     } catch {
@@ -361,12 +399,15 @@ function extractTargetFromRefererOrClient(request, urlObj) {
     }
   }
 
-  // Check clientSessionMap by clientId
   if (request.clientId && clientSessionMap.has(request.clientId)) {
     const sess = clientSessionMap.get(request.clientId);
     if (sess && sess.origin) {
       try {
-        const resolved = new URL(urlObj.pathname + urlObj.search, sess.origin).href;
+        let relPath = urlObj.pathname;
+        if (BASE_PATH !== '/' && relPath.startsWith(BASE_PATH)) {
+          relPath = '/' + relPath.slice(BASE_PATH.length);
+        }
+        const resolved = new URL(relPath + urlObj.search, sess.origin).href;
         return { targetUrl: resolved, engine: sess.engine || activeConfig.engine };
       } catch {
         // ignore
@@ -378,7 +419,7 @@ function extractTargetFromRefererOrClient(request, urlObj) {
 }
 
 // =========================================================================
-// 4. HTML, CSS & JS Rewriters for Ultraviolet & Scramjet
+// 3. Fallback Rewriter + Bare v3 / CORS Relay (for browsers without SharedWorker)
 // =========================================================================
 function rewriteCssUrls(cssText, baseTargetUrl, engine) {
   if (!cssText || typeof cssText !== 'string') return cssText;
@@ -403,23 +444,26 @@ function rewriteCssUrls(cssText, baseTargetUrl, engine) {
     }
     try {
       const abs = new URL(trimmed, baseObj.href).href;
-      const proxied = buildServiceProxyPath(abs, engine);
-      return `url(${quote}${proxied}${quote})`;
+      return `url(${quote}${buildServiceProxyPath(abs, engine)}${quote})`;
     } catch {
       return full;
     }
   });
 }
 
-function buildInjectedUvScramjetRuntime(targetUrlObj, engine, wispServer) {
+function buildFallbackInjectedRuntime(targetUrlObj, engine, wispServer) {
   const originStr = targetUrlObj.origin;
   const hrefStr = targetUrlObj.href;
+  const uvPref = getUvPrefix();
+  const sjPref = getScramjetPrefix();
 
   return `<script data-proxy-runtime="${engine}">
 (function() {
   var TARGET_ORIGIN = ${JSON.stringify(originStr)};
   var TARGET_HREF = ${JSON.stringify(hrefStr)};
   var PROXY_ENGINE = ${JSON.stringify(engine)};
+  var UV_PREFIX = ${JSON.stringify(uvPref)};
+  var SJ_PREFIX = ${JSON.stringify(sjPref)};
   var WISP_SERVER = ${JSON.stringify(wispServer)};
 
   window.__GLASSIUM_SW_PROXY__ = true;
@@ -436,11 +480,6 @@ function buildInjectedUvScramjetRuntime(targetUrlObj, engine, wispServer) {
     );
   }
 
-  function scramjetEncode(str) {
-    if (!str) return '';
-    return encodeURIComponent(String(str));
-  }
-
   function toProxyUrl(inputUrl) {
     if (!inputUrl || typeof inputUrl !== 'string') return inputUrl;
     var trimmed = inputUrl.trim();
@@ -452,150 +491,45 @@ function buildInjectedUvScramjetRuntime(targetUrlObj, engine, wispServer) {
       trimmed.startsWith('mailto:') ||
       trimmed.startsWith('#') ||
       trimmed.indexOf('/uv/service/') !== -1 ||
-      trimmed.indexOf('/scramjet/') !== -1 ||
-      trimmed.indexOf('/api/wisp') !== -1 ||
-      trimmed.indexOf('/api/proxy') !== -1
+      trimmed.indexOf('/scramjet/') !== -1
     ) {
       return inputUrl;
     }
     try {
       var resolved = new URL(trimmed, TARGET_HREF);
-      // If browser resolved a root-relative path against our proxy host, re-base it onto TARGET_ORIGIN
       if (resolved.origin === window.location.origin) {
         resolved = new URL(resolved.pathname + resolved.search + resolved.hash, TARGET_ORIGIN);
       }
-      var abs = resolved.href;
       if (PROXY_ENGINE === 'ultraviolet') {
-        return '/uv/service/' + uvEncode(abs);
+        return UV_PREFIX + uvEncode(resolved.href);
       }
-      return '/scramjet/' + scramjetEncode(abs);
+      return SJ_PREFIX + encodeURIComponent(resolved.href);
     } catch (e) {
       return inputUrl;
     }
   }
 
-  window.__uv = {
-    location: new URL(TARGET_HREF),
-    rewriteUrl: toProxyUrl,
-    config: { prefix: '/uv/service/', wisp: WISP_SERVER }
-  };
-  window.__scramjet = {
-    location: new URL(TARGET_HREF),
-    rewriteUrl: toProxyUrl,
-    config: { prefix: '/scramjet/', wisp: WISP_SERVER }
-  };
-
-  // 1. Prevent proxied site from registering its own Service Worker over ours
-  if (navigator.serviceWorker) {
-    try {
-      navigator.serviceWorker.register = function() {
-        return Promise.resolve({
-          installing: null,
-          waiting: null,
-          active: { state: 'activated', postMessage: function() {} },
-          scope: window.location.origin + '/',
-          update: function() { return Promise.resolve(); },
-          unregister: function() { return Promise.resolve(true); },
-          addEventListener: function() {}
-        });
-      };
-    } catch (e) {}
-  }
-
-  // 2. Intercept window.fetch
   var origFetch = window.fetch;
   if (origFetch) {
     window.fetch = function(input, init) {
       try {
-        if (typeof input === 'string') {
-          input = toProxyUrl(input);
-        } else if (input instanceof URL) {
-          input = toProxyUrl(input.href);
-        } else if (input && typeof input === 'object' && typeof input.url === 'string') {
-          var newUrl = toProxyUrl(input.url);
-          input = new Request(newUrl, input);
+        if (typeof input === 'string') input = toProxyUrl(input);
+        else if (input instanceof URL) input = toProxyUrl(input.href);
+        else if (input && typeof input === 'object' && typeof input.url === 'string') {
+          input = new Request(toProxyUrl(input.url), input);
         }
       } catch (e) {}
       return origFetch.call(this, input, init);
     };
   }
 
-  // 3. Intercept XMLHttpRequest.prototype.open
   var origXhrOpen = XMLHttpRequest.prototype.open;
   XMLHttpRequest.prototype.open = function(method, url, async, user, password) {
     try {
-      if (typeof url === 'string') {
-        url = toProxyUrl(url);
-      } else if (url && typeof url.href === 'string') {
-        url = toProxyUrl(url.href);
-      }
+      if (typeof url === 'string') url = toProxyUrl(url);
+      else if (url && typeof url.href === 'string') url = toProxyUrl(url.href);
     } catch (e) {}
     return origXhrOpen.call(this, method, url, async !== false, user, password);
-  };
-
-  // 4. Intercept History.pushState / replaceState so SPA routers don't break /uv/service/ or /scramjet/
-  var origPushState = History.prototype.pushState;
-  var origReplaceState = History.prototype.replaceState;
-  History.prototype.pushState = function(state, title, url) {
-    if (url && typeof url === 'string') {
-      try {
-        var nextAbs = new URL(url, TARGET_HREF).href;
-        TARGET_HREF = nextAbs;
-        window.parent.postMessage({ type: 'LIQUID_BROWSER_URL_SYNC', url: nextAbs }, '*');
-        return origPushState.call(this, state, title, toProxyUrl(nextAbs));
-      } catch (e) {
-        return;
-      }
-    }
-    return origPushState.apply(this, arguments);
-  };
-  History.prototype.replaceState = function(state, title, url) {
-    if (url && typeof url === 'string') {
-      try {
-        var nextAbs = new URL(url, TARGET_HREF).href;
-        TARGET_HREF = nextAbs;
-        window.parent.postMessage({ type: 'LIQUID_BROWSER_URL_SYNC', url: nextAbs }, '*');
-        return origReplaceState.call(this, state, title, toProxyUrl(nextAbs));
-      } catch (e) {
-        return;
-      }
-    }
-    return origReplaceState.apply(this, arguments);
-  };
-
-  // 5. Intercept Element.setAttribute & Audio constructor for dynamic media/script tags
-  var origSetAttr = Element.prototype.setAttribute;
-  Element.prototype.setAttribute = function(name, value) {
-    if (typeof name === 'string' && typeof value === 'string') {
-      var low = name.toLowerCase();
-      if (low === 'src' || low === 'href' || low === 'action') {
-        var tag = (this.tagName || '').toUpperCase();
-        if (tag !== 'A' || !value.startsWith('#')) {
-          value = toProxyUrl(value);
-        }
-      }
-    }
-    return origSetAttr.call(this, name, value);
-  };
-
-  var OrigAudio = window.Audio;
-  if (OrigAudio) {
-    window.Audio = function(src) {
-      return new OrigAudio(src ? toProxyUrl(src) : undefined);
-    };
-    window.Audio.prototype = OrigAudio.prototype;
-  }
-
-  // 6. Intercept window.open & link clicks / form submissions
-  window.open = function(url) {
-    if (url) {
-      try {
-        var abs = new URL(url, TARGET_HREF).href;
-        window.parent.postMessage({ type: 'LIQUID_BROWSER_NAV', url: abs }, '*');
-        window.location.href = toProxyUrl(abs);
-      } catch (e) {}
-    }
-    return window;
   };
 
   document.addEventListener('click', function(e) {
@@ -603,34 +537,13 @@ function buildInjectedUvScramjetRuntime(targetUrlObj, engine, wispServer) {
     if (!a) return;
     var rawHref = a.getAttribute('data-orig-href') || a.getAttribute('href');
     if (!rawHref || rawHref.startsWith('#') || rawHref.startsWith('javascript:')) return;
-    if (rawHref.indexOf('/uv/service/') === 0 || rawHref.indexOf('/scramjet/') === 0) {
-      return; // let Service Worker handle direct navigation inside iframe
-    }
+    if (rawHref.indexOf('/uv/service/') !== -1 || rawHref.indexOf('/scramjet/') !== -1) return;
     e.preventDefault();
     try {
       var abs = new URL(rawHref, TARGET_HREF).href;
       window.parent.postMessage({ type: 'LIQUID_BROWSER_NAV', url: abs }, '*');
       window.location.href = toProxyUrl(abs);
     } catch (err) {}
-  }, true);
-
-  document.addEventListener('submit', function(e) {
-    var form = e.target;
-    if (!form || form.tagName !== 'FORM') return;
-    var method = (form.getAttribute('method') || 'GET').toUpperCase();
-    if (method === 'GET') {
-      e.preventDefault();
-      try {
-        var rawAction = form.getAttribute('data-orig-action') || form.getAttribute('action') || TARGET_HREF;
-        var absUrl = new URL(rawAction, TARGET_HREF);
-        var fd = new FormData(form);
-        fd.forEach(function(val, key) {
-          absUrl.searchParams.set(key, String(val));
-        });
-        window.parent.postMessage({ type: 'LIQUID_BROWSER_NAV', url: absUrl.href }, '*');
-        window.location.href = toProxyUrl(absUrl.href);
-      } catch (err) {}
-    }
   }, true);
 })();
 </script>`;
@@ -644,14 +557,12 @@ function rewriteHtmlDocument(rawHtml, targetUrlStr, engine, wispServer) {
     return rawHtml;
   }
 
-  // Strip restrictive CSP, X-Frame-Options, and SRI integrity attributes
   let html = rawHtml
     .replace(/<meta[^>]*http-equiv=["']?Content-Security-Policy["']?[^>]*>/gi, '')
     .replace(/<meta[^>]*http-equiv=["']?X-Frame-Options["']?[^>]*>/gi, '')
     .replace(/\sintegrity=["'][^"']*["']/gi, '')
     .replace(/\scrossorigin=["'][^"']*["']/gi, '');
 
-  // Rewrite src, href, action attributes to go through /uv/service/ or /scramjet/
   html = html.replace(
     /(<(?:script|link|img|audio|video|source|iframe|embed|a|form)\b[^>]*?\s)(src|href|action)=(["'])([^"']+)\3/gi,
     (fullMatch, tagPrefix, attrName, quote, attrVal) => {
@@ -663,8 +574,8 @@ function rewriteHtmlDocument(rawHtml, targetUrlStr, engine, wispServer) {
         trimmed.startsWith('javascript:') ||
         trimmed.startsWith('mailto:') ||
         trimmed.startsWith('#') ||
-        trimmed.startsWith('/uv/service/') ||
-        trimmed.startsWith('/scramjet/')
+        trimmed.includes('/uv/service/') ||
+        trimmed.includes('/scramjet/')
       ) {
         return fullMatch;
       }
@@ -684,10 +595,8 @@ function rewriteHtmlDocument(rawHtml, targetUrlStr, engine, wispServer) {
     }
   );
 
-  // Rewrite inline style url(...)
   html = rewriteCssUrls(html, targetUrl.href, engine);
-
-  const runtimeScript = buildInjectedUvScramjetRuntime(targetUrl, engine, wispServer);
+  const runtimeScript = buildFallbackInjectedRuntime(targetUrl, engine, wispServer);
 
   if (/<head[^>]*>/i.test(html)) {
     html = html.replace(/<head[^>]*>/i, (match) => match + runtimeScript);
@@ -700,130 +609,66 @@ function rewriteHtmlDocument(rawHtml, targetUrlStr, engine, wispServer) {
   return html;
 }
 
-// =========================================================================
-// 5. Wisp + Multi-Node Upstream Transport Cascade (Binary & Text Preserving)
-// =========================================================================
-async function fetchUpstreamViaWispAndRelays(targetUrlStr, request) {
+async function fetchUpstreamViaBareAndRelays(targetUrlStr, request) {
   const cleanTarget = targetUrlStr.startsWith('http') ? targetUrlStr : 'https://' + targetUrlStr;
   const method = request ? request.method || 'GET' : 'GET';
   const acceptHeader = (request && request.headers && request.headers.get('accept')) || '*/*';
 
-  // Kick off Wisp WebSocket Multiplexer handshake in parallel so Wisp tunnel stays warm
+  // Transport 1: Direct TOMPHTTP Bare v3 Server (https://glassiumos-backend-2.onrender.com/bare/v3/)
   try {
-    const mux = getWispMux(activeConfig.wispServer);
-    mux.ensureConnected(2500).catch(() => {});
-  } catch {
-    // ignore
-  }
-
-  // Transport 0: GlassiumOS Render Backend Server (https://glassiumos-backend-2.onrender.com)
-  try {
-    const backendBase = (activeConfig.backendServer || 'https://glassiumos-backend-2.onrender.com').replace(/\/+$/, '');
-    const encodedTarget =
-      activeConfig.engine === 'ultraviolet'
-        ? encodeUltravioletRaw(cleanTarget)
-        : encodeURIComponent(cleanTarget);
-    const routePrefix = activeConfig.engine === 'ultraviolet' ? '/uv/service/' : '/scramjet/';
-    const renderUrl = backendBase + routePrefix + encodedTarget;
-    const renderRes = await fetch(renderUrl, {
+    const targetUrlObj = new URL(cleanTarget);
+    const bareEndpoint = (activeConfig.bareServer || 'https://glassiumos-backend-2.onrender.com/bare/').replace(/\/+$/, '') + '/v3/';
+    const bareHeaders = {
+      Accept: acceptHeader,
+      Host: targetUrlObj.host,
+      'User-Agent': navigator.userAgent || 'Mozilla/5.0',
+    };
+    const bareInit = {
       method: method === 'HEAD' ? 'GET' : method,
       mode: 'cors',
-      signal: AbortSignal.timeout(10000),
-    });
-    if (renderRes.ok || (renderRes.status >= 200 && renderRes.status < 400)) {
-      const cType = renderRes.headers.get('content-type') || 'text/html; charset=utf-8';
-      const buf = await renderRes.arrayBuffer();
-      if (buf.byteLength > 0) {
-        return {
-          buffer: buf,
-          contentType: cType,
-          status: renderRes.status,
-          finalUrl: cleanTarget,
-          transport: 'render-server (' + backendBase + ')',
-        };
-      }
-    }
-  } catch {
-    // Fall through to local Wisp bridge
-  }
-
-  // Transport 1: Local Wisp Bridge (/api/wisp) — supports all methods, binary streams, JS/CSS/HTML/Audio
-  try {
-    const wispInit = {
-      method: method === 'HEAD' ? 'GET' : method,
       headers: {
-        'X-Wisp-Target': cleanTarget,
-        'X-Wisp-Server': activeConfig.wispServer,
-        'X-Proxy-Engine': activeConfig.engine,
-        Accept: acceptHeader,
+        'x-bare-url': cleanTarget,
+        'x-bare-headers': JSON.stringify(bareHeaders),
       },
-      signal: AbortSignal.timeout(9500),
+      signal: AbortSignal.timeout(12000),
     };
-    const rangeHdr = request && request.headers && request.headers.get('range');
-    if (rangeHdr) {
-      wispInit.headers['Range'] = rangeHdr;
-    }
     if (method !== 'GET' && method !== 'HEAD' && request) {
       try {
-        wispInit.body = await request.clone().arrayBuffer();
+        bareInit.body = await request.clone().arrayBuffer();
       } catch {
         // ignore
       }
     }
-
-    const wispRes = await fetch(
-      '/api/wisp?url=' +
-        encodeURIComponent(cleanTarget) +
-        '&wisp=' +
-        encodeURIComponent(activeConfig.wispServer),
-      wispInit
-    );
-
-    if (wispRes.ok || (wispRes.status >= 200 && wispRes.status < 400)) {
-      const cType = wispRes.headers.get('content-type') || 'application/octet-stream';
-      const finalUrl = wispRes.headers.get('x-wisp-final-url') || cleanTarget;
-      const buf = await wispRes.arrayBuffer();
+    const bareRes = await fetch(bareEndpoint, bareInit);
+    if (bareRes.ok) {
+      let innerHeaders = {};
+      try {
+        innerHeaders = JSON.parse(bareRes.headers.get('x-bare-headers') || '{}');
+      } catch {
+        // ignore
+      }
+      const cType =
+        innerHeaders['content-type'] ||
+        innerHeaders['Content-Type'] ||
+        bareRes.headers.get('content-type') ||
+        'text/html; charset=utf-8';
+      const status = parseInt(bareRes.headers.get('x-bare-status') || '200', 10) || 200;
+      const buf = await bareRes.arrayBuffer();
       if (buf.byteLength > 0) {
         return {
           buffer: buf,
           contentType: cType,
-          status: wispRes.status,
-          finalUrl,
-          transport: 'wisp-mux (' + activeConfig.wispServer + ')',
-          contentRange: wispRes.headers.get('content-range'),
-          acceptRanges: wispRes.headers.get('accept-ranges'),
+          status,
+          finalUrl: cleanTarget,
+          transport: 'bare-v3 (' + bareEndpoint + ')',
         };
       }
     }
   } catch {
-    // Fall through to raw /api/proxy and CORS Wisp relays
+    // Fall through to CORS edge relays
   }
 
-  // Transport 2: Local Raw Proxy (/api/proxy?raw=1)
-  try {
-    const rawProxyRes = await fetch(
-      '/api/proxy?raw=1&url=' + encodeURIComponent(cleanTarget),
-      { signal: AbortSignal.timeout(8000) }
-    );
-    if (rawProxyRes.ok) {
-      const cType = rawProxyRes.headers.get('content-type') || 'text/html; charset=utf-8';
-      const finalUrl = rawProxyRes.headers.get('x-final-url') || cleanTarget;
-      const buf = await rawProxyRes.arrayBuffer();
-      if (buf.byteLength > 0) {
-        return {
-          buffer: buf,
-          contentType: cType,
-          status: rawProxyRes.status,
-          finalUrl,
-          transport: 'local-raw-proxy',
-        };
-      }
-    }
-  } catch {
-    // Fall through to edge relays
-  }
-
-  // Transport 3: CorsProxy.io (Preserves Binary + Content-Type for static hosting)
+  // Transport 2: CorsProxy.io
   try {
     const cpRes = await fetch('https://corsproxy.io/?url=' + encodeURIComponent(cleanTarget), {
       signal: AbortSignal.timeout(7500),
@@ -832,94 +677,48 @@ async function fetchUpstreamViaWispAndRelays(targetUrlStr, request) {
       const cType = cpRes.headers.get('content-type') || 'text/html; charset=utf-8';
       const buf = await cpRes.arrayBuffer();
       if (buf.byteLength > 0) {
-        return {
-          buffer: buf,
-          contentType: cType,
-          status: cpRes.status,
-          finalUrl: cleanTarget,
-          transport: 'corsproxy-edge',
-        };
+        return { buffer: buf, contentType: cType, status: cpRes.status, finalUrl: cleanTarget, transport: 'corsproxy-edge' };
       }
     }
   } catch {
-    // Next relay
+    // ignore
   }
 
-  // Transport 4: AllOrigins Raw (Preserves Binary + Content-Type)
+  // Transport 3: AllOrigins Raw
   try {
-    const aoRaw = await fetch(
-      'https://api.allorigins.win/raw?url=' + encodeURIComponent(cleanTarget),
-      { signal: AbortSignal.timeout(7500) }
-    );
+    const aoRaw = await fetch('https://api.allorigins.win/raw?url=' + encodeURIComponent(cleanTarget), {
+      signal: AbortSignal.timeout(7500),
+    });
     if (aoRaw.ok) {
       const cType = aoRaw.headers.get('content-type') || 'text/html; charset=utf-8';
       const buf = await aoRaw.arrayBuffer();
       if (buf.byteLength > 0) {
-        return {
-          buffer: buf,
-          contentType: cType,
-          status: aoRaw.status,
-          finalUrl: cleanTarget,
-          transport: 'allorigins-raw',
-        };
+        return { buffer: buf, contentType: cType, status: aoRaw.status, finalUrl: cleanTarget, transport: 'allorigins-raw' };
       }
     }
   } catch {
-    // Next relay
-  }
-
-  // Transport 5: CodeTabs Proxy
-  try {
-    const ctRes = await fetch(
-      'https://api.codetabs.com/v1/proxy?quest=' + encodeURIComponent(cleanTarget),
-      { signal: AbortSignal.timeout(7500) }
-    );
-    if (ctRes.ok) {
-      const cType = ctRes.headers.get('content-type') || 'text/html; charset=utf-8';
-      const buf = await ctRes.arrayBuffer();
-      if (buf.byteLength > 0) {
-        return {
-          buffer: buf,
-          contentType: cType,
-          status: ctRes.status,
-          finalUrl: cleanTarget,
-          transport: 'codetabs',
-        };
-      }
-    }
-  } catch {
-    // Next relay
-  }
-
-  // Transport 6: AllOrigins JSON Envelope
-  try {
-    const aoJson = await fetch(
-      'https://api.allorigins.win/get?url=' + encodeURIComponent(cleanTarget),
-      { signal: AbortSignal.timeout(7500) }
-    );
-    if (aoJson.ok) {
-      const data = await aoJson.json();
-      if (data && typeof data.contents === 'string' && data.contents.length > 0) {
-        const cType = (data.status && data.status.content_type) || 'text/html; charset=utf-8';
-        const encoded = new TextEncoder().encode(data.contents);
-        return {
-          buffer: encoded.buffer,
-          contentType: cType,
-          status: 200,
-          finalUrl: cleanTarget,
-          transport: 'allorigins-json',
-        };
-      }
-    }
-  } catch {
-    // Next relay
+    // ignore
   }
 
   return null;
 }
 
+async function isInternalEngineErrorResponse(res, engine) {
+  if (!res || res.status !== 500) return false;
+  try {
+    const clone = res.clone();
+    const text = await clone.text();
+    if (engine === 'ultraviolet') {
+      return text.includes('uvHostname') || text.includes('bare-mux') || text.includes('there are no bare clients');
+    }
+    return text.includes('<title>Scramjet</title>') || text.includes('errorTrace') || text.includes('bare-mux') || text.includes('there are no bare clients');
+  } catch {
+    return false;
+  }
+}
+
 // =========================================================================
-// 6. Service Worker Lifecycle & Message Listener
+// 4. Service Worker Lifecycle & Message Listener
 // =========================================================================
 self.addEventListener('install', () => {
   self.skipWaiting();
@@ -952,6 +751,9 @@ self.addEventListener('message', (event) => {
     if (typeof data.wispServer === 'string' && data.wispServer.trim()) {
       activeConfig.wispServer = data.wispServer.trim();
     }
+    if (typeof data.bareServer === 'string' && data.bareServer.trim()) {
+      activeConfig.bareServer = data.bareServer.trim();
+    }
     if (data.engine === 'ultraviolet' || data.engine === 'scramjet') {
       activeConfig.engine = data.engine;
     }
@@ -962,6 +764,7 @@ self.addEventListener('message', (event) => {
       event.source.postMessage({
         type: 'WISP_SW_CONFIGURED',
         version: SW_VERSION,
+        basePath: BASE_PATH,
         config: activeConfig,
       });
     }
@@ -969,148 +772,135 @@ self.addEventListener('message', (event) => {
 });
 
 // =========================================================================
-// 7. Fetch Interceptor for /uv/service/*, /scramjet/*, /sw-proxy, and Sub-Resources
+// 5. Unified Fetch Router: UVServiceWorker + ScramjetServiceWorker + Fallback
 // =========================================================================
 self.addEventListener('fetch', (event) => {
-  // Never intercept audio or video media elements from the host OS
   if (event.request.destination === 'audio' || event.request.destination === 'video') {
-    return;
+    const reqUrlCheck = new URL(event.request.url);
+    if (!reqUrlCheck.pathname.includes('/uv/service/') && !reqUrlCheck.pathname.includes('/scramjet/')) {
+      return;
+    }
   }
 
   const reqUrl = new URL(event.request.url);
-
-  // 1. Only intercept requests targeting our own origin (Service Worker scope)
   if (reqUrl.origin !== self.location.origin) {
     return;
   }
 
-  // 2. ABSOLUTELY NEVER intercept host application assets, index.html, scripts, styles, or APIs
-  if (isHostApplicationAsset(reqUrl.pathname, reqUrl.searchParams)) {
+  if (isProxyRuntimeOrHostAsset(reqUrl.pathname, reqUrl.searchParams)) {
     return;
   }
 
-  // 3. Only intercept if explicit proxy path or initiated by an iframe with proxy referrer
-  let routeInfo = extractTargetFromPath(reqUrl);
-  if (!routeInfo && event.request.referrer && (event.request.referrer.includes('/uv/service/') || event.request.referrer.includes('/scramjet/'))) {
-    routeInfo = extractTargetFromRefererOrClient(event.request, reqUrl);
-  }
+  const uvPrefix = getUvPrefix();
+  const sjPrefix = getScramjetPrefix();
+  const sjWasmPath = (self.__scramjet$config && self.__scramjet$config.files && self.__scramjet$config.files.wasm) || BASE_PATH + 'scramjet/scramjet.wasm.wasm';
 
-  if (!routeInfo || !routeInfo.targetUrl) {
+  const isUvPath =
+    (uvSw && uvSw.route(event)) ||
+    reqUrl.pathname.startsWith(uvPrefix) ||
+    reqUrl.pathname.includes('/uv/service/');
+
+  const isScramjetPath =
+    reqUrl.pathname.startsWith(sjPrefix) ||
+    reqUrl.pathname === sjWasmPath ||
+    reqUrl.pathname.includes('/scramjet/service/') ||
+    (reqUrl.pathname.startsWith(BASE_PATH + 'scramjet/') && !/\.(?:js|mjs|json|map)$/i.test(reqUrl.pathname));
+
+  const hasProxyReferrer =
+    Boolean(event.request.referrer) &&
+    (event.request.referrer.includes('/uv/service/') || event.request.referrer.includes('/scramjet/'));
+
+  if (!isUvPath && !isScramjetPath && !hasProxyReferrer) {
     return;
   }
 
   event.respondWith(
     (async () => {
+      // 1. Route to Official UVServiceWorker
+      if (isUvPath && uvSw && uvSw.route(event)) {
+        try {
+          const uvRes = await uvSw.fetch(event);
+          if (!(await isInternalEngineErrorResponse(uvRes, 'ultraviolet'))) {
+            return uvRes;
+          }
+        } catch {
+          // Fall through to Bare v3 fallback below
+        }
+      }
+
+      // 2. Route to Official ScramjetServiceWorker
+      if (isScramjetPath && scramjetSw) {
+        try {
+          await ensureScramjetSwReady();
+          if (scramjetSw.config && scramjetSw.route(event)) {
+            const sjRes = await scramjetSw.fetch(event);
+            if (!(await isInternalEngineErrorResponse(sjRes, 'scramjet'))) {
+              return sjRes;
+            }
+          }
+        } catch {
+          // Fall through to Bare v3 fallback below
+        }
+      }
+
+      // 3. Fallback handler (e.g. if BareMux SharedWorker isn't supported or leaked root-relative subresource)
+      let routeInfo = extractTargetFromPath(reqUrl);
+      if (!routeInfo && hasProxyReferrer) {
+        routeInfo = extractTargetFromRefererOrClient(event.request, reqUrl);
+      }
+      if (!routeInfo || !routeInfo.targetUrl) {
+        return fetch(event.request);
+      }
+
       let cleanTarget = String(routeInfo.targetUrl).trim();
-      if (/^gcs:\/\//i.test(cleanTarget)) {
-        cleanTarget = 'https://storage.googleapis.com/' + cleanTarget.replace(/^gcs:\/+/i, '');
-      } else if (!/^https?:\/\//i.test(cleanTarget)) {
+      if (!/^https?:\/\//i.test(cleanTarget)) {
         cleanTarget = 'https://' + cleanTarget;
       }
 
       const engine = routeInfo.engine || activeConfig.engine || 'scramjet';
-
-      // Record client session if this is a document navigation inside an iframe
       try {
         const targetObj = new URL(cleanTarget);
         if (event.clientId && (event.request.mode === 'navigate' || event.request.destination === 'document' || event.request.destination === 'iframe')) {
-          clientSessionMap.set(event.clientId, {
-            origin: targetObj.origin,
-            href: targetObj.href,
-            engine,
-          });
+          clientSessionMap.set(event.clientId, { origin: targetObj.origin, href: targetObj.href, engine });
         }
       } catch {
         // ignore
       }
 
-      const upstream = await fetchUpstreamViaWispAndRelays(cleanTarget, event.request);
-
+      const upstream = await fetchUpstreamViaBareAndRelays(cleanTarget, event.request);
       if (upstream && upstream.buffer) {
         const cType = (upstream.contentType || '').toLowerCase();
         const finalUrl = upstream.finalUrl || cleanTarget;
-
-        // Update session origin if redirected
-        if (event.clientId && (event.request.mode === 'navigate' || event.request.destination === 'document' || event.request.destination === 'iframe')) {
-          try {
-            const finalObj = new URL(finalUrl);
-            clientSessionMap.set(event.clientId, {
-              origin: finalObj.origin,
-              href: finalObj.href,
-              engine,
-            });
-          } catch {
-            // ignore
-          }
-        }
-
         const outHeaders = {
           'Content-Type': upstream.contentType || 'application/octet-stream',
           'Access-Control-Allow-Origin': '*',
           'Cross-Origin-Resource-Policy': 'cross-origin',
           'X-Glasispect-SW': SW_VERSION,
           'X-Proxy-Engine': engine,
-          'X-Wisp-Transport': upstream.transport || activeConfig.wispServer,
+          'X-Wisp-Transport': upstream.transport || activeConfig.bareServer,
         };
-        if (upstream.contentRange) outHeaders['Content-Range'] = upstream.contentRange;
-        if (upstream.acceptRanges) outHeaders['Accept-Ranges'] = upstream.acceptRanges;
 
-        // 1. HTML Document Rewriting (Inject $uv / $scramjet runtime + rewrite links/scripts)
         if (cType.includes('text/html') || cType.includes('application/xhtml+xml')) {
           const rawHtml = new TextDecoder('utf-8').decode(upstream.buffer);
-          const rewritten = rewriteHtmlDocument(
-            rawHtml,
-            finalUrl,
-            engine,
-            activeConfig.wispServer
-          );
+          const rewritten = rewriteHtmlDocument(rawHtml, finalUrl, engine, activeConfig.wispServer);
           outHeaders['Content-Type'] = 'text/html; charset=utf-8';
-          return new Response(rewritten, {
-            status: 200,
-            headers: outHeaders,
-          });
+          return new Response(rewritten, { status: 200, headers: outHeaders });
         }
 
-        // 2. CSS Stylesheet Rewriting (Rewrite url(...) to /uv/service/ or /scramjet/)
         if (cType.includes('text/css') || /\.css(\?|$)/i.test(finalUrl)) {
           const rawCss = new TextDecoder('utf-8').decode(upstream.buffer);
           const rewrittenCss = rewriteCssUrls(rawCss, finalUrl, engine);
           outHeaders['Content-Type'] = 'text/css; charset=utf-8';
-          return new Response(rewrittenCss, {
-            status: 200,
-            headers: outHeaders,
-          });
+          return new Response(rewrittenCss, { status: 200, headers: outHeaders });
         }
 
-        // 3. JavaScript, JSON, Images, Fonts, Audio/Video Streams -> Return exact bytes
-        return new Response(upstream.buffer, {
-          status: upstream.status || 200,
-          headers: outHeaders,
-        });
+        return new Response(upstream.buffer, { status: upstream.status || 200, headers: outHeaders });
       }
 
-      // Fallback error page if all Wisp & Relay nodes failed for a navigation request
-      const errorHtml = `<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><style>
-        body { margin: 0; background: #090d16; color: #f8fafc; font-family: system-ui, sans-serif; display: flex; align-items: center; justify-content: center; height: 100vh; }
-        .card { max-width: 520px; padding: 28px; background: rgba(15,23,42,0.9); border-top: 2px solid #06b6d4; }
-        h3 { margin: 0 0 8px; color: #38bdf8; }
-        p { font-size: 13px; color: #94a3b8; line-height: 1.6; }
-        .meta { font-family: monospace; font-size: 11px; color: #67e8f9; background: rgba(0,0,0,0.4); padding: 8px 10px; margin: 12px 0; word-break: break-all; }
-        button { padding: 8px 16px; background: #06b6d4; color: #000; border: 0; font-weight: 700; cursor: pointer; font-size: 12px; margin-right: 8px; }
-      </style></head><body>
-        <div class="card">
-          <h3>Wisp / ${engine.toUpperCase()} Service Worker Tunnel</h3>
-          <p>対象URLへの接続がタイムアウトしたか、オリジン側で制限されています。</p>
-          <div class="meta">Target: ${cleanTarget}<br/>Wisp Server: ${activeConfig.wispServer}<br/>Engine: ${engine}</div>
-          <button onclick="window.location.reload()">再試行</button>
-          <button onclick="window.parent.postMessage({ type: 'LIQUID_BROWSER_NAV', url: 'about:search?q=' + encodeURIComponent(${JSON.stringify(cleanTarget)}) }, '*')">スマート検索で開く</button>
-        </div>
-      </body></html>`;
-
-      return new Response(errorHtml, {
-        status: 200,
-        headers: { 'Content-Type': 'text/html; charset=utf-8' },
-      });
+      return new Response(
+        `<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><style>body{margin:0;background:#090d16;color:#f8fafc;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh}.card{max-width:520px;padding:28px;background:rgba(15,23,42,.9);border-top:2px solid #06b6d4}h3{margin:0 0 8px;color:#38bdf8}p{font-size:13px;color:#94a3b8;line-height:1.6}.meta{font-family:monospace;font-size:11px;color:#67e8f9;background:rgba(0,0,0,.4);padding:8px 10px;margin:12px 0;word-break:break-all}button{padding:8px 16px;background:#06b6d4;color:#000;border:0;font-weight:700;cursor:pointer;font-size:12px}</style></head><body><div class="card"><h3>${engine.toUpperCase()} Proxy Tunnel</h3><p>ターゲットへの接続がタイムアウトしたか、アクセスが制限されています。</p><div class="meta">Target: ${cleanTarget}<br/>Wisp: ${activeConfig.wispServer}<br/>Bare: ${activeConfig.bareServer}</div><button onclick="window.location.reload()">再試行</button></div></body></html>`,
+        { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } }
+      );
     })()
   );
 });

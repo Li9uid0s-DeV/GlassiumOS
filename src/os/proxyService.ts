@@ -1,4 +1,4 @@
-import { getBackendBaseUrl, backendFetch, hasIntegratedLocalServer } from './backendConfig';
+import { backendFetch, resolveBackendUrl } from './backendConfig';
 
 // -------------------------------------------------------------------------
 // LiquidOS Proxy Engine Service (Scramjet & Ultraviolet) & Monochrome Music
@@ -76,15 +76,73 @@ export function encodeUltravioletRaw(url: string): string {
   );
 }
 
+export const DEFAULT_WISP_URL = 'wss://glassiumos-backend-2.onrender.com/wisp/';
+export const DEFAULT_BARE_URL = 'https://glassiumos-backend-2.onrender.com/bare/';
+
+interface UvGlobalConfig {
+  prefix?: string;
+  encodeUrl?: (url: string) => string;
+  decodeUrl?: (url: string) => string;
+  handler?: string;
+  client?: string;
+  bundle?: string;
+  config?: string;
+  sw?: string;
+}
+
+interface ScramjetGlobalConfig {
+  prefix?: string;
+  encodeUrl?: (url: string) => string;
+  decodeUrl?: (url: string) => string;
+  files?: { wasm?: string; all?: string; sync?: string };
+}
+
+interface ScramjetControllerInstance {
+  init: () => Promise<void>;
+  encodeUrl: (url: string | URL) => string;
+  decodeUrl: (url: string | URL) => string;
+}
+
+interface ScramjetWindowGlobals {
+  __uv$config?: UvGlobalConfig;
+  __scramjet$config?: ScramjetGlobalConfig;
+  $scramjetLoadController?: () => {
+    ScramjetController: new (config?: ScramjetGlobalConfig) => ScramjetControllerInstance;
+  };
+}
+
+export function getAppBasePath(): string {
+  if (typeof window === 'undefined') return '/';
+  const envBase = (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL;
+  if (envBase && envBase !== './' && envBase !== '.') {
+    const normalized = envBase.startsWith('/') ? envBase : `/${envBase}`;
+    return normalized.endsWith('/') ? normalized : `${normalized}/`;
+  }
+  const pathname = window.location.pathname || '/';
+  if (pathname === '/GlassiumOS' || pathname.startsWith('/GlassiumOS/')) {
+    return '/GlassiumOS/';
+  }
+  try {
+    const resolved = new URL('./', window.location.href).pathname;
+    return resolved.endsWith('/') ? resolved : `${resolved}/`;
+  } catch {
+    return '/';
+  }
+}
+
 export function encodeUltraviolet(url: string): string {
   if (!url) return '';
-  return `/uv/service/${encodeUltravioletRaw(url)}`;
+  const win = typeof window !== 'undefined' ? (window as unknown as ScramjetWindowGlobals) : undefined;
+  const prefix = win?.__uv$config?.prefix || `${getAppBasePath()}uv/service/`;
+  const encoded = win?.__uv$config?.encodeUrl ? win.__uv$config.encodeUrl(url) : encodeUltravioletRaw(url);
+  return `${prefix}${encoded}`;
 }
 
 export function decodeUltraviolet(encodedString: string): string {
   try {
     let raw = String(encodedString || '').trim();
-    if (raw.startsWith('/uv/service/')) raw = raw.slice('/uv/service/'.length);
+    const uvIdx = raw.indexOf('/uv/service/');
+    if (uvIdx !== -1) raw = raw.slice(uvIdx + '/uv/service/'.length);
     else if (raw.startsWith('uv://')) raw = atob(raw.replace('uv://', ''));
 
     let queryTail = '';
@@ -117,7 +175,6 @@ export function decodeUltraviolet(encodedString: string): string {
     }
 
     const key = 2;
-    // Standard Ultraviolet XOR (odd-index XOR + outer encodeURIComponent, starts with hvtrs8 / hvtr8)
     if (/^hvtr/i.test(normalizedRaw)) {
       const unescaped = decodeURIComponent(normalizedRaw);
       const decoded = unescaped
@@ -129,7 +186,6 @@ export function decodeUltraviolet(encodedString: string): string {
       return decoded + queryTail;
     }
 
-    // Legacy even-index XOR: normalize transit-escaped characters (%60 -> `, %7B -> {, etc.) before XOR
     const preNormalized = normalizedRaw.replace(
       /%(60|7[bBdD]|5[cCeE]|7[cC]|27)/g,
       (_, hex) => String.fromCharCode(parseInt(hex, 16))
@@ -151,13 +207,18 @@ export function encodeScramjetRaw(url: string): string {
 
 export function encodeScramjet(url: string): string {
   if (!url) return '';
-  return `/scramjet/${encodeScramjetRaw(url)}`;
+  const win = typeof window !== 'undefined' ? (window as unknown as ScramjetWindowGlobals) : undefined;
+  const prefix = win?.__scramjet$config?.prefix || `${getAppBasePath()}scramjet/service/`;
+  return `${prefix}${encodeScramjetRaw(url)}`;
 }
 
 export function decodeScramjet(encodedString: string): string {
   try {
     let raw = encodedString;
-    if (raw.startsWith('/scramjet/')) raw = raw.slice('/scramjet/'.length);
+    const sjSvcIdx = raw.indexOf('/scramjet/service/');
+    const sjIdx = raw.indexOf('/scramjet/');
+    if (sjSvcIdx !== -1) raw = raw.slice(sjSvcIdx + '/scramjet/service/'.length);
+    else if (sjIdx !== -1) raw = raw.slice(sjIdx + '/scramjet/'.length);
     else if (raw.startsWith('scramjet://')) raw = raw.replace('scramjet://', '');
     return decodeURIComponent(raw);
   } catch {
@@ -186,8 +247,8 @@ export const WISP_SERVER_PRESETS: WispServerPreset[] = [
     name: 'GlassiumOS Official Server (Render)',
     wispUrl: 'wss://glassiumos-backend-2.onrender.com/wisp/',
     region: 'GlassiumOS Dedicated Cloud',
-    protocol: 'Wisp v1 + UV/Scramjet Server',
-    description: 'GlassiumOS専用のRender常時接続サーバー (Ultraviolet / Scramjet / Wisp / 音楽 / 映画 / AI 直結)',
+    protocol: 'Wisp v1 + Bare v3 + Epoxy',
+    description: 'GlassiumOS専用のRender常時接続サーバー (Wisp / Bare / Ultraviolet / Scramjet 直結)',
   },
   {
     id: 'wisp-mercury',
@@ -195,7 +256,7 @@ export const WISP_SERVER_PRESETS: WispServerPreset[] = [
     wispUrl: 'wss://wisp.mercurywork.shop/',
     region: 'US / Global Anycast',
     protocol: 'Wisp v1 Multiplex (TCP/UDP)',
-    description: 'Mercury Workshop公式プロトコル準拠のWispマルチプレックスサーバー + ローカルWispブリッジ',
+    description: 'Mercury Workshop公式プロトコル準拠のWispマルチプレックスサーバー',
   },
   {
     id: 'wisp-anura',
@@ -203,7 +264,7 @@ export const WISP_SERVER_PRESETS: WispServerPreset[] = [
     wispUrl: 'wss://anura.pro/',
     region: 'North America',
     protocol: 'Wisp v1 + Bare-Mux',
-    description: 'Ultraviolet v3 / Scramjet v3 向け高速Wisp WebSocketストリームサーバー',
+    description: 'Ultraviolet / Scramjet 向け高速Wisp WebSocketストリームサーバー',
   },
   {
     id: 'wisp-local-bridge',
@@ -214,6 +275,185 @@ export const WISP_SERVER_PRESETS: WispServerPreset[] = [
     description: 'ローカル開発サーバー (localhost) と直結し、バイナリ・JS・CSS・音声を中継します',
   },
 ];
+
+let scramjetControllerInstance: ScramjetControllerInstance | null = null;
+let runtimeScriptsPromise: Promise<void> | null = null;
+let lastConfiguredBareMuxKey = '';
+
+function loadClassicScriptOnce(src: string): Promise<void> {
+  if (typeof document === 'undefined') return Promise.resolve();
+  const existing = document.querySelector(`script[data-glassium-proxy-script="${src}"]`);
+  if (existing) return Promise.resolve();
+
+  return new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = src;
+    script.async = false;
+    script.dataset.glassiumProxyScript = src;
+    script.onload = () => resolve();
+    script.onerror = () => reject(new Error(`Failed to load script: ${src}`));
+    document.head.appendChild(script);
+  });
+}
+
+export async function ensureProxyRuntimesReady(): Promise<void> {
+  if (typeof window === 'undefined') return;
+  if (!runtimeScriptsPromise) {
+    const basePath = getAppBasePath();
+    runtimeScriptsPromise = (async () => {
+      try {
+        await loadClassicScriptOnce(`${basePath}uv/uv.bundle.js`);
+        await loadClassicScriptOnce(`${basePath}uv/uv.config.js`);
+      } catch {
+        // Best-effort UV runtime load
+      }
+      try {
+        await loadClassicScriptOnce(`${basePath}scramjet/scramjet.config.js`);
+        await loadClassicScriptOnce(`${basePath}scramjet/scramjet.all.js`);
+        const win = window as unknown as ScramjetWindowGlobals;
+        if (typeof win.$scramjetLoadController === 'function' && !scramjetControllerInstance) {
+          const { ScramjetController } = win.$scramjetLoadController();
+          const cfg = win.__scramjet$config || {
+            prefix: `${basePath}scramjet/service/`,
+            files: {
+              wasm: `${basePath}scramjet/scramjet.wasm.wasm`,
+              all: `${basePath}scramjet/scramjet.all.js`,
+              sync: `${basePath}scramjet/scramjet.sync.js`,
+            },
+          };
+          const ctrl = new ScramjetController(cfg);
+          await ctrl.init();
+          scramjetControllerInstance = ctrl;
+        }
+      } catch {
+        // Best-effort Scramjet runtime load
+      }
+    })();
+  }
+  await runtimeScriptsPromise;
+}
+
+export async function testWispWebSocketHandshake(wispUrl: string, timeoutMs = 4500): Promise<boolean> {
+  if (typeof window === 'undefined' || !/^wss?:\/\//i.test(wispUrl) || wispUrl.includes('localhost/api/wisp')) {
+    return false;
+  }
+  return new Promise<boolean>((resolve) => {
+    let settled = false;
+    const finish = (ok: boolean) => {
+      if (!settled) {
+        settled = true;
+        resolve(ok);
+      }
+    };
+    const timer = window.setTimeout(() => finish(false), timeoutMs);
+    try {
+      const ws = new WebSocket(wispUrl);
+      ws.binaryType = 'arraybuffer';
+      ws.onopen = () => {
+        window.clearTimeout(timer);
+        try {
+          ws.close();
+        } catch {
+          // ignore
+        }
+        finish(true);
+      };
+      ws.onmessage = () => {
+        window.clearTimeout(timer);
+        try {
+          ws.close();
+        } catch {
+          // ignore
+        }
+        finish(true);
+      };
+      ws.onerror = () => {
+        window.clearTimeout(timer);
+        finish(false);
+      };
+    } catch {
+      window.clearTimeout(timer);
+      finish(false);
+    }
+  });
+}
+
+export interface BareMuxTransportStatus {
+  transport: 'epoxy-wisp' | 'bare-fallback' | 'sw-fallback';
+  endpoint: string;
+  latencyMs: number;
+}
+
+export async function ensureBareMuxTransport(
+  wispUrl: string = DEFAULT_WISP_URL,
+  bareUrl: string = DEFAULT_BARE_URL,
+  forceRefresh = false
+): Promise<BareMuxTransportStatus> {
+  const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  if (typeof window === 'undefined') {
+    return { transport: 'sw-fallback', endpoint: bareUrl, latencyMs: 1 };
+  }
+
+  await ensureProxyRuntimesReady();
+
+  if (typeof SharedWorker === 'undefined') {
+    return {
+      transport: 'sw-fallback',
+      endpoint: bareUrl,
+      latencyMs: Math.max(1, Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0)),
+    };
+  }
+
+  const basePath = getAppBasePath();
+  const origin = window.location.origin;
+  const workerPath = `${basePath}baremux/worker.js`;
+  const bareMuxModuleUrl = `${origin}${basePath}baremux/index.mjs`;
+  const epoxyModuleUrl = `${origin}${basePath}epoxy/index.mjs`;
+  const bareModuleUrl = `${origin}${basePath}bare/index.mjs`;
+
+  try {
+    const mod = (await import(/* @vite-ignore */ bareMuxModuleUrl)) as {
+      BareMuxConnection: new (path: string) => {
+        setTransport: (path: string, args: unknown[]) => Promise<void>;
+        getTransport: () => Promise<string>;
+      };
+    };
+    const conn = new mod.BareMuxConnection(workerPath);
+
+    // Check Wisp WebSocket first; if unreachable, fall back to Bare server
+    const wispOk = await testWispWebSocketHandshake(wispUrl, 4500);
+    if (wispOk) {
+      const key = `epoxy:${wispUrl}`;
+      if (forceRefresh || lastConfiguredBareMuxKey !== key) {
+        await conn.setTransport(epoxyModuleUrl, [{ wisp: wispUrl }]);
+        lastConfiguredBareMuxKey = key;
+      }
+      return {
+        transport: 'epoxy-wisp',
+        endpoint: wispUrl,
+        latencyMs: Math.max(5, Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0)),
+      };
+    }
+
+    // Fallback to TOMPHTTP Bare endpoint
+    const bareKey = `bare:${bareUrl}`;
+    if (forceRefresh || lastConfiguredBareMuxKey !== bareKey) {
+      await conn.setTransport(bareModuleUrl, [bareUrl]);
+      lastConfiguredBareMuxKey = bareKey;
+    }
+    return {
+      transport: 'bare-fallback',
+      endpoint: bareUrl,
+      latencyMs: Math.max(5, Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0)),
+    };
+  } catch {
+    return {
+      transport: 'sw-fallback',
+      endpoint: bareUrl,
+      latencyMs: Math.max(5, Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0)),
+    };
+  }
+}
 
 export function getServiceWorkerProxyUrl(
   rawUrl: string,
@@ -227,26 +467,17 @@ export function getServiceWorkerProxyUrl(
     cleanUrl = 'https://' + cleanUrl;
   }
 
-  // Always use the local integrated server (/uv/service/* or /scramjet/*) when available
-  if (hasIntegratedLocalServer()) {
-    if (engine === 'ultraviolet') {
-      return `/uv/service/${encodeUltravioletRaw(cleanUrl)}`;
-    }
-    return `/scramjet/${encodeScramjetRaw(cleanUrl)}`;
-  }
-
-  const backendBase = getBackendBaseUrl();
-  if (backendBase) {
-    if (engine === 'ultraviolet') {
-      return `${backendBase}/uv/service/${encodeUltravioletRaw(cleanUrl)}`;
-    }
-    return `${backendBase}/scramjet/${encodeScramjetRaw(cleanUrl)}`;
-  }
-
   if (engine === 'ultraviolet') {
-    return `/uv/service/${encodeUltravioletRaw(cleanUrl)}`;
+    return encodeUltraviolet(cleanUrl);
   }
-  return `/scramjet/${encodeScramjetRaw(cleanUrl)}`;
+  if (scramjetControllerInstance) {
+    try {
+      return scramjetControllerInstance.encodeUrl(cleanUrl);
+    } catch {
+      // fall through
+    }
+  }
+  return encodeScramjet(cleanUrl);
 }
 
 export async function ensureServiceWorkerReady(): Promise<boolean> {
@@ -258,13 +489,32 @@ export async function ensureServiceWorkerReady(): Promise<boolean> {
     if (!reg) {
       reg = await navigator.serviceWorker.register('./sw-proxy.js');
     }
+    if (reg.waiting) {
+      reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+    }
     if (navigator.serviceWorker.controller) {
       return true;
     }
-    // Wait up to 2.5 seconds for SW activation
-    const readyPromise = navigator.serviceWorker.ready.then(() => true);
-    const timeoutPromise = new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 2500));
-    return await Promise.race([readyPromise, timeoutPromise]);
+
+    await Promise.race([
+      navigator.serviceWorker.ready,
+      new Promise<void>((resolve) => setTimeout(resolve, 2500)),
+    ]);
+
+    if (navigator.serviceWorker.controller) {
+      return true;
+    }
+
+    const claimed = await new Promise<boolean>((resolve) => {
+      const timer = window.setTimeout(() => resolve(Boolean(navigator.serviceWorker.controller)), 1800);
+      const onChange = () => {
+        window.clearTimeout(timer);
+        navigator.serviceWorker.removeEventListener('controllerchange', onChange);
+        resolve(true);
+      };
+      navigator.serviceWorker.addEventListener('controllerchange', onChange);
+    });
+    return claimed || Boolean(reg.active);
   } catch {
     return false;
   }
@@ -273,12 +523,14 @@ export async function ensureServiceWorkerReady(): Promise<boolean> {
 export function configureServiceWorkerWisp(
   wispServer: string,
   engine: ProxyEngine,
-  relayNode: ProxyRelayNodeId = 'auto'
+  relayNode: ProxyRelayNodeId = 'auto',
+  bareServer: string = DEFAULT_BARE_URL
 ): void {
   if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
   const payload = {
     type: 'CONFIGURE_WISP_SW',
     wispServer,
+    bareServer,
     engine,
     relayNode,
   };
@@ -298,58 +550,31 @@ export async function testWispServerConnection(
 ): Promise<{ ok: boolean; latencyMs: number; mode: string }> {
   const t0 = performance.now();
 
-  // 1. Test real WebSocket Wisp v1 handshake if wss:// or ws://
-  if (/^wss?:\/\//i.test(wispUrl) && !wispUrl.includes('localhost/api/wisp')) {
-    const wsOk = await new Promise<boolean>((resolve) => {
-      let done = false;
-      const finish = (val: boolean) => {
-        if (!done) {
-          done = true;
-          resolve(val);
-        }
-      };
-      const timer = setTimeout(() => finish(false), 2200);
-      try {
-        const ws = new WebSocket(wispUrl);
-        ws.binaryType = 'arraybuffer';
-        ws.onopen = () => {
-          clearTimeout(timer);
-          try {
-            ws.close();
-          } catch {
-            // ignore
-          }
-          finish(true);
-        };
-        ws.onmessage = () => {
-          clearTimeout(timer);
-          try {
-            ws.close();
-          } catch {
-            // ignore
-          }
-          finish(true);
-        };
-        ws.onerror = () => {
-          clearTimeout(timer);
-          finish(false);
-        };
-      } catch {
-        clearTimeout(timer);
-        finish(false);
-      }
-    });
-
-    if (wsOk) {
-      return {
-        ok: true,
-        latencyMs: Math.max(6, Math.round(performance.now() - t0)),
-        mode: 'Wisp v1 WebSocket Multiplex (Direct)',
-      };
-    }
+  if (await testWispWebSocketHandshake(wispUrl, 4000)) {
+    return {
+      ok: true,
+      latencyMs: Math.max(6, Math.round(performance.now() - t0)),
+      mode: 'Epoxy + Wisp v1 WebSocket Multiplex',
+    };
   }
 
-  // 2. Verify Wisp Bridge (/api/wisp-info) via resolveBackendUrl
+  // Fallback check: Render Bare endpoint
+  try {
+    const bareRes = await fetch(DEFAULT_BARE_URL, {
+      signal: AbortSignal.timeout(4000),
+    });
+    if (bareRes.ok) {
+      return {
+        ok: true,
+        latencyMs: Math.max(8, Math.round(performance.now() - t0)),
+        mode: 'Bare v3 Fallback (' + DEFAULT_BARE_URL + ')',
+      };
+    }
+  } catch {
+    // ignore
+  }
+
+  // Verify local Wisp Bridge (/api/wisp-info)
   try {
     const infoRes = await fetch(resolveBackendUrl('/api/wisp-info'), {
       signal: AbortSignal.timeout(2500),

@@ -795,6 +795,11 @@ export function SettingsApp() {
     setAccentColor,
     customThemeHex,
     setCustomThemeHex,
+    darkModeColorHex,
+    setDarkModeColorHex,
+    lightModeColorHex,
+    setLightModeColorHex,
+    isWallpaperBright,
     activeThemeRgb,
     resolvedAccentHex,
     resolvedAccentRgb,
@@ -1909,16 +1914,14 @@ export function SettingsApp() {
 
   return (
     <div
-      style={{ backgroundColor: 'var(--os-surface-solid)' }}
-      className={`flex h-full w-full select-none overflow-hidden font-sans transition-colors duration-300 ${
-        isLight ? 'bg-slate-50 text-slate-900' : 'bg-[#090d16] text-slate-100'
+      className={`flex h-full w-full select-none overflow-hidden font-sans transition-colors duration-300 bg-transparent ${
+        isLight ? 'text-slate-900' : 'text-slate-100'
       }`}
     >
       {/* Left Sidebar Navigation */}
       <div
-        style={{ backgroundColor: 'var(--os-titlebar)' }}
-        className={`w-60 shrink-0 border-r px-3.5 py-4 flex flex-col justify-between transition-colors duration-300 ${
-          isLight ? 'bg-slate-100/90 border-slate-200/90' : 'bg-black/35 border-white/[0.07]'
+        className={`w-60 shrink-0 border-r px-3.5 py-4 flex flex-col justify-between transition-colors duration-300 backdrop-blur-md ${
+          isLight ? 'bg-white/35 border-slate-200/80' : 'bg-black/25 border-white/[0.08]'
         }`}
       >
         <div className="space-y-5">
@@ -3874,7 +3877,7 @@ export function SettingsApp() {
                   </div>
 
                   <div className={`${cardSurfaceClass} divide-y ${dividerClass}`}>
-                    <div className="py-4 px-4 space-y-3">
+                    <div className="py-4 px-4 space-y-3.5">
                       <div className="flex flex-wrap items-center justify-between gap-3">
                         <div className="flex items-center gap-4">
                           <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-500/25 to-slate-500/10 border border-indigo-400/30 text-indigo-300 flex items-center justify-center shrink-0">
@@ -3883,76 +3886,81 @@ export function SettingsApp() {
                           <div>
                             <div className="flex items-center gap-2">
                               <span className="text-[13px] font-bold tracking-tight">
-                                {isJa ? 'ライト / ダーク / 動的 (背景カラー・外観モード)' : 'Appearance & Dynamic Surface Mode'}
+                                {isJa
+                                  ? '外観モード (ダーク / ライト / 動的 / OS連動 / 時間連動)'
+                                  : 'Appearance Mode (Dark / Light / Dynamic / OS Sync / Time Sync)'}
                               </span>
-                              <span className="px-2 py-0.5 rounded-full bg-white/10 text-[10px] font-mono opacity-80">
+                              <span className="px-2 py-0.5 rounded-full bg-white/10 text-[10px] font-mono opacity-85">
                                 現在:{' '}
-                                {isDynamicSurfaceMode
-                                  ? `動的 (${theme === 'dark' ? '黒＋背景色' : '白＋背景色'})`
+                                {themeMode === 'dynamic'
+                                  ? `動的・自動 (${isWallpaperBright ? '白ベース＋背景色' : '黒ベース＋背景色'})`
+                                  : themeMode === 'dynamic-dark'
+                                  ? '動的 (黒ベース固定)'
+                                  : themeMode === 'dynamic-light'
+                                  ? '動的 (白ベース固定)'
+                                  : themeMode === 'system'
+                                  ? `OS連動 (${theme === 'dark' ? 'ダーク' : 'ライト'})`
+                                  : themeMode === 'sunset-sunrise'
+                                  ? `時間連動 (${theme === 'dark' ? '夜:ダーク' : '昼:ライト'})`
                                   : theme === 'dark'
                                   ? 'ダーク'
                                   : 'ライト'}
                               </span>
                             </div>
-                            <div className="text-[11px] opacity-50 mt-0.5">
+                            <div className="text-[11px] opacity-60 mt-0.5">
                               {isJa
-                                ? 'ダーク、ライトに加えて「動的」を選択すると、ダーク時は黒＋背景色、ライト時は白＋少し背景色が混ざった色になります'
-                                : 'Choose Dark, Light, or Dynamic (blends wallpaper color with black in Dark mode or white in Light mode)'}
+                                ? 'ダーク・ライトはアクセントカラーに関係なく指定色を維持します。「動的」は背景が黒に近ければ黒、白に近ければ白をベースにブレンドします。'
+                                : 'Dark & Light keep their specified colors regardless of Accent Color. Dynamic blends with black or white based on background luminance.'}
                             </div>
                           </div>
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1">
+                      {/* 5 Distinct Appearance Mode Buttons: Dark, Light, Dynamic (Unified), OS Sync, Time Sync */}
+                      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 pt-1">
                         {(
                           [
                             {
                               id: 'dark' as ThemeMode,
                               labelJa: 'ダーク',
                               labelEn: 'Dark',
-                              subJa: '常時ダークモード',
+                              subJa: 'アクセント非連動の指定ダーク色',
                               icon: 'Moon',
                             },
                             {
                               id: 'light' as ThemeMode,
                               labelJa: 'ライト',
                               labelEn: 'Light',
-                              subJa: '常時ライトモード',
+                              subJa: 'アクセント非連動の指定ライト色',
                               icon: 'Sun',
                             },
                             {
                               id: 'dynamic' as ThemeMode,
-                              labelJa: '動的 (背景色ブレンド)',
-                              labelEn: 'Dynamic Blend',
-                              subJa: 'ダーク時は黒＋背景色 / ライト時は白＋少し背景色',
+                              labelJa: '動的 (Dynamic)',
+                              labelEn: 'Dynamic',
+                              subJa: '背景に応じ黒/白ベース自動判定＋選択可',
                               icon: 'Sparkles',
                             },
                             {
-                              id: 'dynamic-dark' as ThemeMode,
-                              labelJa: '動的ダーク (黒＋背景色)',
-                              labelEn: 'Dynamic Dark',
-                              subJa: '黒と壁紙の色を混ぜたダーク背景',
-                              icon: 'Palette',
-                            },
-                            {
-                              id: 'dynamic-light' as ThemeMode,
-                              labelJa: '動的ライト (白＋背景色)',
-                              labelEn: 'Dynamic Light',
-                              subJa: '白に少し壁紙の色が混ざったライト背景',
-                              icon: 'Sun',
-                            },
-                            {
                               id: 'system' as ThemeMode,
-                              labelJa: 'OS / 日没連動',
-                              labelEn: 'Auto / Sunset',
-                              subJa: '時間帯やOS設定に合わせて自動切替',
-                              icon: 'CloudSun',
+                              labelJa: 'OS連動',
+                              labelEn: 'OS Sync',
+                              subJa: 'デバイスのOS設定に合わせて切替',
+                              icon: 'Monitor',
+                            },
+                            {
+                              id: 'sunset-sunrise' as ThemeMode,
+                              labelJa: '時間連動',
+                              labelEn: 'Time Sync',
+                              subJa: '昼(6〜18時)はライト / 夜はダーク',
+                              icon: 'Clock',
                             },
                           ] as const
                         ).map((opt) => {
                           const active =
-                            themeMode === opt.id ||
-                            (opt.id === 'system' && themeMode === 'sunset-sunrise');
+                            opt.id === 'dynamic'
+                              ? isDynamicSurfaceMode
+                              : themeMode === opt.id;
                           return (
                             <button
                               key={opt.id}
@@ -3981,172 +3989,261 @@ export function SettingsApp() {
                         })}
                       </div>
 
-                      {/* OS-Wide Theme & Liquid Glass Color Control (Auto Wallpaper Continuous Extraction + 24-bit Free Color Picker) */}
-                      <div
-                        className={`mt-2 p-3.5 rounded-xl border space-y-3 ${
-                          isLight
-                            ? 'bg-white/75 border-slate-300/80 text-slate-800'
-                            : 'bg-black/35 border-white/15 text-white'
-                        }`}
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-3">
-                          <div className="flex items-center gap-2.5">
-                            <span
-                              className="w-7 h-7 rounded-lg border border-white/30 shadow-inner shrink-0"
-                              style={{ background: 'var(--os-glass-window-bg)' }}
-                              title="Liquid Glass 透過ティントプレビュー"
-                            />
+                      {/* A. When NOT in Dynamic Mode: Specifiable Dark Mode & Light Mode Colors (Independent of Accent Color) */}
+                      {!isDynamicSurfaceMode && (
+                        <div
+                          className={`mt-2 p-3.5 rounded-xl border space-y-3 ${
+                            isLight
+                              ? 'bg-white/60 border-slate-300/80 text-slate-800'
+                              : 'bg-black/30 border-white/15 text-white'
+                          }`}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
                             <div>
-                              <div className="text-xs font-bold flex items-center gap-1.5">
-                                <span>
-                                  {isJa
-                                    ? 'OS全体テーマ＆Liquid Glass ティントカラー'
-                                    : 'OS-Wide Theme & Liquid Glass Tint Color'}
-                                </span>
-                                <span
-                                  className="inline-block w-2.5 h-2.5 rounded-full border border-white/40"
-                                  style={{
-                                    backgroundColor: `rgb(${activeThemeRgb[0]}, ${activeThemeRgb[1]}, ${activeThemeRgb[2]})`,
-                                  }}
-                                />
+                              <div className="text-xs font-bold">
+                                🎨 ダークモード・ライトモードのベース色指定 (アクセントカラー非連動)
                               </div>
                               <div className="text-[10px] opacity-65">
-                                {!isDynamicSurfaceMode
-                                  ? '現在「通常ダーク/ライト（固定色モード）」のため、壁紙を変えてもOS背景色・ガラス色は動的に変化しません'
-                                  : customThemeHex
-                                  ? `自由指定カラー (${customThemeHex}) を全アプリ＆Liquid Glassに反映中`
-                                  : `壁紙からプリセットに丸めず連続抽出 (RGB: ${activeThemeRgb.join(', ')}) を全アプリ＆ガラスに反映中`}
+                                アクセントカラーを変更してもテーマの色が勝手に変わらない独立設計です。ダーク時・ライト時のLiquid Glassベース色を自由に指定できます。
+                              </div>
+                            </div>
+                            {(darkModeColorHex !== '#0b0f19' || lightModeColorHex !== '#f8fafc') && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  playSound('click');
+                                  setDarkModeColorHex('#0b0f19');
+                                  setLightModeColorHex('#f8fafc');
+                                }}
+                                className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[10px] font-bold cursor-pointer"
+                              >
+                                標準色 (#0b0f19 / #f8fafc) に戻す
+                              </button>
+                            )}
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                            {/* Dark Mode Color Specifier */}
+                            <div className="p-2.5 rounded-xl bg-black/25 border border-white/10 space-y-2">
+                              <div className="flex items-center justify-between">
+                                <span className="text-[11px] font-bold">🌙 ダークモード時のベース色</span>
+                                <span className="text-[10px] font-mono opacity-75">{darkModeColorHex}</span>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <input
+                                  type="color"
+                                  value={darkModeColorHex}
+                                  onChange={(e) => setDarkModeColorHex(e.target.value)}
+                                  className="w-7 h-7 rounded cursor-pointer border border-white/25 bg-transparent p-0"
+                                />
+                                <div className="flex flex-wrap gap-1.5">
+                                  {[
+                                    { hex: '#0b0f19', label: '標準ダーク' },
+                                    { hex: '#09090b', label: 'ピュアブラック' },
+                                    { hex: '#071120', label: 'ディープネイビー' },
+                                    { hex: '#141418', label: 'チャコール' },
+                                    { hex: '#0b1614', label: 'フォレストダーク' },
+                                  ].map((p) => (
+                                    <button
+                                      key={p.hex}
+                                      type="button"
+                                      onClick={() => {
+                                        playSound('click');
+                                        setDarkModeColorHex(p.hex);
+                                      }}
+                                      style={{ backgroundColor: p.hex }}
+                                      className={`px-2 py-1 rounded-md text-[10px] text-white border transition cursor-pointer ${
+                                        darkModeColorHex.toLowerCase() === p.hex
+                                          ? 'border-[var(--os-accent)] ring-1 ring-[var(--os-accent)] font-bold'
+                                          : 'border-white/20 opacity-80 hover:opacity-100'
+                                      }`}
+                                    >
+                                      {p.label}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* Light Mode Color Specifier */}
+                            <div className="p-2.5 rounded-xl bg-white/10 border border-white/15 space-y-2">
+                              <div className="flex items-center justify-between">
+                                <span className="text-[11px] font-bold">☀️ ライトモード時のベース色</span>
+                                <span className="text-[10px] font-mono opacity-75">{lightModeColorHex}</span>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <input
+                                  type="color"
+                                  value={lightModeColorHex}
+                                  onChange={(e) => setLightModeColorHex(e.target.value)}
+                                  className="w-7 h-7 rounded cursor-pointer border border-slate-400/40 bg-transparent p-0"
+                                />
+                                <div className="flex flex-wrap gap-1.5">
+                                  {[
+                                    { hex: '#f8fafc', label: '標準ライト' },
+                                    { hex: '#ffffff', label: 'ピュアホワイト' },
+                                    { hex: '#f1f5f9', label: 'クールシルバー' },
+                                    { hex: '#f0f7ff', label: 'アイスホワイト' },
+                                    { hex: '#faf7f2', label: 'ウォームアイボリー' },
+                                  ].map((p) => (
+                                    <button
+                                      key={p.hex}
+                                      type="button"
+                                      onClick={() => {
+                                        playSound('click');
+                                        setLightModeColorHex(p.hex);
+                                      }}
+                                      style={{ backgroundColor: p.hex, color: '#0f172a' }}
+                                      className={`px-2 py-1 rounded-md text-[10px] border transition cursor-pointer ${
+                                        lightModeColorHex.toLowerCase() === p.hex
+                                          ? 'border-[var(--os-accent)] ring-1 ring-[var(--os-accent)] font-bold'
+                                          : 'border-slate-400/50 opacity-85 hover:opacity-100'
+                                      }`}
+                                    >
+                                      {p.label}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* B. When in Dynamic Mode: Unified Dynamic Base Selector (Auto by Background Luminance / Black Base / White Base) + Theme Tint */}
+                      {isDynamicSurfaceMode && (
+                        <div
+                          className={`mt-2 p-3.5 rounded-xl border space-y-3 ${
+                            isLight
+                              ? 'bg-white/75 border-slate-300/80 text-slate-800'
+                              : 'bg-black/35 border-white/15 text-white'
+                          }`}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-3">
+                            <div className="flex items-center gap-2.5">
+                              <span
+                                className="w-7 h-7 rounded-lg border border-white/30 shadow-inner shrink-0"
+                                style={{ background: 'var(--os-glass-window-bg)' }}
+                                title="Liquid Glass 透過ティントプレビュー"
+                              />
+                              <div>
+                                <div className="text-xs font-bold flex items-center gap-1.5">
+                                  <span>
+                                    {isJa
+                                      ? '動的 (Dynamic) ベース選択 ＆ Liquid Glass 背景色ブレンド'
+                                      : 'Dynamic Base Selection & Liquid Glass Wallpaper Blend'}
+                                  </span>
+                                  <span
+                                    className="inline-block w-2.5 h-2.5 rounded-full border border-white/40"
+                                    style={{
+                                      backgroundColor: `rgb(${activeThemeRgb[0]}, ${activeThemeRgb[1]}, ${activeThemeRgb[2]})`,
+                                    }}
+                                  />
+                                </div>
+                                <div className="text-[10px] opacity-70">
+                                  {themeMode === 'dynamic'
+                                    ? `自動判定中: 現在の背景は「${isWallpaperBright ? '白（明色）に近い → 白ベース' : '黒（暗色）に近い → 黒ベース'}」で背景色 RGB(${activeThemeRgb.join(', ')}) をブレンド中`
+                                    : themeMode === 'dynamic-dark'
+                                    ? `黒ベース固定中: 黒＋背景色 RGB(${activeThemeRgb.join(', ')}) をLiquid Glassにブレンド中`
+                                    : `白ベース固定中: 白＋背景色 RGB(${activeThemeRgb.join(', ')}) をLiquid Glassにブレンド中`}
+                                </div>
                               </div>
                             </div>
                           </div>
 
-                          <div className="flex items-center gap-1.5">
+                          {/* 3-Way Dynamic Base Selector: Auto (Black/White by Wallpaper) / Black Base / White Base */}
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                playSound('click');
+                                setThemeMode('dynamic');
+                              }}
+                              className={`p-2 rounded-xl text-[11px] font-bold transition cursor-pointer border text-left ${
+                                themeMode === 'dynamic'
+                                  ? 'bg-[var(--os-accent)] text-black border-transparent shadow-sm'
+                                  : 'bg-white/10 hover:bg-white/15 border-white/10 opacity-80'
+                              }`}
+                            >
+                              <div>🔄 自動 (黒/白ベース自動判定)</div>
+                              <div className="text-[9px] font-normal opacity-80 mt-0.5">
+                                背景が黒に近ければ黒、白に近ければ白をベースにする
+                              </div>
+                            </button>
+
                             <button
                               type="button"
                               onClick={() => {
                                 playSound('click');
                                 setThemeMode('dynamic-dark');
                               }}
-                              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
-                                isDynamicSurfaceMode && theme === 'dark'
-                                  ? 'bg-[var(--os-accent)] text-black shadow-xs'
-                                  : 'bg-white/10 hover:bg-white/20 opacity-75'
+                              className={`p-2 rounded-xl text-[11px] font-bold transition cursor-pointer border text-left ${
+                                themeMode === 'dynamic-dark'
+                                  ? 'bg-[var(--os-accent)] text-black border-transparent shadow-sm'
+                                  : 'bg-white/10 hover:bg-white/15 border-white/10 opacity-80'
                               }`}
                             >
-                              黒＋テーマ色 (動的ダーク)
+                              <div>🌑 黒ベースを指定 (黒＋背景色)</div>
+                              <div className="text-[9px] font-normal opacity-80 mt-0.5">
+                                常に黒をベースにして壁紙の色をブレンド
+                              </div>
                             </button>
+
                             <button
                               type="button"
                               onClick={() => {
                                 playSound('click');
                                 setThemeMode('dynamic-light');
                               }}
-                              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
-                                isDynamicSurfaceMode && theme === 'light'
-                                  ? 'bg-[var(--os-accent)] text-black shadow-xs'
-                                  : 'bg-slate-300/60 hover:bg-slate-300 text-slate-800 opacity-75'
+                              className={`p-2 rounded-xl text-[11px] font-bold transition cursor-pointer border text-left ${
+                                themeMode === 'dynamic-light'
+                                  ? 'bg-[var(--os-accent)] text-black border-transparent shadow-sm'
+                                  : 'bg-white/10 hover:bg-white/15 border-white/10 opacity-80'
                               }`}
                             >
-                              白＋テーマ色 (動的ライト)
+                              <div>🌕 白ベースを指定 (白＋背景色)</div>
+                              <div className="text-[9px] font-normal opacity-80 mt-0.5">
+                                常に白をベースにして壁紙の色をブレンド
+                              </div>
                             </button>
                           </div>
-                        </div>
 
-                        {/* Free 24-bit Theme & Glass Color Picker */}
-                        <div className="pt-2 border-t border-current/10 flex flex-wrap items-center justify-between gap-2.5">
-                          <div className="flex items-center gap-2">
-                            <label className="relative flex items-center gap-2 cursor-pointer px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 border border-white/20 text-xs font-bold">
-                              <input
-                                type="color"
-                                value={
-                                  customThemeHex ||
-                                  `#${activeThemeRgb
-                                    .map((n) => Math.max(0, Math.min(255, n)).toString(16).padStart(2, '0'))
-                                    .join('')}`
-                                }
-                                onChange={(e) => {
-                                  const hex = e.target.value;
-                                  setCustomThemeHex(hex);
-                                  setAccentColor(hex);
-                                  if (!isDynamicSurfaceMode) {
-                                    setThemeMode(theme === 'light' ? 'dynamic-light' : 'dynamic-dark');
+                          {/* Optional Manual Dynamic Tint Override (Does NOT change Accent Color) */}
+                          <div className="pt-2 border-t border-current/10 flex flex-wrap items-center justify-between gap-2.5">
+                            <div className="flex items-center gap-2">
+                              <label className="relative flex items-center gap-2 cursor-pointer px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 border border-white/20 text-xs font-bold">
+                                <input
+                                  type="color"
+                                  value={
+                                    customThemeHex ||
+                                    `#${activeThemeRgb
+                                      .map((n) => Math.max(0, Math.min(255, n)).toString(16).padStart(2, '0'))
+                                      .join('')}`
                                   }
-                                }}
-                                className="w-5 h-5 rounded cursor-pointer border-0 bg-transparent p-0"
-                              />
-                              <span>{isJa ? '自由に色を選ぶ (24bit)' : 'Pick Any Color'}</span>
-                            </label>
+                                  onChange={(e) => {
+                                    setCustomThemeHex(e.target.value);
+                                  }}
+                                  className="w-5 h-5 rounded cursor-pointer border-0 bg-transparent p-0"
+                                />
+                                <span>{isJa ? '動的ブレンド色を手動指定 (任意)' : 'Custom Dynamic Tint'}</span>
+                              </label>
+                            </div>
 
-                            <input
-                              type="text"
-                              value={
-                                customThemeHex ||
-                                `#${activeThemeRgb
-                                  .map((n) => Math.max(0, Math.min(255, n)).toString(16).padStart(2, '0'))
-                                  .join('')}`
-                              }
-                              onChange={(e) => {
-                                const v = e.target.value.trim();
-                                if (/^#[0-9a-fA-F]{6}$/.test(v)) {
-                                  setCustomThemeHex(v);
-                                  setAccentColor(v);
-                                  if (!isDynamicSurfaceMode) {
-                                    setThemeMode(theme === 'light' ? 'dynamic-light' : 'dynamic-dark');
-                                  }
-                                }
-                              }}
-                              placeholder="#38bdf8"
-                              className={`w-24 px-2 py-1 rounded-lg border font-mono text-xs outline-none ${
-                                isLight
-                                  ? 'bg-white border-slate-300 text-slate-900'
-                                  : 'bg-black/40 border-white/15 text-white'
-                              }`}
-                            />
-                          </div>
-
-                          <div className="flex items-center gap-1.5">
-                            {/* Quick continuous spectrum swatches */}
-                            {[
-                              '#00f2fe',
-                              '#4facfe',
-                              '#667eea',
-                              '#a18cd1',
-                              '#ff758c',
-                              '#ff9a44',
-                              '#f6d365',
-                              '#43e97b',
-                              '#38f9d7',
-                            ].map((hex) => (
-                              <button
-                                key={hex}
-                                type="button"
-                                onClick={() => {
-                                  playSound('click');
-                                  setCustomThemeHex(hex);
-                                  setAccentColor(hex);
-                                }}
-                                style={{ backgroundColor: hex }}
-                                className="w-5 h-5 rounded-full border border-white/40 shadow-xs hover:scale-115 transition cursor-pointer"
-                                title={hex}
-                              />
-                            ))}
-
-                            {(customThemeHex || accentColor !== 'dynamic') && (
+                            {customThemeHex && (
                               <button
                                 type="button"
                                 onClick={() => {
                                   playSound('click');
                                   setCustomThemeHex(null);
-                                  setAccentColor('dynamic');
                                 }}
-                                className="ml-1 px-2.5 py-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 text-[11px] font-bold transition cursor-pointer"
+                                className="px-2.5 py-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 text-[11px] font-bold transition cursor-pointer"
                               >
                                 {isJa ? '壁紙から自動抽出に戻す' : 'Auto Wallpaper'}
                               </button>
                             )}
                           </div>
                         </div>
-                      </div>
+                      )}
                     </div>
 
                     <button
@@ -4437,7 +4534,6 @@ export function SettingsApp() {
                             onChange={(e) => {
                               const hex = e.target.value;
                               setAccentColor(hex);
-                              setCustomThemeHex(hex);
                             }}
                             className="w-5 h-5 rounded cursor-pointer border-0 bg-transparent p-0"
                           />
@@ -4449,7 +4545,7 @@ export function SettingsApp() {
                     {/* Interactive Continuous Hue Strip */}
                     <div className="space-y-1.5">
                       <div className="flex items-center justify-between text-[11px] opacity-75">
-                        <span>{isJa ? '連続スペクトラムバー (クリックまたはドラッグで自由選択)' : 'Continuous Spectrum'}</span>
+                        <span>{isJa ? '連続スペクトラムバー (アクセントカラーのみ変更・テーマ色は不変)' : 'Continuous Spectrum'}</span>
                         <span className="font-mono">RGB({resolvedAccentRgb})</span>
                       </div>
                       <input
@@ -4475,7 +4571,6 @@ export function SettingsApp() {
                           const toH = (v: number) => Math.round((v + m) * 255).toString(16).padStart(2, '0');
                           const hex = `#${toH(r1)}${toH(g1)}${toH(b1)}`;
                           setAccentColor(hex);
-                          setCustomThemeHex(hex);
                         }}
                         style={{
                           background:
@@ -4489,7 +4584,7 @@ export function SettingsApp() {
                   {/* 2. Dynamic Mode & Quick Presets */}
                   <div className={`${cardSurfaceClass} divide-y ${dividerClass}`}>
                     {ACCENT_COLOR_PRESETS.map((p) => {
-                      const selected = accentColor === p.id && (!customThemeHex || p.id !== 'dynamic');
+                      const selected = accentColor === p.id;
                       const isDynamic = p.id === 'dynamic';
                       const swatchColor = isDynamic ? resolvedAccentHex : p.hex;
                       return (
@@ -4499,11 +4594,6 @@ export function SettingsApp() {
                           onClick={() => {
                             playSound('click');
                             setAccentColor(p.id);
-                            if (p.id === 'dynamic') {
-                              setCustomThemeHex(null);
-                            } else {
-                              setCustomThemeHex(p.hex);
-                            }
                           }}
                           className={`w-full py-4 px-4 flex items-center justify-between transition text-left ${
                             selected ? 'bg-[var(--os-accent)]/10 font-bold' : rowHoverClass

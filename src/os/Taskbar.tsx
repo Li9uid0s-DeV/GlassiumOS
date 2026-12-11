@@ -183,9 +183,10 @@ export function Taskbar(_props?: TaskbarProps) {
     setHoveredApp(appId);
   };
 
-  const updateStartPos = useCallback(() => {
-    if (startBtnRef.current) {
-      const rect = startBtnRef.current.getBoundingClientRect();
+  const updateStartPos = useCallback((btnEl?: HTMLButtonElement | null) => {
+    const target = btnEl ?? startBtnRef.current;
+    if (target) {
+      const rect = target.getBoundingClientRect();
       setStartPos({ x: rect.left, width: rect.width });
     }
   }, []);
@@ -241,8 +242,9 @@ export function Taskbar(_props?: TaskbarProps) {
     ).slice(0, 6);
   }, [searchQuery]);
 
-  const handleStartClick = () => {
-    updateStartPos();
+  const handleStartClick = (btnEl?: HTMLButtonElement | React.MouseEvent<HTMLButtonElement> | null) => {
+    const el = btnEl instanceof HTMLButtonElement ? btnEl : undefined;
+    updateStartPos(el);
     setSearchFocused(false);
     setTrayOpen(false);
     setTaskViewOpen(false);

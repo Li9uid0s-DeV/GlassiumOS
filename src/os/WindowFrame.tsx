@@ -406,33 +406,33 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
   const getTitleBarClass = () => {
     if (isUbuntuMode) {
       return isLight
-        ? 'h-10 bg-[#e8e8e8] text-slate-800 border-b border-black/10 px-3'
-        : 'h-10 bg-[#2b2b2b] text-white border-b border-black/40 px-3';
+        ? 'h-10 bg-[#e8e8e8]/85 backdrop-blur-md text-slate-800 border-b border-black/10 px-3'
+        : 'h-10 bg-[#2b2b2b]/85 backdrop-blur-md text-white border-b border-black/40 px-3';
     }
     if (isWin10Mode) {
       return isLight
-        ? 'h-8 bg-white text-slate-900 border-b border-slate-200 pl-3 pr-0'
-        : 'h-8 bg-[#18181b] text-white border-b border-white/10 pl-3 pr-0';
+        ? 'h-8 bg-white/65 backdrop-blur-md text-slate-900 border-b border-slate-200/70 pl-3 pr-0'
+        : 'h-8 bg-zinc-900/65 backdrop-blur-md text-white border-b border-white/10 pl-3 pr-0';
     }
     if (isGlassium5Mode) {
       return isLight
-        ? 'h-9 bg-slate-50/90 text-slate-900 border-b border-slate-200/80 pl-3.5 pr-0'
-        : 'h-9 bg-slate-950/60 text-white border-b border-white/10 pl-3.5 pr-0';
+        ? 'h-9 bg-white/35 backdrop-blur-md text-slate-900 border-b border-white/40 pl-3.5 pr-0'
+        : 'h-9 bg-white/[0.04] backdrop-blur-md text-white border-b border-white/15 pl-3.5 pr-0';
     }
     if (isMacMode) {
       return isLight
-        ? 'h-10 bg-slate-100/80 text-slate-900 border-b border-slate-300/60 px-3.5'
-        : 'h-10 bg-white/[0.03] text-white border-b border-white/[0.08] px-3.5';
+        ? 'h-10 bg-white/45 backdrop-blur-md text-slate-900 border-b border-slate-300/50 px-3.5'
+        : 'h-10 bg-white/[0.04] backdrop-blur-md text-white border-b border-white/10 px-3.5';
     }
     if (isDexOrChrome) {
       return isLight
-        ? 'h-11 bg-slate-100/90 text-slate-900 border-b border-slate-200 px-4'
-        : 'h-11 bg-slate-900/75 text-white border-b border-white/10 px-4';
+        ? 'h-11 bg-white/50 backdrop-blur-md text-slate-900 border-b border-slate-200/60 px-4'
+        : 'h-11 bg-slate-900/50 backdrop-blur-md text-white border-b border-white/10 px-4';
     }
     // Windows 11 default
     return isLight
-      ? 'h-10 bg-white/60 text-slate-900 border-b border-slate-200/70 pl-3.5 pr-0'
-      : 'h-10 bg-white/[0.02] text-white border-b border-white/[0.07] pl-3.5 pr-0';
+      ? 'h-10 bg-white/40 backdrop-blur-md text-slate-900 border-b border-slate-200/60 pl-3.5 pr-0'
+      : 'h-10 bg-white/[0.03] backdrop-blur-md text-white border-b border-white/10 pl-3.5 pr-0';
   };
 
   return (
@@ -837,9 +837,15 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
           )}
         </div>
 
-        {/* Window Content Container with Per-Shell Layout Class & OS-Wide Theme Surface */}
+        {/* Top Specular Liquid Glass Edge Highlight */}
         <div
-          style={{ backgroundColor: 'var(--os-surface-solid)' }}
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-0 z-20 h-px bg-gradient-to-r from-transparent via-white/55 to-transparent"
+        />
+
+        {/* Window Content Container with Per-Shell Layout Class & Translucent Liquid Glass Surface */}
+        <div
+          style={{ backgroundColor: 'var(--os-surface)' }}
           className={`window-body-shell-${shellMode} relative flex-1 overflow-hidden transition-colors duration-200`}
         >
           {children}

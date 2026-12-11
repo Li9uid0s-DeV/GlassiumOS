@@ -201,14 +201,15 @@ body,
 .liquid-glass-window,
 .liquid-glass-card {
   background: var(--os-glass-window-bg, var(--os-surface));
-  backdrop-filter: blur(var(--theme-blur, 24px)) saturate(175%);
-  -webkit-backdrop-filter: blur(var(--theme-blur, 24px)) saturate(175%);
-  border: none !important;
-  border-radius: var(--theme-radius, 16px);
+  backdrop-filter: blur(var(--theme-blur, 28px)) saturate(195%) brightness(1.03);
+  -webkit-backdrop-filter: blur(var(--theme-blur, 28px)) saturate(195%) brightness(1.03);
+  border: 1px solid var(--os-glass-border, rgba(255, 255, 255, 0.22)) !important;
+  border-radius: var(--theme-radius, 18px);
   box-shadow:
-    0 20px 54px rgba(0, 0, 0, 0.44),
-    0 4px 16px rgba(var(--os-glass-tint-rgb, 0, 0, 0), 0.16),
-    inset 0 1px 0 var(--os-glass-specular, rgba(255, 255, 255, 0.22));
+    0 22px 58px rgba(0, 0, 0, 0.45),
+    0 4px 18px rgba(var(--os-glass-tint-rgb, 0, 0, 0), 0.16),
+    inset 0 1.5px 0 var(--os-glass-specular, rgba(255, 255, 255, 0.34)),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.08);
   color: var(--os-text);
   isolation: isolate;
   will-change: transform, opacity;
@@ -221,33 +222,39 @@ body,
 
 [data-theme='light'] .liquid-glass-window,
 [data-theme='light'] .liquid-glass-card {
+  border: 1px solid var(--os-glass-border, rgba(255, 255, 255, 0.65)) !important;
   box-shadow:
-    0 18px 48px rgba(var(--os-glass-tint-rgb, 15, 23, 42), 0.16),
-    0 4px 12px rgba(15, 23, 42, 0.06),
-    inset 0 1px 0 rgba(255, 255, 255, 0.88);
+    0 20px 52px rgba(var(--os-glass-tint-rgb, 15, 23, 42), 0.16),
+    0 4px 14px rgba(15, 23, 42, 0.06),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.94),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.45);
 }
 
 .liquid-glass-window.is-focused,
 .liquid-glass-card.is-focused {
-  border: none !important;
+  border: 1px solid rgba(var(--os-accent-rgb), 0.48) !important;
   box-shadow:
-    0 24px 64px rgba(0, 0, 0, 0.52),
-    0 0 0 1.5px rgba(var(--os-accent-rgb), 0.42),
-    inset 0 1px 0 var(--os-glass-specular, rgba(255, 255, 255, 0.28));
+    0 26px 68px rgba(0, 0, 0, 0.52),
+    0 0 0 1px rgba(var(--os-accent-rgb), 0.32),
+    inset 0 1.5px 0 var(--os-glass-specular, rgba(255, 255, 255, 0.42)),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.12);
 }
 
 [data-theme='light'] .liquid-glass-window.is-focused,
 [data-theme='light'] .liquid-glass-card.is-focused {
+  border: 1px solid rgba(var(--os-accent-rgb), 0.52) !important;
   box-shadow:
-    0 22px 56px rgba(var(--os-glass-tint-rgb, 15, 23, 42), 0.22),
-    0 0 0 1.5px rgba(var(--os-accent-rgb), 0.48),
-    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+    0 24px 58px rgba(var(--os-glass-tint-rgb, 15, 23, 42), 0.22),
+    0 0 0 1px rgba(var(--os-accent-rgb), 0.36),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.98),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.55);
 }
 
 .liquid-glass-window.is-dragging {
   box-shadow:
-    0 32px 76px rgba(0, 0, 0, 0.62),
-    0 0 0 1.5px rgba(var(--os-accent-rgb), 0.55);
+    0 34px 80px rgba(0, 0, 0, 0.62),
+    0 0 0 1.5px rgba(var(--os-accent-rgb), 0.58),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.48);
 }
 
 /* ===== AUTHENTIC WINDOWS 10/11 CAPTION BUTTONS ===== */
@@ -648,40 +655,37 @@ input[type='range'].glass-slider::-moz-range-thumb {
 }
 
 /* ============================================================
-   OS-WIDE THEME SURFACE REFLECTION FOR ALL APPS (DYNAMIC & LIGHT)
-   Standard Dark Mode ([data-theme-mode='dark']) keeps static colors.
-   Dynamic Mode ([data-theme-mode='dynamic']) reflects the active theme color.
+   OS-WIDE TRANSLUCENT LIQUID GLASS SURFACE REFLECTION FOR ALL APPS
+   Uses translucent var(--os-surface) instead of opaque solid colors
+   so desktop wallpapers refract through every Liquid Glass window!
    ============================================================ */
 
-[data-theme-mode='dynamic'][data-theme='dark'] .liquid-glass-window .bg-\[\#090d16\],
-[data-theme-mode='dynamic'][data-theme='dark'] .liquid-glass-window .bg-\[\#050811\],
-[data-theme-mode='dynamic'][data-theme='dark'] .liquid-glass-window .bg-\[\#0b0f19\],
-[data-theme-mode='dynamic'][data-theme='dark'] .liquid-glass-window .bg-\[\#0a0e1a\],
-[data-theme-mode='dynamic'][data-theme='dark'] .liquid-glass-window .bg-\[\#070a12\],
-[data-theme-mode='dynamic'][data-theme='dark'] .liquid-glass-window .bg-\[\#060913\],
-[data-theme-mode='dynamic'][data-theme='dark'] .liquid-glass-window .bg-zinc-950,
-[data-theme-mode='dynamic'][data-theme='dark'] .liquid-glass-window .bg-slate-950,
-[data-theme-mode='dynamic'][data-theme='dark'] .liquid-glass-window .bg-neutral-950,
-[data-theme-mode='dynamic'][data-theme='dark'] .liquid-glass-window .bg-gray-950 {
-  background-color: var(--os-surface-solid) !important;
-}
-
-[data-theme-mode='dynamic'][data-theme='dark'] .liquid-glass-window .bg-zinc-950\/90:not(.weather-sky-preserve):not(.weather-map-hud),
-[data-theme-mode='dynamic'][data-theme='dark'] .liquid-glass-window .bg-slate-950\/60:not(.weather-sky-preserve):not(.weather-map-hud),
-[data-theme-mode='dynamic'][data-theme='dark'] .liquid-glass-window .bg-slate-950\/70:not(.weather-sky-preserve):not(.weather-map-hud),
-[data-theme-mode='dynamic'][data-theme='dark'] .liquid-glass-window .bg-slate-950\/80:not(.weather-sky-preserve):not(.weather-map-hud),
-[data-theme-mode='dynamic'][data-theme='dark'] .liquid-glass-window .bg-slate-950\/90:not(.weather-sky-preserve):not(.weather-map-hud) {
+[data-theme='dark'] .liquid-glass-window .bg-\[\#090d16\]:not(.weather-sky-preserve),
+[data-theme='dark'] .liquid-glass-window .bg-\[\#050811\]:not(.weather-sky-preserve),
+[data-theme='dark'] .liquid-glass-window .bg-\[\#0b0f19\]:not(.weather-sky-preserve),
+[data-theme='dark'] .liquid-glass-window .bg-\[\#0a0e1a\]:not(.weather-sky-preserve),
+[data-theme='dark'] .liquid-glass-window .bg-\[\#070a12\]:not(.weather-sky-preserve),
+[data-theme='dark'] .liquid-glass-window .bg-\[\#060913\]:not(.weather-sky-preserve),
+[data-theme='dark'] .liquid-glass-window .bg-zinc-950:not(.weather-sky-preserve),
+[data-theme='dark'] .liquid-glass-window .bg-slate-950:not(.weather-sky-preserve):not(.weather-map-hud),
+[data-theme='dark'] .liquid-glass-window .bg-neutral-950:not(.weather-sky-preserve),
+[data-theme='dark'] .liquid-glass-window .bg-gray-950:not(.weather-sky-preserve),
+[data-theme='dark'] .liquid-glass-window .bg-zinc-950\/90:not(.weather-sky-preserve):not(.weather-map-hud),
+[data-theme='dark'] .liquid-glass-window .bg-slate-950\/60:not(.weather-sky-preserve):not(.weather-map-hud),
+[data-theme='dark'] .liquid-glass-window .bg-slate-950\/70:not(.weather-sky-preserve):not(.weather-map-hud),
+[data-theme='dark'] .liquid-glass-window .bg-slate-950\/80:not(.weather-sky-preserve):not(.weather-map-hud),
+[data-theme='dark'] .liquid-glass-window .bg-slate-950\/90:not(.weather-sky-preserve):not(.weather-map-hud) {
   background-color: var(--os-surface) !important;
 }
 
-[data-theme-mode='dynamic'][data-theme='dark'] .liquid-glass-window .bg-zinc-900:not(.weather-sky-preserve),
-[data-theme-mode='dynamic'][data-theme='dark'] .liquid-glass-window .bg-zinc-900\/80:not(.weather-sky-preserve),
-[data-theme-mode='dynamic'][data-theme='dark'] .liquid-glass-window .bg-slate-900:not(.weather-sky-preserve),
-[data-theme-mode='dynamic'][data-theme='dark'] .liquid-glass-window .bg-slate-900\/55:not(.weather-sky-preserve),
-[data-theme-mode='dynamic'][data-theme='dark'] .liquid-glass-window .bg-slate-900\/60:not(.weather-sky-preserve),
-[data-theme-mode='dynamic'][data-theme='dark'] .liquid-glass-window .bg-slate-900\/70:not(.weather-sky-preserve),
-[data-theme-mode='dynamic'][data-theme='dark'] .liquid-glass-window .bg-slate-900\/80:not(.weather-sky-preserve),
-[data-theme-mode='dynamic'][data-theme='dark'] .liquid-glass-window .bg-slate-900\/90:not(.weather-sky-preserve) {
+[data-theme='dark'] .liquid-glass-window .bg-zinc-900:not(.weather-sky-preserve),
+[data-theme='dark'] .liquid-glass-window .bg-zinc-900\/80:not(.weather-sky-preserve),
+[data-theme='dark'] .liquid-glass-window .bg-slate-900:not(.weather-sky-preserve),
+[data-theme='dark'] .liquid-glass-window .bg-slate-900\/55:not(.weather-sky-preserve),
+[data-theme='dark'] .liquid-glass-window .bg-slate-900\/60:not(.weather-sky-preserve),
+[data-theme='dark'] .liquid-glass-window .bg-slate-900\/70:not(.weather-sky-preserve),
+[data-theme='dark'] .liquid-glass-window .bg-slate-900\/80:not(.weather-sky-preserve),
+[data-theme='dark'] .liquid-glass-window .bg-slate-900\/90:not(.weather-sky-preserve) {
   background-color: var(--os-surface-elevated) !important;
 }
 
@@ -699,7 +703,7 @@ input[type='range'].glass-slider::-moz-range-thumb {
 [data-theme='light'] .liquid-glass-window .bg-slate-950\/60:not(.weather-sky-preserve):not(.weather-map-hud),
 [data-theme='light'] .liquid-glass-window .bg-slate-950\/70:not(.weather-sky-preserve):not(.weather-map-hud),
 [data-theme='light'] .liquid-glass-window .bg-slate-950\/80:not(.weather-sky-preserve):not(.weather-map-hud) {
-  background-color: var(--os-surface-solid) !important;
+  background-color: var(--os-surface) !important;
   color: #0f172a !important;
 }
 

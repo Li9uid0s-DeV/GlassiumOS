@@ -130,9 +130,8 @@ export function resolveBackendUrl(pathOrUrl: string): string {
 
   if (
     normalized.startsWith('/api/') ||
-    normalized.startsWith('/uv/service/') ||
-    normalized.startsWith('/scramjet/') ||
-    normalized.startsWith('/wisp/')
+    normalized.startsWith('/wisp/') ||
+    normalized.startsWith('/bare/')
   ) {
     return `${base}${normalized}`;
   }
@@ -152,7 +151,7 @@ const nativeFetch: typeof fetch =
 export async function autoConnectBackendServer(): Promise<BackendConnectionState> {
   const useLocal = hasIntegratedLocalServer();
   const base = useLocal && typeof window !== 'undefined' ? window.location.origin : getBackendBaseUrl();
-  const healthUrl = useLocal ? '/api/health' : `${base}/api/health`;
+  const healthUrl = useLocal ? '/api/health' : `${base}/`;
   const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
   try {
     const res = await nativeFetch(healthUrl, {
@@ -229,18 +228,16 @@ export async function backendFetch(
     cleanPath = urlStr.slice(1);
   }
 
-  const isBackendRoute =
-    cleanPath.startsWith('/api/') ||
-    cleanPath.startsWith('/uv/service/') ||
-    cleanPath.startsWith('/scramjet/');
+  const isBackendApiRoute = cleanPath.startsWith('/api/');
 
   // 1. If running on the integrated Express server host, hit local server.ts directly for zero-latency full features
-  if (hasIntegratedLocalServer() && isBackendRoute) {
+  if (hasIntegratedLocalServer() && isBackendApiRoute) {
     return nativeFetch(cleanPath, init);
   }
 
-  // 2. Route to external Backend Server when deployed on a static-only host
-  if (base && isBackendRoute) {
+  // 2. Route /api/* to external Backend Server when deployed on a static-only host;
+  // /uv/service/* and /scramjet/* stay same-origin so sw-proxy.js intercepts them.
+  if (base && isBackendApiRoute) {
     const targetUrl = `${base}${cleanPath}`;
     return nativeFetch(targetUrl, {
       ...init,

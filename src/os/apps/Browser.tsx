@@ -5,10 +5,14 @@ import {
   ProxyRelayNodeId,
   PROXY_RELAY_SERVERS,
   WISP_SERVER_PRESETS,
+  DEFAULT_WISP_URL,
+  DEFAULT_BARE_URL,
   encodeUltraviolet,
   encodeScramjet,
   getServiceWorkerProxyUrl,
   ensureServiceWorkerReady,
+  ensureProxyRuntimesReady,
+  ensureBareMuxTransport,
   configureServiceWorkerWisp,
   testWispServerConnection,
   fetchHtmlViaProxyCascade,
@@ -165,10 +169,10 @@ export function BrowserApp({ payload }: Props) {
   const [inputVal, setInputVal] = useState(initialUrl === 'about:start' ? '' : initialUrl);
   const [engine, setEngine] = useState<ProxyEngine>(payload?.engine ?? 'scramjet');
   const [relayNode, setRelayNode] = useState<ProxyRelayNodeId>('auto');
-  const [wispServer, setWispServer] = useState<string>(WISP_SERVER_PRESETS[0].wispUrl);
+  const [wispServer, setWispServer] = useState<string>(WISP_SERVER_PRESETS[0]?.wispUrl || DEFAULT_WISP_URL);
   const [customWispInput, setCustomWispInput] = useState<string>('');
-  const [wispModeLabel, setWispModeLabel] = useState<string>('Wisp v1 Multiplex + SW Ready');
-  const [activeNodeLabel, setActiveNodeLabel] = useState<string>('Wisp v1 + Service Worker');
+  const [wispModeLabel, setWispModeLabel] = useState<string>('BareMux Epoxy (Wisp) + Bare Fallback');
+  const [activeNodeLabel, setActiveNodeLabel] = useState<string>('BareMux + Service Worker');
   const [showDiagnostics, setShowDiagnostics] = useState(false);
   const [history, setHistory] = useState<string[]>([initialUrl]);
   const [historyIdx, setHistoryIdx] = useState(0);
@@ -225,9 +229,9 @@ export function BrowserApp({ payload }: Props) {
   const [ytEmbedServer, setYtEmbedServer] = useState<'nocookie' | 'invidious' | 'piped'>('nocookie');
 
   const [logs, setLogs] = useState<{ time: string; text: string; type: 'info' | 'proxy' | 'sec' }[]>([
-    { time: '00:00', text: '[Wisp v1] Connected to Wisp Multiplexer (wss://wisp.mercurywork.shop/)', type: 'info' },
-    { time: '00:01', text: '[Service Worker] /uv/service/* & /scramjet/* Interceptors Active', type: 'sec' },
-    { time: '00:02', text: '[Runtime Hook] $uv & $scramjet fetch/XHR/History Rewriters Online', type: 'proxy' },
+    { time: '00:00', text: `[BareMux] Target Wisp: ${DEFAULT_WISP_URL} (Bare Fallback: ${DEFAULT_BARE_URL})`, type: 'info' },
+    { time: '00:01', text: '[Service Worker] UVServiceWorker (/uv/service/) & ScramjetServiceWorker (/scramjet/service/) Ready', type: 'sec' },
+    { time: '00:02', text: '[Runtime] Epoxy + Bare-as-Module3 Transports Initialized', type: 'proxy' },
   ]);
 
   const iframeRef = useRef<HTMLIFrameElement>(null);
@@ -237,14 +241,31 @@ export function BrowserApp({ payload }: Props) {
     setLogs((prev) => [...prev.slice(-24), { time, text, type }]);
   }, []);
 
-  // Initialize & Sync Service Worker Wisp configuration
+  // Initialize Service Worker, UV/Scramjet runtimes & BareMux transport
   useEffect(() => {
-    ensureServiceWorkerReady().then((ready) => {
-      configureServiceWorkerWisp(wispServer, engine, relayNode);
+    let cancelled = false;
+    (async () => {
+      const [ready, muxStatus] = await Promise.all([
+        ensureServiceWorkerReady(),
+        ensureBareMuxTransport(wispServer, DEFAULT_BARE_URL),
+      ]);
+      if (cancelled) return;
+      configureServiceWorkerWisp(wispServer, engine, relayNode, DEFAULT_BARE_URL);
+      setLatency(muxStatus.latencyMs);
+      const transportDesc =
+        muxStatus.transport === 'epoxy-wisp'
+          ? `BareMux Epoxy -> ${muxStatus.endpoint}`
+          : muxStatus.transport === 'bare-fallback'
+          ? `BareMux Bare Fallback -> ${muxStatus.endpoint}`
+          : `SW Bare v3 Tunnel -> ${muxStatus.endpoint}`;
+      setWispModeLabel(transportDesc);
       if (ready) {
-        addLog(`[SW Active] ${engine.toUpperCase()} Service Worker bound to Wisp (${wispServer})`, 'sec');
+        addLog(`[SW + BareMux] ${engine.toUpperCase()} bound to ${transportDesc}`, 'sec');
       }
-    });
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, [wispServer, engine, relayNode, addLog]);
 
   const handleSelectWispServer = useCallback(
@@ -252,12 +273,21 @@ export function BrowserApp({ payload }: Props) {
       const clean = nextWispUrl.trim();
       if (!clean) return;
       setWispServer(clean);
-      configureServiceWorkerWisp(clean, engine, relayNode);
-      addLog(`[Wisp] Testing Wisp v1 handshake -> ${clean}...`, 'info');
-      const res = await testWispServerConnection(clean);
-      setLatency(res.latencyMs);
-      setWispModeLabel(res.mode);
-      addLog(`[Wisp OK] ${clean} (${res.latencyMs}ms — ${res.mode})`, 'sec');
+      configureServiceWorkerWisp(clean, engine, relayNode, DEFAULT_BARE_URL);
+      addLog(`[BareMux] Connecting Wisp -> ${clean}...`, 'info');
+      const [res, mux] = await Promise.all([
+        testWispServerConnection(clean),
+        ensureBareMuxTransport(clean, DEFAULT_BARE_URL, true),
+      ]);
+      setLatency(mux.latencyMs || res.latencyMs);
+      const modeText =
+        mux.transport === 'epoxy-wisp'
+          ? `Epoxy Wisp (${clean})`
+          : mux.transport === 'bare-fallback'
+          ? `Bare Fallback (${DEFAULT_BARE_URL})`
+          : res.mode;
+      setWispModeLabel(modeText);
+      addLog(`[BareMux OK] ${modeText} (${mux.latencyMs}ms)`, 'sec');
     },
     [engine, relayNode, addLog]
   );
@@ -377,7 +407,7 @@ export function BrowserApp({ payload }: Props) {
     }
   }, []);
 
-  // Load any external URL through real Service Worker (/uv/service/* or /scramjet/*) + Wisp v1
+  // Load any external URL through real Service Worker (/uv/service/* or /scramjet/service/*) + BareMux
   const loadProxiedWebpage = useCallback(
     async (
       targetUrl: string,
@@ -389,8 +419,12 @@ export function BrowserApp({ payload }: Props) {
       setFrameError(false);
       const t0 = performance.now();
 
-      configureServiceWorkerWisp(wispServer, engineToUse, nodeToUse);
-      const swReady = await ensureServiceWorkerReady();
+      await ensureProxyRuntimesReady();
+      configureServiceWorkerWisp(wispServer, engineToUse, nodeToUse, DEFAULT_BARE_URL);
+      const [swReady, muxStatus] = await Promise.all([
+        ensureServiceWorkerReady(),
+        ensureBareMuxTransport(wispServer, DEFAULT_BARE_URL),
+      ]);
 
       const useDirectServiceWorkerRoute =
         swReady &&
@@ -400,15 +434,21 @@ export function BrowserApp({ payload }: Props) {
         const swRoute = getServiceWorkerProxyUrl(targetUrl, engineToUse);
         setProxiedSrcDoc('');
         setSwIframeSrc(swRoute);
-        const routePrefix = engineToUse === 'ultraviolet' ? '/uv/service/' : '/scramjet/';
-        setActiveNodeLabel(`Wisp (${wispServer}) + ${engineToUse.toUpperCase()} SW (${routePrefix})`);
+        const routePrefix = engineToUse === 'ultraviolet' ? 'uv/service/' : 'scramjet/service/';
+        const transportTag =
+          muxStatus.transport === 'epoxy-wisp'
+            ? `Epoxy Wisp (${muxStatus.endpoint})`
+            : muxStatus.transport === 'bare-fallback'
+            ? `Bare Fallback (${muxStatus.endpoint})`
+            : `SW Bare Tunnel (${muxStatus.endpoint})`;
+        setActiveNodeLabel(`${transportTag} + ${engineToUse.toUpperCase()} (${routePrefix})`);
         setLatency(Math.max(5, Math.round(performance.now() - t0)));
-        addLog(`[SW Route] Navigating iframe -> ${swRoute} via ${wispServer}`, 'sec');
+        addLog(`[SW Route] ${engineToUse.toUpperCase()} -> ${swRoute} [${transportTag}]`, 'sec');
         setTimeout(() => setIsLoading(false), 450);
         return;
       }
 
-      // Fallback or explicit Relay Node (e.g. Jina Reader, AllOrigins, CodeTabs, GCS)
+      // Fallback or explicit Relay Node (e.g. AllOrigins, CodeTabs, GCS)
       addLog(`[Proxy Cascade] Fetching ${targetUrl} via ${nodeToUse}...`, 'proxy');
       try {
         const result = await fetchHtmlViaProxyCascade(targetUrl, nodeToUse);
@@ -586,7 +626,7 @@ export function BrowserApp({ payload }: Props) {
       setLoadedUrl(url);
       setFrameError(false);
       if (url !== 'about:start' && url !== 'about:gcs' && !url.startsWith('about:') && !/(?:youtube\.com|youtu\.be)/i.test(url)) {
-        loadProxiedWebpage(url, relayNode);
+        loadProxiedWebpage(url, relayNode, engine);
       }
     }
   };
@@ -601,7 +641,7 @@ export function BrowserApp({ payload }: Props) {
       setLoadedUrl(url);
       setFrameError(false);
       if (url !== 'about:start' && url !== 'about:gcs' && !url.startsWith('about:') && !/(?:youtube\.com|youtu\.be)/i.test(url)) {
-        loadProxiedWebpage(url, relayNode);
+        loadProxiedWebpage(url, relayNode, engine);
       }
     }
   };
@@ -610,7 +650,7 @@ export function BrowserApp({ payload }: Props) {
     if (/(?:youtube\.com|youtu\.be)/i.test(loadedUrl) || loadedUrl === 'about:youtube') {
       searchYouTubeProxy(ytQuery);
     } else if (loadedUrl !== 'about:start' && loadedUrl !== 'about:gcs' && !loadedUrl.startsWith('about:')) {
-      loadProxiedWebpage(loadedUrl, relayNode);
+      loadProxiedWebpage(loadedUrl, relayNode, engine);
     } else if (loadedUrl.startsWith('about:search?q=')) {
       runSmartSearch(decodeURIComponent(loadedUrl.replace('about:search?q=', '')));
     }
@@ -852,39 +892,41 @@ export function BrowserApp({ payload }: Props) {
           ))}
         </select>
 
-        {/* Ultraviolet / Scramjet Service Worker Switcher */}
-        <div className="hidden sm:flex items-center gap-1 bg-white/[0.04] p-0.5 border border-white/[0.06]">
+        {/* Ultraviolet / Scramjet Service Worker Switcher (Always visible) */}
+        <div className="flex items-center gap-1 bg-white/[0.04] p-0.5 border border-white/[0.06] shrink-0">
           <button
+            type="button"
             onClick={() => {
               setEngine('scramjet');
-              configureServiceWorkerWisp(wispServer, 'scramjet', relayNode);
-              addLog('[SW Engine] Switched to Scramjet v3 Service Worker (/scramjet/*)', 'proxy');
+              configureServiceWorkerWisp(wispServer, 'scramjet', relayNode, DEFAULT_BARE_URL);
+              addLog('[SW Engine] Switched to Scramjet Service Worker (/scramjet/service/*)', 'proxy');
               if (!isStartPage && !isGcsGatewayPage && !loadedUrl.startsWith('about:')) {
                 loadProxiedWebpage(loadedUrl, relayNode, 'scramjet');
               }
             }}
-            className={`px-2 py-1 text-[11px] font-medium flex items-center gap-1 transition ${
+            className={`px-2 py-1 text-[11px] font-medium flex items-center gap-1 transition cursor-pointer ${
               engine === 'scramjet' ? 'bg-cyan-500 text-black font-semibold' : 'text-white/60 hover:text-white'
             }`}
           >
             <Icon name="Zap" size={12} />
-            <span>Scramjet SW</span>
+            <span>Scramjet</span>
           </button>
           <button
+            type="button"
             onClick={() => {
               setEngine('ultraviolet');
-              configureServiceWorkerWisp(wispServer, 'ultraviolet', relayNode);
-              addLog('[SW Engine] Switched to Ultraviolet v3 Service Worker (/uv/service/*)', 'sec');
+              configureServiceWorkerWisp(wispServer, 'ultraviolet', relayNode, DEFAULT_BARE_URL);
+              addLog('[SW Engine] Switched to Ultraviolet Service Worker (/uv/service/*)', 'sec');
               if (!isStartPage && !isGcsGatewayPage && !loadedUrl.startsWith('about:')) {
                 loadProxiedWebpage(loadedUrl, relayNode, 'ultraviolet');
               }
             }}
-            className={`px-2 py-1 text-[11px] font-medium flex items-center gap-1 transition ${
+            className={`px-2 py-1 text-[11px] font-medium flex items-center gap-1 transition cursor-pointer ${
               engine === 'ultraviolet' ? 'bg-purple-600 text-white font-semibold' : 'text-white/60 hover:text-white'
             }`}
           >
             <Icon name="Shield" size={12} />
-            <span>Ultraviolet SW</span>
+            <span>Ultraviolet</span>
           </button>
         </div>
 
@@ -908,7 +950,7 @@ export function BrowserApp({ payload }: Props) {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <span className="font-semibold text-cyan-300">
-                Wisp v1 Multiplexer + {engine === 'ultraviolet' ? 'Ultraviolet (/uv/service/*)' : 'Scramjet (/scramjet/*)'} Service Worker
+                Wisp v1 Multiplexer + {engine === 'ultraviolet' ? 'Ultraviolet (/uv/service/*)' : 'Scramjet (/scramjet/service/*)'} Service Worker
               </span>
               <span className="ml-2 text-[10px] font-mono text-white/50">({wispModeLabel})</span>
             </div>
@@ -1015,7 +1057,7 @@ export function BrowserApp({ payload }: Props) {
             }}
             className="ml-auto px-2.5 py-0.5 text-[10px] font-mono bg-cyan-500/15 hover:bg-cyan-500/30 text-cyan-300 transition shrink-0"
           >
-            SW切替: {engine === 'scramjet' ? 'Scramjet -> Ultraviolet (/uv/service/)' : 'Ultraviolet -> Scramjet (/scramjet/)'}
+            SW切替: {engine === 'scramjet' ? 'Scramjet -> Ultraviolet (/uv/service/)' : 'Ultraviolet -> Scramjet (/scramjet/service/)'}
           </button>
         )}
       </div>
@@ -1390,8 +1432,42 @@ export function BrowserApp({ payload }: Props) {
                 </div>
                 <h1 className="text-2xl font-semibold tracking-tight text-white">Glasispect Wisp + SW Browser</h1>
                 <p className="text-xs text-white/50">
-                  Wisp v1 Multiplexer + Service Worker Ultraviolet (/uv/service/) &amp; Scramjet (/scramjet/) 搭載
+                  Wisp / BareMux (Epoxy + Bare Fallback) + Ultraviolet (/uv/service/) &amp; Scramjet (/scramjet/service/) 搭載
                 </p>
+                <div className="inline-flex items-center gap-1 bg-white/[0.04] p-1 border border-white/10 mt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEngine('scramjet');
+                      configureServiceWorkerWisp(wispServer, 'scramjet', relayNode, DEFAULT_BARE_URL);
+                      addLog('[Start Page] Proxy engine selected: Scramjet (/scramjet/service/)', 'proxy');
+                    }}
+                    className={`px-3 py-1 text-xs font-medium flex items-center gap-1.5 transition cursor-pointer ${
+                      engine === 'scramjet'
+                        ? 'bg-cyan-500 text-black font-semibold'
+                        : 'text-white/65 hover:text-white'
+                    }`}
+                  >
+                    <Icon name="Zap" size={12} />
+                    <span>Scramjet</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEngine('ultraviolet');
+                      configureServiceWorkerWisp(wispServer, 'ultraviolet', relayNode, DEFAULT_BARE_URL);
+                      addLog('[Start Page] Proxy engine selected: Ultraviolet (/uv/service/)', 'sec');
+                    }}
+                    className={`px-3 py-1 text-xs font-medium flex items-center gap-1.5 transition cursor-pointer ${
+                      engine === 'ultraviolet'
+                        ? 'bg-purple-600 text-white font-semibold'
+                        : 'text-white/65 hover:text-white'
+                    }`}
+                  >
+                    <Icon name="Shield" size={12} />
+                    <span>Ultraviolet</span>
+                  </button>
+                </div>
               </div>
 
               <form
@@ -1414,7 +1490,7 @@ export function BrowserApp({ payload }: Props) {
                   type="submit"
                   className="px-4 py-1.5 bg-cyan-500 hover:bg-cyan-400 text-black text-xs font-bold shrink-0 transition"
                 >
-                  Wisp SWで開く
+                  {engine === 'ultraviolet' ? 'UV で開く' : 'Scramjet で開く'}
                 </button>
               </form>
 

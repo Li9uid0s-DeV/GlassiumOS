@@ -45,7 +45,7 @@ export type AppId =
   | 'sudoku'
   | 'periodic'
   | 'dictionary'
-  | 'entertainment'
+  | 'chat'
   | 'sysinfo'
   | 'sonicstudio'
   | 'glassexcel'
@@ -88,7 +88,7 @@ export interface TaskbarApp {
 
 export const TASKBAR_APPS: TaskbarApp[] = [
   { appId: 'browser', label: 'Browser', icon: 'Globe' },
-  { appId: 'entertainment', label: 'Entertainment', icon: 'Tv' },
+  { appId: 'chat', label: 'Glassium Chat', icon: 'MessageSquare' },
   { appId: 'synth', label: 'Music', icon: 'Music' },
   { appId: 'notepad', label: 'Editor', icon: 'FileText' },
   { appId: 'terminal', label: 'Terminal', icon: 'SquareTerminal' },
