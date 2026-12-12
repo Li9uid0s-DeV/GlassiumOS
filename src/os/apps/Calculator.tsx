@@ -79,7 +79,7 @@ function simulateContextFormulaLocally(prompt: string, savedVars: TaggedVariable
   let enrichedText = text;
   savedVars.forEach((v) => {
     if (enrichedText.includes(v.tag)) {
-      enrichedText = enrichedText.replaceAll(v.tag, `${v.value}`);
+      enrichedText = enrichedText.split(v.tag).join(`${v.value}`);
     }
   });
 

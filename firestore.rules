@@ -1,0 +1,112 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function hasOnlyAllowedKeys(allowedKeys) {
+      return request.resource.data.keys().hasOnly(allowedKeys);
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+    function isValidUserDoc(data) {
+      return data.profile is map
+        && isValidString(data.profile.name, 1, 80)
+        && isValidString(data.profile.avatar, 1, 200000);
+    }
+
+    function isValidLiveClipDoc(data) {
+      return data.clips is list
+        && data.clips.size() <= 20;
+    }
+
+    function isValidChatMessage(data) {
+      return hasOnlyAllowedKeys(['uid', 'user', 'avatar', 'text', 'timestamp', 'serverTime'])
+        && data.uid == request.auth.uid
+        && isValidString(data.user, 1, 80)
+        && isValidString(data.text, 1, 2000)
+        && data.timestamp is number;
+    }
+
+    function isValidVoiceParticipant(data, participantUid) {
+      return hasOnlyAllowedKeys(['uid', 'name', 'muted', 'camOn', 'screenSharing', 'joinedAt'])
+        && data.uid == request.auth.uid
+        && participantUid == request.auth.uid
+        && isValidString(data.name, 1, 80)
+        && data.joinedAt is number;
+    }
+
+    function isValidSignal(data) {
+      return hasOnlyAllowedKeys(['fromUid', 'toUid', 'type', 'payload', 'createdAt'])
+        && data.fromUid == request.auth.uid
+        && isValidString(data.toUid, 1, 128)
+        && data.type in ['offer', 'answer', 'candidate']
+        && isValidString(data.payload, 1, 32000)
+        && data.createdAt is number;
+    }
+
+    // ===============================================================
+    // Rules
+    // ===============================================================
+    match /users/{userId} {
+      allow read: if isOwner(userId);
+      allow create, update: if isOwner(userId)
+        && hasOnlyAllowedKeys(['profile', 'settings', 'updatedAt'])
+        && isValidUserDoc(request.resource.data);
+      allow delete: if isOwner(userId);
+
+      match /data/{docId} {
+        allow read: if isOwner(userId);
+        allow create, update: if isOwner(userId)
+          && docId == 'liveclip'
+          && hasOnlyAllowedKeys(['clips', 'updatedAt'])
+          && isValidLiveClipDoc(request.resource.data);
+        allow delete: if isOwner(userId);
+      }
+    }
+
+    match /channels/{channelId}/messages/{messageId} {
+      allow read: if isAuthenticated() && channelId in ['general', 'random', 'links'];
+      allow create: if isAuthenticated()
+        && channelId in ['general', 'random', 'links']
+        && isValidChatMessage(request.resource.data);
+      allow update: if isAuthenticated()
+        && resource.data.uid == request.auth.uid
+        && isValidChatMessage(request.resource.data);
+      allow delete: if isAuthenticated() && resource.data.uid == request.auth.uid;
+    }
+
+    match /voiceRooms/{roomId} {
+      allow read: if isAuthenticated();
+
+      match /participants/{participantUid} {
+        allow read: if isAuthenticated();
+        allow create, update: if isOwner(participantUid)
+          && isValidVoiceParticipant(request.resource.data, participantUid);
+        allow delete: if isOwner(participantUid);
+      }
+
+      match /signals/{signalId} {
+        allow read: if isAuthenticated()
+          && (resource.data.toUid == request.auth.uid || resource.data.fromUid == request.auth.uid);
+        allow create: if isAuthenticated() && isValidSignal(request.resource.data);
+        allow delete: if isAuthenticated()
+          && (resource.data.toUid == request.auth.uid || resource.data.fromUid == request.auth.uid);
+      }
+    }
+  }
+}

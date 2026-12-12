@@ -2,8 +2,23 @@ import React, { useState, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Icon } from './Icon';
 import { soundService } from './soundService';
-import { UserProfile, UIStyle, Theme } from './types';
-import { DEFAULT_VECTOR_AVATARS, AvatarRenderer } from './avatarIcons';
+import { UserProfile, UIStyle } from './types';
+import { Theme } from './OSContext';
+import { DEFAULT_VECTOR_AVATARS } from './avatarIcons';
+import {
+  auth,
+  googleProvider,
+  signInWithPopup,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  db,
+  doc,
+  getDoc,
+  setDoc,
+  serverTimestamp,
+  OperationType,
+  handleFirestoreError,
+} from './firebaseService';
 
 export interface InitialSetupResult {
   user: UserProfile;
@@ -20,17 +35,6 @@ export interface InitialSetupWizardProps {
   initialAccent?: string;
 }
 
-const ACCENT_PRESETS = [
-  { hex: '#06b6d4', name: 'Glassium Cyan (標準)' },
-  { hex: '#3b82f6', name: 'Electric Blue' },
-  { hex: '#8b5cf6', name: 'Hyper Purple' },
-  { hex: '#ec4899', name: 'Neon Pink' },
-  { hex: '#10b981', name: 'Aurora Emerald' },
-  { hex: '#f59e0b', name: 'Golden Amber' },
-  { hex: '#ef4444', name: 'Ruby Red' },
-  { hex: '#14b8a6', name: 'Deep Teal' },
-];
-
 const UI_STYLE_OPTIONS: Array<{
   id: UIStyle;
   title: string;
@@ -38,592 +42,464 @@ const UI_STYLE_OPTIONS: Array<{
   desc: string;
 }> = [
   {
-    id: 'liquid-glass',
-    title: 'iOS 27 Liquid Glass (推奨)',
-    sub: '流体ガラス & ゼロボーダー',
-    desc: '光学的透過・屈折と深度効果を備えた Glassium OS 最先端の近未来UIスタイル。',
+    id: 'glassium',
+    title: 'GlasispectUI (推奨)',
+    sub: 'Zero Border Line · 流体ガラス',
+    desc: '光学的透過・屈折と深度効果を備えた GlassiumOS 5 標準の近未来UIスタイル。',
   },
   {
-    id: 'acrylic',
-    title: 'Fluent Acrylic',
-    sub: 'Windows 11 アクリル調',
-    desc: '美しく洗練されたソフトブラーと均整の取れたタスクバー・ウィンドウ構成。',
+    id: 'macos',
+    title: 'macOS Liquid Aqua',
+    sub: 'Human Interface Guidelines',
+    desc: 'フロストすりガラスと3色ウィンドウボタンによる洗練された空間UI。',
   },
   {
-    id: 'mica',
-    title: 'Mica Alt',
-    sub: '高コントラスト・マイカ調',
-    desc: '壁紙の色調を自然に馴染ませる落ち着いたデスクトップテクスチャ。',
+    id: 'one-ui',
+    title: 'One UI Comfort',
+    sub: 'Reachability Curve',
+    desc: '指の届きやすい配置と滑らかなスクワークル形状を備えた快適レイアウト。',
   },
   {
-    id: 'neumorphic',
-    title: 'Soft Neumorphism',
-    sub: '立体エンボス・ソフトシャドウ',
-    desc: '物理的な押し込み感とやわらかな光と影の質感を再現。',
-  },
-];
-
-const THEME_OPTIONS: Array<{
-  id: Theme;
-  title: string;
-  sub: string;
-  bgPreview: string;
-}> = [
-  {
-    id: 'dark',
-    title: 'Deep Dark (推奨)',
-    sub: 'ディープスペース・ダーク',
-    bgPreview: 'from-slate-950 via-slate-900 to-slate-950',
-  },
-  {
-    id: 'amoled',
-    title: 'Pure Black (AMOLED)',
-    sub: '純黒・漆黒コントラスト',
-    bgPreview: 'from-black via-zinc-950 to-black',
-  },
-  {
-    id: 'light',
-    title: 'Snow Light',
-    sub: 'クリーン・スノーライト',
-    bgPreview: 'from-slate-100 via-white to-slate-200',
-  },
-  {
-    id: 'cyber',
-    title: 'Neon Cyber',
-    sub: 'サイバーパンク・ネオン',
-    bgPreview: 'from-purple-950 via-slate-950 to-cyan-950',
+    id: 'miui',
+    title: 'MIUI Alive / HyperOS',
+    sub: 'Alive Aesthetics',
+    desc: '超楕円カードとリアルな光沢を備えた躍動感のあるビジュアルスタイル。',
   },
 ];
 
 export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
   onComplete,
   initialUser,
-  initialUiStyle = 'liquid-glass',
+  initialUiStyle = 'glassium',
   initialTheme = 'dark',
   initialAccent = '#06b6d4',
 }) => {
-  const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
-
-  // Step 1: Account, Avatar & Password
-  const [name, setName] = useState(initialUser?.name || 'Glassium User');
-  const [selectedAvatar, setSelectedAvatar] = useState(
-    initialUser?.avatar || DEFAULT_VECTOR_AVATARS[0].id
-  );
+  const [authMode, setAuthMode] = useState<'gateway' | 'email-signin' | 'email-signup' | 'wizard'>('gateway');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
-  const [passwordError, setPasswordError] = useState('');
+  const [authError, setAuthError] = useState('');
+  const [isAuthenticating, setIsAuthenticating] = useState(false);
+
+  const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
+  const [name, setName] = useState(initialUser?.name || 'Glassium User');
+  const [selectedAvatar, setSelectedAvatar] = useState(initialUser?.avatar || DEFAULT_VECTOR_AVATARS[0].id);
+  const [chosenUiStyle, setChosenUiStyle] = useState<UIStyle>(initialUiStyle);
+  const [chosenTheme, setChosenTheme] = useState<Theme>(initialTheme);
+  const [chosenAccent] = useState<string>(initialAccent);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Step 2: UI Style
-  const [chosenUiStyle, setChosenUiStyle] = useState<UIStyle>(initialUiStyle);
+  const proceedWithUser = async (_profile: UserProfile, isGuest: boolean) => {
+    if (!isGuest && auth.currentUser) {
+      const userPath = `users/${auth.currentUser.uid}`;
+      try {
+        const userRef = doc(db, 'users', auth.currentUser.uid);
+        const snap = await getDoc(userRef);
+        if (snap.exists()) {
+          const data = snap.data();
+          if (data.profile && data.settings) {
+            onComplete({
+              user: data.profile as UserProfile,
+              uiStyle: (data.settings.uiStyle as UIStyle) || initialUiStyle,
+              theme: (data.settings.theme as Theme) || initialTheme,
+              accentColor: (data.settings.accentColor as string) || initialAccent,
+            });
+            return;
+          }
+        }
+      } catch (err) {
+        console.warn('Firestore user profile lookup fallback:', err);
+      }
+      void userPath;
+    }
+    // Guest or first-time login -> 4-step initial setup wizard
+    setAuthMode('wizard');
+  };
 
-  // Step 3: Theme & Accent Color
-  const [chosenTheme, setChosenTheme] = useState<Theme>(initialTheme);
-  const [chosenAccent, setChosenAccent] = useState<string>(initialAccent);
+  const handleGoogleLogin = async () => {
+    setIsAuthenticating(true);
+    setAuthError('');
+    try {
+      const res = await signInWithPopup(auth, googleProvider);
+      const profile: UserProfile = {
+        name: res.user.displayName || 'Google User',
+        avatar: res.user.photoURL || DEFAULT_VECTOR_AVATARS[0].id,
+        createdAt: Date.now(),
+      };
+      setName(profile.name);
+      setSelectedAvatar(profile.avatar);
+      await proceedWithUser(profile, false);
+    } catch (err: unknown) {
+      setAuthError((err as Error).message || 'Google ログインに失敗しました');
+    } finally {
+      setIsAuthenticating(false);
+    }
+  };
 
-  // Handle custom image upload and resize to clean 128x128 thumbnail
+  const handleEmailAuth = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsAuthenticating(true);
+    setAuthError('');
+    try {
+      if (authMode === 'email-signup') {
+        await createUserWithEmailAndPassword(auth, email, password);
+      } else {
+        await signInWithEmailAndPassword(auth, email, password);
+      }
+      const profile: UserProfile = {
+        name: email.split('@')[0] || 'Email User',
+        avatar: DEFAULT_VECTOR_AVATARS[0].id,
+        createdAt: Date.now(),
+      };
+      setName(profile.name);
+      await proceedWithUser(profile, false);
+    } catch (err: unknown) {
+      setAuthError((err as Error).message || '認証エラーが発生しました');
+    } finally {
+      setIsAuthenticating(false);
+    }
+  };
+
+  const handleGuestLogin = () => {
+    soundService.playOpen();
+    const profile: UserProfile = {
+      name: 'Glassium Guest',
+      avatar: DEFAULT_VECTOR_AVATARS[0].id,
+      createdAt: Date.now(),
+    };
+    setName(profile.name);
+    setAuthMode('wizard');
+  };
+
   const handleCustomAvatarUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      soundService.playNotify();
-      return;
-    }
-
     const reader = new FileReader();
     reader.onload = (event) => {
-      const img = new Image();
-      img.onload = () => {
-        const canvas = document.createElement('canvas');
-        canvas.width = 128;
-        canvas.height = 128;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return;
-        const minDim = Math.min(img.width, img.height);
-        const sx = (img.width - minDim) / 2;
-        const sy = (img.height - minDim) / 2;
-        ctx.drawImage(img, sx, sy, minDim, minDim, 0, 0, 128, 128);
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
-        setSelectedAvatar(dataUrl);
-        soundService.playOpen();
-      };
-      img.src = event.target?.result as string;
+      setSelectedAvatar(event.target?.result as string);
+      soundService.playOpen();
     };
     reader.readAsDataURL(file);
   };
 
-  const handleNextStep1 = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!name.trim()) {
-      setName('Glassium User');
-    }
-    if (password && password !== confirmPassword) {
-      setPasswordError('確認用パスワードと一致しません');
-      soundService.playNotify();
-      return;
-    }
-    setPasswordError('');
-    soundService.playClick();
-    setStep(2);
-  };
-
-  const handleFinish = () => {
+  const handleFinish = async () => {
     soundService.playOpen();
     const finalProfile: UserProfile = {
-      name: name.trim() || 'Glassium User',
+      name: (name.trim() || 'Glassium User').slice(0, 80),
       avatar: selectedAvatar,
-      password: password ? password : undefined,
       createdAt: Date.now(),
     };
 
-    onComplete({
+    const finalResult: InitialSetupResult = {
       user: finalProfile,
       uiStyle: chosenUiStyle,
       theme: chosenTheme,
       accentColor: chosenAccent,
-    });
+    };
+
+    if (auth.currentUser) {
+      const path = `users/${auth.currentUser.uid}`;
+      try {
+        await setDoc(doc(db, 'users', auth.currentUser.uid), {
+          profile: finalProfile,
+          settings: { uiStyle: chosenUiStyle, theme: chosenTheme, accentColor: chosenAccent },
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err) {
+        try {
+          handleFirestoreError(err, OperationType.WRITE, path);
+        } catch {
+          // continue into desktop even if cloud save fails
+        }
+      }
+    }
+
+    onComplete(finalResult);
   };
 
   return (
     <div className="fixed inset-0 z-[200] flex items-center justify-center p-4 select-none overflow-y-auto">
-      {/* Immersive background with dynamic ambient glow */}
-      <div className="fixed inset-0 bg-slate-950/85 backdrop-blur-3xl" />
-      <div
-        className="fixed -top-32 -left-32 w-96 h-96 rounded-full blur-[110px] opacity-60 pointer-events-none transition-colors duration-500"
-        style={{ background: chosenAccent }}
-      />
-      <div className="fixed -bottom-32 -right-32 w-96 h-96 rounded-full blur-[110px] opacity-40 bg-fuchsia-600 pointer-events-none" />
+      {/* Translucent overlay preserving live desktop wallpaper behind the floating card */}
+      <div className="fixed inset-0 bg-slate-950/35 backdrop-blur-md pointer-events-none" />
 
-      {/* Hidden file input for uploading custom images */}
-      <input
-        type="file"
-        ref={fileInputRef}
-        accept="image/*"
-        onChange={handleCustomAvatarUpload}
-        className="hidden"
-      />
+      <input type="file" ref={fileInputRef} accept="image/*" onChange={handleCustomAvatarUpload} className="hidden" />
 
-      {/* Main Setup Card */}
+      {/* Centered Compact Floating Glassmorphism Card (~440px) */}
       <motion.div
-        initial={{ opacity: 0, scale: 0.94, y: 20 }}
+        initial={{ opacity: 0, scale: 0.94, y: 18 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
-        transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
-        className="relative z-10 w-full max-w-xl rounded-3xl bg-slate-900/90 border border-white/20 shadow-[0_25px_70px_rgba(0,0,0,0.7)] text-white overflow-hidden p-6 sm:p-8"
+        transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+        className="relative z-10 w-full max-w-[440px] rounded-3xl bg-slate-900/75 backdrop-blur-2xl border border-white/25 shadow-[0_28px_80px_rgba(0,0,0,0.65)] text-white overflow-hidden p-6 sm:p-7"
       >
-        {/* Top Header & Progress Stepper */}
-        <div className="flex items-center justify-between border-b border-white/10 pb-5 mb-6">
-          <div className="flex items-center gap-3">
-            <div
-              className="w-10 h-10 rounded-2xl flex items-center justify-center shadow-lg transition-colors"
-              style={{ background: chosenAccent }}
-            >
-              <Icon name="Sparkles" size={20} className="text-slate-950 font-bold" />
-            </div>
+        {authMode === 'gateway' && (
+          <div className="space-y-6 text-center">
             <div>
-              <div className="text-[10px] font-mono tracking-widest uppercase text-cyan-300 font-bold">
-                GLASSIUM OS · INITIAL SETUP
+              <div className="text-[10px] font-mono tracking-widest uppercase text-cyan-300 font-bold mb-1">
+                GLASSIUM OS 5
               </div>
-              <h2 className="text-lg font-black tracking-tight text-white">
-                {step === 1 && 'アカウントとセキュリティの作成'}
-                {step === 2 && 'UI スタイルの選択'}
-                {step === 3 && 'テーマとアクセントカラーの選択'}
-                {step === 4 && 'セットアップ完了'}
-              </h2>
+              <h1 className="text-xl font-black tracking-tight text-white">次世代クラウドWebOSへようこそ</h1>
+              <p className="text-xs text-white/65 mt-1">サインインまたはゲストモードでスタート</p>
+            </div>
+
+            {authError && (
+              <div className="p-3 rounded-xl bg-rose-500/20 border border-rose-500/30 text-rose-200 text-xs">{authError}</div>
+            )}
+
+            <div className="space-y-3">
+              <button
+                type="button"
+                onClick={handleGoogleLogin}
+                disabled={isAuthenticating}
+                className="w-full py-3 px-4 rounded-2xl bg-white hover:bg-slate-100 text-slate-950 font-bold text-xs shadow-lg transition flex items-center justify-center gap-2.5 cursor-pointer"
+              >
+                <Icon name="Globe" size={16} className="text-blue-600" />
+                <span>Continue with Google (Gmail)</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthError('');
+                  setAuthMode('email-signin');
+                }}
+                className="w-full py-3 px-4 rounded-2xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs border border-white/15 transition flex items-center justify-center gap-2.5 cursor-pointer"
+              >
+                <Icon name="Key" size={16} className="text-cyan-300" />
+                <span>Continue with Email</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleGuestLogin}
+                className="w-full py-3 px-4 rounded-2xl bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-200 font-bold text-xs border border-cyan-400/35 transition flex items-center justify-center gap-2.5 cursor-pointer"
+              >
+                <Icon name="User" size={16} className="text-cyan-300" />
+                <span>Continue as Guest</span>
+              </button>
             </div>
           </div>
+        )}
 
-          {/* Stepper Dots */}
-          <div className="flex items-center gap-2">
-            {[1, 2, 3, 4].map((s) => (
-              <div
-                key={s}
-                className={`h-2 rounded-full transition-all duration-300 ${
-                  step === s
-                    ? 'w-6 bg-cyan-400'
-                    : s < step
-                    ? 'w-2 bg-white/50'
-                    : 'w-2 bg-white/15'
-                }`}
+        {(authMode === 'email-signin' || authMode === 'email-signup') && (
+          <form onSubmit={handleEmailAuth} className="space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-white/10">
+              <div className="font-bold text-sm">
+                {authMode === 'email-signin' ? 'Email Sign In' : 'Create Account'}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthError('');
+                  setAuthMode('gateway');
+                }}
+                className="text-xs text-white/60 hover:text-white cursor-pointer"
+              >
+                戻る
+              </button>
+            </div>
+
+            {authError && (
+              <div className="p-3 rounded-xl bg-rose-500/20 border border-rose-500/30 text-rose-200 text-xs">{authError}</div>
+            )}
+
+            <div>
+              <label className="block text-xs font-bold text-white/80 mb-1">Email Address</label>
+              <input
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="name@example.com"
+                className="w-full px-4 py-2.5 rounded-xl bg-black/50 border border-white/20 text-white text-xs outline-none focus:border-cyan-400"
+                required
               />
-            ))}
-          </div>
-        </div>
+            </div>
 
-        {/* STEP 1: ACCOUNT & PASSWORD SETTING */}
-        <AnimatePresence mode="wait">
-          {step === 1 && (
-            <motion.form
-              key="step-1"
-              initial={{ opacity: 0, x: 20 }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: -20 }}
-              onSubmit={handleNextStep1}
-              className="space-y-5"
+            <div>
+              <label className="block text-xs font-bold text-white/80 mb-1">Password</label>
+              <input
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="••••••••"
+                className="w-full px-4 py-2.5 rounded-xl bg-black/50 border border-white/20 text-white text-xs outline-none focus:border-cyan-400"
+                required
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={isAuthenticating}
+              className="w-full py-3 rounded-2xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-black text-xs shadow-lg transition cursor-pointer mt-2"
             >
-              {/* Avatar Selection & Custom Upload */}
-              <div>
-                <div className="flex items-center justify-between mb-2">
-                  <label className="text-xs font-bold text-white/80">
-                    アイコンを選択または画像アップロード
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="px-3 py-1 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-300/40 text-cyan-200 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
-                  >
-                    <Icon name="Upload" size={13} />
-                    <span>自分の画像をアップロード</span>
-                  </button>
-                </div>
+              {authMode === 'email-signin' ? 'Sign In' : 'Sign Up & Continue'}
+            </button>
 
-                {/* Current Avatar Preview & Vector Presets Grid */}
-                <div className="flex items-center gap-3.5 p-3 rounded-2xl bg-black/40 border border-white/15">
-                  <div className="relative shrink-0">
-                    <AvatarRenderer avatar={selectedAvatar} size={54} />
-                    <div className="absolute -bottom-1 -right-1 px-1.5 py-0.5 rounded-full bg-cyan-400 text-slate-950 text-[9px] font-black uppercase">
-                      Active
-                    </div>
+            <div className="text-center pt-2">
+              <button
+                type="button"
+                onClick={() => setAuthMode(authMode === 'email-signin' ? 'email-signup' : 'email-signin')}
+                className="text-xs text-cyan-300 hover:underline cursor-pointer"
+              >
+                {authMode === 'email-signin' ? 'アカウントをお持ちでない場合は新規登録' : 'すでにアカウントをお持ちの場合はサインイン'}
+              </button>
+            </div>
+          </form>
+        )}
+
+        {authMode === 'wizard' && (
+          <div>
+            <div className="flex items-center justify-between border-b border-white/10 pb-4 mb-5">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-xl flex items-center justify-center bg-cyan-400 text-slate-950 font-bold">
+                  <Icon name="Sparkles" size={16} />
+                </div>
+                <div>
+                  <div className="text-[10px] font-mono tracking-widest text-cyan-300 font-bold">SETUP WIZARD</div>
+                  <h2 className="text-sm font-bold">
+                    {step === 1 && 'プロフィール設定'}
+                    {step === 2 && 'UIスタイル選択'}
+                    {step === 3 && 'テーマ選択'}
+                    {step === 4 && '準備完了'}
+                  </h2>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                {[1, 2, 3, 4].map((s) => (
+                  <div key={s} className={`h-1.5 rounded-full transition-all ${step === s ? 'w-5 bg-cyan-400' : 'w-1.5 bg-white/20'}`} />
+                ))}
+              </div>
+            </div>
+
+            <AnimatePresence mode="wait">
+              {step === 1 && (
+                <div key="step1" className="space-y-4">
+                  <div>
+                    <label className="block text-xs font-bold text-white/80 mb-1.5">ユーザー名</label>
+                    <input
+                      type="text"
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      className="w-full px-4 py-2.5 rounded-xl bg-black/45 border border-white/20 text-white text-xs outline-none focus:border-cyan-400"
+                    />
                   </div>
 
-                  <div className="flex-1 overflow-x-auto py-1">
-                    <div className="flex items-center gap-2">
+                  <div>
+                    <label className="block text-xs font-bold text-white/80 mb-1.5">アバターアイコン</label>
+                    <div className="flex items-center gap-2 overflow-x-auto py-1">
                       {DEFAULT_VECTOR_AVATARS.map((av) => (
                         <button
                           key={av.id}
                           type="button"
-                          onClick={() => {
-                            setSelectedAvatar(av.id);
-                            soundService.playClick();
-                          }}
-                          className={`w-11 h-11 rounded-2xl p-1.5 border transition shrink-0 cursor-pointer ${
-                            selectedAvatar === av.id
-                              ? 'bg-white/20 border-cyan-400 scale-105 shadow-md'
-                              : 'bg-white/5 hover:bg-white/10 border-white/10'
+                          onClick={() => setSelectedAvatar(av.id)}
+                          className={`w-10 h-10 rounded-xl p-1 border transition shrink-0 cursor-pointer ${
+                            selectedAvatar === av.id ? 'border-cyan-400 bg-white/20' : 'border-white/10 bg-white/5'
                           }`}
-                          title={`${av.name} (${av.sub})`}
                         >
                           {av.svg}
                         </button>
                       ))}
                     </div>
                   </div>
-                </div>
-              </div>
 
-              {/* Username Input */}
-              <div>
-                <label className="block text-xs font-bold text-white/80 mb-1.5">
-                  ユーザー名（表示名）
-                </label>
-                <input
-                  type="text"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="ユーザー名を入力..."
-                  className="w-full px-4 py-2.5 rounded-2xl bg-black/45 border border-white/20 text-white text-sm outline-none focus:border-cyan-400"
-                  required
-                />
-              </div>
-
-              {/* Password Setting (Optional!) */}
-              <div className="p-4 rounded-2xl bg-white/[0.04] border border-white/15 space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <Icon name="Key" size={15} className="text-cyan-300" />
-                    <span className="text-xs font-bold text-white">
-                      パスワードの設定（任意）
-                    </span>
-                  </div>
-                  <span className="text-[10px] font-mono px-2 py-0.5 rounded-md bg-white/10 text-white/70">
-                    設定なしもOK
-                  </span>
-                </div>
-                <p className="text-[11px] text-white/60 leading-relaxed">
-                  ※ パスワードを設定するとロック画面で解除時にパスワードが必要になります。空白のままにすると、ワンクリックで即座にロック解除できます。
-                </p>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                  <div>
-                    <label className="block text-[10px] text-white/60 mb-1">
-                      パスワード
-                    </label>
-                    <input
-                      type="password"
-                      value={password}
-                      onChange={(e) => {
-                        setPassword(e.target.value);
-                        setPasswordError('');
-                      }}
-                      placeholder="パスワード（省略可能）"
-                      className="w-full px-3 py-2 rounded-xl bg-black/50 border border-white/15 text-white text-xs outline-none focus:border-cyan-400"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[10px] text-white/60 mb-1">
-                      パスワード再確認
-                    </label>
-                    <input
-                      type="password"
-                      value={confirmPassword}
-                      onChange={(e) => {
-                        setConfirmPassword(e.target.value);
-                        setPasswordError('');
-                      }}
-                      placeholder="再確認用"
-                      className="w-full px-3 py-2 rounded-xl bg-black/50 border border-white/15 text-white text-xs outline-none focus:border-cyan-400"
-                    />
-                  </div>
-                </div>
-
-                {passwordError && (
-                  <div className="text-[11px] font-bold text-rose-400">{passwordError}</div>
-                )}
-              </div>
-
-              {/* Actions */}
-              <div className="flex justify-end pt-2">
-                <button
-                  type="submit"
-                  className="px-6 py-2.5 rounded-2xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-black text-xs shadow-lg hover:scale-105 active:scale-95 transition flex items-center gap-1.5 cursor-pointer"
-                >
-                  <span>次へ（UI スタイル）</span>
-                  <Icon name="ArrowRight" size={14} />
-                </button>
-              </div>
-            </motion.form>
-          )}
-
-          {/* STEP 2: UI STYLE SELECTION */}
-          {step === 2 && (
-            <motion.div
-              key="step-2"
-              initial={{ opacity: 0, x: 20 }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: -20 }}
-              className="space-y-4"
-            >
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {UI_STYLE_OPTIONS.map((opt) => {
-                  const isSelected = chosenUiStyle === opt.id;
-                  return (
+                  <div className="flex justify-end pt-2">
                     <button
-                      key={opt.id}
                       type="button"
-                      onClick={() => {
-                        setChosenUiStyle(opt.id);
-                        soundService.playClick();
-                      }}
-                      className={`p-4 rounded-2xl border text-left transition cursor-pointer flex flex-col justify-between ${
-                        isSelected
-                          ? 'bg-cyan-400/15 border-cyan-400 shadow-[0_0_20px_rgba(6,182,212,0.25)]'
-                          : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/10'
-                      }`}
+                      onClick={() => setStep(2)}
+                      className="px-5 py-2.5 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-black text-xs transition cursor-pointer flex items-center gap-1"
                     >
-                      <div>
-                        <div className="flex items-center justify-between mb-1">
-                          <span className="font-black text-xs text-white">{opt.title}</span>
-                          {isSelected && (
-                            <Icon name="Check" size={14} className="text-cyan-300" />
-                          )}
-                        </div>
-                        <div className="text-[10px] text-cyan-200/90 font-bold mb-1.5">
-                          {opt.sub}
-                        </div>
-                        <p className="text-[11px] text-white/65 leading-relaxed">{opt.desc}</p>
-                      </div>
+                      <span>次へ</span>
+                      <Icon name="ArrowRight" size={13} />
                     </button>
-                  );
-                })}
-              </div>
+                  </div>
+                </div>
+              )}
 
-              <div className="flex justify-between pt-4">
-                <button
-                  type="button"
-                  onClick={() => setStep(1)}
-                  className="px-5 py-2 rounded-2xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold transition cursor-pointer"
-                >
-                  戻る
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    soundService.playClick();
-                    setStep(3);
-                  }}
-                  className="px-6 py-2.5 rounded-2xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-black text-xs shadow-lg hover:scale-105 active:scale-95 transition flex items-center gap-1.5 cursor-pointer"
-                >
-                  <span>次へ（テーマ & カラー）</span>
-                  <Icon name="ArrowRight" size={14} />
-                </button>
-              </div>
-            </motion.div>
-          )}
-
-          {/* STEP 3: THEME & ACCENT COLOR */}
-          {step === 3 && (
-            <motion.div
-              key="step-3"
-              initial={{ opacity: 0, x: 20 }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: -20 }}
-              className="space-y-5"
-            >
-              {/* Theme selector */}
-              <div>
-                <label className="block text-xs font-bold text-white/80 mb-2">
-                  システムテーマ
-                </label>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                  {THEME_OPTIONS.map((th) => {
-                    const isSelected = chosenTheme === th.id;
-                    return (
+              {step === 2 && (
+                <div key="step2" className="space-y-3">
+                  <div className="grid grid-cols-1 gap-2">
+                    {UI_STYLE_OPTIONS.map((opt) => (
                       <button
-                        key={th.id}
+                        key={opt.id}
                         type="button"
-                        onClick={() => {
-                          setChosenTheme(th.id);
-                          soundService.playClick();
-                        }}
-                        className={`p-3 rounded-2xl border text-left transition cursor-pointer ${
-                          isSelected
-                            ? 'bg-cyan-400/20 border-cyan-400 shadow-md'
-                            : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/10'
+                        onClick={() => setChosenUiStyle(opt.id)}
+                        className={`p-3 rounded-xl border text-left transition cursor-pointer ${
+                          chosenUiStyle === opt.id ? 'bg-cyan-500/20 border-cyan-400' : 'bg-white/5 border-white/10 hover:bg-white/10'
                         }`}
                       >
-                        <div
-                          className={`w-full h-8 rounded-xl bg-gradient-to-br ${th.bgPreview} border border-white/20 mb-2`}
-                        />
-                        <div className="text-xs font-bold text-white">{th.title}</div>
-                        <div className="text-[10px] text-white/60">{th.sub}</div>
+                        <div className="font-bold text-xs">{opt.title}</div>
+                        <div className="text-[10px] text-white/60">{opt.sub}</div>
                       </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Accent Color selector */}
-              <div>
-                <label className="block text-xs font-bold text-white/80 mb-2">
-                  アクセントカラー
-                </label>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                  {ACCENT_PRESETS.map((ac) => {
-                    const isSelected = chosenAccent === ac.hex;
-                    return (
-                      <button
-                        key={ac.hex}
-                        type="button"
-                        onClick={() => {
-                          setChosenAccent(ac.hex);
-                          soundService.playClick();
-                        }}
-                        className={`p-2.5 rounded-2xl border text-left transition cursor-pointer flex items-center gap-2.5 ${
-                          isSelected
-                            ? 'border-white bg-white/15 shadow-md'
-                            : 'border-white/10 bg-white/[0.03] hover:bg-white/10'
-                        }`}
-                      >
-                        <div
-                          className="w-5 h-5 rounded-full shrink-0 shadow border border-white/40"
-                          style={{ background: ac.hex }}
-                        />
-                        <span className="text-[11px] font-bold text-white truncate">
-                          {ac.name}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="flex justify-between pt-4">
-                <button
-                  type="button"
-                  onClick={() => setStep(2)}
-                  className="px-5 py-2 rounded-2xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold transition cursor-pointer"
-                >
-                  戻る
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    soundService.playClick();
-                    setStep(4);
-                  }}
-                  className="px-6 py-2.5 rounded-2xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-black text-xs shadow-lg hover:scale-105 active:scale-95 transition flex items-center gap-1.5 cursor-pointer"
-                >
-                  <span>確認画面へ</span>
-                  <Icon name="ArrowRight" size={14} />
-                </button>
-              </div>
-            </motion.div>
-          )}
-
-          {/* STEP 4: REVIEW & CONFIRMATION */}
-          {step === 4 && (
-            <motion.div
-              key="step-4"
-              initial={{ opacity: 0, x: 20 }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: -20 }}
-              className="space-y-5"
-            >
-              <div className="p-5 rounded-3xl bg-white/[0.05] border border-white/15 space-y-4">
-                <div className="flex items-center gap-4">
-                  <div className="relative">
-                    <AvatarRenderer avatar={selectedAvatar} size={64} />
+                    ))}
                   </div>
+
+                  <div className="flex justify-between pt-2">
+                    <button type="button" onClick={() => setStep(1)} className="px-4 py-2 rounded-xl bg-white/10 text-xs cursor-pointer">
+                      戻る
+                    </button>
+                    <button type="button" onClick={() => setStep(3)} className="px-5 py-2.5 rounded-xl bg-cyan-400 text-slate-950 font-black text-xs cursor-pointer">
+                      次へ
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {step === 3 && (
+                <div key="step3" className="space-y-4">
                   <div>
-                    <div className="text-base font-black text-white">{name}</div>
-                    <div className="text-xs text-cyan-300 font-mono">
-                      {password ? '🔒 パスワード保護あり' : '🔓 パスワードなし (即時解除)'}
+                    <label className="block text-xs font-bold text-white/80 mb-2">テーマモード</label>
+                    <div className="grid grid-cols-2 gap-2">
+                      {[
+                        { id: 'dark' as const, label: 'ディープダーク' },
+                        { id: 'light' as const, label: 'スノーライト' },
+                      ].map((t) => (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => setChosenTheme(t.id)}
+                          className={`py-2.5 px-3 rounded-xl border text-xs font-bold transition cursor-pointer ${
+                            chosenTheme === t.id ? 'bg-cyan-500/25 border-cyan-400 text-white' : 'bg-white/5 border-white/10 text-white/70'
+                          }`}
+                        >
+                          {t.label}
+                        </button>
+                      ))}
                     </div>
                   </div>
-                </div>
 
-                <div className="grid grid-cols-3 gap-3 pt-3 border-t border-white/10 text-xs">
-                  <div>
-                    <div className="text-[10px] text-white/60 mb-0.5">UIスタイル</div>
-                    <div className="font-bold text-white">{chosenUiStyle}</div>
-                  </div>
-                  <div>
-                    <div className="text-[10px] text-white/60 mb-0.5">テーマ</div>
-                    <div className="font-bold text-white capitalize">{chosenTheme}</div>
-                  </div>
-                  <div>
-                    <div className="text-[10px] text-white/60 mb-0.5">アクセント</div>
-                    <div className="flex items-center gap-1.5 font-mono text-xs">
-                      <div
-                        className="w-3 h-3 rounded-full border border-white/50"
-                        style={{ background: chosenAccent }}
-                      />
-                      <span>{chosenAccent}</span>
-                    </div>
+                  <div className="flex justify-between pt-2">
+                    <button type="button" onClick={() => setStep(2)} className="px-4 py-2 rounded-xl bg-white/10 text-xs cursor-pointer">
+                      戻る
+                    </button>
+                    <button type="button" onClick={() => setStep(4)} className="px-5 py-2.5 rounded-xl bg-cyan-400 text-slate-950 font-black text-xs cursor-pointer">
+                      次へ
+                    </button>
                   </div>
                 </div>
-              </div>
+              )}
 
-              <div className="flex justify-between pt-3">
-                <button
-                  type="button"
-                  onClick={() => setStep(3)}
-                  className="px-5 py-2 rounded-2xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold transition cursor-pointer"
-                >
-                  戻る
-                </button>
-                <button
-                  type="button"
-                  onClick={handleFinish}
-                  className="px-8 py-3 rounded-2xl text-slate-950 font-black text-sm shadow-2xl hover:scale-105 active:scale-95 transition flex items-center gap-2 cursor-pointer"
-                  style={{ background: chosenAccent }}
-                >
-                  <Icon name="Sparkles" size={17} />
-                  <span>GlassiumOS を開始する</span>
-                </button>
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
+              {step === 4 && (
+                <div key="step4" className="space-y-5 text-center py-2">
+                  <div className="w-14 h-14 rounded-2xl bg-cyan-400 text-slate-950 flex items-center justify-center mx-auto shadow-lg">
+                    <Icon name="Check" size={28} />
+                  </div>
+                  <div>
+                    <h3 className="font-bold text-base text-white">セットアップ完了</h3>
+                    <p className="text-xs text-white/65 mt-1">GlassiumOS 5 のすべての機能をご利用いただけます。</p>
+                  </div>
+
+                  {/* High-contrast start button */}
+                  <button
+                    type="button"
+                    onClick={handleFinish}
+                    className="w-full py-3.5 rounded-2xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-black text-sm shadow-[0_10px_28px_rgba(34,211,238,0.45)] transition cursor-pointer"
+                  >
+                    GlassiumOS を開始する
+                  </button>
+                </div>
+              )}
+            </AnimatePresence>
+          </div>
+        )}
       </motion.div>
     </div>
   );

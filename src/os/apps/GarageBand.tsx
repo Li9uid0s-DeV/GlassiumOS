@@ -987,7 +987,12 @@ export function GarageBandApp() {
     a.download = `GarageBand_Project_${Date.now()}.wav`;
     a.click();
     URL.revokeObjectURL(url);
-    addNotification('GarageBand Studio', 'WAVオーディオファイルを書き出しました', 'Download');
+    addNotification({
+      title: 'GarageBand Studio',
+      message: 'WAVオーディオファイルを書き出しました',
+      icon: 'Download',
+      app: 'GarageBand',
+    });
   }, [addNotification, ensureAudioCtx, synthesizeProjectWavBuffer]);
 
   // 1-Click Export Track to Music App (Glassium Groove)
@@ -1043,11 +1048,12 @@ export function GarageBandApp() {
         new CustomEvent('glassium-export-track-to-music', { detail: exportedTrack })
       );
     }, 140);
-    addNotification(
-      'Music アプリへ書き出し完了',
-      `「${exportedTrack.title}」を Music アプリへ追加し再生を開始しました`,
-      'Music'
-    );
+    addNotification({
+      title: 'Music アプリへ書き出し完了',
+      message: `「${exportedTrack.title}」を Music アプリへ追加し再生を開始しました`,
+      icon: 'Music',
+      app: 'GarageBand',
+    });
   }, [
     addNotification,
     bpm,
@@ -1106,7 +1112,12 @@ export function GarageBandApp() {
       version: '5.0 u4',
     };
     saveFile(['Music', 'GarageBand'], `project_${Date.now()}.gbproj`, JSON.stringify(projectData, null, 2));
-    addNotification('GarageBand Studio', 'プロジェクトを「/Music/GarageBand/」へ保存しました', 'Save');
+    addNotification({
+      title: 'GarageBand Studio',
+      message: 'プロジェクトを「/Music/GarageBand/」へ保存しました',
+      icon: 'Save',
+      app: 'GarageBand',
+    });
   }, [addNotification, bpm, tracks, stepMatrix, saveFile]);
 
   // Song Templates

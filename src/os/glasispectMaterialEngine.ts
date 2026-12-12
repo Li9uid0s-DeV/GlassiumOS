@@ -40,6 +40,7 @@ export interface GlasispectMaterialPreset {
   scatterLobes: number; // number of diffuse scatter lobes around cursor light
   specularIntensity: number; // 0.2 -> 1.0
   surfacePattern: SurfacePatternType;
+  badgeEmoji?: string;
 }
 
 export const GLASISPECT_MATERIALS: Record<GlasispectMaterialId, GlasispectMaterialPreset> = {

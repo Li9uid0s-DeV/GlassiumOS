@@ -374,8 +374,6 @@ export function DynamicWorldWallpaper({
         if (!active || !res) return;
         const cond = res.consensusCondition;
         if (
-          cond === 'Sunny' ||
-          cond === 'PartlyCloudy' ||
           cond === 'Cloudy' ||
           cond === 'Rainy' ||
           cond === 'Thunderstorm' ||
@@ -1005,7 +1003,7 @@ export function DynamicWorldWallpaper({
             ctx.lineTo(lx, ly);
           }
           ctx.stroke();
-          lightningFlash = rustCore.rust_lerp_damped(lightningFlash, 0, 7.5, dt);
+          lightningFlash = rustCore.rust_lerp_damped(lightningFlash, 0, Math.min(1, 7.5 * dt));
         }
       }
 

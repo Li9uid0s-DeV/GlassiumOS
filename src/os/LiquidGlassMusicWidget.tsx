@@ -47,7 +47,11 @@ export const LiquidGlassMusicWidget: React.FC<LiquidGlassMusicWidgetProps> = ({
     return null;
   }
 
-  const { currentTrack, isPlaying, progress, currentTime, duration, volume } = musicState;
+  const { currentTrack, isPlaying } = musicState;
+  const currentTime = musicState.currentTime ?? 0;
+  const duration = musicState.duration ?? 180;
+  const volume = musicState.volume ?? 0.8;
+  const progress = duration > 0 ? Math.min(1, Math.max(0, currentTime / duration)) : 0;
 
   const formatTime = (secs: number) => {
     const m = Math.floor(secs / 60);

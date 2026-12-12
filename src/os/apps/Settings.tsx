@@ -2528,7 +2528,7 @@ export function SettingsApp() {
                                 if (item.backupUrl && imgEl.src !== item.backupUrl) {
                                   imgEl.src = item.backupUrl;
                                 } else {
-                                  imgEl.src = makeFallbackNatureSvgDataUri(item.title);
+                                  imgEl.src = makeFallbackNatureSvgDataUri(idx);
                                 }
                               }}
                               className="absolute inset-0 w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-500"

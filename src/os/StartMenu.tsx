@@ -40,6 +40,8 @@ const PINNED: PinnedEntry[] = [
   { uid: 'pin-game', appId: 'game', label: 'Games', icon: 'game' },
   { uid: 'pin-synth', appId: 'synth', label: 'Music', icon: 'synth' },
   { uid: 'pin-entertainment', appId: 'entertainment', label: 'Entertainment', icon: 'entertainment' },
+  { uid: 'pin-chat', appId: 'chat', label: 'Glassium Chat', icon: 'chat' },
+  { uid: 'pin-glassblox', appId: 'glassblox', label: 'Glassblox', icon: 'glassblox' },
   { uid: 'pin-calendar', appId: 'calendar', label: 'Calendar', icon: 'calendar' },
   { uid: 'pin-weather', appId: 'weather', label: 'Weather', icon: 'weather' },
   { uid: 'pin-clock', appId: 'clock', label: 'Clock', icon: 'clock' },
@@ -300,8 +302,8 @@ export function StartMenu({ open, onClose }: Props) {
     onClose();
   };
 
-  const isXP = shellMode === 'xp';
-  const isVista = shellMode === 'vista';
+  const isXP = (shellMode as string) === 'xp';
+  const isVista = (shellMode as string) === 'vista';
   const isWin10 = shellMode === 'windows10';
   const isDeX = shellMode === 'dex';
   const isChromeOS = shellMode === 'chromeos';

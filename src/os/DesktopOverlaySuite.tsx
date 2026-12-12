@@ -5,7 +5,7 @@ import { Icon } from './Icon';
 import { AppId } from './types';
 
 interface SavedTileWindowItem {
-  appId: AppId;
+  appId: string;
   title: string;
   x: number;
   y: number;
@@ -60,13 +60,12 @@ export function DesktopOverlaySuite() {
     minimizeWindow,
     restoreWindow,
     focusWindow,
-    moveWindow,
-    resizeWindow,
+    updateWindowRect,
     snapAllWindows5050,
     theme,
     setTheme,
-    surfaceColorMode,
-    setSurfaceColorMode,
+    themeMode,
+    setThemeMode,
     addDeskNote,
     resolvedAccentHex,
   } = useOS();
@@ -222,7 +221,7 @@ export function DesktopOverlaySuite() {
         keywords: 'dynamic dark theme 背景 動的 ダーク 黒',
         run: () => {
           setTheme('dark');
-          setSurfaceColorMode('dynamic-dark');
+          setThemeMode('dynamic-dark');
         },
       },
       {
@@ -234,7 +233,7 @@ export function DesktopOverlaySuite() {
         keywords: 'dynamic light theme 背景 動的 ライト 白',
         run: () => {
           setTheme('light');
-          setSurfaceColorMode('dynamic-light');
+          setThemeMode('dynamic-light');
         },
       },
       {
@@ -326,7 +325,7 @@ export function DesktopOverlaySuite() {
     parsedTimerSeconds,
     openApp,
     setTheme,
-    setSurfaceColorMode,
+    setThemeMode,
     addDeskNote,
     snapAllWindows5050,
   ]);
@@ -400,11 +399,10 @@ export function DesktopOverlaySuite() {
       const existing = windows.find((w) => w.appId === item.appId && !w.closed);
       if (existing) {
         restoreWindow(existing.id);
-        moveWindow(existing.id, item.x, item.y);
-        resizeWindow(existing.id, item.width, item.height);
+        updateWindowRect(existing.id, { x: item.x, y: item.y, width: item.width, height: item.height });
         focusWindow(existing.id);
       } else {
-        openApp(item.appId);
+        openApp(item.appId as AppId);
       }
     });
   };
@@ -554,7 +552,7 @@ export function DesktopOverlaySuite() {
                     type="button"
                     onClick={() => {
                       setTheme('dark');
-                      setSurfaceColorMode('dynamic-dark');
+                      setThemeMode('dynamic-dark');
                       setSpotlightOpen(false);
                     }}
                     className="px-2 py-0.5 rounded-md bg-violet-500/20 hover:bg-violet-500/35 border border-violet-400/30 text-violet-200 font-semibold cursor-pointer"
@@ -565,7 +563,7 @@ export function DesktopOverlaySuite() {
                     type="button"
                     onClick={() => {
                       setTheme('light');
-                      setSurfaceColorMode('dynamic-light');
+                      setThemeMode('dynamic-light');
                       setSpotlightOpen(false);
                     }}
                     className="px-2 py-0.5 rounded-md bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/30 text-amber-200 font-semibold cursor-pointer"
@@ -584,7 +582,7 @@ export function DesktopOverlaySuite() {
                   </button>
                 </div>
                 <span className="text-[10px] text-white/45 font-mono">
-                  現在: {theme === 'light' ? 'ライト' : 'ダーク'} / {surfaceColorMode}
+                  現在: {theme === 'light' ? 'ライト' : 'ダーク'} / {themeMode}
                 </span>
               </div>
 

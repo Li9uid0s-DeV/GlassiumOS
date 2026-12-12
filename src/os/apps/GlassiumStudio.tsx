@@ -75,7 +75,7 @@ export function GlassiumStudioApp({ initialTab }: { initialTab?: string }) {
   const saveApiKey = (key: string) => {
     setApiKey(key);
     localStorage.setItem('glassium_ai_key', key);
-    addNotification('設定', 'Gemini APIキーを保存しました。');
+    addNotification({ title: '設定', message: 'Gemini APIキーを保存しました。', app: 'Glassium Studio', icon: 'Key' });
   };
 
   const handleGenerate = async () => {
@@ -94,12 +94,12 @@ export function GlassiumStudioApp({ initialTab }: { initialTab?: string }) {
       if (generated.includes('<!DOCTYPE html>') || generated.includes('<html')) {
         setCode(generated);
         setActiveTab('preview');
-        addNotification('Glassium Studio', 'AIによるコード生成が完了しました。');
+        addNotification({ title: 'Glassium Studio', message: 'AIによるコード生成が完了しました。', app: 'Glassium Studio', icon: 'Code2' });
       } else {
-        addNotification('Glassium Studio', 'コード生成レスポンスを確認してください。');
+        addNotification({ title: 'Glassium Studio', message: 'コード生成レスポンスを確認してください。', app: 'Glassium Studio', icon: 'Code2' });
       }
     } catch {
-      addNotification('エラー', 'AIコード生成に失敗しました。');
+      addNotification({ title: 'エラー', message: 'AIコード生成に失敗しました。', app: 'Glassium Studio', icon: 'AlertCircle' });
     } finally {
       setIsGenerating(false);
     }
@@ -107,17 +107,17 @@ export function GlassiumStudioApp({ initialTab }: { initialTab?: string }) {
 
   const handlePushToGithub = async () => {
     if (!githubToken) {
-      addNotification('GitHub', 'Personal Access Tokenを入力してください。');
+      addNotification({ title: 'GitHub', message: 'Personal Access Tokenを入力してください。', app: 'Glassium Studio', icon: 'GitBranch' });
       return;
     }
     setIsPushing(true);
     playSound('click');
     try {
       await new Promise((r) => setTimeout(r, 1200));
-      addNotification('GitHub', `${repoTarget} へのプッシュが完了しました。`);
+      addNotification({ title: 'GitHub', message: `${repoTarget} へのプッシュが完了しました。`, app: 'Glassium Studio', icon: 'GitBranch' });
       setShowGithubModal(false);
     } catch {
-      addNotification('GitHub エラー', 'プッシュに失敗しました。');
+      addNotification({ title: 'GitHub エラー', message: 'プッシュに失敗しました。', app: 'Glassium Studio', icon: 'AlertCircle' });
     } finally {
       setIsPushing(false);
     }

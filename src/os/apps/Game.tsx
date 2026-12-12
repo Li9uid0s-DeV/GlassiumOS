@@ -383,6 +383,50 @@ const INITIAL_DAGGER: MazeWeapon = {
   range: 3.1,
 };
 
+function buildWeaponInstance(
+  rarity: WeaponRarity,
+  category: WeaponCategory,
+  element: MazeAreaId,
+  variantIndex: 0 | 1 | 2,
+  floor: number
+): MazeWeapon {
+  const elemMeta = ELEMENT_PREFIX_META[element];
+  const catMeta = WEAPON_CATEGORY_META[category];
+  const multMap: Record<WeaponRarity, number> = {
+    Common: 0.75,
+    Uncommon: 1.0,
+    Rare: 1.3,
+    Epic: 1.72,
+    Exotic: 2.2,
+    Legendary: 2.9,
+    MYTHIC: 3.7,
+    SECRET: 4.6,
+    ETERNAL: 5.9,
+    OG: 7.8,
+  };
+  const variantDmgMult = variantIndex === 1 ? 1.16 : variantIndex === 2 ? 1.08 : 1.0;
+  const variantRangeAdd = variantIndex === 0 ? 0.55 : variantIndex === 2 ? 0.3 : 0;
+  const baseName = WEAPON_VARIANT_NAMES[rarity][category][variantIndex];
+  const dmg = Math.round((28 + floor * 4.8) * multMap[rarity] * catMeta.dmgMult * variantDmgMult);
+  const finalRange = Number(
+    (catMeta.baseRange + variantRangeAdd + (rarity === 'Legendary' || rarity === 'Exotic' ? 0.5 : 0)).toFixed(1)
+  );
+  const hasSkill = rarity === 'Legendary' || rarity === 'Exotic';
+  return {
+    id: `wpn-${Date.now()}-${Math.random()}`,
+    name: `${elemMeta.prefix}${baseName} +${floor}`,
+    category,
+    element,
+    variantIndex,
+    rarity,
+    damage: dmg,
+    range: finalRange,
+    skillName: hasSkill ? elemMeta.bossSkillName : undefined,
+    skillDesc: hasSkill ? elemMeta.bossSkillDesc : undefined,
+    cooldownSec: hasSkill ? 18 : undefined,
+  };
+}
+
 function rollSwordChestWeapon(chestTier: 'wood' | 'silver' | 'gold', floor: number): MazeWeapon {
   const rand = Math.random() * 100;
   let rarity: WeaponRarity = 'Common';
@@ -1797,10 +1841,9 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
       camera.far,
       darkBgColor,
       baseFogDensity,
-      gfx.screenSpacePathTracing,
+      gfx.shaderMode || (gfx.screenSpacePathTracing ? 'PTGI' : 'OFF'),
       presetCfg.ptSamples,
-      gfx.bloomIntensity * presetCfg.bloomStrength,
-      gfx.shaderMode
+      gfx.bloomIntensity * presetCfg.bloomStrength
     );
     postMaterial.uniforms.uResolution.value.set(rtWidth, rtHeight);
     const postQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), postMaterial);
@@ -3668,7 +3711,7 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
       const wpnRarityColor = getRarityColorHex(activeWpn.rarity);
       const wpnElementMeta = ELEMENT_PREFIX_META[activeWpn.element];
       const wpnElemColor = wpnElementMeta ? wpnElementMeta.colorHex : wpnRarityColor;
-      const wpnAccentColor = wpnElementMeta ? wpnElementMeta.accentHex : 0xfacc15;
+      const wpnAccentColor = wpnElementMeta ? wpnElementMeta.subColorHex : 0xfacc15;
 
       bladeMat.color.setHex(wpnElemColor);
       bladeMat.emissive.setHex(wpnRarityColor);

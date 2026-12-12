@@ -2339,7 +2339,7 @@ export function saveMusicSettings(next: Partial<MusicSettingsConfig>): MusicSett
 }
 
 export function buildTrackDownloadUrl(
-  track: { id?: string; monoTrackId?: string; title: string; artist: string },
+  track: { id?: string; monoTrackId?: string | number; title: string; artist: string },
   settings?: MusicSettingsConfig
 ): string {
   const cfg = settings || getMusicSettings();

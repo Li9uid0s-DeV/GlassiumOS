@@ -45,7 +45,9 @@ export type AppId =
   | 'sudoku'
   | 'periodic'
   | 'dictionary'
+  | 'chat'
   | 'entertainment'
+  | 'glassblox'
   | 'sysinfo'
   | 'sonicstudio'
   | 'glassexcel'
@@ -88,7 +90,7 @@ export interface TaskbarApp {
 
 export const TASKBAR_APPS: TaskbarApp[] = [
   { appId: 'browser', label: 'Browser', icon: 'Globe' },
-  { appId: 'entertainment', label: 'Entertainment', icon: 'Tv' },
+  { appId: 'chat', label: 'Glassium Chat', icon: 'MessageSquare' },
   { appId: 'synth', label: 'Music', icon: 'Music' },
   { appId: 'notepad', label: 'Editor', icon: 'FileText' },
   { appId: 'terminal', label: 'Terminal', icon: 'SquareTerminal' },
@@ -217,7 +219,7 @@ export interface NotificationItem {
   title: string;
   message: string;
   timestamp: number;
-  icon: string;
+  icon?: string;
   appId?: AppId;
   app?: string;
   time?: string;
@@ -474,6 +476,30 @@ export const STORE_CATALOG: StoreApp[] = [
     size: '3.4 MB',
     version: '5.0 u4',
     builtInAppId: 'entertainment',
+  },
+  {
+    id: 'glassblox',
+    name: 'Glassblox (Web Roblox Runner)',
+    description: 'Opmblox / Web Roblox クライアント実行環境 ＆ 3D Obby サンドボックスを内蔵した専用ゲームランチャー。',
+    category: 'games',
+    icon: 'Gamepad2',
+    author: 'Glassium Games',
+    rating: 5.0,
+    size: '4.4 MB',
+    version: '5.0 u4',
+    builtInAppId: 'glassblox',
+  },
+  {
+    id: 'chat',
+    name: 'Glassium Chat',
+    description: 'テキストチャンネル・WebRTCボイス＆ビデオ通話に対応したリアルタイムクラウドチャット。',
+    category: 'utilities',
+    icon: 'MessageSquare',
+    author: 'Glassium Cloud',
+    rating: 5.0,
+    size: '2.9 MB',
+    version: '5.0 u4',
+    builtInAppId: 'chat',
   },
   { id: 'paint', name: 'Glassium Paint', description: 'ブラシ・レイヤー・カラーパレット・PNG保存に対応したペイントツール。', category: 'utilities', icon: 'Palette', author: 'Glassium Creative', rating: 4.9, size: '1.4 MB', version: '5.0 u4', builtInAppId: 'paint' },
   { id: 'pomodoro', name: 'Glassium Pomodoro', description: '25分作業＋5分休憩のサイクルで集中を支援するタイマー。', category: 'utilities', icon: 'Clock', author: 'Glassium Core', rating: 4.9, size: '920 KB', version: '5.0 u4', builtInAppId: 'pomodoro' },

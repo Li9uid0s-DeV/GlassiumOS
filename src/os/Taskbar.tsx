@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { ClipboardCopy } from 'lucide-react';
 import { useOS } from './OSContext';
 import { TASKBAR_APPS, AppId } from './types';
 import { Icon } from './Icon';
@@ -7,10 +8,17 @@ import { StartMenu } from './StartMenu';
 import { AIAssistant } from './AIAssistant';
 import { AppLogo } from './AppLogo';
 import { requestAIChat } from './aiClient';
-import { getMusicState, subscribeMusicState, MusicPlayerState } from './musicBridge';
+import {
+  getMusicState,
+  subscribeMusicState,
+  nextMusicTrack,
+  prevMusicTrack,
+  MusicPlayerState,
+} from './musicBridge';
 import { globalAudio } from './globalAudioManager';
 import { Glassium6BetaConfig, loadGlassium6BetaConfig } from './glasispectMaterialEngine';
 import { Glassium6TaskbarRenderer } from './Glassium6BetaOverlay';
+import { LiveClipTrayModal } from './LiveClipTrayModal';
 
 interface TaskbarProps {
   onLock?: () => void;
@@ -26,6 +34,8 @@ const SEARCHABLE_APPS: { appId: AppId; label: string; keywords: string; icon: st
   { appId: 'game', label: 'Games', keywords: 'play arcade 2048 snake tetris ゲーム', icon: 'Gamepad2' },
   { appId: 'synth', label: 'Music', keywords: 'audio synth player 音楽 曲 歌', icon: 'Music' },
   { appId: 'entertainment', label: 'Entertainment (動画・アニメ・映画)', keywords: 'video movie anime tv youtube shorts prime shows streamex flixhd maple 動画 映画 アニメ ショーツ', icon: 'Tv' },
+  { appId: 'chat', label: 'Glassium Chat', keywords: 'chat voice video webrtc discord message チャット 通話', icon: 'MessageSquare' },
+  { appId: 'glassblox', label: 'Glassblox', keywords: 'roblox opmblox wasm obby 3d game ゲーム ロブロックス', icon: 'Gamepad2' },
   { appId: 'calendar', label: 'Calendar', keywords: 'date schedule tasks カレンダー', icon: 'Calendar' },
   { appId: 'weather', label: 'Weather', keywords: 'forecast temperature 天気', icon: 'CloudSun' },
   { appId: 'clock', label: 'Clock', keywords: 'time alarm timer 時計', icon: 'Clock' },
@@ -110,6 +120,7 @@ export function Taskbar(_props?: TaskbarProps) {
   );
 
   const [trayOpen, setTrayOpen] = useState(false);
+  const [liveClipOpen, setLiveClipOpen] = useState(false);
   const [calendarFlyoutOpen, setCalendarFlyoutOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
@@ -211,11 +222,12 @@ export function Taskbar(_props?: TaskbarProps) {
 
   useEffect(() => {
     const t = setInterval(() => setNow(new Date()), 1000);
-    window.addEventListener('resize', updateStartPos);
+    const onResize = () => updateStartPos();
+    window.addEventListener('resize', onResize);
     updateStartPos();
     return () => {
       clearInterval(t);
-      window.removeEventListener('resize', updateStartPos);
+      window.removeEventListener('resize', onResize);
     };
   }, [updateStartPos, taskbarAlign]);
 
@@ -299,8 +311,8 @@ export function Taskbar(_props?: TaskbarProps) {
     return () => window.removeEventListener('glassium6-beta-config-changed', onBetaChanged);
   }, []);
 
-  const isXP = shellMode === 'xp';
-  const isVista = shellMode === 'vista';
+  const isXP = (shellMode as string) === 'xp';
+  const isVista = (shellMode as string) === 'vista';
   const isWin10 = shellMode === 'windows10';
   const isDeX = shellMode === 'dex';
   const isChromeOS = shellMode === 'chromeos';
@@ -446,6 +458,19 @@ export function Taskbar(_props?: TaskbarProps) {
 
           <div className="flex items-center gap-3 h-full px-4 text-white">
             <AIAssistant />
+            <button
+              type="button"
+              onClick={() => {
+                setTrayOpen(false);
+                setLiveClipOpen((v) => !v);
+              }}
+              className={`p-1.5 rounded-lg transition cursor-pointer ${
+                liveClipOpen ? 'bg-cyan-500/30 text-cyan-200' : 'text-white/80 hover:bg-white/10'
+              }`}
+              title="LiveClip マルチデバイス同期"
+            >
+              <ClipboardCopy size={14} />
+            </button>
             <div className="flex items-center gap-1.5 text-white/80 cursor-pointer" onClick={() => setTrayOpen(!trayOpen)}>
               <Icon name="Wifi" size={14} />
               <Icon name="Volume2" size={14} />
@@ -503,6 +528,19 @@ export function Taskbar(_props?: TaskbarProps) {
 
           <div className="flex items-center h-full px-2 gap-1 text-white">
             <AIAssistant />
+            <button
+              type="button"
+              onClick={() => {
+                setTrayOpen(false);
+                setLiveClipOpen((v) => !v);
+              }}
+              className={`px-2 h-full flex items-center justify-center transition cursor-pointer ${
+                liveClipOpen ? 'bg-cyan-500/25 text-cyan-300' : 'hover:bg-white/10'
+              }`}
+              title="LiveClip マルチデバイス同期"
+            >
+              <ClipboardCopy size={13} />
+            </button>
             <div className="flex items-center gap-1.5 px-2 hover:bg-white/10 h-full cursor-pointer" onClick={() => setTrayOpen(!trayOpen)}>
               <Icon name="Wifi" size={13} />
               <Icon name="Volume2" size={13} />
@@ -555,6 +593,19 @@ export function Taskbar(_props?: TaskbarProps) {
 
           <div className="flex items-center gap-2">
             <AIAssistant />
+            <button
+              type="button"
+              onClick={() => {
+                setTrayOpen(false);
+                setLiveClipOpen((v) => !v);
+              }}
+              className={`p-1.5 rounded-xl transition cursor-pointer ${
+                liveClipOpen ? 'bg-cyan-500/30 text-cyan-200' : 'bg-white/10 hover:bg-white/15 text-white/85'
+              }`}
+              title="LiveClip マルチデバイス同期"
+            >
+              <ClipboardCopy size={13} />
+            </button>
             <button
               onClick={() => setTrayOpen(!trayOpen)}
               className="flex items-center gap-2 px-3 py-1 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-mono"
@@ -794,6 +845,25 @@ export function Taskbar(_props?: TaskbarProps) {
             {/* Right: Minimal Hairline System Tray */}
             <div className="flex items-center gap-3 h-full min-w-0 justify-end">
               <AIAssistant />
+              <button
+                type="button"
+                onClick={() => {
+                  setTrayOpen(false);
+                  setCalendarFlyoutOpen(false);
+                  setLiveClipOpen((v) => !v);
+                }}
+                className={`h-8 px-2 rounded-lg flex items-center gap-1.5 transition cursor-pointer ${
+                  liveClipOpen
+                    ? 'bg-[var(--os-accent)]/20 text-[var(--os-accent)]'
+                    : isLight
+                    ? 'hover:bg-slate-900/5 text-slate-700'
+                    : 'hover:bg-white/10 text-white/80 hover:text-white'
+                }`}
+                title="LiveClip マルチデバイス同期"
+              >
+                <ClipboardCopy size={14} />
+                <span className="text-[10px] font-semibold hidden xl:inline">LiveClip</span>
+              </button>
               <div className={`h-4 w-px shrink-0 ${isLight ? 'bg-slate-300' : 'bg-white/10'}`} />
               <button
                 onClick={() => setTrayOpen((v) => !v)}
@@ -1289,6 +1359,24 @@ export function Taskbar(_props?: TaskbarProps) {
           {/* Right: Flat System Tray */}
           <div className="flex items-center gap-1.5 min-w-0 justify-end">
             <AIAssistant />
+            <button
+              type="button"
+              onClick={() => {
+                setTrayOpen(false);
+                setCalendarFlyoutOpen(false);
+                setLiveClipOpen((v) => !v);
+              }}
+              className={`p-1.5 rounded-lg transition cursor-pointer ${
+                liveClipOpen
+                  ? 'bg-cyan-500/25 text-cyan-300'
+                  : isLight
+                  ? 'hover:bg-slate-900/10 text-slate-700'
+                  : 'hover:bg-white/10 text-white/80'
+              }`}
+              title="LiveClip マルチデバイス同期"
+            >
+              <ClipboardCopy size={14} />
+            </button>
             <div className={`h-4 w-px mx-0.5 shrink-0 ${isLight ? 'bg-slate-900/15' : 'bg-white/10'}`} />
             <button
               onClick={() => setTrayOpen((v) => !v)}
@@ -1443,13 +1531,13 @@ export function Taskbar(_props?: TaskbarProps) {
                       className="relative w-12 h-12 rounded-xl overflow-hidden shrink-0 border border-white/20 shadow-md cursor-pointer group"
                       style={{
                         background:
-                          musicState.currentTrack.coverGradient ||
+                          musicState.coverGradient ||
                           'linear-gradient(135deg, #06b6d4, #6366f1)',
                       }}
                     >
-                      {musicState.currentTrack.artworkUrl ? (
+                      {(musicState.artworkUrl || musicState.currentTrack.cover) ? (
                         <img
-                          src={musicState.currentTrack.artworkUrl}
+                          src={musicState.artworkUrl || musicState.currentTrack.cover}
                           alt={musicState.currentTrack.title}
                           className="w-full h-full object-cover group-hover:scale-105 transition-transform"
                         />
@@ -1494,7 +1582,7 @@ export function Taskbar(_props?: TaskbarProps) {
                     <div className="flex items-center gap-1 shrink-0">
                       <button
                         type="button"
-                        onClick={() => globalAudio.prev()}
+                        onClick={() => prevMusicTrack()}
                         className="w-7 h-7 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center transition cursor-pointer"
                         title="前の曲"
                       >
@@ -1510,7 +1598,7 @@ export function Taskbar(_props?: TaskbarProps) {
                       </button>
                       <button
                         type="button"
-                        onClick={() => globalAudio.next()}
+                        onClick={() => nextMusicTrack()}
                         className="w-7 h-7 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center transition cursor-pointer"
                         title="次の曲"
                       >
@@ -1530,21 +1618,21 @@ export function Taskbar(_props?: TaskbarProps) {
                     <input
                       type="range"
                       min={0}
-                      max={Math.max(1, musicState.duration || musicState.currentTrack.duration || 180)}
+                      max={Math.max(1, musicState.duration || 180)}
                       value={Math.min(
                         musicState.currentTime || 0,
-                        musicState.duration || musicState.currentTrack.duration || 180
+                        musicState.duration || 180
                       )}
                       onChange={(e) => globalAudio.seek(Number(e.target.value))}
                       className="flex-1 h-1 accent-cyan-400 cursor-pointer"
                     />
                     <span>
                       {Math.floor(
-                        (musicState.duration || musicState.currentTrack.duration || 180) / 60
+                        (musicState.duration || 180) / 60
                       )}
                       :
                       {Math.floor(
-                        (musicState.duration || musicState.currentTrack.duration || 180) % 60
+                        (musicState.duration || 180) % 60
                       )
                         .toString()
                         .padStart(2, '0')}
@@ -1802,6 +1890,9 @@ export function Taskbar(_props?: TaskbarProps) {
           </>
         )}
       </AnimatePresence>
+
+      {/* LiveClip Multi-Device Realtime Clipboard Popup (also keeps background listener active) */}
+      <LiveClipTrayModal isOpen={liveClipOpen} onClose={() => setLiveClipOpen(false)} />
     </>
   );
 }

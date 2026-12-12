@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Icon } from './Icon';
 import { requestAIChat, AIAction } from './aiClient';
-import { useOS } from './OSContext';
-import { AppId, ShellMode, WallpaperId, AuroraPaletteId } from './types';
+import { useOS, Wallpaper, AuroraColor } from './OSContext';
+import { AppId, ShellMode } from './types';
 import {
   CLOCK_FONT_OPTIONS,
   ClockFontId,
@@ -44,9 +44,10 @@ export function GlasiusCard({ onClose }: { onClose?: () => void }) {
   // Synced Clock Font
   const [clockFont, setClockFont] = useState<ClockFontId>(() => {
     const saved = localStorage.getItem('glassium_clock_font') as ClockFontId | null;
-    return saved && CLOCK_FONT_OPTIONS.some((o) => o.id === saved)
-      ? saved
-      : 'clock-displacement-liquid';
+    if (saved && CLOCK_FONT_OPTIONS.some((o) => o.id === saved)) {
+      return saved;
+    }
+    return 'liquid-glass-5th';
   });
   const [showFontPicker, setShowFontPicker] = useState(false);
 
@@ -116,12 +117,12 @@ export function GlasiusCard({ onClose }: { onClose?: () => void }) {
           break;
         case 'set_wallpaper':
         case 'wallpaper':
-          if (target) setWallpaper(target as WallpaperId);
+          if (target) setWallpaper(target as Wallpaper);
           break;
         case 'set_aurora':
           if (target) {
             setWallpaper('live2d');
-            setAuroraColor(target as AuroraPaletteId);
+            setAuroraColor(target as AuroraColor);
           }
           break;
         case 'set_volume':

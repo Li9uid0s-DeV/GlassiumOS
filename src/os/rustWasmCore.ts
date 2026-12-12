@@ -224,7 +224,7 @@ let wasmActiveStatus = false;
 export function getRustCore(): RustCoreExports {
   if (cachedRustCore) return cachedRustCore;
   try {
-    const bytes = buildRustWasmBinary();
+    const bytes = buildRustWasmBinary() as BufferSource;
     if (typeof WebAssembly !== 'undefined' && WebAssembly.validate(bytes)) {
       const mod = new WebAssembly.Module(bytes);
       const inst = new WebAssembly.Instance(mod, {});

@@ -1,0 +1,115 @@
+{
+  "entities": {
+    "UserDocument": {
+      "title": "UserDocument",
+      "description": "User profile and OS settings stored per Firebase UID.",
+      "type": "object",
+      "properties": {
+        "profile": {
+          "type": "object",
+          "properties": {
+            "name": { "type": "string" },
+            "avatar": { "type": "string" },
+            "createdAt": { "type": "number" }
+          },
+          "required": ["name", "avatar"]
+        },
+        "settings": {
+          "type": "object",
+          "properties": {
+            "uiStyle": { "type": "string" },
+            "theme": { "type": "string" },
+            "accentColor": { "type": "string" }
+          }
+        },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["profile"]
+    },
+    "LiveClipDocument": {
+      "title": "LiveClipDocument",
+      "description": "Real-time multi-device synced clipboard items for an authenticated user.",
+      "type": "object",
+      "properties": {
+        "clips": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string" },
+              "text": { "type": "string" },
+              "timestamp": { "type": "number" },
+              "deviceLabel": { "type": "string" }
+            },
+            "required": ["id", "text", "timestamp"]
+          }
+        },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["clips"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Real-time message in Glassium Chat channels.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "user": { "type": "string" },
+        "avatar": { "type": "string" },
+        "text": { "type": "string" },
+        "timestamp": { "type": "number" },
+        "serverTime": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "user", "text", "timestamp"]
+    },
+    "VoiceParticipant": {
+      "title": "VoiceParticipant",
+      "description": "Active WebRTC voice/video participant in a voice room.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "name": { "type": "string" },
+        "muted": { "type": "boolean" },
+        "camOn": { "type": "boolean" },
+        "screenSharing": { "type": "boolean" },
+        "joinedAt": { "type": "number" }
+      },
+      "required": ["uid", "name", "joinedAt"]
+    },
+    "WebRTCSignal": {
+      "title": "WebRTCSignal",
+      "description": "Firestore WebRTC signaling payload (offer/answer/ICE candidate) between peers.",
+      "type": "object",
+      "properties": {
+        "fromUid": { "type": "string" },
+        "toUid": { "type": "string" },
+        "type": { "type": "string", "enum": ["offer", "answer", "candidate"] },
+        "payload": { "type": "string" },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["fromUid", "toUid", "type", "payload", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "UserDocument",
+      "description": "Stores user profile and GlassiumOS settings."
+    },
+    "/users/{userId}/data/{docId}": {
+      "schema": "LiveClipDocument",
+      "description": "Stores user LiveClip synced clipboard history under docId 'liveclip'."
+    },
+    "/channels/{channelId}/messages/{messageId}": {
+      "schema": "ChatMessage",
+      "description": "Real-time Glassium Chat messages for channels like general, random, links."
+    },
+    "/voiceRooms/{roomId}/participants/{participantUid}": {
+      "schema": "VoiceParticipant",
+      "description": "Voice & Video Lounge room presence."
+    },
+    "/voiceRooms/{roomId}/signals/{signalId}": {
+      "schema": "WebRTCSignal",
+      "description": "Peer-to-peer WebRTC signaling messages."
+    }
+  }
+}

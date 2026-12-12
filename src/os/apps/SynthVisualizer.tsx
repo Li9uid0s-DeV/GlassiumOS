@@ -2937,7 +2937,6 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
               onClick={() => {
                 updateMusicSettings({ dolbyAtmosEnabled: true });
                 updateSpatialDetails({
-                  enabled: true,
                   roomModel: 'binaural',
                   azimuthDeg: 0,
                   elevationDeg: 8,
@@ -2972,7 +2971,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                   type="button"
                   onClick={() => {
                     updateMusicSettings({ dolbyAtmosEnabled: true });
-                    updateSpatialDetails({ enabled: true, roomModel: rm.id });
+                    updateSpatialDetails({ roomModel: rm.id });
                   }}
                   style={
                     active

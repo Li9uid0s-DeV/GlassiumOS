@@ -83,7 +83,7 @@ export function NotificationCenter({ isOpen, onClose }: NotificationCenterProps)
                   >
                     <div className="flex items-start justify-between">
                       <div className="flex items-center gap-2 text-xs font-medium text-sky-300">
-                        <Icon name={n.icon} size={14} />
+                        <Icon name={n.icon || 'Bell'} size={14} />
                         <span>{n.app}</span>
                         <span className="text-[10px] text-white/40">• {n.time}</span>
                       </div>

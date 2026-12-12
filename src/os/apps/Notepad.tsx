@@ -1548,7 +1548,7 @@ function RenderEmbeddedCharts({ content }: { content: string }) {
                           return (
                             <g key={i}>
                               <circle cx={x} cy={y} r="4" fill="#0891b2" stroke="#fff" strokeWidth="1.5" />
-                              <text x={x} y={y - 8} fill="#a5f3fc" fontSize="9" textAnchor="middle font-mono">
+                              <text x={x} y={y - 8} fill="#a5f3fc" fontSize="9" textAnchor="middle" className="font-mono">
                                 {item.val}
                               </text>
                             </g>

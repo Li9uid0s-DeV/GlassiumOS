@@ -1,6 +1,6 @@
 import React, { Component, ErrorInfo, ReactNode, Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { useOS } from './OSContext';
+import { useOS, Theme } from './OSContext';
 import { WindowFrame } from './WindowFrame';
 import { Taskbar } from './Taskbar';
 import { NotificationCenter } from './NotificationCenter';
@@ -30,12 +30,13 @@ import { Calculator } from './apps/Calculator';
 import { TaskManager } from './apps/TaskManager';
 import { renderExtraApp } from './apps/ExtraAppsSuite';
 import { Icon } from './Icon';
-import { AppId, TASKBAR_APPS, DESKTOP_ICON_SIZE_PRESETS } from './types';
+import { AppId, TASKBAR_APPS, DESKTOP_ICON_SIZE_PRESETS, DesktopIconSize, UIStyle, UserProfile } from './types';
 import { AppLogo } from './AppLogo';
 import { GlasiusCard } from './GlasiusCard';
 import { InitialSetupWizard, InitialSetupResult } from './InitialSetupWizard';
 import { DesktopOverlaySuite } from './DesktopOverlaySuite';
 import { Glassium6MaterialLightOverlay } from './Glassium6BetaOverlay';
+import { auth, db, doc, getDoc, onAuthStateChanged } from './firebaseService';
 
 const BrowserApp = lazy(() => import('./apps/Browser').then((m) => ({ default: m.BrowserApp })));
 const SettingsApp = lazy(() => import('./apps/Settings').then((m) => ({ default: m.SettingsApp })));
@@ -69,6 +70,10 @@ const GlassiumTsxRunnerApp = lazy(() =>
 );
 const GarageBandApp = lazy(() =>
   import('./apps/GarageBand').then((m) => ({ default: m.GarageBandApp }))
+);
+const GlassiumChatApp = lazy(() => import('./apps/GlassiumChat'));
+const GlassbloxApp = lazy(() =>
+  import('./apps/Glassblox').then((m) => ({ default: m.GlassbloxApp }))
 );
 
 function renderApp(appId: string, payload?: unknown) {
@@ -146,6 +151,10 @@ function renderApp(appId: string, payload?: unknown) {
     }
     case 'garageband':
       return <GarageBandApp />;
+    case 'chat':
+      return <GlassiumChatApp />;
+    case 'glassblox':
+      return <GlassbloxApp />;
     default: {
       const extra = renderExtraApp(appId);
       if (extra) return extra;
@@ -288,6 +297,30 @@ export function Desktop() {
     window.addEventListener('open-glassium-setup', handleReopenSetup);
     return () => window.removeEventListener('open-glassium-setup', handleReopenSetup);
   }, []);
+
+  // Restore saved Firebase account settings automatically when signed in
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (fbUser) => {
+      if (!fbUser) return;
+      try {
+        const snap = await getDoc(doc(db, 'users', fbUser.uid));
+        if (snap.exists()) {
+          const data = snap.data();
+          if (data.profile) setUser(data.profile as UserProfile);
+          if (data.settings) {
+            if (data.settings.uiStyle) setUiStyle(data.settings.uiStyle as UIStyle);
+            if (data.settings.theme) setTheme(data.settings.theme as Theme);
+            if (data.settings.accentColor) setAccentColor(data.settings.accentColor as string);
+          }
+          localStorage.setItem('glassium_setup_completed', 'true');
+          setSetupWizardOpen(false);
+        }
+      } catch {
+        // Fallback to wizard or cached user
+      }
+    });
+    return () => unsub();
+  }, [setAccentColor, setTheme, setUiStyle, setUser]);
   const [draggingIcon, setDraggingIcon] = useState<{ id: string; x: number; y: number } | null>(null);
   const [selectedIconId, setSelectedIconId] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
@@ -560,7 +593,7 @@ export function Desktop() {
     DEFAULT_BING_WALLPAPERS[0];
 
   const resolvedDesktopBingSrc = (() => {
-    if (!activeDesktopBing) return makeFallbackNatureSvgDataUri('Bing Daily Wallpaper');
+    if (!activeDesktopBing) return makeFallbackNatureSvgDataUri(desktopBingIdx);
     const primary = activeDesktopBing.rawUrl || activeDesktopBing.url;
     const backup =
       activeDesktopBing.backupUrl ||
@@ -571,7 +604,7 @@ export function Desktop() {
     if (desktopBingFallbackTier === 0) return primary;
     if (desktopBingFallbackTier === 1) return backup;
     if (desktopBingFallbackTier === 2) return proxy;
-    return makeFallbackNatureSvgDataUri(activeDesktopBing.title);
+    return makeFallbackNatureSvgDataUri(desktopBingIdx);
   })();
 
   const activeDesktopWindows = windows.filter(
@@ -697,6 +730,8 @@ export function Desktop() {
     { id: 'game', label: 'Games', icon: 'game' },
     { id: 'synth', label: 'Music', icon: 'synth' },
     { id: 'entertainment', label: 'Entertainment', icon: 'entertainment' },
+    { id: 'chat', label: 'Glassium Chat', icon: 'chat' },
+    { id: 'glassblox', label: 'Glassblox', icon: 'glassblox' },
     { id: 'calendar', label: 'Calendar', icon: 'calendar' },
     { id: 'weather', label: 'Weather', icon: 'weather' },
     { id: 'clock', label: 'Clock', icon: 'clock' },
@@ -1587,12 +1622,12 @@ export function Desktop() {
                     <Icon name={item.icon || item.id} size={iconPreset.iconPx} />
                   </div>
                   <span
-                    className={`${iconPreset.fontClass} text-center truncate max-w-full px-1 leading-tight select-none pointer-events-none transition-colors duration-150 ${
+                    className={`${iconPreset.fontClass} text-center truncate max-w-full px-1.5 py-0.5 rounded-md leading-tight select-none pointer-events-none transition-colors duration-150 ${
                       useDarkDesktopText
-                        ? 'text-slate-900 font-semibold drop-shadow-[0_1px_2px_rgba(255,255,255,0.95)]'
-                        : shellMode === 'xp'
-                        ? 'text-white font-bold drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]'
-                        : 'text-white/95 font-medium group-hover:text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]'
+                        ? 'text-slate-900 font-semibold bg-white/55 backdrop-blur-xs drop-shadow-[0_1px_2px_rgba(255,255,255,0.95)]'
+                        : (shellMode as string) === 'xp'
+                        ? 'text-white font-bold bg-black/35 drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]'
+                        : 'text-white/95 font-medium bg-black/25 group-hover:text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]'
                     }`}
                   >
                     {item.label}
@@ -1866,7 +1901,7 @@ export function Desktop() {
       {/* ========================================================
           WINDOWS VISTA SIDEBAR WITH LIVE GADGETS (AERO GLASS)
          ======================================================== */}
-      {shellMode === 'vista' && (
+      {(shellMode as string) === 'vista' && (
         <div className="hidden lg:flex fixed right-0 top-0 bottom-10 w-44 z-20 flex-col items-center p-3 gap-4 bg-gradient-to-l from-slate-950/70 to-transparent border-l border-sky-400/20 backdrop-blur-md pointer-events-auto">
           {/* Vista Gadget 1: Analog Clock */}
           <div className="w-36 h-36 rounded-full bg-slate-900/80 border-2 border-sky-400/50 shadow-2xl relative flex items-center justify-center p-2 ring-2 ring-white/10">

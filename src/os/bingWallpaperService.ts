@@ -9,6 +9,7 @@ export interface BingWallpaperItem {
   title: string;
   copyright: string;
   date: string;
+  startdate?: string;
   dominantRgb?: [number, number, number];
 }
 
@@ -18,6 +19,7 @@ export interface LockWallpaperConfig {
   mode: LockWallpaperMode;
   bingIndex: number;
   presetKey: string;
+  presetWallpaper?: string;
   depthScene: 'alpine' | 'aurora' | 'cyber-arch' | 'golden-dusk';
   customImageUrl: string;
   customImageName?: string;

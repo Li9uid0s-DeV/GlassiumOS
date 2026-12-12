@@ -128,7 +128,12 @@ export function RetroCadeApp() {
     });
     setIsPlaying(true);
     playSound('open');
-    addNotification('RetroCade', `ROMファイル "${file.name}" をロードしました。`);
+    addNotification({
+      title: 'RetroCade',
+      message: `ROMファイル "${file.name}" をロードしました。`,
+      app: 'RetroCade',
+      icon: 'Gamepad2',
+    });
   };
 
   return (

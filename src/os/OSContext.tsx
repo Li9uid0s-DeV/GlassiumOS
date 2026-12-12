@@ -201,8 +201,8 @@ export interface OSContextValue {
   auroraParticles: boolean;
   setAuroraParticles: (v: boolean) => void;
 
-  quickSettings: { wifi: boolean; bluetooth: boolean; darkMode: boolean };
-  toggleQuick: (key: 'wifi' | 'bluetooth' | 'darkMode') => void;
+  quickSettings: { wifi: boolean; bluetooth: boolean; darkMode: boolean; dnd?: boolean; liteMode?: boolean; batterySaver?: boolean };
+  toggleQuick: (key: 'wifi' | 'bluetooth' | 'darkMode' | 'dnd' | 'liteMode' | 'batterySaver') => void;
 
   // Android & iOS Mobile Quick Controls
   androidQuickSettings: {
@@ -317,7 +317,6 @@ export interface OSContextValue {
   setDesktopIconSize: (size: DesktopIconSize) => void;
   gridSnapEnabled: boolean;
   setGridSnapEnabled: (v: boolean) => void;
-  isWallpaperBright: boolean;
 
   // Desk Sticky Notes ("デスク付箋")
   deskNotes: DeskStickyNote[];
@@ -344,7 +343,9 @@ const APP_DEFAULTS: Record<AppId, { title: string; icon: string; width: number; 
   sysmon: { title: 'System Monitor', icon: 'Activity', width: 740, height: 520 },
   calendar: { title: 'Calendar', icon: 'Calendar', width: 820, height: 550 },
   synth: { title: 'Music', icon: 'Music', width: 880, height: 580 },
-  entertainment: { title: 'Entertainment (動画・アニメ・映画)', icon: 'Tv', width: 940, height: 620 },
+  chat: { title: 'Glassium Chat', icon: 'MessageSquare', width: 940, height: 620 },
+  entertainment: { title: 'Entertainment', icon: 'Tv', width: 960, height: 640 },
+  glassblox: { title: 'Glassblox', icon: 'Gamepad2', width: 1020, height: 660 },
   weather: { title: 'Weather', icon: 'CloudSun', width: 840, height: 580 },
   clock: { title: 'Clock', icon: 'Clock', width: 780, height: 540 },
   ai: { title: 'AI Assistant', icon: 'Sparkles', width: 860, height: 600 },
@@ -415,6 +416,8 @@ export const DEFAULT_DESKTOP_ICON_ORDER = [
   'game',
   'synth',
   'entertainment',
+  'chat',
+  'glassblox',
   'calendar',
   'weather',
   'clock',
@@ -727,8 +730,22 @@ export function OSProvider({ children }: { children: ReactNode }) {
   const [auroraIntensity, setAuroraIntensity] = useState<number>(persistedSettings.auroraIntensity ?? 78);
   const [auroraParticles, setAuroraParticles] = useState<boolean>(persistedSettings.auroraParticles ?? true);
 
-  const [quickSettings, setQuickSettings] = useState<{ wifi: boolean; bluetooth: boolean; darkMode: boolean }>(
-    persistedSettings.quickSettings ?? { wifi: true, bluetooth: false, darkMode: true }
+  const [quickSettings, setQuickSettings] = useState<{
+    wifi: boolean;
+    bluetooth: boolean;
+    darkMode: boolean;
+    dnd?: boolean;
+    liteMode?: boolean;
+    batterySaver?: boolean;
+  }>(
+    persistedSettings.quickSettings ?? {
+      wifi: true,
+      bluetooth: false,
+      darkMode: true,
+      dnd: false,
+      liteMode: false,
+      batterySaver: false,
+    }
   );
   const [liteMode, setLiteMode] = useState<boolean>(persistedSettings.liteMode ?? false);
   const [taskbarAlign, setTaskbarAlign] = useState<TaskbarAlign>(persistedSettings.taskbarAlign ?? 'center');
@@ -828,6 +845,7 @@ export function OSProvider({ children }: { children: ReactNode }) {
   const addNotification = useCallback((n: Omit<NotificationItem, 'id' | 'timestamp'>) => {
     const newNotif: NotificationItem = {
       ...n,
+      icon: n.icon || 'Bell',
       id: 'notif-' + Date.now() + '-' + Math.random().toString(36).substr(2, 4),
       timestamp: Date.now(),
       unread: true,
@@ -2347,11 +2365,13 @@ export function OSProvider({ children }: { children: ReactNode }) {
   const quickSettingsRef = useRef(quickSettings);
   quickSettingsRef.current = quickSettings;
 
-  const toggleQuick = useCallback((key: 'wifi' | 'bluetooth' | 'darkMode') => {
+  const toggleQuick = useCallback((key: 'wifi' | 'bluetooth' | 'darkMode' | 'dnd' | 'liteMode' | 'batterySaver') => {
     const nextVal = !quickSettingsRef.current[key];
     setQuickSettings((q) => ({ ...q, [key]: nextVal }));
     if (key === 'darkMode') {
       setTheme(nextVal ? 'dark' : 'light');
+    } else if (key === 'liteMode') {
+      setLiteMode(nextVal);
     }
   }, [setTheme]);
 

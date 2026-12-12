@@ -25,6 +25,9 @@ const APP_JA_SUBTITLES: Partial<Record<AppId, string>> = {
   sysmon: 'システム監視',
   calendar: 'カレンダー',
   synth: '音楽',
+  chat: 'クラウドチャット',
+  entertainment: 'エンタメ',
+  glassblox: 'Glassblox Webランナー',
   weather: '天気',
   clock: '時計',
   ai: 'AIアシスタント',
@@ -573,10 +576,10 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
               >
                 {win.title}
                 {language === 'ja' &&
-                  APP_JA_SUBTITLES[win.appId] &&
-                  !win.title.includes(APP_JA_SUBTITLES[win.appId]!) && (
+                  APP_JA_SUBTITLES[win.appId as AppId] &&
+                  !win.title.includes(APP_JA_SUBTITLES[win.appId as AppId]!) && (
                     <span className={`ml-1.5 font-normal ${isLight ? 'text-slate-500' : 'text-white/50'}`}>
-                      ({APP_JA_SUBTITLES[win.appId]})
+                      ({APP_JA_SUBTITLES[win.appId as AppId]})
                     </span>
                   )}
               </span>

@@ -386,7 +386,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({
     DEFAULT_BING_WALLPAPERS[0];
 
   const resolvedBingSrc = (() => {
-    if (!activeBing) return makeFallbackNatureSvgDataUri('Bing Daily Wallpaper');
+    if (!activeBing) return makeFallbackNatureSvgDataUri(activeBingIdx);
     const primary = activeBing.rawUrl || activeBing.url;
     const backup =
       activeBing.backupUrl ||
@@ -397,12 +397,13 @@ export const LockScreen: React.FC<LockScreenProps> = ({
     if (imgFallbackTier === 0) return primary;
     if (imgFallbackTier === 1) return backup;
     if (imgFallbackTier === 2) return proxy;
-    return makeFallbackNatureSvgDataUri(activeBing.title);
+    return makeFallbackNatureSvgDataUri(activeBingIdx);
   })();
 
   const resolvedLockBgCss = (() => {
     if (lockWallCfg.mode === 'preset') {
-      return (WALLPAPERS[lockWallCfg.presetWallpaper] ?? WALLPAPERS.live2d).style;
+      const preset = (lockWallCfg.presetWallpaper || lockWallCfg.presetKey || 'live2d') as keyof typeof WALLPAPERS;
+      return (WALLPAPERS[preset] ?? WALLPAPERS.live2d).style;
     }
     if (lockWallCfg.mode === 'sync-desktop' && !desktopCustomWp && desktopWallpaper !== 'bing') {
       return (WALLPAPERS[desktopWallpaper] ?? WALLPAPERS.live2d).style;
