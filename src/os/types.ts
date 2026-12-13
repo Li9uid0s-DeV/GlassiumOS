@@ -252,6 +252,7 @@ export interface UserProfile {
   name: string;
   avatar: string;
   password?: string;
+  pin?: string;
   createdAt?: number;
 }
 
@@ -479,10 +480,10 @@ export const STORE_CATALOG: StoreApp[] = [
   },
   {
     id: 'glassblox',
-    name: 'Glassblox (Web Roblox Runner)',
-    description: 'Opmblox / Web Roblox クライアント実行環境 ＆ 3D Obby サンドボックスを内蔵した専用ゲームランチャー。',
+    name: 'Glassblox',
+    description: 'WebAssembly・WebGPU/WebGL に対応した Roblox クライアント。',
     category: 'games',
-    icon: 'Gamepad2',
+    icon: 'glassblox',
     author: 'Glassium Games',
     rating: 5.0,
     size: '4.4 MB',

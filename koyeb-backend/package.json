@@ -1,11 +1,11 @@
 {
   "name": "glassiumos-backend",
   "version": "1.0.0",
-  "description": "GlassiumOS 5 Dedicated Koyeb Backend Server (Ultraviolet, Scramjet, Wisp WebSocket, Music 320kbps Proxy, Movie/Anime Search, Gemini AI)",
+  "description": "GlassiumOS 5 Dedicated Backend Server",
   "main": "server.js",
   "type": "module",
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=18.18.0"
   },
   "scripts": {
     "start": "node server.js",
@@ -13,6 +13,10 @@
   },
   "dependencies": {
     "@google/genai": "^2.31.0",
+    "@tomphttp/bare-server-node": "^2.0.6",
     "express": "^5.1.0"
+  },
+  "optionalDependencies": {
+    "wisp-server-node": "*"
   }
 }

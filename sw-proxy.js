@@ -774,6 +774,24 @@ self.addEventListener('message', (event) => {
 // =========================================================================
 // 5. Unified Fetch Router: UVServiceWorker + ScramjetServiceWorker + Fallback
 // =========================================================================
+function stripFrameBlockingHeaders(res) {
+  if (!res) return res;
+  try {
+    const newHeaders = new Headers(res.headers);
+    newHeaders.delete('x-frame-options');
+    newHeaders.delete('content-security-policy');
+    newHeaders.delete('content-security-policy-report-only');
+    newHeaders.set('cross-origin-resource-policy', 'cross-origin');
+    return new Response(res.body, {
+      status: res.status,
+      statusText: res.statusText,
+      headers: newHeaders,
+    });
+  } catch {
+    return res;
+  }
+}
+
 self.addEventListener('fetch', (event) => {
   if (event.request.destination === 'audio' || event.request.destination === 'video') {
     const reqUrlCheck = new URL(event.request.url);
@@ -821,7 +839,7 @@ self.addEventListener('fetch', (event) => {
         try {
           const uvRes = await uvSw.fetch(event);
           if (!(await isInternalEngineErrorResponse(uvRes, 'ultraviolet'))) {
-            return uvRes;
+            return stripFrameBlockingHeaders(uvRes);
           }
         } catch {
           // Fall through to Bare v3 fallback below
@@ -835,7 +853,7 @@ self.addEventListener('fetch', (event) => {
           if (scramjetSw.config && scramjetSw.route(event)) {
             const sjRes = await scramjetSw.fetch(event);
             if (!(await isInternalEngineErrorResponse(sjRes, 'scramjet'))) {
-              return sjRes;
+              return stripFrameBlockingHeaders(sjRes);
             }
           }
         } catch {

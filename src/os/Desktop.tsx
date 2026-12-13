@@ -207,7 +207,9 @@ function CustomAppView({ payload }: { payload?: { url?: string; isCustomApp?: bo
   if (!rawUrl) {
     return <div className="flex h-full w-full items-center justify-center text-white/40 text-sm">Unable to load app.</div>;
   }
-  const src = rawUrl.startsWith('/api/proxy') ? rawUrl : `/api/proxy?url=${encodeURIComponent(rawUrl)}`;
+  const src = resolveBackendUrl(
+    rawUrl.startsWith('/api/proxy') ? rawUrl : `/api/proxy?url=${encodeURIComponent(rawUrl)}`
+  );
   return (
     <div className="h-full w-full min-w-0 min-h-0 bg-zinc-950">
       <iframe
@@ -248,6 +250,8 @@ export function Desktop() {
     shellMode,
     setShellMode,
     designEngine,
+    setDesignEngine,
+    setSetupWizardActive,
     nebulaPreset,
     openApp,
     focusWindow,
@@ -291,6 +295,11 @@ export function Desktop() {
     const done = localStorage.getItem('glassium_setup_completed');
     return !done || !user;
   });
+
+  useEffect(() => {
+    setSetupWizardActive(setupWizardOpen);
+    return () => setSetupWizardActive(false);
+  }, [setupWizardOpen, setSetupWizardActive]);
 
   useEffect(() => {
     const handleReopenSetup = () => setSetupWizardOpen(true);
@@ -763,18 +772,20 @@ export function Desktop() {
         data-theme={theme}
         data-accent={accentColor}
         data-ui-style={uiStyle}
+        data-design-engine={designEngine}
         style={
           {
             '--os-accent': resolvedAccentHex,
             '--os-accent-rgb': resolvedAccentRgb,
           } as React.CSSProperties
         }
-        className="relative h-full w-full overflow-hidden select-none"
+        className={`relative h-full w-full overflow-hidden select-none engine-${designEngine}`}
       >
         <LockScreen
           locked={locked}
           onUnlock={unlockSystem}
           expectedPassword={user?.password}
+          expectedPin={user?.pin}
           userName={user?.name}
           userAvatar={user?.avatar}
         />
@@ -783,15 +794,18 @@ export function Desktop() {
             <InitialSetupWizard
               initialUser={user}
               initialUiStyle={uiStyle}
+              initialDesignEngine={designEngine}
               initialTheme={theme}
               initialAccent={accentColor}
               onComplete={(result: InitialSetupResult) => {
                 setUser(result.user);
                 setUiStyle(result.uiStyle);
+                setDesignEngine(result.designEngine);
                 setTheme(result.theme);
                 setAccentColor(result.accentColor);
                 localStorage.setItem('glassium_setup_completed', 'true');
                 setSetupWizardOpen(false);
+                unlockSystem();
                 triggerDynamicIsland('Setup Complete', `ようこそ、${result.user.name}さん`, 'Sparkles');
               }}
             />
@@ -806,6 +820,7 @@ export function Desktop() {
       data-theme={theme}
       data-accent={accentColor}
       data-ui-style={uiStyle}
+      data-design-engine={designEngine}
       style={
         {
           '--os-accent': resolvedAccentHex,
@@ -3489,25 +3504,29 @@ export function Desktop() {
         locked={locked}
         onUnlock={unlockSystem}
         expectedPassword={user?.password}
+        expectedPin={user?.pin}
         userName={user?.name}
         userAvatar={user?.avatar}
       />
 
-      {/* Initial Setup Wizard (First Launch Account, Theme, UI Style, Accent, & Password) */}
+      {/* Initial Setup Wizard (First Launch Account, Theme, UI Style, DesignEngine & Live Preview) */}
       <AnimatePresence>
         {setupWizardOpen && (
           <InitialSetupWizard
             initialUser={user}
             initialUiStyle={uiStyle}
+            initialDesignEngine={designEngine}
             initialTheme={theme}
             initialAccent={accentColor}
             onComplete={(result: InitialSetupResult) => {
               setUser(result.user);
               setUiStyle(result.uiStyle);
+              setDesignEngine(result.designEngine);
               setTheme(result.theme);
               setAccentColor(result.accentColor);
               localStorage.setItem('glassium_setup_completed', 'true');
               setSetupWizardOpen(false);
+              unlockSystem();
               triggerDynamicIsland('Setup Complete', `ようこそ、${result.user.name}さん`, 'Sparkles');
             }}
           />

@@ -264,11 +264,13 @@ export interface OSContextValue {
   autoLockMinutes: number;
   setAutoLockMinutes: (mins: number) => void;
 
-  // User Profile
+  // User Profile & Setup State
   user: UserProfile | null;
   setUser: (u: UserProfile | null) => void;
   showWelcome: boolean;
   setWelcome: (v: boolean) => void;
+  setupWizardActive: boolean;
+  setSetupWizardActive: (v: boolean) => void;
 
   // Notification Center
   notifications: NotificationItem[];
@@ -345,7 +347,7 @@ const APP_DEFAULTS: Record<AppId, { title: string; icon: string; width: number; 
   synth: { title: 'Music', icon: 'Music', width: 880, height: 580 },
   chat: { title: 'Glassium Chat', icon: 'MessageSquare', width: 940, height: 620 },
   entertainment: { title: 'Entertainment', icon: 'Tv', width: 960, height: 640 },
-  glassblox: { title: 'Glassblox', icon: 'Gamepad2', width: 1020, height: 660 },
+  glassblox: { title: 'Glassblox', icon: 'glassblox', width: 1020, height: 660 },
   weather: { title: 'Weather', icon: 'CloudSun', width: 840, height: 580 },
   clock: { title: 'Clock', icon: 'Clock', width: 780, height: 540 },
   ai: { title: 'AI Assistant', icon: 'Sparkles', width: 860, height: 600 },
@@ -613,12 +615,21 @@ export function OSProvider({ children }: { children: ReactNode }) {
 
   // UI Styles & Shell Modes
   const [uiStyle, setUiStyleState] = useState<UIStyle>(() => {
-    return loadPersisted<UIStyle>('glassium-ui-style', (persistedSettings.uiStyle as UIStyle) ?? 'glassium');
+    try {
+      const raw = localStorage.getItem('glassium-ui-style');
+      if (raw) {
+        const cleaned = raw.startsWith('"') ? JSON.parse(raw) : raw;
+        if (cleaned) return cleaned as UIStyle;
+      }
+    } catch {
+      // fallback
+    }
+    return (persistedSettings.uiStyle as UIStyle) ?? 'glassium';
   });
   const setUiStyle = useCallback((style: UIStyle) => {
     setUiStyleState(style);
     try {
-      localStorage.setItem('glassium-ui-style', style);
+      localStorage.setItem('glassium-ui-style', JSON.stringify(style));
     } catch {
       // ignore
     }
@@ -817,6 +828,13 @@ export function OSProvider({ children }: { children: ReactNode }) {
   const [touchMode, setTouchMode] = useState<boolean>(persistedSettings.touchMode === true);
   const [user, setUserState] = useState<UserProfile | null>(persistedSettings.user ?? null);
   const [showWelcome, setWelcome] = useState(false);
+  const [setupWizardActive, setSetupWizardActive] = useState<boolean>(() => {
+    try {
+      return !localStorage.getItem('glassium_setup_completed') || !persistedSettings.user;
+    } catch {
+      return true;
+    }
+  });
 
   // Notifications State & Initial Seed
   const [notifications, setNotifications] = useState<NotificationItem[]>(() => [
@@ -2491,9 +2509,10 @@ export function OSProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const lockSystem = useCallback(() => {
+    if (setupWizardActive) return;
     playSound('lock');
     setLocked(true);
-  }, [playSound]);
+  }, [playSound, setupWizardActive]);
 
   const unlockSystem = useCallback(() => {
     playSound('open');
@@ -2507,15 +2526,15 @@ export function OSProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  // System auto-lock after autoLockMinutes of idle (0 = Off)
+  // System auto-lock / sleep after autoLockMinutes of idle (0 = Off, paused during initial setup)
   useEffect(() => {
-    if (!autoLockMinutes || autoLockMinutes <= 0 || locked) return;
+    if (!autoLockMinutes || autoLockMinutes <= 0 || locked || setupWizardActive) return;
     let timer: number;
     const timeoutMs = autoLockMinutes * 60 * 1000;
     const resetIdle = () => {
       window.clearTimeout(timer);
       timer = window.setTimeout(() => {
-        if (!locked) {
+        if (!locked && !setupWizardActive) {
           lockSystem();
         }
       }, timeoutMs);
@@ -2536,7 +2555,7 @@ export function OSProvider({ children }: { children: ReactNode }) {
       window.removeEventListener('wheel', resetIdle);
       window.removeEventListener('touchstart', resetIdle);
     };
-  }, [locked, autoLockMinutes, lockSystem]);
+  }, [locked, autoLockMinutes, setupWizardActive, lockSystem]);
 
   // Global Keyboard Shortcuts (e.g. Win+L to lock system)
   useEffect(() => {
@@ -2708,6 +2727,8 @@ export function OSProvider({ children }: { children: ReactNode }) {
     setUser,
     showWelcome,
     setWelcome,
+    setupWizardActive,
+    setSetupWizardActive,
     notifications,
     addNotification,
     clearNotifications,

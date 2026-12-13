@@ -27,9 +27,10 @@ import { requestAIChat } from '../aiClient';
 import {
   getBackendBaseUrl,
   setBackendBaseUrl,
-  resolveBackendUrl,
   autoConnectBackendServer,
   getBackendConnectionState,
+  diagnoseBackendUrl,
+  BackendDiagnosticResult,
 } from '../backendConfig';
 import {
   DEFAULT_BING_WALLPAPERS,
@@ -967,22 +968,45 @@ export function SettingsApp() {
   const [aiTestStatus, setAiTestStatus] = useState<'idle' | 'testing' | 'success' | 'error'>('idle');
   const [aiTestMessage, setAiTestMessage] = useState('');
   const [koyebUrlInput, setKoyebUrlInput] = useState<string>(() => getBackendBaseUrl());
-  const [koyebTestStatus, setKoyebTestStatus] = useState<'idle' | 'testing' | 'success' | 'error'>('success');
+  const [koyebDiagnostic, setKoyebDiagnostic] = useState<BackendDiagnosticResult | null>(
+    () => getBackendConnectionState().lastDiagnostic || null
+  );
+  const [koyebTestStatus, setKoyebTestStatus] = useState<'idle' | 'testing' | 'success' | 'error'>(() => {
+    const st = getBackendConnectionState();
+    return st.status === 'connected' ? 'success' : 'idle';
+  });
   const [koyebTestMessage, setKoyebTestMessage] = useState<string>(() => {
     const st = getBackendConnectionState();
-    return `自動接続済み (${st.url}) — 稼働エンジン: ${st.engines.join(', ')}`;
+    if (st.lastDiagnostic) {
+      return `${st.lastDiagnostic.titleJa} — ${st.lastDiagnostic.detailJa}`;
+    }
+    return st.status === 'connected'
+      ? `接続済み (${st.url}) — 稼働エンジン: ${st.engines.join(', ')}`
+      : `接続待機中 (${st.url}) — 「保存して接続テスト」で確認できます`;
   });
 
   useEffect(() => {
     let mounted = true;
     autoConnectBackendServer().then((st) => {
       if (!mounted) return;
-      setKoyebTestStatus('success');
-      setKoyebTestMessage(
-        language === 'ja'
-          ? `自動接続済み (${st.url}) — 稼働エンジン: ${st.engines.join(', ')}`
-          : `Auto-Connected (${st.url}) — Active engines: ${st.engines.join(', ')}`
-      );
+      if (st.lastDiagnostic) {
+        setKoyebDiagnostic(st.lastDiagnostic);
+      }
+      if (st.status === 'connected') {
+        setKoyebTestStatus('success');
+        setKoyebTestMessage(
+          language === 'ja'
+            ? `${st.lastDiagnostic?.titleJa || `接続済み (${st.url})`} — 稼働エンジン: ${st.engines.join(', ')}`
+            : `${st.lastDiagnostic?.titleEn || `Connected (${st.url})`} — Active engines: ${st.engines.join(', ')}`
+        );
+      } else {
+        setKoyebTestStatus('error');
+        setKoyebTestMessage(
+          language === 'ja'
+            ? `${st.lastDiagnostic?.titleJa || '接続待機'} — ${st.lastDiagnostic?.detailJa || st.url}`
+            : `${st.lastDiagnostic?.titleEn || 'Standby'} — ${st.lastDiagnostic?.detailEn || st.url}`
+        );
+      }
     });
     return () => {
       mounted = false;
@@ -996,8 +1020,26 @@ export function SettingsApp() {
   const [profileRole, setProfileRole] = useState<'Administrator' | 'Developer' | 'Guest'>('Administrator');
   const [selectedAvatarIcon, setSelectedAvatarIcon] = useState(user?.avatar || 'User');
   const [customAvatarUrl, setCustomAvatarUrl] = useState<string | null>(null);
-  const [securityPin, setSecurityPin] = useState('1234');
+  const [securityPin, setSecurityPin] = useState(() => {
+    try {
+      return user?.pin || localStorage.getItem('glassium_security_pin') || '';
+    } catch {
+      return user?.pin || '';
+    }
+  });
+  const [showEraseModal, setShowEraseModal] = useState(false);
+  const [erasePinInput, setErasePinInput] = useState('');
+  const [erasePinError, setErasePinError] = useState('');
   const [accountSaved, setAccountSaved] = useState(false);
+
+  const getConfiguredPin = (): string => {
+    try {
+      return (user?.pin || localStorage.getItem('glassium_security_pin') || '').trim();
+    } catch {
+      return (user?.pin || '').trim();
+    }
+  };
+  const configuredPin = getConfiguredPin();
 
   // App search
   const [appSearch, setAppSearch] = useState('');
@@ -1115,49 +1157,122 @@ export function SettingsApp() {
     setBackendBaseUrl(cleaned);
     setKoyebUrlInput(cleaned);
     setKoyebTestStatus('testing');
-    setKoyebTestMessage(isJa ? 'Koyeb サーバー (/api/health) へ接続テスト中...' : 'Testing Koyeb server (/api/health)...');
+    setKoyebDiagnostic(null);
+    setKoyebTestMessage(
+      isJa
+        ? `サーバー (${cleaned}/api/health) へ接続診断中...（Render スリープ中の場合は最大25秒かかります）`
+        : `Diagnosing backend (${cleaned}/api/health)...`
+    );
     playSound('click');
 
-    try {
-      const target = resolveBackendUrl('/api/health');
-      const res = await fetch(target, { mode: 'cors' });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
+    const diag = await diagnoseBackendUrl(cleaned);
+    setKoyebDiagnostic(diag);
+    if (diag.ok) {
       setKoyebTestStatus('success');
-      const engineList = Array.isArray(data.engines) ? data.engines.join(', ') : 'uv, scramjet, music, movie, ai';
-      setKoyebTestMessage(
-        isJa
-          ? `接続成功！稼働エンジン: ${engineList}`
-          : `Connected! Active engines: ${engineList}`
-      );
+      setKoyebTestMessage(isJa ? `${diag.titleJa} — ${diag.detailJa}` : `${diag.titleEn} — ${diag.detailEn}`);
       addNotification({
-        title: 'Koyeb Server Connected',
-        message: isJa
-          ? 'Koyeb バックエンドサーバーに接続しました。UV / Scramjet / 音楽 / 映画 / AI がサーバー経由で動作します。'
-          : 'Connected to Koyeb backend server.',
+        title: 'Backend Server Connected',
+        message: isJa ? diag.titleJa : diag.titleEn,
       });
-    } catch (err: unknown) {
+    } else {
       setKoyebTestStatus('error');
-      setKoyebTestMessage(
-        isJa
-          ? `接続エラー: ${err instanceof Error ? err.message : 'URLまたはKoyebの稼働状態を確認してください'}`
-          : `Connection failed: ${err instanceof Error ? err.message : 'Check URL and Koyeb service status'}`
-      );
+      setKoyebTestMessage(isJa ? `${diag.titleJa} — ${diag.detailJa}` : `${diag.titleEn} — ${diag.detailEn}`);
     }
   };
 
   const handleSaveAccount = (e: React.FormEvent) => {
     e.preventDefault();
+    const activePin = getConfiguredPin();
     setUser({
       name: profileName.trim() || 'Administrator',
       avatar: customAvatarUrl || selectedAvatarIcon,
       password: profilePassword.trim() || undefined,
+      pin: activePin || undefined,
       createdAt: user?.createdAt || Date.now(),
     });
     playSound('notify');
     setAccountSaved(true);
     addNotification({ title: 'Accounts', message: 'アカウントプロファイルを更新しました。' });
     setTimeout(() => setAccountSaved(false), 3000);
+  };
+
+  const handleSaveSecurityPin = (nextPinRaw?: string) => {
+    const cleanPin = (nextPinRaw !== undefined ? nextPinRaw : securityPin).trim();
+    if (cleanPin && (cleanPin.length < 4 || !/^\d{4,8}$/.test(cleanPin))) {
+      addNotification({
+        title: 'Security',
+        message: isJa ? 'PINは4〜8桁の数字で入力してください。' : 'PIN must be 4–8 digits.',
+      });
+      return;
+    }
+    try {
+      if (cleanPin) localStorage.setItem('glassium_security_pin', cleanPin);
+      else localStorage.removeItem('glassium_security_pin');
+    } catch {
+      // ignore
+    }
+    setSecurityPin(cleanPin);
+    setUser({
+      name: profileName.trim() || user?.name || 'Administrator',
+      avatar: customAvatarUrl || selectedAvatarIcon || user?.avatar || 'User',
+      password: profilePassword.trim() || undefined,
+      pin: cleanPin || undefined,
+      createdAt: user?.createdAt || Date.now(),
+    });
+    playSound('notify');
+    addNotification({
+      title: 'Security',
+      message: cleanPin
+        ? isJa
+          ? 'セキュリティPINコードを適用しました。'
+          : 'Security PIN updated.'
+        : isJa
+        ? 'セキュリティPINコードを解除しました。'
+        : 'Security PIN removed.',
+    });
+  };
+
+  const openEraseDataModal = () => {
+    playSound('click');
+    setErasePinInput('');
+    setErasePinError('');
+    setShowEraseModal(true);
+  };
+
+  const executeEraseAllData = () => {
+    const activePin = getConfiguredPin();
+    if (activePin) {
+      if (erasePinInput.trim() !== activePin) {
+        setErasePinError(isJa ? 'PINコードが一致しません。' : 'Incorrect PIN.');
+        playSound('notify');
+        return;
+      }
+    }
+    playSound('notify');
+    try {
+      localStorage.clear();
+    } catch {
+      // ignore
+    }
+    try {
+      sessionStorage.clear();
+    } catch {
+      // ignore
+    }
+    try {
+      if (typeof window !== 'undefined' && 'caches' in window) {
+        window.caches
+          .keys()
+          .then((keys) => Promise.all(keys.map((k) => window.caches.delete(k))))
+          .catch(() => {});
+      }
+    } catch {
+      // ignore
+    }
+    setShowEraseModal(false);
+    setTimeout(() => {
+      window.location.reload();
+    }, 120);
   };
 
   const handleSelectShellMode = (smId: ShellMode) => {
@@ -2181,15 +2296,41 @@ export function SettingsApp() {
 
                     {koyebTestMessage && (
                       <div
-                        className={`p-2.5 rounded-xl text-[11px] font-medium border-l-2 ${
+                        className={`p-3 rounded-xl text-[11px] font-medium space-y-1.5 ${
                           koyebTestStatus === 'success'
-                            ? 'border-emerald-500 bg-emerald-500/10 text-emerald-400'
+                            ? 'bg-emerald-500/10 text-emerald-300'
                             : koyebTestStatus === 'error'
-                            ? 'border-rose-500 bg-rose-500/10 text-rose-400'
-                            : 'border-sky-500 bg-sky-500/10 text-sky-400'
+                            ? 'bg-rose-500/10 text-rose-300'
+                            : 'bg-sky-500/10 text-sky-300'
                         }`}
                       >
-                        {koyebTestMessage}
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-bold">
+                            {koyebDiagnostic
+                              ? isJa
+                                ? koyebDiagnostic.titleJa
+                                : koyebDiagnostic.titleEn
+                              : koyebTestMessage}
+                          </span>
+                          {koyebDiagnostic && (
+                            <span className="px-2 py-0.5 rounded bg-black/30 font-mono text-[10px]">
+                              {koyebDiagnostic.ok
+                                ? `OK · ${koyebDiagnostic.latencyMs}ms`
+                                : koyebDiagnostic.errorType === 'cold_start'
+                                ? 'RENDER SLEEP / TIMEOUT'
+                                : koyebDiagnostic.errorType === 'cors'
+                                ? 'CORS ERROR'
+                                : koyebDiagnostic.errorType === 'not_found'
+                                ? '404 NOT FOUND'
+                                : koyebDiagnostic.errorType.toUpperCase()}
+                            </span>
+                          )}
+                        </div>
+                        {koyebDiagnostic && (
+                          <div className="opacity-85 leading-relaxed">
+                            {isJa ? koyebDiagnostic.detailJa : koyebDiagnostic.detailEn}
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
@@ -4824,6 +4965,38 @@ export function SettingsApp() {
                       />
                     </button>
                   </div>
+
+                  {/* Data Reset / Erase Data Card */}
+                  <div className={`${cardSurfaceClass} divide-y ${dividerClass}`}>
+                    <div className="py-4 px-4 flex flex-wrap items-center justify-between gap-4">
+                      <div className="flex items-center gap-4">
+                        <div className="w-10 h-10 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-400 flex items-center justify-center shrink-0">
+                          <Icon name="Trash2" size={19} />
+                        </div>
+                        <div>
+                          <div className="text-[13px] font-bold tracking-tight text-rose-400">
+                            {isJa ? 'データを消去' : 'Erase Data'}
+                          </div>
+                          <div className="text-[11px] opacity-60 mt-0.5">
+                            {configuredPin
+                              ? isJa
+                                ? 'すべてのアカウント情報・設定・保存データを削除します（実行時にPINの入力が必要です）'
+                                : 'Deletes all local account data and settings (requires configured PIN)'
+                              : isJa
+                              ? 'すべてのアカウント情報・設定・保存データを削除して初期状態に戻します'
+                              : 'Deletes all local account data and resets the system'}
+                          </div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={openEraseDataModal}
+                        className="px-4 py-2 rounded-xl bg-rose-500 hover:bg-rose-400 text-white text-xs font-bold transition cursor-pointer shrink-0"
+                      >
+                        {isJa ? 'データを消去' : 'Erase Data'}
+                      </button>
+                    </div>
+                  </div>
                 </>
               ) : accountsSubView === 'profile' ? (
                 /* ---------------- USER PROFILE & AVATARS ---------------- */
@@ -4956,32 +5129,153 @@ export function SettingsApp() {
 
                     <div>
                       <label className="block text-xs font-semibold mb-1">
-                        {isJa ? '4桁セキュリティPINコード' : '4-Digit Security PIN'}
+                        {isJa ? 'セキュリティPINコード (4〜8桁の数字)' : 'Security PIN (4–8 digits)'}
                       </label>
                       <input
-                        type="text"
-                        maxLength={4}
+                        type="password"
+                        inputMode="numeric"
+                        maxLength={8}
                         value={securityPin}
-                        onChange={(e) => setSecurityPin(e.target.value)}
+                        onChange={(e) => setSecurityPin(e.target.value.replace(/[^\d]/g, ''))}
+                        placeholder={isJa ? '未設定（例: 1234）' : 'Not set (e.g. 1234)'}
                         className={`w-full p-2.5 text-xs font-mono rounded-xl border outline-none ${
                           isLight ? 'bg-white border-slate-300 text-slate-900' : 'bg-black/40 border-white/15 text-white'
                         }`}
                       />
+                      <div className="text-[11px] opacity-55 mt-1">
+                        {configuredPin
+                          ? isJa
+                            ? '現在PINが設定されています（ロック解除およびデータ消去時に確認されます）'
+                            : 'PIN is currently active for unlock and data erasure.'
+                          : isJa
+                          ? 'PINを設定すると、ロック解除やデータ消去時にPIN認証が求められます'
+                          : 'Set a PIN to protect unlock and data erasure.'}
+                      </div>
                     </div>
 
-                    <div className="pt-2">
+                    <div className="pt-2 flex flex-wrap items-center gap-2">
                       <button
                         type="button"
-                        onClick={() => {
-                          playSound('notify');
-                          addNotification({ title: 'Security', message: isJa ? 'セキュリティPINコードを適用しました。' : 'Security PIN updated.' });
-                        }}
-                        className="px-4 py-2 rounded-xl bg-[var(--os-accent)] text-black text-xs font-bold shadow"
+                        onClick={() => handleSaveSecurityPin()}
+                        className="px-4 py-2 rounded-xl bg-[var(--os-accent)] text-black text-xs font-bold shadow cursor-pointer"
                       >
                         {isJa ? 'PINを更新' : 'Update PIN'}
                       </button>
+                      {configuredPin && (
+                        <button
+                          type="button"
+                          onClick={() => handleSaveSecurityPin('')}
+                          className={`px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer ${
+                            isLight ? 'bg-slate-200 hover:bg-slate-300 text-slate-800' : 'bg-white/10 hover:bg-white/15 text-white'
+                          }`}
+                        >
+                          {isJa ? 'PINを解除' : 'Remove PIN'}
+                        </button>
+                      )}
+                    </div>
+
+                    <div className={`mt-6 pt-5 border-t ${dividerClass} flex flex-wrap items-center justify-between gap-3`}>
+                      <div>
+                        <div className="text-xs font-bold text-rose-400">
+                          {isJa ? 'データの初期化' : 'Data Reset'}
+                        </div>
+                        <div className="text-[11px] opacity-55 mt-0.5">
+                          {isJa
+                            ? 'すべてのローカルデータを消去して初期設定からやり直します'
+                            : 'Erase all saved local data and restart setup'}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={openEraseDataModal}
+                        className="px-4 py-2 rounded-xl bg-rose-500 hover:bg-rose-400 text-white text-xs font-bold cursor-pointer"
+                      >
+                        {isJa ? 'データを消去' : 'Erase Data'}
+                      </button>
                     </div>
                   </div>
+                </div>
+              )}
+
+              {/* Erase Data Confirmation & PIN Verification Modal */}
+              {showEraseModal && (
+                <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      executeEraseAllData();
+                    }}
+                    className={`w-full max-w-md rounded-2xl border p-5 space-y-4 shadow-2xl ${
+                      isLight ? 'bg-white border-slate-200 text-slate-900' : 'bg-slate-900 border-white/15 text-white'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2.5 text-rose-400 font-bold text-sm">
+                        <Icon name="Trash2" size={18} />
+                        <span>{isJa ? 'データを消去' : 'Erase All Data'}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowEraseModal(false)}
+                        className="w-7 h-7 rounded-lg hover:bg-white/10 flex items-center justify-center opacity-60 hover:opacity-100 cursor-pointer"
+                      >
+                        <Icon name="X" size={16} />
+                      </button>
+                    </div>
+
+                    <p className="text-xs opacity-75 leading-relaxed">
+                      {configuredPin
+                        ? isJa
+                          ? 'すべてのユーザーデータ・設定・保存されたファイルが完全に消去されます。続行するには設定済みのPINを入力してください。'
+                          : 'All saved user data and settings will be permanently erased. Enter your PIN to continue.'
+                        : isJa
+                        ? 'すべてのユーザーデータ・設定・保存されたファイルを消去して初期状態に戻します。この操作は元に戻せません。'
+                        : 'All saved user data and settings will be permanently erased. This action cannot be undone.'}
+                    </p>
+
+                    {configuredPin && (
+                      <div className="space-y-1.5">
+                        <label className="block text-xs font-semibold">
+                          {isJa ? 'PINコードを入力' : 'Enter Security PIN'}
+                        </label>
+                        <input
+                          type="password"
+                          inputMode="numeric"
+                          maxLength={8}
+                          autoFocus
+                          value={erasePinInput}
+                          onChange={(e) => {
+                            setErasePinInput(e.target.value.replace(/[^\d]/g, ''));
+                            if (erasePinError) setErasePinError('');
+                          }}
+                          placeholder="••••"
+                          className={`w-full p-2.5 text-sm font-mono tracking-widest rounded-xl border outline-none ${
+                            isLight ? 'bg-slate-50 border-slate-300 text-slate-900' : 'bg-black/50 border-white/20 text-white'
+                          }`}
+                        />
+                        {erasePinError && <div className="text-xs text-rose-400 font-semibold">{erasePinError}</div>}
+                      </div>
+                    )}
+
+                    <div className="flex items-center justify-end gap-2 pt-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowEraseModal(false)}
+                        className={`px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer ${
+                          isLight ? 'bg-slate-200 hover:bg-slate-300 text-slate-800' : 'bg-white/10 hover:bg-white/15 text-white'
+                        }`}
+                      >
+                        {isJa ? 'キャンセル' : 'Cancel'}
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={Boolean(configuredPin) && !erasePinInput.trim()}
+                        className="px-4 py-2 rounded-xl bg-rose-500 hover:bg-rose-400 disabled:opacity-40 text-white text-xs font-bold cursor-pointer"
+                      >
+                        {isJa ? 'データを消去する' : 'Erase Data'}
+                      </button>
+                    </div>
+                  </form>
                 </div>
               )}
             </motion.div>

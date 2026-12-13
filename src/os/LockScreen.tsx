@@ -72,6 +72,7 @@ export interface LockScreenProps {
   locked?: boolean;
   onUnlock: () => void;
   expectedPassword?: string;
+  expectedPin?: string;
   userName?: string;
   userAvatar?: string;
   clockStyle?: string;
@@ -81,6 +82,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({
   locked = true,
   onUnlock,
   expectedPassword,
+  expectedPin,
   userName = 'Glassium User',
   userAvatar,
 }) => {
@@ -286,15 +288,17 @@ export const LockScreen: React.FC<LockScreenProps> = ({
     }
   };
 
+  const hasLockCredential = Boolean(expectedPassword || expectedPin);
+
   // Triggered when the user slides up or clicks unlock
   const triggerSlideUpAction = () => {
-    if (!expectedPassword) {
-      // No password configured -> go straight to desktop!
+    if (!hasLockCredential) {
+      // No password/PIN configured -> go straight to desktop!
       setPassError(false);
       soundService.playOpen();
       onUnlock();
     } else {
-      // Password configured -> blur background and reveal password input field!
+      // Password or PIN configured -> blur background and reveal input field!
       setPasswordMode(true);
       soundService.playClick();
     }
@@ -302,7 +306,9 @@ export const LockScreen: React.FC<LockScreenProps> = ({
 
   const handlePasswordSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (expectedPassword && pinInput !== expectedPassword) {
+    const matchesPassword = Boolean(expectedPassword && pinInput === expectedPassword);
+    const matchesPin = Boolean(expectedPin && pinInput === expectedPin);
+    if (hasLockCredential && !matchesPassword && !matchesPin) {
       setPassError(true);
       soundService.playNotify();
       return;

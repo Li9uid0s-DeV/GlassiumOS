@@ -35,7 +35,7 @@ const SEARCHABLE_APPS: { appId: AppId; label: string; keywords: string; icon: st
   { appId: 'synth', label: 'Music', keywords: 'audio synth player 音楽 曲 歌', icon: 'Music' },
   { appId: 'entertainment', label: 'Entertainment (動画・アニメ・映画)', keywords: 'video movie anime tv youtube shorts prime shows streamex flixhd maple 動画 映画 アニメ ショーツ', icon: 'Tv' },
   { appId: 'chat', label: 'Glassium Chat', keywords: 'chat voice video webrtc discord message チャット 通話', icon: 'MessageSquare' },
-  { appId: 'glassblox', label: 'Glassblox', keywords: 'roblox opmblox wasm obby 3d game ゲーム ロブロックス', icon: 'Gamepad2' },
+  { appId: 'glassblox', label: 'Glassblox', keywords: 'roblox wasm game ゲーム ロブロックス', icon: 'glassblox' },
   { appId: 'calendar', label: 'Calendar', keywords: 'date schedule tasks カレンダー', icon: 'Calendar' },
   { appId: 'weather', label: 'Weather', keywords: 'forecast temperature 天気', icon: 'CloudSun' },
   { appId: 'clock', label: 'Clock', keywords: 'time alarm timer 時計', icon: 'Clock' },

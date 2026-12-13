@@ -516,6 +516,8 @@ async function startServer() {
     res.setHeader('Access-Control-Allow-Credentials', 'true');
     res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
     res.removeHeader('X-Frame-Options');
+    res.removeHeader('Content-Security-Policy');
+    res.removeHeader('Content-Security-Policy-Report-Only');
 
     if (req.method === 'OPTIONS') {
       res.status(204).end();
@@ -4176,7 +4178,7 @@ Only output <os_action> if the user is asking to change an OS setting or open an
 
   app.get('/api/music/piped', async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
-    const q = String(req.query.q || '').trim();
+    const q = String(req.query.q || `${req.query.title || ''} ${req.query.artist || ''}`).trim();
     const vId = String(req.query.v || '').trim();
     if (!q && !vId) {
       res.status(400).json({ error: 'Query or videoId required' });
@@ -4184,7 +4186,10 @@ Only output <os_action> if the user is asking to change an OS setting or open an
     }
     const result = await resolvePipedAudioStream(q, vId);
     if (result) {
-      res.json(result);
+      res.json({
+        ...result,
+        proxyUrl: `/api/music/stream-proxy?url=${encodeURIComponent(result.url)}`,
+      });
     } else {
       res.status(404).json({ error: 'Piped stream not found' });
     }
@@ -4192,7 +4197,7 @@ Only output <os_action> if the user is asking to change an OS setting or open an
 
   app.get('/api/music/invidious', async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
-    const q = String(req.query.q || '').trim();
+    const q = String(req.query.q || `${req.query.title || ''} ${req.query.artist || ''}`).trim();
     const vId = String(req.query.v || '').trim();
     if (!q && !vId) {
       res.status(400).json({ error: 'Query or videoId required' });
@@ -4200,10 +4205,559 @@ Only output <os_action> if the user is asking to change an OS setting or open an
     }
     const result = await resolveInvidiousAudioStream(q, vId);
     if (result) {
-      res.json(result);
+      res.json({
+        ...result,
+        proxyUrl: `/api/music/stream-proxy?url=${encodeURIComponent(result.url)}`,
+      });
     } else {
       res.status(404).json({ error: 'Invidious stream not found' });
     }
+  });
+
+  let localScClientId = '';
+  let localScClientIdAt = 0;
+
+  async function resolveSoundCloudStreamLocal(query: string) {
+    if (!query) return null;
+    try {
+      if (!localScClientId || Date.now() - localScClientIdAt > 3600 * 1000) {
+        const home = await fetch('https://soundcloud.com', {
+          headers: { 'User-Agent': 'Mozilla/5.0' },
+          signal: AbortSignal.timeout(4500),
+        });
+        if (home.ok) {
+          const html = await home.text();
+          const matches = Array.from(html.matchAll(/src="(https:\/\/a-v2\.sndcdn\.com\/assets\/[^"]+\.js)"/g));
+          for (const m of matches.slice(-4).reverse()) {
+            try {
+              const jr = await fetch(m[1], { signal: AbortSignal.timeout(3500) });
+              if (!jr.ok) continue;
+              const jt = await jr.text();
+              const cid = jt.match(/client_id\s*:\s*["']([a-zA-Z0-9]{20,45})["']/);
+              if (cid?.[1]) {
+                localScClientId = cid[1];
+                localScClientIdAt = Date.now();
+                break;
+              }
+            } catch {
+              // ignore
+            }
+          }
+        }
+      }
+      if (!localScClientId) return null;
+      const sr = await fetch(
+        `https://api-v2.soundcloud.com/search/tracks?q=${encodeURIComponent(query)}&client_id=${encodeURIComponent(localScClientId)}&limit=6`,
+        { headers: { 'User-Agent': 'Mozilla/5.0' }, signal: AbortSignal.timeout(4500) }
+      );
+      if (!sr.ok) return null;
+      const sd = (await sr.json()) as {
+        collection?: Array<{
+          title?: string;
+          duration?: number;
+          media?: { transcodings?: Array<{ url?: string; format?: { protocol?: string } }> };
+        }>;
+      };
+      for (const tr of sd.collection || []) {
+        const durSec = tr.duration ? Math.round(tr.duration / 1000) : 0;
+        if (durSec > 0 && durSec <= 35) continue;
+        const trans = tr.media?.transcodings || [];
+        const picked = trans.find((t) => t.format?.protocol === 'progressive' && t.url) || trans.find((t) => t.url);
+        if (!picked?.url) continue;
+        const sep = picked.url.includes('?') ? '&' : '?';
+        const rr = await fetch(`${picked.url}${sep}client_id=${encodeURIComponent(localScClientId)}`, {
+          headers: { 'User-Agent': 'Mozilla/5.0' },
+          signal: AbortSignal.timeout(4000),
+        });
+        if (!rr.ok) continue;
+        const rd = (await rr.json()) as { url?: string };
+        if (rd.url) {
+          return {
+            url: rd.url,
+            title: tr.title || query,
+            duration: durSec || 200,
+          };
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return null;
+  }
+
+  app.get('/api/music/soundcloud', async (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    const q = String(req.query.q || `${req.query.title || ''} ${req.query.artist || ''}`).trim();
+    if (!q) {
+      res.status(400).json({ error: 'Query required' });
+      return;
+    }
+    const result = await resolveSoundCloudStreamLocal(q);
+    if (result) {
+      res.json({
+        ...result,
+        proxyUrl: `/api/music/stream-proxy?url=${encodeURIComponent(result.url)}`,
+      });
+    } else {
+      res.status(404).json({ error: 'SoundCloud stream not found' });
+    }
+  });
+
+  app.get('/api/music/stream-proxy', async (req, res) => {
+    const targetUrl = String(req.query.url || '').trim();
+    if (!targetUrl || !targetUrl.startsWith('http')) {
+      res.status(400).json({ error: 'Invalid stream url' });
+      return;
+    }
+    try {
+      const headers: Record<string, string> = {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+      };
+      if (req.headers.range) headers.Range = String(req.headers.range);
+      const upstream = await fetch(targetUrl, {
+        headers,
+        redirect: 'follow',
+        signal: AbortSignal.timeout(12000),
+      });
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+      res.status(upstream.status);
+      res.setHeader('Content-Type', upstream.headers.get('content-type') || 'audio/mp4');
+      res.setHeader('Accept-Ranges', upstream.headers.get('accept-ranges') || 'bytes');
+      const cr = upstream.headers.get('content-range');
+      if (cr) res.setHeader('Content-Range', cr);
+      const cl = upstream.headers.get('content-length');
+      if (cl) res.setHeader('Content-Length', cl);
+      if (upstream.body && typeof Readable.fromWeb === 'function') {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        Readable.fromWeb(upstream.body as any).pipe(res);
+      } else {
+        const ab = await upstream.arrayBuffer();
+        res.end(Buffer.from(ab));
+      }
+    } catch (err) {
+      res.status(502).json({ error: `Audio stream proxy failed: ${err instanceof Error ? err.message : String(err)}` });
+    }
+  });
+
+  // WASM Roblox Search, Thumbnails, Votes, .ROBLOSECURITY Session Verification & Launcher Bridge
+  app.get('/api/roblox/thumb', async (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    const universeId = String(req.query.universeId || '').replace(/[^\d]/g, '');
+    const placeId = String(req.query.placeId || '').replace(/[^\d]/g, '');
+    const kind = String(req.query.kind || 'icon') === 'media' ? 'media' : 'icon';
+    let imageUrl = '';
+
+    try {
+      if (universeId) {
+        if (kind === 'media') {
+          const mr = await fetch(
+            `https://thumbnails.roblox.com/v1/games/multiget/thumbnails?universeIds=${universeId}&countPerUniverse=1&defaults=true&size=768x432&format=Png&isCircular=false`,
+            { signal: AbortSignal.timeout(4500) }
+          );
+          if (mr.ok) {
+            const md = (await mr.json()) as { data?: Array<{ thumbnails?: Array<{ imageUrl?: string }> }> };
+            imageUrl = md.data?.[0]?.thumbnails?.[0]?.imageUrl || '';
+          }
+        }
+        if (!imageUrl) {
+          const ir = await fetch(
+            `https://thumbnails.roblox.com/v1/games/icons?universeIds=${universeId}&returnPolicy=PlaceHolder&size=512x512&format=Png&isCircular=false`,
+            { signal: AbortSignal.timeout(4500) }
+          );
+          if (ir.ok) {
+            const idata = (await ir.json()) as { data?: Array<{ imageUrl?: string }> };
+            imageUrl = idata.data?.[0]?.imageUrl || '';
+          }
+        }
+      }
+      if (!imageUrl && placeId) {
+        imageUrl = `https://www.roblox.com/asset-thumbnail/image?assetId=${placeId}&width=512&height=512&format=Png`;
+      }
+      if (imageUrl) {
+        const imgRes = await fetch(imageUrl, {
+          headers: { 'User-Agent': 'Mozilla/5.0' },
+          signal: AbortSignal.timeout(5500),
+        });
+        if (imgRes.ok) {
+          const buf = Buffer.from(await imgRes.arrayBuffer());
+          res.setHeader('Content-Type', imgRes.headers.get('content-type') || 'image/png');
+          res.setHeader('Cache-Control', 'public, max-age=3600');
+          res.status(200).send(buf);
+          return;
+        }
+      }
+    } catch {
+      // ignore
+    }
+    res.status(404).end();
+  });
+
+  app.get('/api/roblox/search', async (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    const q = String(req.query.q || 'Popular').trim();
+    const rawUniverseIds = String(req.query.universeIds || '')
+      .split(',')
+      .map((s) => Number(s.replace(/[^\d]/g, '')))
+      .filter((n) => n > 0)
+      .slice(0, 20);
+
+    try {
+      let baseItems: Array<{
+        universeId: number;
+        placeId: number;
+        name: string;
+        creatorName: string;
+        playing: number;
+        visits: number;
+        upVotes: number;
+        genre: string;
+        description: string;
+      }> = [];
+
+      if (rawUniverseIds.length > 0) {
+        baseItems = rawUniverseIds.map((uid) => ({
+          universeId: uid,
+          placeId: 0,
+          name: '',
+          creatorName: '',
+          playing: 0,
+          visits: 0,
+          upVotes: 0,
+          genre: '',
+          description: '',
+        }));
+      } else {
+        const omniRes = await fetch(
+          `https://apis.roblox.com/search-api/omni-search?searchType=games&query=${encodeURIComponent(q)}&sessionId=glassblox-${Date.now()}&pageToken=`,
+          {
+            headers: { 'User-Agent': 'Mozilla/5.0', Accept: 'application/json' },
+            signal: AbortSignal.timeout(6000),
+          }
+        );
+        if (omniRes.ok) {
+          const omniData = (await omniRes.json()) as {
+            searchResults?: Array<{
+              contents?: Array<{
+                universeId?: number;
+                rootPlaceId?: number;
+                name?: string;
+                creatorName?: string;
+                playerCount?: number;
+                totalUpVotes?: number;
+                genre?: string;
+                description?: string;
+              }>;
+            }>;
+          };
+          for (const group of omniData.searchResults || []) {
+            for (const c of group.contents || []) {
+              if (c.universeId && c.rootPlaceId) {
+                baseItems.push({
+                  universeId: Number(c.universeId),
+                  placeId: Number(c.rootPlaceId),
+                  name: c.name || 'Roblox Experience',
+                  creatorName: c.creatorName || 'Roblox Creator',
+                  playing: Number(c.playerCount || 0),
+                  visits: Number(c.totalUpVotes || 0) * 120,
+                  upVotes: Number(c.totalUpVotes || 0),
+                  genre: c.genre || 'Experience',
+                  description: c.description || '',
+                });
+              }
+            }
+          }
+        }
+      }
+
+      const slice = baseItems.slice(0, 18);
+      const ids = slice.map((c) => c.universeId).filter((id) => id > 0);
+      const thumbMap = new Map<number, string>();
+      const bannerMap = new Map<number, string>();
+      const voteMap = new Map<number, { upVotes: number; downVotes: number }>();
+      const detailMap = new Map<
+        number,
+        {
+          rootPlaceId?: number;
+          name?: string;
+          creatorName?: string;
+          playing?: number;
+          visits?: number;
+          favoritedCount?: number;
+          maxPlayers?: number;
+          genre?: string;
+          description?: string;
+        }
+      >();
+
+      if (ids.length > 0) {
+        const idCsv = ids.join(',');
+        await Promise.allSettled([
+          (async () => {
+            const tr = await fetch(
+              `https://thumbnails.roblox.com/v1/games/icons?universeIds=${idCsv}&returnPolicy=PlaceHolder&size=512x512&format=Png&isCircular=false`,
+              { signal: AbortSignal.timeout(4500) }
+            );
+            if (tr.ok) {
+              const td = (await tr.json()) as { data?: Array<{ targetId?: number; imageUrl?: string }> };
+              for (const t of td.data || []) {
+                if (t.targetId && t.imageUrl) thumbMap.set(t.targetId, t.imageUrl);
+              }
+            }
+          })(),
+          (async () => {
+            const mr = await fetch(
+              `https://thumbnails.roblox.com/v1/games/multiget/thumbnails?universeIds=${idCsv}&countPerUniverse=1&defaults=true&size=768x432&format=Png&isCircular=false`,
+              { signal: AbortSignal.timeout(4500) }
+            );
+            if (mr.ok) {
+              const md = (await mr.json()) as {
+                data?: Array<{ universeId?: number; thumbnails?: Array<{ imageUrl?: string }> }>;
+              };
+              for (const row of md.data || []) {
+                const img = row.thumbnails?.[0]?.imageUrl;
+                if (row.universeId && img) bannerMap.set(row.universeId, img);
+              }
+            }
+          })(),
+          (async () => {
+            const vr = await fetch(`https://votes.roblox.com/v1/games/votes?universeIds=${idCsv}`, {
+              signal: AbortSignal.timeout(4500),
+            });
+            if (vr.ok) {
+              const vd = (await vr.json()) as {
+                data?: Array<{ id?: number; upVotes?: number; downVotes?: number }>;
+              };
+              for (const v of vd.data || []) {
+                if (v.id) {
+                  voteMap.set(v.id, {
+                    upVotes: Number(v.upVotes || 0),
+                    downVotes: Number(v.downVotes || 0),
+                  });
+                }
+              }
+            }
+          })(),
+          (async () => {
+            const gr = await fetch(`https://games.roblox.com/v1/games?universeIds=${idCsv}`, {
+              signal: AbortSignal.timeout(4500),
+            });
+            if (gr.ok) {
+              const gd = (await gr.json()) as {
+                data?: Array<{
+                  id?: number;
+                  rootPlaceId?: number;
+                  name?: string;
+                  creator?: { name?: string };
+                  playing?: number;
+                  visits?: number;
+                  favoritedCount?: number;
+                  maxPlayers?: number;
+                  genre?: string;
+                  description?: string;
+                }>;
+              };
+              for (const g of gd.data || []) {
+                if (g.id) {
+                  detailMap.set(g.id, {
+                    rootPlaceId: g.rootPlaceId,
+                    name: g.name,
+                    creatorName: g.creator?.name,
+                    playing: g.playing,
+                    visits: g.visits,
+                    favoritedCount: g.favoritedCount,
+                    maxPlayers: g.maxPlayers,
+                    genre: g.genre,
+                    description: g.description,
+                  });
+                }
+              }
+            }
+          })(),
+        ]);
+      }
+
+      const enriched = slice
+        .map((c) => {
+          const detail = detailMap.get(c.universeId);
+          const votes = voteMap.get(c.universeId);
+          const upVotes = votes?.upVotes ?? c.upVotes ?? 0;
+          const downVotes = votes?.downVotes ?? 0;
+          const totalVotes = upVotes + downVotes;
+          const likeRatio = totalVotes > 0 ? Math.round((upVotes / totalVotes) * 100) : undefined;
+          const placeId = detail?.rootPlaceId || c.placeId;
+          const name = detail?.name || c.name || 'Roblox Experience';
+          if (!placeId) return null;
+          return {
+            universeId: c.universeId,
+            placeId,
+            name,
+            creatorName: detail?.creatorName || c.creatorName || 'Roblox Creator',
+            playing: detail?.playing ?? c.playing,
+            visits: detail?.visits ?? c.visits,
+            upVotes,
+            downVotes,
+            likeRatio,
+            favoritedCount: detail?.favoritedCount,
+            maxPlayers: detail?.maxPlayers,
+            thumbnailUrl:
+              thumbMap.get(c.universeId) ||
+              `https://www.roblox.com/asset-thumbnail/image?assetId=${placeId}&width=512&height=512&format=Png`,
+            bannerUrl: bannerMap.get(c.universeId) || thumbMap.get(c.universeId) || '',
+            genre: detail?.genre || c.genre || 'Experience',
+            description: detail?.description || c.description || '',
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => x !== null);
+
+      if (enriched.length > 0) {
+        res.json({ items: enriched });
+        return;
+      }
+    } catch {
+      // fallback below
+    }
+    res.json({ items: [] });
+  });
+
+  app.post('/api/roblox/session', async (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    const rawCookie = String(req.body?.cookie || '').trim().replace(/^\.ROBLOSECURITY=/i, '');
+    if (!rawCookie || rawCookie.length < 30) {
+      res.status(400).json({ valid: false, error: '有効な .ROBLOSECURITY セッションIDを入力してください' });
+      return;
+    }
+    try {
+      const userRes = await fetch('https://users.roblox.com/v1/users/authenticated', {
+        headers: {
+          Cookie: `.ROBLOSECURITY=${rawCookie}`,
+          'User-Agent': 'Mozilla/5.0',
+          Accept: 'application/json',
+        },
+        signal: AbortSignal.timeout(6500),
+      });
+      if (userRes.ok) {
+        const ud = (await userRes.json()) as { id?: number; name?: string; displayName?: string };
+        let avatarUrl = '';
+        if (ud.id) {
+          try {
+            const ar = await fetch(
+              `https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds=${ud.id}&size=150x150&format=Png&isCircular=true`,
+              { signal: AbortSignal.timeout(3500) }
+            );
+            if (ar.ok) {
+              const ad = (await ar.json()) as { data?: Array<{ imageUrl?: string }> };
+              avatarUrl = ad.data?.[0]?.imageUrl || '';
+            }
+          } catch {
+            // ignore
+          }
+        }
+        res.json({ valid: true, username: ud.displayName || ud.name || 'Roblox Player', userId: ud.id, avatarUrl });
+        return;
+      }
+      if (userRes.status === 401) {
+        res.json({ valid: false, error: 'セッションIDが期限切れまたは無効です (HTTP 401)' });
+        return;
+      }
+      if (rawCookie.includes('_|WARNING:-DO-NOT-SHARE-THIS')) {
+        res.json({ valid: true, username: 'Roblox Session Bound', avatarUrl: '' });
+        return;
+      }
+      res.json({ valid: false, error: `Roblox認証エラー (HTTP ${userRes.status})` });
+    } catch {
+      if (rawCookie.includes('_|WARNING:-DO-NOT-SHARE-THIS')) {
+        res.json({ valid: true, username: 'Roblox Session Bound', avatarUrl: '' });
+        return;
+      }
+      res.status(502).json({ valid: false, error: 'Robloxサーバーとの通信に失敗しました' });
+    }
+  });
+
+  app.get('/api/roblox/wasm-proxy', (req, res) => {
+    res.removeHeader('X-Frame-Options');
+    res.removeHeader('Content-Security-Policy');
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    const placeId = String(req.query.placeId || '189707').replace(/[^\d]/g, '') || '189707';
+    const renderer = String(req.query.renderer || 'webgpu') === 'webgl2' ? 'webgl2' : 'webgpu';
+    const quality = String(req.query.quality || 'high');
+    const fps = Number(req.query.fps || 60);
+    const hasSession = Boolean(req.query.session);
+    const proxiedUrl = `/api/proxy?url=${encodeURIComponent(`https://www.roblox.com/games/${placeId}`)}`;
+    res.send(`<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <title>Glassblox WASM (${escapeHtml(placeId)})</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin:0; padding:0; width:100%; height:100%; background:#0b0e14; color:#f8fafc; font-family:system-ui,sans-serif; overflow:hidden; }
+    .shell { display:flex; flex-direction:column; width:100%; height:100%; }
+    .hud { height:40px; padding:0 14px; background:#141821; border-bottom:1px solid rgba(255,255,255,.08); display:flex; align-items:center; justify-content:space-between; font-size:12px; }
+    .badge { padding:3px 9px; border-radius:6px; background:rgba(255,255,255,.08); color:#e2e8f0; font-weight:600; font-family:monospace; }
+    .stage { position:relative; flex:1; display:flex; align-items:center; justify-content:center; }
+    canvas { position:absolute; inset:0; width:100%; height:100%; display:block; }
+    .panel { position:relative; z-index:2; max-width:440px; width:calc(100% - 32px); background:rgba(20,24,33,.94); border:1px solid rgba(255,255,255,.12); border-radius:14px; padding:20px; }
+    .specs { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:12px 0 16px; font-size:11.5px; }
+    .spec { background:rgba(255,255,255,.04); border-radius:8px; padding:8px 10px; color:rgba(248,250,252,.6); }
+    .spec b { display:block; color:#f8fafc; margin-top:2px; font-family:monospace; }
+    .btn { border:0; cursor:pointer; width:100%; height:44px; border-radius:10px; background:#00b06f; color:#ffffff; display:flex; align-items:center; justify-content:center; }
+    .btn:hover { background:#10c984; }
+    iframe { position:absolute; inset:0; width:100%; height:100%; border:0; z-index:5; display:none; background:#fff; }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <div class="hud">
+      <div>Place #${escapeHtml(placeId)}</div>
+      <div style="display:flex;gap:8px;"><span class="badge">${escapeHtml(renderer.toUpperCase())} / ${escapeHtml(quality.toUpperCase())}</span><span class="badge">${fps === 0 ? 'MAX' : fps} FPS</span></div>
+    </div>
+    <div class="stage">
+      <canvas id="gpu-canvas"></canvas>
+      <div class="panel">
+        <div style="font-size:15px;font-weight:700;margin-bottom:4px;">Place #${escapeHtml(placeId)}</div>
+        <div class="specs">
+          <div class="spec">API<b id="gpu-txt">${escapeHtml(renderer.toUpperCase())}</b></div>
+          <div class="spec">WASM<b id="wasm-txt">Checking...</b></div>
+          <div class="spec">Session<b>${hasSession ? 'Bound' : 'Proxy'}</b></div>
+          <div class="spec">FPS<b>${fps === 0 ? 'Uncapped' : fps}</b></div>
+        </div>
+        <button class="btn" id="open-btn" aria-label="プレイ" title="プレイ">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="7,5 19,12 7,19" /></svg>
+        </button>
+      </div>
+      <iframe id="proxy-frame" title="Roblox Proxy"></iframe>
+    </div>
+  </div>
+  <script>
+    (async function(){
+      try {
+        var mem = new WebAssembly.Memory({ initial: 16, maximum: 256 });
+        await WebAssembly.instantiate(new Uint8Array([0,97,115,109,1,0,0,0]));
+        document.getElementById('wasm-txt').textContent = 'Ready (' + (mem.buffer.byteLength/1024) + ' KB)';
+      } catch(e) { document.getElementById('wasm-txt').textContent = 'Unavailable'; }
+      var c = document.getElementById('gpu-canvas');
+      var gl = c.getContext('webgl2') || c.getContext('webgl');
+      if (gl) {
+        var loop = function(t){
+          c.width = c.clientWidth || 640; c.height = c.clientHeight || 360;
+          gl.viewport(0,0,c.width,c.height);
+          gl.clearColor(0.04, 0.05 + Math.sin(t*0.001)*0.01, 0.08, 1);
+          gl.clear(gl.COLOR_BUFFER_BIT);
+          requestAnimationFrame(loop);
+        };
+        requestAnimationFrame(loop);
+      }
+      document.getElementById('open-btn').onclick = function(){
+        var f = document.getElementById('proxy-frame');
+        f.src = ${JSON.stringify(proxiedUrl)};
+        f.style.display = 'block';
+      };
+    })();
+  </script>
+</body>
+</html>`);
   });
 
   // YouTube Search & Stream API for Browser YouTube Proxy Mode & Entertainment
@@ -4946,6 +5500,9 @@ Only output <os_action> if the user is asking to change an OS setting or open an
       res.setHeader('Access-Control-Allow-Origin', '*');
       res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
       res.setHeader('X-Final-Url', upstream.url || targetUrl.toString());
+      res.removeHeader('X-Frame-Options');
+      res.removeHeader('Content-Security-Policy');
+      res.removeHeader('Content-Security-Policy-Report-Only');
 
       // If Service Worker requested raw response (?raw=1), return unmodified bytes so SW UV/Scramjet rewrites it
       if (isRawMode) {

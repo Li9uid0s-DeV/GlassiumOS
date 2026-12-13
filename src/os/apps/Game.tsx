@@ -4437,14 +4437,14 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
     };
   };
 
-  const GAME_TABS: { id: GameMode; label: string; icon: string }[] = [
-    { id: 'cloudhub', label: '🌐 GitHub & jsDelivr クラウドHub (Eaglercraft / Slope2 / TGLSC / Lumin / CloudMoon / Stash)', icon: 'Cloud' },
-    { id: 'aistudio', label: '🤖 AIゲーム制作スタジオ', icon: 'Sparkles' },
-    { id: 'velocity', label: 'Slope (3D Glider)', icon: 'Flame' },
-    { id: 'maze', label: 'Glasia Dungeons', icon: 'Compass' },
-    { id: '2048', label: '2048', icon: 'LayoutGrid' },
-    { id: 'puzzles', label: 'パズル・タイピング', icon: 'Grid3x3' },
-    { id: 'gameboy', label: 'Game Boy', icon: 'Gamepad2' },
+  const GAME_TABS: { id: GameMode; label: string; mIcon: string }[] = [
+    { id: 'cloudhub', label: 'Cloud Games Hub', mIcon: 'cloud' },
+    { id: 'aistudio', label: 'AI Studio', mIcon: 'auto_awesome' },
+    { id: 'velocity', label: 'Slope 3D', mIcon: 'speed' },
+    { id: 'maze', label: 'Glasia Dungeons', mIcon: 'explore' },
+    { id: '2048', label: '2048', mIcon: 'grid_view' },
+    { id: 'puzzles', label: 'Puzzles', mIcon: 'extension' },
+    { id: 'gameboy', label: 'Game Boy', mIcon: 'videogame_asset' },
   ];
 
   const activeAreaTheme = getAreaThemeForFloor(mazeFloor);
@@ -4455,78 +4455,81 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
   return (
     <div className="flex h-full w-full select-none flex-col bg-slate-950 text-white relative touch-none">
       {/* Top Game Switcher Bar */}
-      <div className="flex items-center justify-between border-b border-white/10 bg-slate-900/85 px-4 text-xs backdrop-blur-md shrink-0 z-20 gap-2 overflow-x-auto">
-        <div className="flex items-center gap-4 shrink-0">
-          {GAME_TABS.map((t) => (
-            <button
-              key={t.id}
-              onClick={() => {
-                setGameOver(false);
-                setMazeVictory(false);
-                setCauseOfDeath(null);
-                setMode(t.id);
-              }}
-              className={`flex items-center gap-1.5 border-b-2 py-2.5 font-medium transition-colors ${
-                mode === t.id
-                  ? 'border-sky-400 text-sky-300 font-semibold'
-                  : 'border-transparent text-white/55 hover:text-white'
-              }`}
-            >
-              <Icon name={t.icon} size={13} />
-              <span>{t.label}</span>
-            </button>
-          ))}
+      <div className="flex items-center justify-between border-b border-white/10 bg-slate-900/90 px-3 py-1.5 text-xs backdrop-blur-md shrink-0 z-20 gap-2 overflow-x-auto">
+        <div className="flex items-center gap-1 shrink-0">
+          {GAME_TABS.map((t) => {
+            const active = mode === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => {
+                  setGameOver(false);
+                  setMazeVictory(false);
+                  setCauseOfDeath(null);
+                  setMode(t.id);
+                }}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  active
+                    ? 'bg-sky-400 text-slate-950 font-bold shadow-sm'
+                    : 'text-white/65 hover:text-white hover:bg-white/10'
+                }`}
+              >
+                <span className="material-symbols-rounded text-[16px]">{t.mIcon}</span>
+                <span>{t.label}</span>
+              </button>
+            );
+          })}
         </div>
 
-        <div className="flex items-center gap-3 font-mono text-xs shrink-0">
-          {/* WASM-GC Physics Kernel Telemetry Badge */}
+        <div className="flex items-center gap-2.5 text-xs shrink-0">
           {(mode === 'velocity' || mode === 'maze') && (
-            <div className="hidden sm:flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-cyan-500/10 border border-cyan-400/30 text-[10px] text-cyan-300 font-sans shadow-sm">
-              <span className="h-1.5 w-1.5 rounded-full bg-cyan-400 animate-pulse" />
-              <span className="font-semibold">WASM-GC 物理演算</span>
-              <span className="opacity-70 text-[9px]">{wasmGcPhysics.getTelemetry().kernelName.replace('WASM-GC ', '')}</span>
-            </div>
+            <span className="hidden md:inline text-[11px] text-cyan-300/90 font-medium whitespace-nowrap">
+              WASM-GC {wasmGcPhysics.getTelemetry().kernelName.replace('WASM-GC ', '')}
+            </span>
           )}
 
           {mode === 'velocity' && (
-            <div className="hidden md:flex items-center gap-2">
-              <span className="text-white/50">A/D or ←/→ or ドラッグ操作</span>
-              <span className="font-bold text-sky-400">{speedGauge} km/h</span>
-            </div>
+            <span className="hidden md:inline font-mono font-bold text-sky-400 tabular-nums whitespace-nowrap">
+              {speedGauge} km/h
+            </span>
           )}
+
           {mode === 'maze' && (
-            <div className="flex items-center gap-2">
-              <span className={`px-2 py-0.5 rounded border text-[11px] font-bold ${activeAreaTheme.uiBorder} ${activeAreaTheme.uiBg} ${activeAreaTheme.uiText}`}>
-                {activeAreaTheme.badge} {mazeFloor}F / 50F ({activeAreaTheme.name})
+            <div className="flex items-center gap-2 font-mono tabular-nums whitespace-nowrap">
+              <span className="text-[11px] text-white/80">
+                {activeAreaTheme.badge} {mazeFloor}F/50F
               </span>
-              <span className="px-2 py-0.5 rounded bg-cyan-500/15 border border-cyan-400/30 text-cyan-300 text-[10px] font-bold">
-                {graphicsSettings.preset} · {SHADER_MODE_META[graphicsSettings.shaderMode].shortLabel}
-              </span>
-              <span className={`font-bold ${floorTimeLeft < 60 ? 'text-rose-400 animate-pulse' : 'text-amber-300'}`}>
-                ⏱ {timerMins}:{timerSecs < 10 ? '0' : ''}{timerSecs}
+              <span className={`font-bold ${floorTimeLeft < 60 ? 'text-rose-400' : 'text-amber-300'}`}>
+                {timerMins}:{timerSecs < 10 ? '0' : ''}{timerSecs}
               </span>
               <span className="text-emerald-400 font-bold">
                 HP {mazeHp}/{mazeMaxHp}
               </span>
               {mazeScreenState === 'PLAYING' && (
                 <button
+                  type="button"
                   onClick={() => {
                     setMazeScreenState('TITLE');
                     setTitleSubModal('NONE');
                   }}
-                  className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-white/90 text-[10px] font-sans font-bold transition"
+                  className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white text-[11px] font-sans font-semibold transition cursor-pointer"
                 >
-                  🏠 タイトル
+                  タイトル
                 </button>
               )}
             </div>
           )}
+
           <button
+            type="button"
             onClick={() => setSoundEnabled(!soundEnabled)}
-            className="p-1.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] text-white/80 transition"
+            className="w-8 h-8 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] text-white/85 flex items-center justify-center transition cursor-pointer"
             title="サウンド切替"
           >
-            <Icon name={soundEnabled ? 'Volume2' : 'VolumeX'} size={14} />
+            <span className="material-symbols-rounded text-[17px]">
+              {soundEnabled ? 'volume_up' : 'volume_off'}
+            </span>
           </button>
         </div>
       </div>

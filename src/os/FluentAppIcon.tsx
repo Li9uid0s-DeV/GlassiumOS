@@ -71,7 +71,8 @@ export type FluentIconType =
   | "mic"
   | "compass"
   | "play"
-  | "pause";
+  | "pause"
+  | "glassblox";
 
 const FLUENT_ICON_MAP: Record<string, FluentIconType> = {
   browser: "browser",
@@ -223,7 +224,7 @@ const FLUENT_ICON_MAP: Record<string, FluentIconType> = {
   image: "image",
   file: "file",
   chat: "send",
-  glassblox: "game",
+  glassblox: "glassblox",
   retrocade: "game",
 };
 
@@ -400,6 +401,59 @@ export function FluentAppIcon({
         <path d="M21.2 5.5H26.8L28.1 10.6C29.5 11.1 30.8 11.9 31.9 12.8L36.9 11.3L39.7 16.1L35.9 19.8C36.3 21.1 36.5 22.5 36.5 24C36.5 25.5 36.3 26.9 35.9 28.2L39.7 31.9L36.9 36.7L31.9 35.2C30.8 36.1 29.5 36.9 28.1 37.4L26.8 42.5H21.2L19.9 37.4C18.5 36.9 17.2 36.1 16.1 35.2L11.1 36.7L8.3 31.9L12.1 28.2C11.7 26.9 11.5 25.5 11.5 24C11.5 22.5 11.7 21.1 12.1 19.8L8.3 16.1L11.1 11.3L16.1 12.8C17.2 11.9 18.5 11.1 19.9 10.6L21.2 5.5Z" fill={`url(#${g1})`} filter={`url(#${sh})`} stroke={`url(#${rim})`} strokeWidth="1.2" />
         <circle cx="24" cy="24" r="10" fill={`url(#${g2})`} filter={`url(#${bsh})`} stroke={`url(#${rim})`} strokeWidth="1.2" />
         <circle cx="24" cy="24" r="4.2" fill="#0f172a" />
+        </>
+      )}
+      {type === "glassblox" && (
+        <>
+        <defs>
+          <linearGradient id={`${g1}`} x1="8" y1="6" x2="40" y2="42" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#38bdf8" />
+            <stop offset="48%" stopColor="#6366f1" />
+            <stop offset="100%" stopColor="#ec4899" />
+          </linearGradient>
+          <linearGradient id={`${g2}`} x1="10" y1="8" x2="42" y2="44" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#1e3a8a" />
+            <stop offset="55%" stopColor="#312e81" />
+            <stop offset="100%" stopColor="#831843" />
+          </linearGradient>
+        </defs>
+        {/* 2.5D Extruded Base Depth Layer */}
+        <path
+          fillRule="evenodd"
+          clipRule="evenodd"
+          d="M17.2 7.2L42.8 14.1L35.9 39.8L10.2 32.9L17.2 7.2ZM23.3 19.3L21.9 24.7L27.3 26.1L28.7 20.7L23.3 19.3Z"
+          fill={`url(#${g2})`}
+          filter={`url(#${sh})`}
+        />
+        {/* 2.5D Bevel Extrusion Side Faces */}
+        <polygon points="10.2,32.9 7.2,30.2 32.9,37.1 35.9,39.8" fill="#1e1b4b" fillOpacity="0.9" />
+        <polygon points="42.8,14.1 39.8,11.4 32.9,37.1 35.9,39.8" fill="#4c1d95" fillOpacity="0.88" />
+        {/* Main Front Tilted Roblox Ring with Multi-Stop Gradient */}
+        <path
+          fillRule="evenodd"
+          clipRule="evenodd"
+          d="M14.2 4.5L39.8 11.4L32.9 37.1L7.2 30.2L14.2 4.5ZM20.3 16.6L18.9 22.0L24.3 23.4L25.7 18.0L20.3 16.6Z"
+          fill={`url(#${g1})`}
+          filter={`url(#${bsh})`}
+          stroke={`url(#${rim})`}
+          strokeWidth="1.25"
+          strokeLinejoin="round"
+        />
+        {/* Specular Top Glass Sheen */}
+        <path
+          d="M14.7 5.7L38.4 12.1L35.4 22.8C27.5 18.8 19.1 17.5 10.7 19.5L14.7 5.7Z"
+          fill="#ffffff"
+          fillOpacity="0.22"
+        />
+        {/* Inner Cutout 2.5D Rim */}
+        <polygon
+          points="20.3,16.6 25.7,18.0 24.3,23.4 18.9,22.0"
+          fill="none"
+          stroke="#ffffff"
+          strokeOpacity="0.55"
+          strokeWidth="0.9"
+          strokeLinejoin="round"
+        />
         </>
       )}
       {type === "game" && (

@@ -3,12 +3,11 @@ import react from '@vitejs/plugin-react';
 import { fileURLToPath, URL } from 'node:url';
 
 // https://vitejs.dev/config/
-// GitHub Pages公開時（例: https://<username>.github.io/GlassiumOS-V4.0/）は
-// VITE_GH_PAGES=true で '/GlassiumOS-V4.0/'、通常ビルド・プレビュー時は './' または '/' を自動適用
+// 本番独自ドメイン (https://glassiumos.dpdns.org) およびルートパス公開向けに base を '/' に統一
 export default defineConfig({
   plugins: [react()],
 
-  base: './',
+  base: '/',
 
   resolve: {
     alias: {

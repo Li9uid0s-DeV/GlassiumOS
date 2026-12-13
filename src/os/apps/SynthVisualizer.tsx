@@ -990,7 +990,10 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
             prev &&
             prev.id === aState.track!.id &&
             prev.duration === realDur &&
-            prev.lyrics === nextLyrics
+            prev.lyrics === nextLyrics &&
+            prev.format === aState.track!.format &&
+            prev.bitrate === aState.track!.bitrate &&
+            prev.isPreview === aState.track!.isPreview
           ) {
             return prev;
           }

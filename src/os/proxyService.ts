@@ -485,9 +485,9 @@ export async function ensureServiceWorkerReady(): Promise<boolean> {
     return false;
   }
   try {
-    let reg = await navigator.serviceWorker.getRegistration();
-    if (!reg) {
-      reg = await navigator.serviceWorker.register('./sw-proxy.js');
+    let reg = await navigator.serviceWorker.getRegistration('/');
+    if (!reg || !reg.active || !reg.active.scriptURL.endsWith('/sw-proxy.js')) {
+      reg = await navigator.serviceWorker.register('/sw-proxy.js', { scope: '/' });
     }
     if (reg.waiting) {
       reg.waiting.postMessage({ type: 'SKIP_WAITING' });
@@ -1923,17 +1923,11 @@ export async function fetchHtmlViaProxyCascade(
     cleanTarget = 'https://' + cleanTarget;
   }
 
-  const isStaticHost =
-    typeof window !== 'undefined' &&
-    (window.location.hostname.includes('github.io') ||
-      window.location.hostname.includes('storage.googleapis.com'));
-
   const tryWispMux = async (): Promise<string | null> => {
-    if (isStaticHost && preferredNode !== 'wisp-mux') return null;
     try {
-      const res = await fetch(`./api/wisp?url=${encodeURIComponent(cleanTarget)}`, {
+      const res = await backendFetch(`/api/wisp?url=${encodeURIComponent(cleanTarget)}`, {
         headers: { 'X-Wisp-Target': cleanTarget },
-        signal: AbortSignal.timeout(6500),
+        signal: AbortSignal.timeout(12000),
       });
       if (res.ok) {
         const text = await res.text();
@@ -2011,10 +2005,9 @@ export async function fetchHtmlViaProxyCascade(
   };
 
   const tryLocalApi = async (): Promise<string | null> => {
-    if (isStaticHost && preferredNode !== 'local-api') return null;
     try {
-      const res = await fetch(`/api/proxy?url=${encodeURIComponent(cleanTarget)}`, {
-        signal: AbortSignal.timeout(5500),
+      const res = await backendFetch(`/api/proxy?url=${encodeURIComponent(cleanTarget)}`, {
+        signal: AbortSignal.timeout(12000),
       });
       if (res.ok) {
         const text = await res.text();
@@ -2089,9 +2082,9 @@ export async function fetchJsonViaProxyCascade<T = unknown>(targetUrl: string): 
 
   // 2. Try Wisp v1 Bridge (/api/wisp) — fastest server-side tunnel without CORS limits
   try {
-    const wispRes = await fetch(`./api/wisp?url=${encodeURIComponent(targetUrl)}`, {
+    const wispRes = await backendFetch(`/api/wisp?url=${encodeURIComponent(targetUrl)}`, {
       headers: { Accept: 'application/json', 'X-Wisp-Target': targetUrl },
-      signal: AbortSignal.timeout(5500),
+      signal: AbortSignal.timeout(10000),
     });
     if (wispRes.ok) {
       return (await wispRes.json()) as T;
@@ -2129,10 +2122,10 @@ export async function fetchJsonViaProxyCascade<T = unknown>(targetUrl: string): 
     // fall through
   }
 
-  // 5. Try Local /api/proxy?raw=1
+  // 5. Try Backend /api/proxy?raw=1
   try {
-    const loc = await fetch(`./api/proxy?raw=1&url=${encodeURIComponent(targetUrl)}`, {
-      signal: AbortSignal.timeout(5000),
+    const loc = await backendFetch(`/api/proxy?raw=1&url=${encodeURIComponent(targetUrl)}`, {
+      signal: AbortSignal.timeout(10000),
     });
     if (loc.ok) {
       return (await loc.json()) as T;

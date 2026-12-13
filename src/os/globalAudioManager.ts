@@ -10,7 +10,7 @@ import {
   saveMusicSettings,
   resolveFullLengthAudioStream,
 } from './proxyService';
-import { resolveBackendUrl } from './backendConfig';
+import { resolveBackendUrl, backendFetch } from './backendConfig';
 
 export const EQ_BAND_FREQUENCIES = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000] as const;
 export const EQ_BAND_LABELS = [
@@ -258,6 +258,8 @@ class GlobalAudioManager {
   private state: GlobalAudioState;
   private playPromise: Promise<void> | null = null;
   private pendingTrack: MonochromeTrack | null = null;
+  private fallbackAttemptedForTrackId: string | null = null;
+  private isSwitchingFallback = false;
 
   // Web Audio API Dolby Atmos 3D Spatial Audio + 10-Band Parametric EQ Graph
   private audioCtx: AudioContext | null = null;
@@ -870,20 +872,36 @@ class GlobalAudioManager {
     });
 
     a.addEventListener('loadedmetadata', () => {
-      if (Number.isFinite(a.duration) && a.duration > 10) {
+      if (Number.isFinite(a.duration) && a.duration > 5) {
         const realDur = Math.round(a.duration);
-        const isShortPreview = realDur <= 35;
+        const isShortPreview = realDur <= 38;
+        const currentTrack = this.state.track;
         this.updateState({
           duration: a.duration,
-          track: this.state.track
+          track: currentTrack
             ? {
-                ...this.state.track,
-                duration: realDur,
-                isPreview: isShortPreview ? true : this.state.track.isPreview,
-                bitrate: isShortPreview ? '256 kbps AAC Preview (30s)' : this.state.track.bitrate,
+                ...currentTrack,
+                duration: isShortPreview ? Math.max(currentTrack.duration || 210, realDur) : realDur,
+                isPreview: isShortPreview ? true : currentTrack.isPreview,
+                bitrate: isShortPreview ? '256 kbps AAC Preview (30s)' : currentTrack.bitrate,
               }
             : null,
         });
+
+        // If the loaded stream is only a 30s preview and we haven't tried full-length fallbacks yet,
+        // automatically switch to Piped -> Invidious -> SoundCloud full-length stream!
+        if (
+          isShortPreview &&
+          currentTrack &&
+          !this.isSwitchingFallback &&
+          this.fallbackAttemptedForTrackId !== currentTrack.id &&
+          !String(currentTrack.audioUrl || '').startsWith('blob:') &&
+          !String(currentTrack.audioUrl || '').startsWith('data:')
+        ) {
+          this.fallbackAttemptedForTrackId = currentTrack.id;
+          const cleanArtist = this.extractCleanArtist(currentTrack.artist);
+          void this.tryFullLengthFallback(currentTrack, cleanArtist, a.currentTime || 0, true);
+        }
       }
     });
 
@@ -1045,8 +1063,150 @@ class GlobalAudioManager {
     this.listeners.forEach((l) => l(this.getState()));
   }
 
+  private extractCleanArtist(artist: string): string {
+    return (
+      (artist || '')
+        .replace(/\s*(?:作曲|作詞|編曲|feat\.|ft\.|with|prod\.).*$/i, '')
+        .split(/[,、/]/)[0]
+        .trim() || artist || ''
+    );
+  }
+
+  /**
+   * Attempts full-length fallback playback in priority order:
+   * Piped API (multi-instance) -> Invidious API (multi-instance) -> SoundCloud
+   * Preserves synchronized word-by-word lyrics and Dynamic Island metadata.
+   */
+  private async tryFullLengthFallback(
+    track: MonochromeTrack,
+    cleanArtist: string,
+    startAtSec = 0,
+    keepCurrentOnFailure = false
+  ): Promise<boolean> {
+    if (this.pendingTrack && this.pendingTrack.id !== track.id) return false;
+    this.isSwitchingFallback = true;
+
+    const query = `${track.title} ${cleanArtist}`.trim();
+    const candidates: Array<{
+      endpoint: string;
+      label: string;
+      format: string;
+      bitrate: string;
+    }> = [
+      {
+        endpoint: `/api/music/piped?q=${encodeURIComponent(query)}&title=${encodeURIComponent(track.title)}&artist=${encodeURIComponent(cleanArtist)}`,
+        label: 'Piped Full-Length',
+        format: 'Piped Full-Length Stream',
+        bitrate: '256 kbps Opus / Full Track',
+      },
+      {
+        endpoint: `/api/music/invidious?q=${encodeURIComponent(query)}&title=${encodeURIComponent(track.title)}&artist=${encodeURIComponent(cleanArtist)}`,
+        label: 'Invidious Full-Length',
+        format: 'Invidious Full-Length Stream',
+        bitrate: '256 kbps AAC / Full Track',
+      },
+      {
+        endpoint: `/api/music/soundcloud?q=${encodeURIComponent(query)}&title=${encodeURIComponent(track.title)}&artist=${encodeURIComponent(cleanArtist)}`,
+        label: 'SoundCloud Full-Length',
+        format: 'SoundCloud Full-Length Stream',
+        bitrate: '256 kbps MP3 / Full Track',
+      },
+    ];
+
+    try {
+      for (const source of candidates) {
+        if (this.pendingTrack && this.pendingTrack.id !== track.id) return false;
+        try {
+          this.updateState({
+            statusMessage: `フル尺ストリーム検索中 (${source.label}): ${track.title}`,
+          });
+          const res = await backendFetch(source.endpoint, {
+            signal: AbortSignal.timeout(9500),
+          });
+          if (!res.ok) continue;
+          const data = (await res.json()) as {
+            url?: string;
+            proxyUrl?: string;
+            duration?: number;
+          };
+          const urlsToTry = [data?.proxyUrl, data?.url]
+            .filter((u): u is string => typeof u === 'string' && u.length > 0)
+            .map((u) => (u.startsWith('/') ? resolveBackendUrl(u) : u));
+
+          for (const candidateUrl of urlsToTry) {
+            if (this.pendingTrack && this.pendingTrack.id !== track.id) return false;
+            try {
+              this.audio.src = candidateUrl;
+              if (startAtSec > 0.5) {
+                const seekOnce = () => {
+                  try {
+                    if (Number.isFinite(this.audio.duration) && startAtSec < this.audio.duration - 2) {
+                      this.audio.currentTime = startAtSec;
+                    }
+                  } catch {
+                    // ignore
+                  }
+                  this.audio.removeEventListener('loadedmetadata', seekOnce);
+                };
+                this.audio.addEventListener('loadedmetadata', seekOnce);
+              }
+              this.playPromise = this.audio.play();
+              await this.playPromise;
+              this.playPromise = null;
+
+              const currentDur =
+                Number.isFinite(this.audio.duration) && this.audio.duration > 38
+                  ? Math.round(this.audio.duration)
+                  : data?.duration && data.duration > 38
+                  ? Math.round(data.duration)
+                  : Math.max(track.duration || 210, 180);
+
+              const activeTrack = this.state.track || track;
+              const upgradedTrack: MonochromeTrack = {
+                ...activeTrack,
+                lyrics: activeTrack.lyrics?.length ? activeTrack.lyrics : track.lyrics,
+                isPreview: false,
+                isFullLengthStream: true,
+                duration: currentDur,
+                format: source.format,
+                bitrate: source.bitrate,
+              };
+
+              this.updateState({
+                isPlaying: true,
+                isBuffering: false,
+                error: null,
+                duration: currentDur,
+                track: upgradedTrack,
+                statusMessage: `フル尺再生中 (${source.label}): ${track.title} — ${cleanArtist}`,
+              });
+              this.syncMediaSessionMetadata(upgradedTrack);
+              return true;
+            } catch (playErr: unknown) {
+              this.playPromise = null;
+              if ((playErr as Error)?.name === 'AbortError' || (this.pendingTrack && this.pendingTrack.id !== track.id)) {
+                return false;
+              }
+            }
+          }
+        } catch {
+          // Try next fallback source
+        }
+      }
+      if (!keepCurrentOnFailure && this.pendingTrack?.id === track.id) {
+        this.updateState({
+          statusMessage: `${track.title} — フル尺ソース取得待機中`,
+        });
+      }
+      return false;
+    } finally {
+      this.isSwitchingFallback = false;
+    }
+  }
+
   public async playTrack(track: MonochromeTrack, startAtSec = 0): Promise<void> {
     this.pendingTrack = track;
+    this.fallbackAttemptedForTrackId = null;
     if (typeof window !== 'undefined') {
       window.dispatchEvent(
         new CustomEvent('glassium-media-focus', { detail: { source: 'music' } })
@@ -1057,7 +1217,6 @@ class GlobalAudioManager {
     }
 
     const settings = getMusicSettings();
-    // Always stream universally supported MP3 bitrates (320 / 192 / 128) to <audio>
     const brVal =
       settings.streamingQuality === '128'
         ? 128
@@ -1065,11 +1224,7 @@ class GlobalAudioManager {
         ? 192
         : 320;
 
-    const cleanArtist =
-      (track.artist || '')
-        .replace(/\s*(?:作曲|作詞|編曲|feat\.|ft\.|with|prod\.).*$/i, '')
-        .split(/[,、/]/)[0]
-        .trim() || track.artist;
+    const cleanArtist = this.extractCleanArtist(track.artist);
 
     const rawIdStr = String(track.monoTrackId || track.id || '').trim();
     const isNonNeteaseId = /^(?:mono-itunes-|itunes-|album-|single-|artist-)/i.test(rawIdStr);
@@ -1124,7 +1279,7 @@ class GlobalAudioManager {
 
     this.syncMediaSessionMetadata(track);
 
-    // Fast path: if track has a local WAV/Blob URL (e.g. GarageBand export) or direct CORS-safe HTTPS stream URL, play immediately
+    // Fast path: Local WAV/Blob URL (GarageBand export)
     const localBlobOrDataUrl =
       typeof track.audioUrl === 'string' && /^(data:audio\/|blob:)/i.test(track.audioUrl)
         ? track.audioUrl
@@ -1152,7 +1307,7 @@ class GlobalAudioManager {
       }
     }
 
-    // Only treat non-iTunes full-length direct stream URLs as direct HTTPS streams (never 30-second iTunes/mzstatic previews)
+    // Priority 1a: Direct non-iTunes Hi-Fi HTTPS stream URL
     const hasDirectHttpsStream =
       typeof track.sourceUrl === 'string' &&
       /^https:\/\//i.test(track.sourceUrl) &&
@@ -1183,23 +1338,32 @@ class GlobalAudioManager {
       }
     }
 
-    // Stage 1: Server Full-Length Stream Proxy (/api/music/play) — wait for full 320kbps studio stream without cutting off to 30s preview
+    // Priority 1b: Backend Full-Length Stream Proxy (/api/music/play)
     try {
       this.audio.src = resolvedUrl;
       this.playPromise = this.audio.play();
       await this.playPromise;
       this.playPromise = null;
       if (this.pendingTrack === track) {
+        const loadedDur = Number.isFinite(this.audio.duration) ? this.audio.duration : 0;
+        const isOnlyPreview = loadedDur > 5 && loadedDur <= 38;
+        if (isOnlyPreview && this.fallbackAttemptedForTrackId !== track.id) {
+          this.fallbackAttemptedForTrackId = track.id;
+          const switched = await this.tryFullLengthFallback(track, cleanArtist, startAtSec, true);
+          if (switched) return;
+        }
         const realDur =
-          Number.isFinite(this.audio.duration) && this.audio.duration > 45
-            ? Math.round(this.audio.duration)
+          loadedDur > 45
+            ? Math.round(loadedDur)
             : track.duration;
         this.updateState({
           isPlaying: true,
           isBuffering: false,
           duration: realDur,
           error: null,
-          statusMessage: `フル尺再生中 (Server 320kbps): ${track.title} — ${cleanArtist}`,
+          statusMessage: isOnlyPreview
+            ? `Preview (256kbps AAC 30s): ${track.title} — ${cleanArtist}`
+            : `フル尺再生中 (Hi-Fi 320kbps): ${track.title} — ${cleanArtist}`,
         });
       }
       return;
@@ -1210,7 +1374,8 @@ class GlobalAudioManager {
       }
     }
 
-    // Stage 3: Client-side Direct Stream URL (if resolved via /api/music/info)
+    // Check /api/music/info for direct Hi-Fi URL (saving any 30s preview as last resort)
+    let lastResortPreviewUrl: string | null = null;
     if (this.pendingTrack === track) {
       try {
         const directStream = await resolveFullLengthAudioStream(track.title, cleanArtist, numericId);
@@ -1218,32 +1383,35 @@ class GlobalAudioManager {
           directStream?.audioUrl ||
           (track.sourceUrl && track.sourceUrl.startsWith('http') ? track.sourceUrl : null);
 
-        if (clientAudioUrl && this.pendingTrack === track) {
-          this.audio.src = clientAudioUrl;
-          this.playPromise = this.audio.play();
-          await this.playPromise;
-          this.playPromise = null;
+        if (clientAudioUrl) {
           const isPreview = Boolean(
             directStream?.isPreview ||
               clientAudioUrl.includes('mzstatic.com') ||
               clientAudioUrl.includes('itunes.apple.com')
           );
-          this.updateState({
-            isPlaying: true,
-            isBuffering: false,
-            error: null,
-            track: this.state.track
-              ? {
-                  ...this.state.track,
-                  isPreview,
-                  bitrate: directStream?.bitrate || (isPreview ? '256 kbps AAC Preview (30s)' : this.state.track.bitrate),
-                }
-              : null,
-            statusMessage: isPreview
-              ? `Preview (256kbps AAC 30s): ${track.title} — ${cleanArtist}`
-              : `フル尺再生中 (Direct 320kbps): ${track.title} — ${cleanArtist}`,
-          });
-          return;
+
+          if (!isPreview) {
+            this.audio.src = clientAudioUrl;
+            this.playPromise = this.audio.play();
+            await this.playPromise;
+            this.playPromise = null;
+            this.updateState({
+              isPlaying: true,
+              isBuffering: false,
+              error: null,
+              track: this.state.track
+                ? {
+                    ...this.state.track,
+                    isPreview: false,
+                    bitrate: directStream?.bitrate || this.state.track.bitrate,
+                  }
+                : null,
+              statusMessage: `フル尺再生中 (Direct Hi-Fi): ${track.title} — ${cleanArtist}`,
+            });
+            return;
+          } else {
+            lastResortPreviewUrl = clientAudioUrl;
+          }
         }
       } catch (err3: unknown) {
         this.playPromise = null;
@@ -1253,67 +1421,36 @@ class GlobalAudioManager {
       }
     }
 
-    // Stage 4: Piped Audio Stream Fallback (/api/music/piped)
-    if (this.pendingTrack === track) {
-      try {
-        const query = `${track.title} ${cleanArtist}`.trim();
-        const pipedRes = await fetch(
-          resolveBackendUrl(`/api/music/piped?q=${encodeURIComponent(query)}`),
-          { signal: AbortSignal.timeout(5500) }
-        );
-        if (pipedRes.ok) {
-          const pipedData = (await pipedRes.json()) as { url?: string };
-          if (pipedData?.url && this.pendingTrack === track) {
-            this.audio.src = pipedData.url;
-            this.playPromise = this.audio.play();
-            await this.playPromise;
-            this.playPromise = null;
-            this.updateState({
-              isPlaying: true,
-              isBuffering: false,
-              error: null,
-              statusMessage: `フル尺再生中 (Piped Fallback): ${track.title} — ${cleanArtist}`,
-            });
-            return;
-          }
-        }
-      } catch (err4: unknown) {
-        this.playPromise = null;
-        if ((err4 as Error)?.name === 'AbortError' || this.pendingTrack !== track) {
-          return;
-        }
-      }
+    // Priority 2: Automatic Full-Length Fallback via Piped -> Invidious -> SoundCloud
+    if (this.pendingTrack === track && this.fallbackAttemptedForTrackId !== track.id) {
+      this.fallbackAttemptedForTrackId = track.id;
+      const fallbackOk = await this.tryFullLengthFallback(track, cleanArtist, startAtSec, false);
+      if (fallbackOk) return;
     }
 
-    // Stage 5: Invidious Audio Stream Fallback (/api/music/invidious)
-    if (this.pendingTrack === track) {
+    // Priority 3 (Last Resort): 30s Preview ONLY if all full-length fallbacks failed
+    if (this.pendingTrack === track && lastResortPreviewUrl) {
       try {
-        const query = `${track.title} ${cleanArtist}`.trim();
-        const invRes = await fetch(
-          resolveBackendUrl(`/api/music/invidious?q=${encodeURIComponent(query)}`),
-          { signal: AbortSignal.timeout(5500) }
-        );
-        if (invRes.ok) {
-          const invData = (await invRes.json()) as { url?: string };
-          if (invData?.url && this.pendingTrack === track) {
-            this.audio.src = invData.url;
-            this.playPromise = this.audio.play();
-            await this.playPromise;
-            this.playPromise = null;
-            this.updateState({
-              isPlaying: true,
-              isBuffering: false,
-              error: null,
-              statusMessage: `フル尺再生中 (Invidious Fallback): ${track.title} — ${cleanArtist}`,
-            });
-            return;
-          }
-        }
-      } catch (err5: unknown) {
+        this.audio.src = lastResortPreviewUrl;
+        this.playPromise = this.audio.play();
+        await this.playPromise;
         this.playPromise = null;
-        if ((err5 as Error)?.name === 'AbortError' || this.pendingTrack !== track) {
-          return;
-        }
+        this.updateState({
+          isPlaying: true,
+          isBuffering: false,
+          error: null,
+          track: this.state.track
+            ? {
+                ...this.state.track,
+                isPreview: true,
+                bitrate: '256 kbps AAC Preview (30s)',
+              }
+            : null,
+          statusMessage: `Preview (256kbps AAC 30s): ${track.title} — ${cleanArtist}`,
+        });
+        return;
+      } catch {
+        this.playPromise = null;
       }
     }
 
@@ -1322,7 +1459,7 @@ class GlobalAudioManager {
         isPlaying: false,
         isBuffering: false,
         error: null,
-        statusMessage: `${track.title} — ストリームを準備中`,
+        statusMessage: `${track.title} — ストリームを取得できませんでした`,
       });
     }
   }
