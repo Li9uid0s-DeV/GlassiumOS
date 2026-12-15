@@ -30,7 +30,17 @@ import { Calculator } from './apps/Calculator';
 import { TaskManager } from './apps/TaskManager';
 import { renderExtraApp } from './apps/ExtraAppsSuite';
 import { Icon } from './Icon';
-import { AppId, TASKBAR_APPS, DESKTOP_ICON_SIZE_PRESETS, DesktopIconSize, UIStyle, UserProfile } from './types';
+import {
+  AppId,
+  TASKBAR_APPS,
+  DESKTOP_ICON_SIZE_PRESETS,
+  DesktopIconSize,
+  UIStyle,
+  UserProfile,
+  OSLanguage,
+  getLocalizedAppTitle,
+} from './types';
+import { resolveBackendUrl } from './backendConfig';
 import { AppLogo } from './AppLogo';
 import { GlasiusCard } from './GlasiusCard';
 import { InitialSetupWizard, InitialSetupResult } from './InitialSetupWizard';
@@ -164,10 +174,10 @@ function renderApp(appId: string, payload?: unknown) {
 }
 
 class WindowErrorBoundary extends Component<
-  { children: ReactNode; appTitle?: string },
+  { children: ReactNode; appTitle?: string; language?: OSLanguage },
   { hasError: boolean; errorMsg: string }
 > {
-  constructor(props: { children: ReactNode; appTitle?: string }) {
+  constructor(props: { children: ReactNode; appTitle?: string; language?: OSLanguage }) {
     super(props);
     this.state = { hasError: false, errorMsg: '' };
   }
@@ -182,18 +192,23 @@ class WindowErrorBoundary extends Component<
 
   render() {
     if (this.state.hasError) {
+      const isJa = this.props.language === 'ja';
       return (
         <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-zinc-950/90 p-6 text-center text-white">
           <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-rose-500/15 text-rose-400">
             <Icon name="XCircle" size={22} />
           </div>
-          <div className="text-sm font-semibold">{this.props.appTitle || 'Application'} encountered an issue</div>
+          <div className="text-sm font-semibold">
+            {isJa
+              ? `${this.props.appTitle || 'アプリ'}で問題が発生しました`
+              : `${this.props.appTitle || 'Application'} encountered an issue`}
+          </div>
           <div className="max-w-md text-xs text-white/50">{this.state.errorMsg}</div>
           <button
             onClick={() => this.setState({ hasError: false, errorMsg: '' })}
             className="mt-1 rounded-lg bg-white/10 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-white/15 transition"
           >
-            Reload App
+            {isJa ? 'アプリを再読み込み' : 'Reload App'}
           </button>
         </div>
       );
@@ -202,10 +217,21 @@ class WindowErrorBoundary extends Component<
   }
 }
 
-function CustomAppView({ payload }: { payload?: { url?: string; isCustomApp?: boolean; appInfo?: { url?: string; name?: string } } }) {
+function CustomAppView({
+  payload,
+  language,
+}: {
+  payload?: { url?: string; isCustomApp?: boolean; appInfo?: { url?: string; name?: string } };
+  language?: OSLanguage;
+}) {
   const rawUrl = payload?.url || payload?.appInfo?.url;
+  const isJa = language === 'ja';
   if (!rawUrl) {
-    return <div className="flex h-full w-full items-center justify-center text-white/40 text-sm">Unable to load app.</div>;
+    return (
+      <div className="flex h-full w-full items-center justify-center text-white/40 text-sm">
+        {isJa ? 'アプリを読み込めませんでした。' : 'Unable to load app.'}
+      </div>
+    );
   }
   const src = resolveBackendUrl(
     rawUrl.startsWith('/api/proxy') ? rawUrl : `/api/proxy?url=${encodeURIComponent(rawUrl)}`
@@ -287,8 +313,10 @@ export function Desktop() {
     updateDeskNote,
     deleteDeskNote,
     snapAllWindows5050,
+    language,
   } = useOS();
 
+  const isJa = language === 'ja';
   const [time, setTime] = useState(new Date());
   const [notifCenterOpen, setNotifCenterOpen] = useState(false);
   const [setupWizardOpen, setSetupWizardOpen] = useState<boolean>(() => {
@@ -338,16 +366,18 @@ export function Desktop() {
     return localStorage.getItem('glassium_show_desktop_widget') === 'true';
   });
   const [showWhatsNewModal, setShowWhatsNewModal] = useState<boolean>(() => {
-    return localStorage.getItem('glassium_v5.0_u4_fix1_whats_new_dismissed') !== 'true';
+    return localStorage.getItem('glassium_v5.0_u5_whats_new_dismissed') !== 'true';
   });
 
   useEffect(() => {
-    const handleOpenU4Notes = () => setShowWhatsNewModal(true);
-    window.addEventListener('open-glassium-u3-notes', handleOpenU4Notes);
-    window.addEventListener('open-glassium-u4-notes', handleOpenU4Notes);
+    const handleOpenReleaseNotes = () => setShowWhatsNewModal(true);
+    window.addEventListener('open-glassium-u3-notes', handleOpenReleaseNotes);
+    window.addEventListener('open-glassium-u4-notes', handleOpenReleaseNotes);
+    window.addEventListener('open-glassium-u5-notes', handleOpenReleaseNotes);
     return () => {
-      window.removeEventListener('open-glassium-u3-notes', handleOpenU4Notes);
-      window.removeEventListener('open-glassium-u4-notes', handleOpenU4Notes);
+      window.removeEventListener('open-glassium-u3-notes', handleOpenReleaseNotes);
+      window.removeEventListener('open-glassium-u4-notes', handleOpenReleaseNotes);
+      window.removeEventListener('open-glassium-u5-notes', handleOpenReleaseNotes);
     };
   }, []);
 
@@ -370,6 +400,7 @@ export function Desktop() {
   const [pillDismissed, setPillDismissed] = useState(false);
   const [topMusicPillDismissed, setTopMusicPillDismissed] = useState(false);
   const [musicPillExpanded, setMusicPillExpanded] = useState(false);
+  const [islandEventExpanded, setIslandEventExpanded] = useState(false);
   const [desktopPillMinimized, setDesktopPillMinimized] = useState(false);
   const [desktopPillOffset, setDesktopPillOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [isDraggingDesktopPill, setIsDraggingDesktopPill] = useState(false);
@@ -483,6 +514,14 @@ export function Desktop() {
   }, []);
 
   useEffect(() => {
+    if (!dynamicIslandEvent) {
+      setIslandEventExpanded(false);
+    }
+  }, [dynamicIslandEvent]);
+
+  const isSuperIslandExpanded = musicPillExpanded || timerPillExpanded || islandEventExpanded;
+
+  useEffect(() => {
     const onTimerState = (e: Event) => {
       const detail = (e as CustomEvent).detail;
       if (detail) {
@@ -554,8 +593,8 @@ export function Desktop() {
     return () => clearInterval(timer);
   }, []);
 
-  const timeStr = time.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  const dateStr = time.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+  const timeStr = time.toLocaleTimeString(isJa ? 'ja-JP' : 'en-US', { hour: '2-digit', minute: '2-digit' });
+  const dateStr = time.toLocaleDateString(isJa ? 'ja-JP' : 'en-US', { weekday: 'short', month: 'short', day: 'numeric' });
 
   const customWallpaper = customWallpapers.find((c) => c.id === selectedCustomId);
   const useBingDesktop = wallpaper === 'bing' && !customWallpaper;
@@ -730,40 +769,43 @@ export function Desktop() {
   };
 
   const CORE_DESKTOP_APPS = [
-    { id: 'browser', label: 'Browser', icon: 'browser' },
-    { id: 'notepad', label: 'Editor', icon: 'notepad' },
-    { id: 'terminal', label: 'Terminal', icon: 'terminal' },
-    { id: 'calculator', label: 'Calculator', icon: 'calculator' },
-    { id: 'explorer', label: 'Files', icon: 'explorer' },
-    { id: 'settings', label: 'Settings', icon: 'settings' },
-    { id: 'game', label: 'Games', icon: 'game' },
-    { id: 'synth', label: 'Music', icon: 'synth' },
-    { id: 'entertainment', label: 'Entertainment', icon: 'entertainment' },
-    { id: 'chat', label: 'Glassium Chat', icon: 'chat' },
-    { id: 'glassblox', label: 'Glassblox', icon: 'glassblox' },
-    { id: 'calendar', label: 'Calendar', icon: 'calendar' },
-    { id: 'weather', label: 'Weather', icon: 'weather' },
-    { id: 'clock', label: 'Clock', icon: 'clock' },
-    { id: 'ai', label: 'AI Assistant', icon: 'ai' },
-    { id: 'studio', label: 'Glassium Studio', icon: 'studio' },
-    { id: 'paint', label: 'Spect Studio', icon: 'paint' },
-    { id: 'taskmanager', label: 'Task Manager', icon: 'taskmanager' },
-    { id: 'appstore', label: 'App Store', icon: 'appstore' },
+    { id: 'browser', label: getLocalizedAppTitle('browser', language, 'Browser'), icon: 'browser' },
+    { id: 'notepad', label: getLocalizedAppTitle('notepad', language, 'Editor'), icon: 'notepad' },
+    { id: 'terminal', label: getLocalizedAppTitle('terminal', language, 'Terminal'), icon: 'terminal' },
+    { id: 'calculator', label: getLocalizedAppTitle('calculator', language, 'Calculator'), icon: 'calculator' },
+    { id: 'explorer', label: getLocalizedAppTitle('explorer', language, 'Files'), icon: 'explorer' },
+    { id: 'settings', label: getLocalizedAppTitle('settings', language, 'Settings'), icon: 'settings' },
+    { id: 'game', label: getLocalizedAppTitle('game', language, 'Games'), icon: 'game' },
+    { id: 'synth', label: getLocalizedAppTitle('synth', language, 'Music'), icon: 'synth' },
+    { id: 'entertainment', label: getLocalizedAppTitle('entertainment', language, 'Entertainment'), icon: 'entertainment' },
+    { id: 'chat', label: getLocalizedAppTitle('chat', language, 'Glassium Chat'), icon: 'chat' },
+    { id: 'glassblox', label: getLocalizedAppTitle('glassblox', language, 'Glassblox'), icon: 'glassblox' },
+    { id: 'calendar', label: getLocalizedAppTitle('calendar', language, 'Calendar'), icon: 'calendar' },
+    { id: 'weather', label: getLocalizedAppTitle('weather', language, 'Weather'), icon: 'weather' },
+    { id: 'clock', label: getLocalizedAppTitle('clock', language, 'Clock'), icon: 'clock' },
+    { id: 'ai', label: getLocalizedAppTitle('ai', language, 'AI Assistant'), icon: 'ai' },
+    { id: 'studio', label: getLocalizedAppTitle('studio', language, 'Glassium Studio'), icon: 'studio' },
+    { id: 'paint', label: getLocalizedAppTitle('paint', language, 'Spect Studio'), icon: 'paint' },
+    { id: 'taskmanager', label: getLocalizedAppTitle('taskmanager', language, 'Task Manager'), icon: 'taskmanager' },
+    { id: 'appstore', label: getLocalizedAppTitle('appstore', language, 'App Store'), icon: 'appstore' },
   ];
 
   const coreIds = new Set(CORE_DESKTOP_APPS.map((a) => a.id));
   const downloadedDesktopApps = (installedApps || [])
     .filter((a) => a && a.id !== 'glassword' && a.appId !== 'glassword' && !coreIds.has(a.id) && !coreIds.has(a.appId))
-    .map((a) => ({
-      id: a.builtInAppId || a.id,
-      label: a.name.replace(/\s*\(.*?\)\s*/g, ''),
-      icon: a.builtInAppId || a.icon || a.id,
-    }));
+    .map((a) => {
+      const resolvedId = a.builtInAppId || a.id;
+      return {
+        id: resolvedId,
+        label: getLocalizedAppTitle(resolvedId as AppId, language, a.name.replace(/\s*\(.*?\)\s*/g, '')),
+        icon: a.builtInAppId || a.icon || a.id,
+      };
+    });
 
   const DESKTOP_APPS_LIST = [
     ...CORE_DESKTOP_APPS,
     ...downloadedDesktopApps,
-    { id: 'recycle', label: 'Trash', icon: 'recycle' },
+    { id: 'recycle', label: isJa ? 'ゴミ箱' : 'Trash', icon: 'recycle' },
   ];
 
   if (locked) {
@@ -806,7 +848,11 @@ export function Desktop() {
                 localStorage.setItem('glassium_setup_completed', 'true');
                 setSetupWizardOpen(false);
                 unlockSystem();
-                triggerDynamicIsland('Setup Complete', `ようこそ、${result.user.name}さん`, 'Sparkles');
+                triggerDynamicIsland(
+                  isJa ? 'セットアップ完了' : 'Setup Complete',
+                  isJa ? `ようこそ、${result.user.name}さん` : `Welcome, ${result.user.name}`,
+                  'Sparkles'
+                );
               }}
             />
           )}
@@ -882,9 +928,9 @@ export function Desktop() {
                   setDesktopBingIndex(next);
                 }}
                 className="px-1.5 py-0.5 rounded bg-white/15 hover:bg-white/25 text-cyan-200 font-bold cursor-pointer"
-                title="次のBing日替わり壁紙に切替"
+                title={isJa ? '次のBing日替わり壁紙に切替' : 'Switch to next Bing daily wallpaper'}
               >
-                切替
+                {isJa ? '切替' : 'Next'}
               </button>
             )}
           </div>
@@ -922,11 +968,19 @@ export function Desktop() {
               <div className="cursor-pointer hover:opacity-80" onClick={() => openApp('settings')}>
                 <AppLogo size={16} />
               </div>
-              <span className="font-bold tracking-tight">GlassiumOS 5 u4(fix 1)</span>
-              <span className="text-white/60 hover:text-white cursor-pointer" onClick={() => openApp('explorer')}>Files</span>
-              <span className="text-white/60 hover:text-white cursor-pointer" onClick={() => openApp('settings')}>Settings</span>
-              <span className="text-white/60 hover:text-white cursor-pointer" onClick={() => setShellMode('windows')}>View</span>
-              <span className="text-white/60 hover:text-white cursor-pointer" onClick={() => openApp('terminal')}>Terminal</span>
+              <span className="font-bold tracking-tight">GlassiumOS 5 u5</span>
+              <span className="text-white/60 hover:text-white cursor-pointer" onClick={() => openApp('explorer')}>
+                {isJa ? 'ファイル' : 'Files'}
+              </span>
+              <span className="text-white/60 hover:text-white cursor-pointer" onClick={() => openApp('settings')}>
+                {isJa ? '設定' : 'Settings'}
+              </span>
+              <span className="text-white/60 hover:text-white cursor-pointer" onClick={() => setShellMode('windows')}>
+                {isJa ? '表示' : 'View'}
+              </span>
+              <span className="text-white/60 hover:text-white cursor-pointer" onClick={() => openApp('terminal')}>
+                {isJa ? 'ターミナル' : 'Terminal'}
+              </span>
             </div>
 
             <div className="flex items-center gap-3 font-medium text-[11px]">
@@ -953,7 +1007,7 @@ export function Desktop() {
                     key={app.appId}
                     onClick={() => handleAppClick(app.appId)}
                     className="mac-dock-item relative h-11 w-11 rounded-xl glass-panel flex items-center justify-center text-white hover:border-orange-400"
-                    title={app.label}
+                    title={getLocalizedAppTitle(app.appId, language, app.label)}
                   >
                     <Icon name={app.icon} size={22} className="text-white" />
                     {active && <span className="app-active-pip" />}
@@ -964,7 +1018,7 @@ export function Desktop() {
               <button
                 onClick={() => handleAppClick('calculator')}
                 className="mac-dock-item relative h-11 w-11 rounded-xl glass-panel flex items-center justify-center text-white"
-                title="Calculator Pro"
+                title={getLocalizedAppTitle('calculator', language)}
               >
                 <Icon name="Calculator" size={22} className="text-amber-400" />
               </button>
@@ -972,7 +1026,7 @@ export function Desktop() {
               <button
                 onClick={() => handleAppClick('taskmanager')}
                 className="mac-dock-item relative h-11 w-11 rounded-xl glass-panel flex items-center justify-center text-white"
-                title="Task Manager"
+                title={getLocalizedAppTitle('taskmanager', language)}
               >
                 <Icon name="Cpu" size={22} className="text-sky-400" />
               </button>
@@ -982,7 +1036,7 @@ export function Desktop() {
                   key={app.id}
                   onClick={() => launchInstalledApp(app.id)}
                   className="mac-dock-item relative h-11 w-11 rounded-xl glass-panel flex items-center justify-center text-white hover:border-orange-400"
-                  title={app.name}
+                  title={getLocalizedAppTitle(app.builtInAppId || app.appId, language, app.name)}
                 >
                   <Icon name={app.icon} size={22} className="text-white" />
                   <span className="app-active-pip" />
@@ -1001,7 +1055,9 @@ export function Desktop() {
           {/* Top Activity Bar */}
           <div className="fixed top-0 inset-x-0 h-7 bg-slate-950/80 backdrop-blur-md border-b border-white/10 z-40 px-3 flex items-center justify-between text-xs text-white">
             <div className="flex items-center gap-3">
-              <span className="font-semibold text-cyan-300 cursor-pointer" onClick={() => openApp('terminal')}>Activities</span>
+              <span className="font-semibold text-cyan-300 cursor-pointer" onClick={() => openApp('terminal')}>
+                {isJa ? 'アクティビティ' : 'Activities'}
+              </span>
               <span className="text-white/60">GlassiumOS 5</span>
             </div>
             <div className="flex items-center gap-3">
@@ -1009,7 +1065,7 @@ export function Desktop() {
               <button onClick={() => setNotifCenterOpen(!notifCenterOpen)} className="p-1 hover:bg-white/10 rounded">
                 <Icon name="Bell" size={13} />
               </button>
-              <button onClick={lockSystem} className="p-1 hover:bg-white/10 rounded" title="Power / Lock">
+              <button onClick={lockSystem} className="p-1 hover:bg-white/10 rounded" title={isJa ? '電源 / ロック' : 'Power / Lock'}>
                 <Icon name="Power" size={13} className="text-rose-400" />
               </button>
             </div>
@@ -1021,7 +1077,7 @@ export function Desktop() {
               <button
                 onClick={() => openApp('settings')}
                 className="h-10 w-10 rounded-xl bg-orange-500 flex items-center justify-center text-white shadow-lg shadow-orange-500/40 mb-2"
-                title="Ubuntu Grid"
+                title={isJa ? '設定' : 'Settings'}
               >
                 <Icon name="SlidersHorizontal" size={20} />
               </button>
@@ -1036,7 +1092,7 @@ export function Desktop() {
                     className={`relative h-11 w-11 rounded-xl flex items-center justify-center transition ${
                       active ? 'bg-white/20 border-l-2 border-orange-400' : 'hover:bg-white/10'
                     }`}
-                    title={app.label}
+                    title={getLocalizedAppTitle(app.appId, language, app.label)}
                   >
                     <Icon name={app.icon} size={20} className="text-white" />
                   </button>
@@ -1046,7 +1102,7 @@ export function Desktop() {
               <button
                 onClick={() => handleAppClick('calculator')}
                 className="relative h-11 w-11 rounded-xl flex items-center justify-center hover:bg-white/10 text-amber-400"
-                title="Calculator"
+                title={getLocalizedAppTitle('calculator', language)}
               >
                 <Icon name="Calculator" size={20} />
               </button>
@@ -1054,17 +1110,17 @@ export function Desktop() {
               <button
                 onClick={() => handleAppClick('taskmanager')}
                 className="relative h-11 w-11 rounded-xl flex items-center justify-center hover:bg-white/10 text-sky-400"
-                title="Task Manager"
+                title={getLocalizedAppTitle('taskmanager', language)}
               >
                 <Icon name="Cpu" size={20} />
               </button>
             </div>
 
             <div className="flex flex-col items-center gap-3">
-              <button onClick={() => setShellMode('windows')} className="p-2 text-white/60 hover:text-white" title="Switch to Windows 11">
+              <button onClick={() => setShellMode('windows')} className="p-2 text-white/60 hover:text-white" title={isJa ? '標準デスクトップへ切替' : 'Switch to Desktop Shell'}>
                 <Icon name="LayoutGrid" size={16} />
               </button>
-              <button onClick={lockSystem} className="p-2 text-white/60 hover:text-white" title="Lock">
+              <button onClick={lockSystem} className="p-2 text-white/60 hover:text-white" title={isJa ? 'ロック' : 'Lock'}>
                 <Icon name="Lock" size={16} />
               </button>
             </div>
@@ -1094,7 +1150,7 @@ export function Desktop() {
           >
             <div className="flex items-center gap-2 text-white/70 text-xs">
               <Icon name="Search" size={15} className="text-sky-400" />
-              <span>Search GlassiumOS 5 or type URL...</span>
+              <span>{isJa ? '検索または URL を入力...' : 'Search GlassiumOS 5 or type URL...'}</span>
             </div>
             <Icon name="Mic" size={15} className="text-white/60" />
           </div>
@@ -1117,7 +1173,7 @@ export function Desktop() {
               }`}
             >
               <Icon name="Bluetooth" size={12} />
-              <span>BT</span>
+              <span>Bluetooth</span>
             </button>
             <button
               onClick={() => toggleAndroidQuick('flashlight')}
@@ -1126,7 +1182,7 @@ export function Desktop() {
               }`}
             >
               <Icon name="Flashlight" size={12} />
-              <span>Torch</span>
+              <span>{isJa ? 'ライト' : 'Torch'}</span>
             </button>
             <button
               onClick={() => toggleAndroidQuick('doNotDisturb')}
@@ -1135,7 +1191,7 @@ export function Desktop() {
               }`}
             >
               <Icon name="Moon" size={12} />
-              <span>DND</span>
+              <span>{isJa ? 'おやすみ' : 'DND'}</span>
             </button>
           </div>
 
@@ -1150,7 +1206,7 @@ export function Desktop() {
                 <div className="h-14 w-14 rounded-2xl bg-gradient-to-tr from-sky-500/20 to-purple-500/30 flex items-center justify-center ring-1 ring-white/20 shadow-lg shadow-sky-500/10">
                   <Icon name={item.icon} size={26} className="text-sky-300" />
                 </div>
-                <span className="text-[11px] font-medium text-white/90 text-center truncate max-w-[70px]">
+                <span className="text-[11px] font-medium text-white/90 text-center line-clamp-2 break-words leading-tight max-w-[76px]">
                   {item.label}
                 </span>
               </button>
@@ -1159,11 +1215,11 @@ export function Desktop() {
 
           {/* Android Bottom Navigation Gesture Bar */}
           <div className="flex items-center justify-center gap-12 pb-2">
-            <button onClick={() => setShellMode('windows')} className="p-2 text-white/70 hover:text-white" title="Back / Desktop">
+            <button onClick={() => setShellMode('windows')} className="p-2 text-white/70 hover:text-white" title={isJa ? '戻る / デスクトップ' : 'Back / Desktop'}>
               <Icon name="ChevronLeft" size={20} />
             </button>
-            <button onClick={() => setNotifCenterOpen(true)} className="h-1.5 w-32 rounded-full bg-white/60 hover:bg-white transition" title="Home Bar" />
-            <button onClick={() => openApp('taskmanager')} className="p-2 text-white/70 hover:text-white" title="Recent Apps">
+            <button onClick={() => setNotifCenterOpen(true)} className="h-1.5 w-32 rounded-full bg-white/60 hover:bg-white transition" title={isJa ? 'ホームバー' : 'Home Bar'} />
+            <button onClick={() => openApp('taskmanager')} className="p-2 text-white/70 hover:text-white" title={isJa ? '履歴アプリ' : 'Recent Apps'}>
               <Icon name="Square" size={16} />
             </button>
           </div>
@@ -1181,19 +1237,21 @@ export function Desktop() {
             {/* Dynamic Island Pill */}
             <div
               onClick={() => {
-                if (musicState?.isPlaying) {
+                if (dynamicIslandEvent) {
+                  setIslandEventExpanded((v) => !v);
+                } else if (musicState?.isPlaying) {
                   openApp('synth');
                 } else {
                   setNotifCenterOpen(!notifCenterOpen);
                 }
               }}
-              className="flex cursor-pointer items-center gap-2 rounded-full bg-black/90 px-4 py-1.5 text-white ring-1 ring-white/25 shadow-2xl hover:scale-105 transition"
+              className="relative z-[4510] flex cursor-pointer items-center gap-2 rounded-full bg-black/90 px-4 py-1.5 text-white ring-1 ring-white/25 shadow-2xl hover:scale-105 transition"
             >
-              {musicState?.isPlaying ? (
+              {musicState?.isPlaying && !dynamicIslandEvent ? (
                 <>
                   <span className="material-symbols-rounded text-cyan-400 text-sm animate-pulse">music_note</span>
                   <span className="text-[11px] font-medium font-sans truncate max-w-[140px] sm:max-w-[190px]">
-                    {musicState.title || '再生中'}
+                    {musicState.title || (isJa ? '再生中' : 'Now Playing')}
                   </span>
                   <button
                     type="button"
@@ -1203,7 +1261,7 @@ export function Desktop() {
                         new CustomEvent('glassium-music-command', { detail: { action: 'toggle-play' } })
                       );
                     }}
-                    title="一時停止"
+                    title={isJa ? '一時停止' : 'Pause'}
                     className="ml-0.5 text-white/80 hover:text-cyan-300"
                   >
                     <span className="material-symbols-rounded text-sm">pause</span>
@@ -1213,7 +1271,11 @@ export function Desktop() {
                 <>
                   <span className={`h-2 w-2 rounded-full ${dynamicIslandEvent ? 'bg-cyan-400 animate-ping' : 'bg-emerald-400 animate-pulse'}`} />
                   <span className="text-[11px] font-medium font-sans">
-                    {dynamicIslandEvent ? `${dynamicIslandEvent.title}${dynamicIslandEvent.subtitle ? ` · ${dynamicIslandEvent.subtitle}` : ''}` : 'GlassiumOS 5 Active'}
+                    {dynamicIslandEvent
+                      ? `${dynamicIslandEvent.title}${dynamicIslandEvent.subtitle ? ` · ${dynamicIslandEvent.subtitle}` : ''}`
+                      : isJa
+                      ? 'GlassiumOS 5 稼働中'
+                      : 'GlassiumOS 5 Active'}
                   </span>
                 </>
               )}
@@ -1235,7 +1297,7 @@ export function Desktop() {
                 <div className="h-14 w-14 rounded-2xl bg-white/15 backdrop-blur-xl flex items-center justify-center ring-1 ring-white/20 shadow-xl">
                   <Icon name={item.icon} size={26} className="text-white" />
                 </div>
-                <span className="text-[10px] font-medium text-white/90 text-center truncate max-w-[65px]">
+                <span className="text-[10px] font-medium text-white/90 text-center line-clamp-2 break-words leading-tight max-w-[72px]">
                   {item.label}
                 </span>
               </button>
@@ -1263,7 +1325,7 @@ export function Desktop() {
             <div
               onClick={() => setShellMode('windows')}
               className="h-1 w-36 rounded-full bg-white/70 hover:bg-white cursor-pointer transition"
-              title="Swipe Up to Switch Shell"
+              title={isJa ? 'デスクトップモードへ切替' : 'Swipe Up to Switch Shell'}
             />
           </div>
         </div>
@@ -1277,7 +1339,9 @@ export function Desktop() {
           {/* Windows 8 Top Header */}
           <div className="flex items-center justify-between shrink-0 mb-6 max-w-7xl w-full mx-auto">
             <div className="flex items-center gap-4">
-              <span className="text-3xl sm:text-4xl font-light text-white tracking-wide">Start</span>
+              <span className="text-3xl sm:text-4xl font-light text-white tracking-wide">
+                {isJa ? 'スタート' : 'Start'}
+              </span>
               <span className="text-xs px-2.5 py-1 rounded bg-[#00aba9]/30 text-[#00aba9] font-mono border border-[#00aba9]/40 font-bold">
                 Windows 8.1 Metro
               </span>
@@ -1289,7 +1353,7 @@ export function Desktop() {
                 className="px-4 py-2 bg-white/10 hover:bg-white/20 text-xs text-white font-medium flex items-center gap-2 transition active:scale-95 border border-white/10"
               >
                 <Icon name="Monitor" size={14} className="text-cyan-300" />
-                <span>Desktop Mode</span>
+                <span>{isJa ? 'デスクトップモード' : 'Desktop Mode'}</span>
               </button>
 
               <div className="flex items-center gap-2 pl-3 border-l border-white/20">
@@ -1313,48 +1377,52 @@ export function Desktop() {
             >
               {/* GROUP 1: Productivity & AI */}
               <div className="shrink-0 space-y-2">
-                <div className="text-xs uppercase font-bold tracking-wider text-white/60 mb-2 pl-1">Productivity & AI</div>
+                <div className="text-xs uppercase font-bold tracking-wider text-white/60 mb-2 pl-1">
+                  {isJa ? '生産性 ＆ AI' : 'Productivity & AI'}
+                </div>
                 <div className="grid grid-cols-2 gap-2.5 w-72 sm:w-80">
-                  {/* AI Copilot Pro (Wide Tile) */}
                   <div
                     onClick={() => { openApp('ai'); }}
                     className="col-span-2 h-28 bg-[#0050ef] hover:brightness-110 active:scale-98 p-3 flex flex-col justify-between text-white cursor-pointer transition shadow-lg group relative overflow-hidden"
                   >
                     <div className="flex justify-between items-start">
                       <Icon name="Bot" size={26} className="text-white group-hover:scale-110 transition" />
-                      <span className="text-[10px] font-mono bg-black/20 px-1.5 py-0.5 uppercase tracking-wider">Gemini 3.8</span>
+                      <span className="text-[10px] font-mono bg-black/20 px-1.5 py-0.5 uppercase tracking-wider">AI</span>
                     </div>
                     <div>
-                      <div className="text-base font-bold leading-tight">GlassiumOS 5 AI Assistant</div>
-                      <div className="text-[11px] text-white/80">Integrated OS Assistant</div>
+                      <div className="text-base font-bold leading-tight">
+                        {getLocalizedAppTitle('ai', language)}
+                      </div>
+                      <div className="text-[11px] text-white/80">
+                        {isJa ? '統合OSアシスタント' : 'Integrated OS Assistant'}
+                      </div>
                     </div>
                   </div>
 
-                  {/* Liquid Browser */}
                   <div
                     onClick={() => { openApp('browser'); }}
                     className="h-28 bg-[#00aba9] hover:brightness-110 active:scale-98 p-3 flex flex-col justify-between text-white cursor-pointer transition shadow-lg group"
                   >
                     <Icon name="Globe" size={24} className="group-hover:scale-110 transition" />
-                    <span className="text-xs font-bold">Browser</span>
+                    <span className="text-xs font-bold">{getLocalizedAppTitle('browser', language)}</span>
                   </div>
 
-                  {/* File Explorer */}
                   <div
                     onClick={() => { openApp('explorer'); }}
                     className="h-28 bg-[#f0a30a] hover:brightness-110 active:scale-98 p-3 flex flex-col justify-between text-white cursor-pointer transition shadow-lg group"
                   >
                     <Icon name="FolderOpen" size={24} className="group-hover:scale-110 transition" />
-                    <span className="text-xs font-bold">File Explorer</span>
+                    <span className="text-xs font-bold">{getLocalizedAppTitle('explorer', language)}</span>
                   </div>
                 </div>
               </div>
 
               {/* GROUP 2: Orbital Glance & Alarms */}
               <div className="shrink-0 space-y-2">
-                <div className="text-xs uppercase font-bold tracking-wider text-white/60 mb-2 pl-1">Glance & Time</div>
+                <div className="text-xs uppercase font-bold tracking-wider text-white/60 mb-2 pl-1">
+                  {isJa ? '天気・時刻・予定' : 'Glance & Time'}
+                </div>
                 <div className="grid grid-cols-2 gap-2.5 w-72 sm:w-80">
-                  {/* Weather Live Tile (Wide) */}
                   <div
                     onClick={() => { openApp('weather'); }}
                     className="col-span-2 h-28 bg-[#1ba1e2] hover:brightness-110 active:scale-98 p-3 flex flex-col justify-between text-white cursor-pointer transition shadow-lg group"
@@ -1363,36 +1431,36 @@ export function Desktop() {
                       <Icon name="CloudSun" size={28} className="text-white" />
                       <div className="text-right">
                         <span className="text-2xl font-light font-mono">21°C</span>
-                        <div className="text-[10px] text-white/80">Tokyo · Sunny</div>
+                        <div className="text-[10px] text-white/80">{isJa ? '東京 · 晴れ' : 'Tokyo · Sunny'}</div>
                       </div>
                     </div>
                     <div className="text-xs font-bold flex justify-between items-center">
-                      <span>Cosmic Weather</span>
-                      <span className="text-[10px] font-mono opacity-80">H:24° L:15°</span>
+                      <span>{getLocalizedAppTitle('weather', language)}</span>
+                      <span className="text-[10px] font-mono opacity-80">{isJa ? '最高:24° 最低:15°' : 'H:24° L:15°'}</span>
                     </div>
                   </div>
 
-                  {/* Clock & Alarms */}
                   <div
                     onClick={() => { openApp('clock'); }}
                     className="h-28 bg-[#7158e2] hover:brightness-110 active:scale-98 p-3 flex flex-col justify-between text-white cursor-pointer transition shadow-lg group"
                   >
                     <Icon name="Clock" size={24} />
                     <div>
-                      <div className="text-xs font-bold">Clock & Alarm</div>
+                      <div className="text-xs font-bold">{getLocalizedAppTitle('clock', language)}</div>
                       <div className="text-[10px] font-mono opacity-80">{timeStr}</div>
                     </div>
                   </div>
 
-                  {/* Calendar & Tasks */}
                   <div
                     onClick={() => { openApp('calendar'); }}
                     className="h-28 bg-[#00a300] hover:brightness-110 active:scale-98 p-3 flex flex-col justify-between text-white cursor-pointer transition shadow-lg group"
                   >
                     <Icon name="Calendar" size={24} />
                     <div>
-                      <div className="text-xs font-bold">Calendar</div>
-                      <div className="text-[10px] opacity-80">{calendarTasks.length} Tasks</div>
+                      <div className="text-xs font-bold">{getLocalizedAppTitle('calendar', language)}</div>
+                      <div className="text-[10px] opacity-80">
+                        {isJa ? `${calendarTasks.length} 件の予定` : `${calendarTasks.length} Tasks`}
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -1400,94 +1468,95 @@ export function Desktop() {
 
               {/* GROUP 3: Gaming & Audio */}
               <div className="shrink-0 space-y-2">
-                <div className="text-xs uppercase font-bold tracking-wider text-white/60 mb-2 pl-1">Games & Media</div>
+                <div className="text-xs uppercase font-bold tracking-wider text-white/60 mb-2 pl-1">
+                  {isJa ? 'ゲーム ＆ メディア' : 'Games & Media'}
+                </div>
                 <div className="grid grid-cols-2 gap-2.5 w-72 sm:w-80">
-                  {/* 3D Cosmic Velocity (Wide Tile) */}
                   <div
                     onClick={() => { openApp('game'); }}
                     className="col-span-2 h-28 bg-[#d80073] hover:brightness-110 active:scale-98 p-3 flex flex-col justify-between text-white cursor-pointer transition shadow-lg group"
                   >
                     <div className="flex justify-between items-start">
                       <Icon name="Flame" size={26} className="text-white group-hover:rotate-12 transition" />
-                      <span className="text-[10px] font-mono bg-black/20 px-1.5 py-0.5 uppercase tracking-wider">3D Racer</span>
+                      <span className="text-[10px] font-mono bg-black/20 px-1.5 py-0.5 uppercase tracking-wider">3D</span>
                     </div>
                     <div>
-                      <div className="text-base font-bold">Cosmic Velocity 3D</div>
-                      <div className="text-[11px] text-white/80">Touch & Keyboard Glider</div>
+                      <div className="text-base font-bold">{getLocalizedAppTitle('game', language)}</div>
+                      <div className="text-[11px] text-white/80">
+                        {isJa ? 'ブラウザゲーム・クラウドプレイ' : 'Browser & Cloud Games'}
+                      </div>
                     </div>
                   </div>
 
-                  {/* Monochrome Music */}
                   <div
                     onClick={() => { openApp('synth'); }}
                     className="h-28 bg-[#e67e22] hover:brightness-110 active:scale-98 p-3 flex flex-col justify-between text-white cursor-pointer transition shadow-lg group"
                   >
                     <Icon name="Music" size={24} />
-                    <span className="text-xs font-bold">Monochrome Music</span>
+                    <span className="text-xs font-bold">{getLocalizedAppTitle('synth', language)}</span>
                   </div>
 
-                  {/* App Store */}
                   <div
                     onClick={() => { openApp('appstore'); }}
                     className="h-28 bg-[#0050ef] hover:brightness-110 active:scale-98 p-3 flex flex-col justify-between text-white cursor-pointer transition shadow-lg group"
                   >
                     <Icon name="Store" size={24} />
-                    <span className="text-xs font-bold">Store</span>
+                    <span className="text-xs font-bold">{getLocalizedAppTitle('appstore', language)}</span>
                   </div>
                 </div>
               </div>
 
               {/* GROUP 4: System Tools */}
               <div className="shrink-0 space-y-2">
-                <div className="text-xs uppercase font-bold tracking-wider text-white/60 mb-2 pl-1">System & Tools</div>
+                <div className="text-xs uppercase font-bold tracking-wider text-white/60 mb-2 pl-1">
+                  {isJa ? 'システム ＆ ツール' : 'System & Tools'}
+                </div>
                 <div className="grid grid-cols-2 gap-2.5 w-72 sm:w-80">
-                  {/* Task Manager */}
                   <div
                     onClick={() => { openApp('taskmanager'); }}
                     className="h-28 bg-[#2d89ef] hover:brightness-110 active:scale-98 p-3 flex flex-col justify-between text-white cursor-pointer transition shadow-lg group"
                   >
                     <Icon name="Cpu" size={24} />
-                    <span className="text-xs font-bold">Task Manager</span>
+                    <span className="text-xs font-bold">{getLocalizedAppTitle('taskmanager', language)}</span>
                   </div>
 
-                  {/* Calculator */}
                   <div
                     onClick={() => { openApp('calculator'); }}
                     className="h-28 bg-[#a200ff] hover:brightness-110 active:scale-98 p-3 flex flex-col justify-between text-white cursor-pointer transition shadow-lg group"
                   >
                     <Icon name="Calculator" size={24} />
-                    <span className="text-xs font-bold">Calculator Pro</span>
+                    <span className="text-xs font-bold">{getLocalizedAppTitle('calculator', language)}</span>
                   </div>
 
-                  {/* Terminal */}
                   <div
                     onClick={() => { openApp('terminal'); }}
                     className="h-28 bg-[#333333] hover:brightness-110 active:scale-98 p-3 flex flex-col justify-between text-white cursor-pointer transition shadow-lg group"
                   >
                     <Icon name="SquareTerminal" size={24} />
-                    <span className="text-xs font-bold">Terminal</span>
+                    <span className="text-xs font-bold">{getLocalizedAppTitle('terminal', language)}</span>
                   </div>
 
-                  {/* Settings */}
                   <div
                     onClick={() => { openApp('settings'); }}
                     className="h-28 bg-[#00a300] hover:brightness-110 active:scale-98 p-3 flex flex-col justify-between text-white cursor-pointer transition shadow-lg group"
                   >
                     <Icon name="Settings" size={24} />
-                    <span className="text-xs font-bold">Settings</span>
+                    <span className="text-xs font-bold">{getLocalizedAppTitle('settings', language)}</span>
                   </div>
                 </div>
               </div>
             </div>
           </div>
 
-          {/* Windows 8 All Apps Section (Launch ANY app directly) */}
+          {/* Windows 8 All Apps Section */}
           <div className="border-t border-white/10 pt-4 max-w-7xl w-full mx-auto">
             <div className="flex items-center justify-between mb-3">
               <span className="text-xs uppercase font-bold tracking-widest text-white/50 flex items-center gap-1.5">
-                <Icon name="ChevronDown" size={14} className="text-cyan-400" /> All Apps
+                <Icon name="ChevronDown" size={14} className="text-cyan-400" /> {isJa ? 'すべてのアプリ' : 'All Apps'}
               </span>
-              <span className="text-[11px] text-white/40 font-mono">Tap any icon to launch</span>
+              <span className="text-[11px] text-white/40 font-mono">
+                {isJa ? 'アイコンをタップして起動' : 'Tap any icon to launch'}
+              </span>
             </div>
 
             <div className="flex items-center gap-3 overflow-x-auto pb-2 scrollbar-thin">
@@ -1500,7 +1569,7 @@ export function Desktop() {
                   <div className="w-10 h-10 bg-white/15 flex items-center justify-center text-white shadow">
                     <Icon name={item.icon} size={20} className="text-cyan-300" />
                   </div>
-                  <span className="text-[10px] text-white/80 font-medium truncate max-w-full">
+                  <span className="text-[10px] text-white/80 font-medium text-center line-clamp-2 break-words leading-tight max-w-full">
                     {item.label}
                   </span>
                 </button>
@@ -1515,8 +1584,8 @@ export function Desktop() {
                   <div className="w-10 h-10 bg-orange-500/20 border border-orange-400/30 flex items-center justify-center text-white shadow">
                     <Icon name={app.icon} size={20} className="text-orange-300" />
                   </div>
-                  <span className="text-[10px] text-white/80 font-medium truncate max-w-full">
-                    {app.name}
+                  <span className="text-[10px] text-white/80 font-medium text-center line-clamp-2 break-words leading-tight max-w-full">
+                    {getLocalizedAppTitle(app.builtInAppId || app.appId, language, app.name)}
                   </span>
                 </button>
               ))}
@@ -1527,9 +1596,9 @@ export function Desktop() {
           <div className="flex items-center justify-between text-xs text-white/40 font-mono shrink-0 pt-3 max-w-7xl w-full mx-auto border-t border-white/5">
             <div className="flex items-center gap-2">
               <AppLogo size={16} />
-              <span>GlassiumOS 5 Metro Live</span>
+              <span>GlassiumOS 5 Metro</span>
             </div>
-            <div>Swipe horizontally or tap to launch tiles</div>
+            <div>{isJa ? '横スワイプまたはタップでタイルを起動' : 'Swipe horizontally or tap to launch tiles'}</div>
           </div>
         </div>
       )}
@@ -1615,7 +1684,7 @@ export function Desktop() {
                     zIndex: isDraggingThis ? 50 : isSelected ? 20 : 10,
                     touchAction: 'none',
                   }}
-                  className={`pointer-events-auto flex flex-col items-center justify-center gap-1.5 py-1.5 px-1 rounded-xl cursor-grab active:cursor-grabbing transition-[background-color,box-shadow,transform] duration-150 group ${
+                  className={`pointer-events-auto flex flex-col items-center justify-start pt-1.5 gap-1 pb-1 px-1 rounded-xl cursor-grab active:cursor-grabbing transition-[background-color,box-shadow,transform] duration-150 group ${
                     isDraggingThis
                       ? useDarkDesktopText
                         ? 'bg-white/85 backdrop-blur-md shadow-lg scale-105 ring-1 ring-slate-900/30'
@@ -1628,7 +1697,11 @@ export function Desktop() {
                       ? 'hover:bg-slate-900/10'
                       : 'hover:bg-white/10'
                   }`}
-                  title={`${item.label} (ドラッグでグリッド移動 / クリックで起動)`}
+                  title={
+                    isJa
+                      ? `${item.label} ドラッグで移動 / クリックで起動`
+                      : `${item.label} — Drag to move / Click to open`
+                  }
                 >
                   <div
                     style={{ width: iconPreset.iconPx + 6, height: iconPreset.iconPx + 6 }}
@@ -1637,7 +1710,7 @@ export function Desktop() {
                     <Icon name={item.icon || item.id} size={iconPreset.iconPx} />
                   </div>
                   <span
-                    className={`${iconPreset.fontClass} text-center truncate max-w-full px-1.5 py-0.5 rounded-md leading-tight select-none pointer-events-none transition-colors duration-150 ${
+                    className={`${iconPreset.fontClass} text-center line-clamp-2 break-words max-w-full px-1.5 py-0.5 rounded-md leading-tight select-none pointer-events-none transition-colors duration-150 ${
                       useDarkDesktopText
                         ? 'text-slate-900 font-semibold bg-white/55 backdrop-blur-xs drop-shadow-[0_1px_2px_rgba(255,255,255,0.95)]'
                         : (shellMode as string) === 'xp'
@@ -1712,7 +1785,7 @@ export function Desktop() {
                       type="button"
                       onClick={() => deleteDeskNote(note.id)}
                       className="opacity-60 hover:opacity-100 hover:text-rose-500 transition p-0.5"
-                      title="付箋を削除"
+                      title={isJa ? '付箋を削除' : 'Delete note'}
                     >
                       <Icon name="X" size={13} />
                     </button>
@@ -1722,7 +1795,7 @@ export function Desktop() {
                     onChange={(e) => updateDeskNote(note.id, { text: e.target.value })}
                     rows={4}
                     className="w-full bg-transparent border-0 outline-none resize-none text-xs text-current placeholder:opacity-45 leading-relaxed select-text"
-                    placeholder="メモを入力..."
+                    placeholder={isJa ? 'メモを入力...' : 'Type a note...'}
                   />
                 </div>
               );
@@ -1750,7 +1823,7 @@ export function Desktop() {
             {/* Quick Icon Size Selector */}
             <div className="px-2.5 py-1.5">
               <div className="text-[10px] font-semibold uppercase tracking-wider opacity-55 mb-1.5">
-                アプリアイコンのサイズ
+                {isJa ? 'アプリアイコンのサイズ' : 'Desktop Icon Size'}
               </div>
               <div className="grid grid-cols-3 gap-1">
                 {(['small', 'medium', 'large'] as DesktopIconSize[]).map((sz) => (
@@ -1768,7 +1841,7 @@ export function Desktop() {
                         : 'bg-white/5 border-white/10 text-white/75 hover:bg-white/10'
                     }`}
                   >
-                    {DESKTOP_ICON_SIZE_PRESETS[sz].labelJa}
+                    {isJa ? DESKTOP_ICON_SIZE_PRESETS[sz].labelJa : DESKTOP_ICON_SIZE_PRESETS[sz].label}
                   </button>
                 ))}
               </div>
@@ -1787,7 +1860,7 @@ export function Desktop() {
             >
               <span className="flex items-center gap-2.5">
                 <Icon name="Grid3x3" size={14} className="os-accent-text" />
-                <span>グリッドに自動スナップ</span>
+                <span>{isJa ? 'グリッドに自動スナップ' : 'Auto-Snap to Grid'}</span>
               </span>
               <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded ${gridSnapEnabled ? 'os-accent-soft' : 'opacity-45'}`}>
                 {gridSnapEnabled ? 'ON' : 'OFF'}
@@ -1805,7 +1878,7 @@ export function Desktop() {
               }`}
             >
               <Icon name="LayoutGrid" size={14} className="text-cyan-500" />
-              <span>アイコンを規定位置に整列</span>
+              <span>{isJa ? 'アイコンを規定位置に整列' : 'Reset Icon Positions'}</span>
             </button>
             <button
               type="button"
@@ -1818,7 +1891,7 @@ export function Desktop() {
               }`}
             >
               <Icon name="Grid3x3" size={14} className="text-violet-500" />
-              <span>現在の位置をグリッドに揃える</span>
+              <span>{isJa ? '現在の位置をグリッドに揃える' : 'Align Icons to Grid'}</span>
             </button>
             <div className={`my-1 border-t ${theme === 'light' ? 'border-slate-200' : 'border-white/10'}`} />
             <button
@@ -1832,7 +1905,7 @@ export function Desktop() {
               }`}
             >
               <Icon name="FileText" size={14} className="text-amber-500" />
-              <span>デスク付箋を追加</span>
+              <span>{isJa ? 'デスク付箋を追加' : 'Add Desktop Note'}</span>
             </button>
             <button
               type="button"
@@ -1845,7 +1918,7 @@ export function Desktop() {
               }`}
             >
               <Icon name="Monitor" size={14} className="text-emerald-500" />
-              <span>仮想デスクトップ / タスクビュー</span>
+              <span>{isJa ? '仮想デスクトップ / タスクビュー' : 'Virtual Desktops / Task View'}</span>
             </button>
             <button
               type="button"
@@ -1858,7 +1931,7 @@ export function Desktop() {
               }`}
             >
               <Icon name="Columns" size={14} className="text-sky-500" />
-              <span>ウィンドウを左右に並べる</span>
+              <span>{isJa ? 'ウィンドウを左右に並べる' : 'Snap Windows Side by Side'}</span>
             </button>
             <button
               type="button"
@@ -1874,7 +1947,7 @@ export function Desktop() {
             >
               <span className="flex items-center gap-2.5">
                 <Icon name="Clock" size={14} className="text-cyan-400" />
-                <span>デスクトップ時計ウィジェット</span>
+                <span>{isJa ? 'デスクトップ時計ウィジェット' : 'Desktop Clock Widget'}</span>
               </span>
               <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded ${showGlasiusWidget ? 'os-accent-soft' : 'opacity-45'}`}>
                 {showGlasiusWidget ? 'ON' : 'OFF'}
@@ -1893,7 +1966,7 @@ export function Desktop() {
               }`}
             >
               <span className="text-sm">🌍</span>
-              <span>季節のライブ壁紙 (場所・天候・積雪設定)</span>
+              <span>{isJa ? '季節のライブ壁紙' : 'Dynamic World Wallpaper'}</span>
             </button>
             <div className={`my-1 border-t ${theme === 'light' ? 'border-slate-200' : 'border-white/10'}`} />
             <button
@@ -1907,7 +1980,7 @@ export function Desktop() {
               }`}
             >
               <Icon name="Settings" size={14} className="text-cyan-400" />
-              <span>OS設定</span>
+              <span>{isJa ? 'OS設定' : 'OS Settings'}</span>
             </button>
           </motion.div>
         )}
@@ -2004,14 +2077,14 @@ export function Desktop() {
           <div className="w-36 rounded-2xl bg-amber-500/10 border border-amber-400/30 p-2.5 text-xs text-amber-200/90 shadow-xl flex items-center gap-2">
             <Icon name="Sun" size={18} className="text-amber-400 shrink-0" />
             <div className="min-w-0">
-              <div className="text-[10px] font-bold text-white">Tokyo</div>
-              <div className="text-[9px] text-amber-300/80">21°C · Clear</div>
+              <div className="text-[10px] font-bold text-white">{isJa ? '東京' : 'Tokyo'}</div>
+              <div className="text-[9px] text-amber-300/80">{isJa ? '21°C · 晴れ' : '21°C · Clear'}</div>
             </div>
           </div>
         </div>
       )}
 
-      {/* Signature GlasiusCard Spatial HUD (Top-Left Weather/Info, Bottom-Left Liquid Glass Clock & Volume, Right-Side Notifications & Pure Chat AI) */}
+      {/* Signature GlasiusCard Spatial HUD */}
       {showGlasiusWidget && (
         <GlasiusCard
           onClose={() => {
@@ -2024,26 +2097,31 @@ export function Desktop() {
       {/* ========================================================
           ACTIVE FLOATING WINDOWS (Filtered by Current Virtual Desktop)
          ======================================================== */}
-      {mountedWindows.map((win) => (
-        <WindowErrorBoundary key={win.id} appTitle={win.title}>
-          <WindowFrame
-            win={win}
-            isHidden={Boolean(win.closed || win.minimized || ((win.desktopId || 'desk-1') !== activeDesktopId))}
-          >
-            <WindowErrorBoundary key={`${win.id}-${win.appId}`} appTitle={win.title}>
-              <Suspense
-                fallback={
-                  <div className="flex h-full w-full items-center justify-center bg-slate-950/60 text-xs text-white/60">
-                    読み込み中...
-                  </div>
-                }
-              >
-                {renderApp(win.appId, win.payload)}
-              </Suspense>
-            </WindowErrorBoundary>
-          </WindowFrame>
-        </WindowErrorBoundary>
-      ))}
+      {mountedWindows.map((win) => {
+        const localizedTitle = getLocalizedAppTitle(win.appId, language, win.title);
+        return (
+          <WindowErrorBoundary key={win.id} appTitle={localizedTitle} language={language}>
+            <WindowFrame
+              win={win}
+              isHidden={Boolean(win.closed || win.minimized || ((win.desktopId || 'desk-1') !== activeDesktopId))}
+            >
+              <WindowErrorBoundary key={`${win.id}-${win.appId}`} appTitle={localizedTitle} language={language}>
+                <Suspense
+                  fallback={
+                    <div className="flex h-full w-full items-center justify-center bg-slate-950/60 text-xs text-white/60">
+                      {isJa ? '読み込み中...' : 'Loading...'}
+                    </div>
+                  }
+                >
+                  {win.appId && (['terminal','notepad','markdown','diff','wordcount','explorer','browser','settings','game','minesweeper','tictactoe','memory','typing','sudoku','appstore','calculator','unitconverter','bmi','expense','taskmanager','sysmon','sysinfo','calendar','kanban','habit','whiteboard','synth','drumpad','tuner','entertainment','weather','clock','pomodoro','worldclock','ai','studio','jsonformat','regex','base64','morse','passgen','retrocade','sonicstudio','glassexcel','glassppt','glassnote','tsxrunner','garageband','chat','glassblox'].includes(win.appId) || renderExtraApp(win.appId))
+                    ? renderApp(win.appId, win.payload)
+                    : <CustomAppView payload={win.payload as { url?: string; isCustomApp?: boolean; appInfo?: { url?: string; name?: string } }} language={language} />}
+                </Suspense>
+              </WindowErrorBoundary>
+            </WindowFrame>
+          </WindowErrorBoundary>
+        );
+      })}
 
       {/* ========================================================
           WINDOWS 11 TASK VIEW / VIRTUAL DESKTOPS OVERLAY ("デスク機能")
@@ -2069,10 +2147,13 @@ export function Desktop() {
                 </div>
                 <div>
                   <h2 className="text-base font-bold text-white tracking-tight">
-                    タスクビュー ＆ 仮想デスクトップ
+                    {isJa ? 'タスクビュー ＆ 仮想デスクトップ' : 'Task View & Virtual Desktops'}
                   </h2>
                   <p className="text-xs text-white/50">
-                    {desktops.find((d) => d.id === activeDesktopId)?.name} — 実行中のウィンドウを管理・別のデスクへ移動できます
+                    {desktops.find((d) => d.id === activeDesktopId)?.name} —{' '}
+                    {isJa
+                      ? '実行中のウィンドウを管理・別のデスクへ移動できます'
+                      : 'Manage running windows and move them across desktops'}
                   </p>
                 </div>
               </div>
@@ -2082,7 +2163,7 @@ export function Desktop() {
                 className="px-3.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-medium text-white flex items-center gap-1.5 transition"
               >
                 <Icon name="X" size={14} />
-                <span>閉じる</span>
+                <span>{isJa ? '閉じる' : 'Close'}</span>
               </button>
             </div>
 
@@ -2095,10 +2176,12 @@ export function Desktop() {
                 <div className="flex flex-col items-center justify-center py-16 text-center rounded-3xl bg-slate-900/45 border border-white/10 shadow-[inset_0_1px_1px_rgba(255,255,255,0.18)]">
                   <Icon name="Monitor" size={36} className="text-white/30 mb-3" />
                   <div className="text-sm font-semibold text-white/80">
-                    このデスクトップで開いているウィンドウはありません
+                    {isJa ? 'このデスクトップで開いているウィンドウはありません' : 'No open windows on this desktop'}
                   </div>
                   <div className="text-xs text-white/45 mt-1">
-                    デスクトップアイコンまたは下のタスクバーからアプリを起動できます
+                    {isJa
+                      ? 'デスクトップアイコンまたは下のタスクバーからアプリを起動できます'
+                      : 'Launch any app from the desktop or taskbar below'}
                   </div>
                 </div>
               ) : (
@@ -2116,7 +2199,7 @@ export function Desktop() {
                         <div className="flex items-center gap-2.5 min-w-0">
                           <Icon name={win.appId || win.icon} size={22} />
                           <span className="text-xs font-semibold text-white truncate">
-                            {win.title}
+                            {getLocalizedAppTitle(win.appId, language, win.title)}
                           </span>
                         </div>
                         <button
@@ -2126,7 +2209,7 @@ export function Desktop() {
                             closeWindow(win.id);
                           }}
                           className="h-6 w-6 rounded-lg bg-white/10 hover:bg-rose-600 text-white/70 hover:text-white flex items-center justify-center transition"
-                          title="ウィンドウを閉じる"
+                          title={isJa ? 'ウィンドウを閉じる' : 'Close window'}
                         >
                           <Icon name="X" size={13} />
                         </button>
@@ -2139,11 +2222,15 @@ export function Desktop() {
                       {/* Move Window to Another Desktop */}
                       <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/10 text-[11px]">
                         <span className="text-white/45">
-                          {win.minimized ? '最小化中' : win.maximized ? '最大化中' : '表示中'}
+                          {win.minimized
+                            ? isJa ? '最小化中' : 'Minimized'
+                            : win.maximized
+                            ? isJa ? '最大化中' : 'Maximized'
+                            : isJa ? '表示中' : 'Active'}
                         </span>
                         {desktops.length > 1 && (
                           <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
-                            <span className="text-[10px] text-white/40 mr-1">移動:</span>
+                            <span className="text-[10px] text-white/40 mr-1">{isJa ? '移動:' : 'Move:'}</span>
                             {desktops
                               .filter((d) => d.id !== activeDesktopId)
                               .map((d) => (
@@ -2165,7 +2252,7 @@ export function Desktop() {
               )}
             </div>
 
-            {/* Bottom: Virtual Desktops Bar ("新しいデスクトップ" / Switching) */}
+            {/* Bottom: Virtual Desktops Bar */}
             <div
               onClick={(e) => e.stopPropagation()}
               className="max-w-6xl w-full mx-auto rounded-2xl bg-slate-900/75 backdrop-blur-2xl border border-white/15 p-3 shadow-[inset_0_1px_1px_rgba(255,255,255,0.22),0_20px_50px_rgba(0,0,0,0.6)] flex items-center gap-3 overflow-x-auto"
@@ -2197,17 +2284,17 @@ export function Desktop() {
                             removeDesktop(desk.id);
                           }}
                           className="h-5 w-5 rounded-md hover:bg-rose-500/80 text-white/50 hover:text-white flex items-center justify-center transition"
-                          title="このデスクトップを削除"
+                          title={isJa ? 'このデスクトップを削除' : 'Remove this desktop'}
                         >
                           <Icon name="X" size={11} />
                         </button>
                       )}
                     </div>
                     <div className="flex items-center justify-between text-[11px] text-white/60">
-                      <span>{count} 個のウィンドウ</span>
+                      <span>{isJa ? `${count} 個のウィンドウ` : `${count} windows`}</span>
                       {isCurrent && (
                         <span className="px-1.5 py-0.5 rounded bg-cyan-400/20 text-cyan-300 text-[10px] font-medium">
-                          現在
+                          {isJa ? '現在' : 'Current'}
                         </span>
                       )}
                     </div>
@@ -2223,7 +2310,7 @@ export function Desktop() {
                 <div className="w-8 h-8 rounded-xl bg-white/10 flex items-center justify-center">
                   <Icon name="Plus" size={16} className="text-cyan-300" />
                 </div>
-                <span className="text-xs font-medium">新しいデスクトップ</span>
+                <span className="text-xs font-medium">{isJa ? '新しいデスクトップ' : 'New Desktop'}</span>
               </button>
             </div>
           </motion.div>
@@ -2245,13 +2332,13 @@ export function Desktop() {
           >
             <Icon name="Sparkles" size={17} className="text-cyan-400" />
             <span className="text-sm text-white/90 font-medium">
-              Welcome back, {user.name}.
+              {isJa ? `おかえりなさい、${user.name}さん。` : `Welcome back, ${user.name}.`}
             </span>
           </motion.div>
         )}
       </AnimatePresence>
 
-      {/* What's New Release Notes Modal (GlassiumOS 5 u4(fix 1)) */}
+      {/* What's New Release Notes Modal (GlassiumOS 5 u5) */}
       <AnimatePresence>
         {showWhatsNewModal && (
           <motion.div
@@ -2260,7 +2347,7 @@ export function Desktop() {
             exit={{ opacity: 0 }}
             className="fixed inset-0 z-[9999] bg-black/75 backdrop-blur-2xl flex items-center justify-center p-4 sm:p-6"
             onClick={() => {
-              localStorage.setItem('glassium_v5.0_u4_fix1_whats_new_dismissed', 'true');
+              localStorage.setItem('glassium_v5.0_u5_whats_new_dismissed', 'true');
               setShowWhatsNewModal(false);
             }}
           >
@@ -2279,7 +2366,7 @@ export function Desktop() {
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
                       <h2 className="text-lg sm:text-xl font-bold tracking-tight">
-                        GlassiumOS 5 u4(fix 1) アップデート一覧
+                        {isJa ? 'GlassiumOS 5 u5 更新履歴・アップデート一覧' : 'GlassiumOS 5 u5 Release Notes'}
                       </h2>
                       <span
                         className="px-2.5 py-0.5 rounded-md border text-[10px] font-mono font-bold"
@@ -2289,17 +2376,17 @@ export function Desktop() {
                           color: resolvedAccentHex,
                         }}
                       >
-                        UPDATE 4 · u4(fix 1)
+                        UPDATE 5 · u5
                       </span>
                     </div>
                     <p className="text-xs text-white/60 font-mono mt-0.5">
-                      GlassiumOS 5 u4(fix 1) · GlasispectUI Liquid Glass Edition
+                      GlassiumOS 5 u5 · GlasispectUI Liquid Glass Edition
                     </p>
                   </div>
                 </div>
                 <button
                   onClick={() => {
-                    localStorage.setItem('glassium_v5.0_u4_fix1_whats_new_dismissed', 'true');
+                    localStorage.setItem('glassium_v5.0_u5_whats_new_dismissed', 'true');
                     setShowWhatsNewModal(false);
                   }}
                   className="p-1.5 text-white/60 hover:text-white transition cursor-pointer"
@@ -2310,140 +2397,174 @@ export function Desktop() {
 
               {/* Release Notes Content List */}
               <div className="flex-1 overflow-y-auto pr-1 text-xs divide-y divide-white/10 space-y-1">
-                {/* Fix 1 Item 1: Dynamic Theme & Liquid Glass Tint */}
                 <div className="py-3.5 first:pt-0 flex flex-col gap-1.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-bold text-fuchsia-300 text-sm">
-                      【Fix 1] テーマ・アクセントカラーの24bit自由選択＆OS全体・Liquid Glass色反映
+                    <span className="font-bold text-cyan-300 text-sm">
+                      {isJa
+                        ? '【u5】新バックエンド移行＆接続URL一元管理'
+                        : 'u5 — New Backend Migration & Centralized URL'}
                     </span>
                     <button
                       type="button"
                       onClick={() => {
-                        localStorage.setItem('glassium_v5.0_u4_fix1_whats_new_dismissed', 'true');
+                        localStorage.setItem('glassium_v5.0_u5_whats_new_dismissed', 'true');
                         setShowWhatsNewModal(false);
                         openApp('settings');
                       }}
-                      className="px-3 py-1 rounded-lg bg-fuchsia-500/25 hover:bg-fuchsia-500/40 border border-fuchsia-400/40 text-fuchsia-200 text-[11px] font-bold transition cursor-pointer"
-                    >
-                      個人用設定を開く →
-                    </button>
-                  </div>
-                  <p className="text-white/75 leading-relaxed">
-                    動的モードでのプリセット固定を廃止し、ライブ壁紙（Canvasピクセル解析）・カスタム画像・時間帯から連続24bit RGBカラーを自動抽出。さらに24bitカラーピッカー・HEX直接入力・色相スライダーで任意の色を自由に選択可能になりました。設定アプリだけでなくOS全体のウィンドウ・タイトルバーへテーマカラーを反映し、元々Liquid Glassだった箇所はガラス自体の色（ティント）が変化します。
-                  </p>
-                </div>
-
-                {/* Fix 1 Item 2: Music App Full Stream, Lyrics Sync, Dismissible Pill & Auto-Hide Top Bar */}
-                <div className="py-3.5 flex flex-col gap-1.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-bold text-rose-300 text-sm">
-                      【Fix 1] 音楽アプリのフル尺再生・歌詞同期ズレ修正・再生中ピル消去＆上部バー自動表示
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        localStorage.setItem('glassium_v5.0_u4_fix1_whats_new_dismissed', 'true');
-                        setShowWhatsNewModal(false);
-                        openApp('synth');
-                      }}
-                      className="px-3 py-1 rounded-lg bg-rose-500/25 hover:bg-rose-500/40 border border-rose-400/40 text-rose-200 text-[11px] font-bold transition cursor-pointer"
-                    >
-                      音楽アプリを開く →
-                    </button>
-                  </div>
-                  <p className="text-white/75 leading-relaxed">
-                    NetEase / GDStudio フル尺ストリーム解決を強化し、30秒プレビューへのフォールバック時は正直に「Preview」バッジを表示するよう改善。歌詞の同期ズレを解消し、音楽ピルは再生中でも✕ボタンで非表示（いつでも再表示可能）にできるようになりました。また、画面上部のステータスバーはマウスを上端へ移動した時だけスライド表示され、デスクトップペットは削除されました。
-                  </p>
-                </div>
-
-                {/* Fix 1 Item 3: Ultraviolet Proxy Codec, Game Runner & Entertainment Search Backend */}
-                <div className="py-3.5 flex flex-col gap-1.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-bold text-indigo-300 text-sm">
-                      【Fix 1] Ultraviolet XORプロキシ復号修正・ゲームカタログ・映画/アニメ検索＆Wisp通信改善
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        localStorage.setItem('glassium_v5.0_u4_fix1_whats_new_dismissed', 'true');
-                        setShowWhatsNewModal(false);
-                        openApp('browser');
-                      }}
-                      className="px-3 py-1 rounded-lg bg-indigo-500/25 hover:bg-indigo-500/40 border border-indigo-400/40 text-indigo-200 text-[11px] font-bold transition cursor-pointer"
-                    >
-                      ブラウザを開く →
-                    </button>
-                  </div>
-                  <p className="text-white/75 leading-relaxed">
-                    Ultraviolet URLエンコード/デコード時の「%60」エスケープずれ（F1）を修正し、スタンドアロン/統合バックエンド双方の `/api/proxy`・`/api/html-runner`・`/api/games/catalog`（F2）、Naruto等を含む映画・アニメ検索 `/api/entertainment/search`（F3）、AI状態フラグ（D1）、稼働中Wispプリセット整理（D2）、Renderコールドスタート待機時間延長（D3）を完全修正しました。
-                  </p>
-                </div>
-
-                <div className="py-3.5 flex flex-col gap-1.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-bold text-cyan-300 text-sm">
-                      1. 音楽アプリ (Glassium Music)：新UI・外部プレイリスト読込・歌詞翻訳・設定タブ
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        localStorage.setItem('glassium_v5.0_u4_fix1_whats_new_dismissed', 'true');
-                        setShowWhatsNewModal(false);
-                        openApp('synth');
-                      }}
                       className="px-3 py-1 rounded-lg bg-cyan-500/25 hover:bg-cyan-500/40 border border-cyan-400/40 text-cyan-200 text-[11px] font-bold transition cursor-pointer"
                     >
-                      音楽アプリを開く →
+                      {isJa ? 'サーバー設定を確認 →' : 'Server Settings →'}
                     </button>
                   </div>
                   <p className="text-white/75 leading-relaxed">
-                    Liquid Glassデザインを維持したホーム・検索・プレイリスト/アルバム/EP/シングル詳細・設定画面に刷新。設定タブから音質・10バンドEQ・バージョン仕様を確認でき、他サービスからのプレイリスト取り込みと歌詞翻訳（日本語↔英語、他言語→日本語）に対応しました。アクセントカラーはOS設定に連動します。
-                  </p>
-                </div>
-
-                <div className="py-3.5 flex flex-col gap-1.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-bold text-sky-300 text-sm">
-                      2. 天気アプリ：地点検索・地点登録・雨雲レーダーマップ・5分自動更新サーバー連携
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        localStorage.setItem('glassium_v5.0_u4_fix1_whats_new_dismissed', 'true');
-                        setShowWhatsNewModal(false);
-                        openApp('weather');
-                      }}
-                      className="px-3 py-1 rounded-lg bg-sky-500/25 hover:bg-sky-500/40 border border-sky-400/40 text-sky-200 text-[11px] font-bold transition cursor-pointer"
-                    >
-                      天気アプリを開く →
-                    </button>
-                  </div>
-                  <p className="text-white/75 leading-relaxed">
-                    世界中の都市・地点を検索して登録でき、RainViewer雨雲レーダーを重ねたマップ表示に対応。サーバー経由で5分ごとに気象データを自動更新します。
+                    {isJa
+                      ? 'プロキシ・API・Wisp/Bare の接続ベースURLを環境変数 VITE_BACKEND_URL（標準 https://backend-fnys.onrender.com）と設定画面のカスタムサーバーURLで一元管理し、旧サーバーURLのハードコードをすべて解消しました。'
+                      : 'Centralized all proxy, API, and Wisp/Bare connections under VITE_BACKEND_URL (default https://backend-fnys.onrender.com) and custom server overrides in Settings.'}
                   </p>
                 </div>
 
                 <div className="py-3.5 flex flex-col gap-1.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-bold text-emerald-300 text-sm">
-                      3. Microsoft Store風 App Store・プログレスバー・Officeスイート・立体音響・TSXアプリ追加
+                      {isJa
+                        ? '【u5】OS起動時 /health 自動スリープ解除＆システムモニター状態表示'
+                        : 'u5 — Startup /health Wakeup & System Monitor Status'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        localStorage.setItem('glassium_v5.0_u5_whats_new_dismissed', 'true');
+                        setShowWhatsNewModal(false);
+                        openApp('sysmon');
+                      }}
+                      className="px-3 py-1 rounded-lg bg-emerald-500/25 hover:bg-emerald-500/40 border border-emerald-400/40 text-emerald-200 text-[11px] font-bold transition cursor-pointer"
+                    >
+                      {isJa ? 'システムモニターを開く →' : 'Open System Monitor →'}
+                    </button>
+                  </div>
+                  <p className="text-white/75 leading-relaxed">
+                    {isJa
+                      ? 'OS起動時のバックグラウンド処理で /health を1回呼び出してRenderサーバーのスリープを自動解除し、接続ステータスをシステムモニターからリアルタイムに確認・再接続できます。'
+                      : 'Automatically pings /health once at OS startup to wake Render and displays live server status inside System Monitor.'}
+                  </p>
+                </div>
+
+                <div className="py-3.5 flex flex-col gap-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-amber-300 text-sm">
+                      {isJa
+                        ? '【u5】通信エラー耐性強化＆セーフフォールバック保護'
+                        : 'u5 — Network Resilience & Safe Fallbacks'}
+                    </span>
+                  </div>
+                  <p className="text-white/75 leading-relaxed">
+                    {isJa
+                      ? 'プロキシ通信や外部API呼び出しでタイムアウト・接続エラーが発生した際もOS画面全体がクラッシュしないよう、ウィンドウ単位のエラーフォールバック保護と再試行表示を強化しました。'
+                      : 'Added per-window error boundaries and graceful API fallbacks so network timeouts never crash the OS.'}
+                  </p>
+                </div>
+
+                <div className="py-3.5 flex flex-col gap-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-fuchsia-300 text-sm">
+                      {isJa
+                        ? '【u4 Fix 1】テーマ・アクセントカラーの24bit自由選択＆Liquid Glass色反映'
+                        : 'u4 Fix 1 — 24-Bit Dynamic Theme & Liquid Glass Tint'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        localStorage.setItem('glassium_v5.0_u5_whats_new_dismissed', 'true');
+                        setShowWhatsNewModal(false);
+                        openApp('settings');
+                      }}
+                      className="px-3 py-1 rounded-lg bg-fuchsia-500/25 hover:bg-fuchsia-500/40 border border-fuchsia-400/40 text-fuchsia-200 text-[11px] font-bold transition cursor-pointer"
+                    >
+                      {isJa ? '個人用設定を開く →' : 'Personalization →'}
+                    </button>
+                  </div>
+                  <p className="text-white/75 leading-relaxed">
+                    {isJa
+                      ? 'ライブ壁紙やカスタム画像・時間帯から連続24bitカラーを自動抽出し、OS全体のウィンドウ・Liquid Glassガラス色へ反映できるようになりました。'
+                      : 'Continuous 24-bit color extraction from live wallpapers and custom images with Liquid Glass surface tinting.'}
+                  </p>
+                </div>
+
+                <div className="py-3.5 flex flex-col gap-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-rose-300 text-sm">
+                      {isJa
+                        ? '【u4 Fix 1】ミュージックのフル尺再生・歌詞同期修正・再生中ピル消去'
+                        : 'u4 Fix 1 — Full-Length Music Stream, Sync & Dismissible Pill'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        localStorage.setItem('glassium_v5.0_u5_whats_new_dismissed', 'true');
+                        setShowWhatsNewModal(false);
+                        openApp('synth');
+                      }}
+                      className="px-3 py-1 rounded-lg bg-rose-500/25 hover:bg-rose-500/40 border border-rose-400/40 text-rose-200 text-[11px] font-bold transition cursor-pointer"
+                    >
+                      {isJa ? 'ミュージックを開く →' : 'Open Music →'}
+                    </button>
+                  </div>
+                  <p className="text-white/75 leading-relaxed">
+                    {isJa
+                      ? 'フル尺ストリーム解決を強化し、歌詞同期ズレ修正や再生中ピルの非表示対応、上部バーの自動表示に対応しました。'
+                      : 'Enhanced full-length stream resolution, synchronized lyrics alignment, dismissible player pills, and auto-hide top bar.'}
+                  </p>
+                </div>
+
+                <div className="py-3.5 flex flex-col gap-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-indigo-300 text-sm">
+                      {isJa
+                        ? '【u4 Fix 1】Ultraviolet XOR復号修正・ゲームカタログ＆映画検索改善'
+                        : 'u4 Fix 1 — Ultraviolet Codec Fix, Game Catalog & Entertainment Search'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        localStorage.setItem('glassium_v5.0_u5_whats_new_dismissed', 'true');
+                        setShowWhatsNewModal(false);
+                        openApp('browser');
+                      }}
+                      className="px-3 py-1 rounded-lg bg-indigo-500/25 hover:bg-indigo-500/40 border border-indigo-400/40 text-indigo-200 text-[11px] font-bold transition cursor-pointer"
+                    >
+                      {isJa ? 'ブラウザを開く →' : 'Open Browser →'}
+                    </button>
+                  </div>
+                  <p className="text-white/75 leading-relaxed">
+                    {isJa
+                      ? 'Ultraviolet URLエンコード/デコード、ゲームカタログ配信、映画・アニメ検索、Renderコールドスタート待機処理を改善しました。'
+                      : 'Fixed Ultraviolet XOR encoding, standalone game catalog & entertainment search APIs, and Render cold-start tolerance.'}
+                  </p>
+                </div>
+
+                <div className="py-3.5 flex flex-col gap-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-cyan-300 text-sm">
+                      {isJa
+                        ? '【u4】ミュージック刷新・天気レーダー・App Store ＆ Officeスイート追加'
+                        : 'u4 — Music Overhaul, Weather Radar, App Store & Office Suite'}
                     </span>
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
                         onClick={() => {
-                          localStorage.setItem('glassium_v5.0_u4_fix1_whats_new_dismissed', 'true');
+                          localStorage.setItem('glassium_v5.0_u5_whats_new_dismissed', 'true');
                           setShowWhatsNewModal(false);
                           openApp('appstore');
                         }}
                         className="px-3 py-1 rounded-lg bg-emerald-500/25 hover:bg-emerald-500/40 border border-emerald-400/40 text-emerald-200 text-[11px] font-bold transition cursor-pointer"
                       >
-                        App Storeを開く →
+                        {isJa ? 'アプリストアを開く →' : 'Open App Store →'}
                       </button>
                       <button
                         type="button"
                         onClick={() => {
-                          localStorage.setItem('glassium_v5.0_u4_fix1_whats_new_dismissed', 'true');
+                          localStorage.setItem('glassium_v5.0_u5_whats_new_dismissed', 'true');
                           setShowWhatsNewModal(false);
                           openApp('sonicstudio');
                         }}
@@ -2454,18 +2575,9 @@ export function Desktop() {
                     </div>
                   </div>
                   <p className="text-white/75 leading-relaxed">
-                    App StoreのUIを刷新し、ダウンロード時の進捗バー表示に対応。App StoreからOS全体の音を立体音響化・EQ調整できる「Glassium Sonic 3D」、表計算「Glassium Sheet」、プレゼン「Glassium Stage」、デジタルノート「Glassium Note」、および独自の.tsxアプリを開発・アップロードして実行できる「Glassium TSX Studio」をダウンロードできます。
-                  </p>
-                </div>
-
-                <div className="py-3.5 flex flex-col gap-1.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-bold text-amber-300 text-sm">
-                      4. 動的アクセントカラー修正・Bing日替わり画像プロキシ修正・Liquid Glass ロック画面時計
-                    </span>
-                  </div>
-                  <p className="text-white/75 leading-relaxed">
-                    壁紙やテーマに応じた動的アクセントカラーの反映修正、サーバー経由のBing日替わり壁紙取得、およびロック画面のLiquid Glass時計表示に対応しました。
+                    {isJa
+                      ? 'プレイリスト取込・歌詞翻訳対応のミュージック、雨雲レーダー対応の天気、Glassium Officeスイート・Sonic 3D・TSXスタジオ、Bing日替わり壁紙に対応しました。'
+                      : 'Refreshed Music with playlist import & lyric translation, added Weather radar, Office suite, Sonic 3D, TSX Studio, and Bing daily wallpapers.'}
                   </p>
                 </div>
               </div>
@@ -2473,17 +2585,17 @@ export function Desktop() {
               {/* Modal Footer */}
               <div className="pt-3 border-t border-white/10 flex items-center justify-between">
                 <span className="text-[11px] text-white/50 font-mono">
-                  GlassiumOS 5 u4(fix 1)
+                  GlassiumOS 5 u5
                 </span>
                 <button
                   onClick={() => {
-                    localStorage.setItem('glassium_v5.0_u4_fix1_whats_new_dismissed', 'true');
+                    localStorage.setItem('glassium_v5.0_u5_whats_new_dismissed', 'true');
                     setShowWhatsNewModal(false);
                   }}
                   style={{ backgroundColor: resolvedAccentHex }}
                   className="px-5 py-2 rounded-xl text-slate-950 font-black text-xs hover:brightness-110 transition cursor-pointer shadow-lg"
                 >
-                  GlassiumOS 5 u4(fix 1) をはじめる
+                  {isJa ? 'GlassiumOS 5 u5 をはじめる' : 'Get Started'}
                 </button>
               </div>
             </motion.div>
@@ -2495,13 +2607,34 @@ export function Desktop() {
           OS-LEVEL TOP FLOATING PILL / DOCK BAR
           Auto-reveals smoothly when moving the mouse cursor to the top edge
          ======================================================== */}
+      {/* Dimmed Backdrop behind expanded Super Island */}
+      <AnimatePresence>
+        {isSuperIslandExpanded && (
+          <motion.div
+            key="super-island-backdrop"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2 }}
+            onClick={() => {
+              setMusicPillExpanded(false);
+              setTimerPillExpanded(false);
+              setIslandEventExpanded(false);
+            }}
+            className="fixed inset-0 z-[4490] backdrop-brightness-75 bg-black/15 transition-all"
+          />
+        )}
+      </AnimatePresence>
+
       {/* Subtle Top Edge Sensor Indicator (always visible when top bar is tucked away) */}
       <div
         onMouseEnter={() => setIsMouseNearTop(true)}
         className={`fixed top-0 left-1/2 -translate-x-1/2 z-[4499] h-3 w-48 flex items-start justify-center pt-1 cursor-pointer transition-opacity duration-300 ${
-          isMouseNearTop || isHoveringTopBar ? 'opacity-0 pointer-events-none' : 'opacity-75 hover:opacity-100'
+          isMouseNearTop || isHoveringTopBar || Boolean(dynamicIslandEvent) || islandEventExpanded
+            ? 'opacity-0 pointer-events-none'
+            : 'opacity-75 hover:opacity-100'
         }`}
-        title="マウスを上に移動してトップバー・ピルを表示"
+        title={isJa ? 'マウスを上に移動してトップバーを表示' : 'Move cursor to top to reveal top bar'}
       >
         <div className="h-1 w-20 rounded-full bg-white/35 shadow-[0_0_10px_rgba(255,255,255,0.4)]" />
       </div>
@@ -2519,13 +2652,103 @@ export function Desktop() {
           setIsHoveringTopBar(false);
           setMusicPillExpanded(false);
           setTimerPillExpanded(false);
+          setIslandEventExpanded(false);
         }}
         className={`fixed top-2.5 left-1/2 -translate-x-1/2 z-[4500] flex flex-wrap items-start justify-center gap-2 max-w-[96vw] select-none transition-all duration-300 ease-out ${
-          isMouseNearTop || isHoveringTopBar
+          isMouseNearTop || isHoveringTopBar || Boolean(dynamicIslandEvent) || islandEventExpanded
             ? 'translate-y-0 opacity-100 pointer-events-auto'
             : '-translate-y-16 opacity-0 pointer-events-none'
         }`}
       >
+        {/* 0. SUPER ISLAND LIVE EVENT PILL (OTA Updates & OS System Events) */}
+        <AnimatePresence>
+          {dynamicIslandEvent && (
+            <motion.div
+              key="os-super-island-event-pill"
+              initial={{ y: -45, opacity: 0, scale: 0.92 }}
+              animate={{ y: 0, opacity: 1, scale: 1 }}
+              exit={{ y: -40, opacity: 0, scale: 0.9 }}
+              transition={{ type: 'spring', stiffness: 380, damping: 28 }}
+              onMouseEnter={() => setIslandEventExpanded(true)}
+              onMouseLeave={() => setIslandEventExpanded(false)}
+              className="pointer-events-auto"
+            >
+              <div
+                onClick={() => setIslandEventExpanded((v) => !v)}
+                className="cursor-pointer px-4 py-1.5 rounded-3xl bg-slate-950/92 backdrop-blur-2xl border border-cyan-400/50 shadow-[0_12px_36px_rgba(6,182,212,0.3)] flex flex-col gap-2 text-white transition-all duration-300 max-w-[92vw]"
+              >
+                <div className="flex items-center gap-2.5">
+                  <div className="w-6 h-6 rounded-full bg-cyan-500/20 border border-cyan-400/40 flex items-center justify-center shrink-0">
+                    <Icon name={dynamicIslandEvent.icon || 'Sparkles'} size={13} className="text-cyan-300" />
+                  </div>
+                  <div className="min-w-0 flex flex-col">
+                    <span className="text-xs font-bold text-white truncate max-w-[260px] sm:max-w-[360px]">
+                      {dynamicIslandEvent.title}
+                    </span>
+                    {dynamicIslandEvent.subtitle && (
+                      <span className="text-[10px] text-cyan-200/80 font-mono truncate max-w-[260px] sm:max-w-[360px]">
+                        {dynamicIslandEvent.subtitle}
+                      </span>
+                    )}
+                  </div>
+                  {(dynamicIslandEvent.icon === 'Download' ||
+                    dynamicIslandEvent.title.includes('アップデート') ||
+                    dynamicIslandEvent.title.toLowerCase().includes('update')) && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setIslandEventExpanded(false);
+                        openApp('settings');
+                        window.setTimeout(() => {
+                          window.dispatchEvent(new CustomEvent('glassium-open-system-update'));
+                        }, 80);
+                      }}
+                      className="ml-1 px-2.5 py-1 rounded-full bg-cyan-400 hover:bg-cyan-300 text-slate-950 text-[10px] font-black whitespace-nowrap shrink-0 cursor-pointer transition"
+                    >
+                      {isJa ? '確認する' : 'View'}
+                    </button>
+                  )}
+                </div>
+
+                {islandEventExpanded && (
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className="pt-2 border-t border-white/10 flex items-center justify-between gap-3 text-[11px]"
+                  >
+                    <span className="text-white/75">
+                      {dynamicIslandEvent.icon === 'Download' ||
+                      dynamicIslandEvent.title.includes('アップデート') ||
+                      dynamicIslandEvent.title.toLowerCase().includes('update')
+                        ? isJa
+                          ? '設定の「システムアップデート」から最新版へ更新できます。'
+                          : 'Open System Update in Settings to install the latest release.'
+                        : dynamicIslandEvent.subtitle || 'Super Island'}
+                    </span>
+                    {(dynamicIslandEvent.icon === 'Download' ||
+                      dynamicIslandEvent.title.includes('アップデート') ||
+                      dynamicIslandEvent.title.toLowerCase().includes('update')) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIslandEventExpanded(false);
+                          openApp('settings');
+                          window.setTimeout(() => {
+                            window.dispatchEvent(new CustomEvent('glassium-open-system-update'));
+                          }, 80);
+                        }}
+                        className="px-3 py-1 rounded-lg bg-cyan-500/25 hover:bg-cyan-500/40 border border-cyan-400/40 text-cyan-200 font-bold whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        {isJa ? 'システムアップデートを開く →' : 'Open System Update →'}
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
         {/* Quick Spotlight (Ctrl+K) & Window Tile Group Memory Trigger Pill */}
         <div
           style={{ background: 'var(--os-glass-taskbar-bg)', borderColor: 'var(--os-glass-border)' }}
@@ -2535,10 +2758,10 @@ export function Desktop() {
             type="button"
             onClick={() => window.dispatchEvent(new CustomEvent('glassium-open-spotlight'))}
             className="flex items-center gap-1.5 text-[11px] font-bold text-white/85 hover:text-cyan-300 transition cursor-pointer px-1"
-            title="Spotlight コマンドパレット (Ctrl+K / Alt+Space)"
+            title={isJa ? 'コマンドパレットを開く' : 'Open Spotlight Command Palette'}
           >
             <Icon name="Search" size={12} className="text-cyan-400" />
-            <span className="hidden sm:inline">検索・コマンド</span>
+            <span className="hidden sm:inline">{isJa ? '検索・コマンド' : 'Search & Run'}</span>
             <span className="text-[9px] font-mono px-1 py-0.2 rounded bg-white/10 text-white/60">
               ⌘K
             </span>
@@ -2548,10 +2771,10 @@ export function Desktop() {
             type="button"
             onClick={() => window.dispatchEvent(new CustomEvent('glassium-toggle-tile-manager'))}
             className="flex items-center gap-1 text-[11px] font-bold text-white/80 hover:text-violet-300 transition cursor-pointer px-1"
-            title="ウィンドウ・タイルグループ記憶＆一括最小化/復元"
+            title={isJa ? 'タイルグループ管理' : 'Window Tile Groups'}
           >
             <Icon name="Columns" size={12} className="text-violet-400" />
-            <span className="hidden md:inline">タイル記憶</span>
+            <span className="hidden md:inline">{isJa ? 'タイル記憶' : 'Tile Groups'}</span>
           </button>
           {musicState && (pillDismissed || topMusicPillDismissed) && (
             <>
@@ -2563,10 +2786,10 @@ export function Desktop() {
                   setTopMusicPillDismissed(false);
                 }}
                 className="flex items-center gap-1 text-[11px] font-bold text-rose-300 hover:text-rose-200 transition cursor-pointer px-1"
-                title="非表示にした音楽ピルを再表示"
+                title={isJa ? '非表示にした音楽ピルを再表示' : 'Restore Music Player Pill'}
               >
                 <Icon name="Music" size={11} className="text-rose-400" />
-                <span>音楽ピル復帰</span>
+                <span>{isJa ? '音楽ピル復帰' : 'Restore Player'}</span>
               </button>
             </>
           )}
@@ -2598,7 +2821,7 @@ export function Desktop() {
                       ? 'bg-slate-950/88 border-cyan-400/50 shadow-[0_10px_30px_rgba(6,182,212,0.28)]'
                       : 'bg-slate-950/82 border-white/20 hover:border-white/35'
                   }`}
-                  title="ホバーまたはクリックでタイマー操作を展開"
+                  title={isJa ? 'ホバーまたはクリックでタイマー操作を展開' : 'Hover or click to expand timer controls'}
                 >
                   <div className="flex items-center gap-3">
                     {/* Smooth Circular Progress Ring */}
@@ -2608,7 +2831,7 @@ export function Desktop() {
                         openApp('clock', { payload: { tab: 'timer' } });
                       }}
                       className="relative w-7 h-7 flex items-center justify-center shrink-0"
-                      title="Clockアプリを開く"
+                      title={isJa ? '時計を開く' : 'Open Clock'}
                     >
                       <svg className="w-full h-full -rotate-90" viewBox="0 0 36 36">
                         <circle
@@ -2664,7 +2887,7 @@ export function Desktop() {
                             : 'text-cyan-300'
                         }`}
                       >
-                        TIMER
+                        {isJa ? 'タイマー' : 'TIMER'}
                       </span>
                       <span
                         className={`text-sm sm:text-base font-black font-mono tabular-nums tracking-tight ${
@@ -2699,7 +2922,7 @@ export function Desktop() {
                             : 'bg-cyan-400 text-slate-950 hover:bg-cyan-300'
                         }`}
                       >
-                        {timerPillState.running ? '一時停止' : '開始'}
+                        {timerPillState.running ? (isJa ? '一時停止' : 'Pause') : isJa ? '開始' : 'Start'}
                       </button>
                       <button
                         type="button"
@@ -2711,7 +2934,7 @@ export function Desktop() {
                           )
                         }
                         className="px-2 py-0.5 rounded-full bg-white/10 hover:bg-white/20 text-[10px] font-mono font-bold text-white/85 cursor-pointer"
-                        title="1分追加"
+                        title={isJa ? '1分追加' : 'Add 1 minute'}
                       >
                         +1m
                       </button>
@@ -2719,14 +2942,14 @@ export function Desktop() {
                         type="button"
                         onClick={() => setTimerPillDismissed(true)}
                         className="w-5 h-5 rounded-full hover:bg-white/15 text-white/50 hover:text-white flex items-center justify-center transition cursor-pointer"
-                        title="ピルを隠す"
+                        title={isJa ? 'ピルを隠す' : 'Hide pill'}
                       >
                         <Icon name="X" size={11} />
                       </button>
                     </div>
                   </div>
 
-                  {/* Hover/Click Expanded Timer Controls (+30s, +1m, +5m, Reset, Open App) */}
+                  {/* Hover/Click Expanded Timer Controls */}
                   {timerPillExpanded && (
                     <div
                       onClick={(e) => e.stopPropagation()}
@@ -2764,7 +2987,7 @@ export function Desktop() {
                           }
                           className="px-2 py-0.5 rounded-md bg-white/10 hover:bg-rose-500/30 text-white/80 hover:text-rose-200 font-bold cursor-pointer transition"
                         >
-                          リセット
+                          {isJa ? 'リセット' : 'Reset'}
                         </button>
                       </div>
                       <button
@@ -2772,7 +2995,7 @@ export function Desktop() {
                         onClick={() => openApp('clock', { payload: { tab: 'timer' } })}
                         className="px-2 py-0.5 rounded-md bg-cyan-500/20 hover:bg-cyan-500/35 text-cyan-200 font-bold cursor-pointer"
                       >
-                        時計を開く →
+                        {isJa ? '時計を開く →' : 'Open Clock →'}
                       </button>
                     </div>
                   )}
@@ -2804,7 +3027,7 @@ export function Desktop() {
                       ? 'bg-slate-950/80 border-white/25 shadow-[0_10px_32px_rgba(244,63,94,0.28)]'
                       : 'bg-slate-950/72 border-white/15 hover:border-white/30'
                   }`}
-                  title="ホバーまたはクリックでシークバー・音量・2行歌詞を展開"
+                  title={isJa ? 'ホバーまたはクリックでシークバー・音量・2行歌詞を展開' : 'Hover or click to expand scrubber, volume & lyrics'}
                 >
                   {/* Subtle Artwork Ambient Glow Inside Top Pill */}
                   <div
@@ -2826,7 +3049,7 @@ export function Desktop() {
                         openApp('synth');
                       }}
                       className="relative w-8 h-8 flex items-center justify-center shrink-0"
-                      title="Musicアプリを開く"
+                      title={isJa ? 'ミュージックを開く' : 'Open Music'}
                     >
                       <svg className="w-full h-full -rotate-90" viewBox="0 0 36 36">
                         <circle
@@ -2885,13 +3108,13 @@ export function Desktop() {
                     >
                       <div className="flex items-center gap-1.5 truncate">
                         <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-rose-300 shrink-0">
-                          MUSIC
+                          {isJa ? '音楽' : 'MUSIC'}
                         </span>
                         <span className="text-xs font-extrabold text-white truncate">
-                          {musicState.title || 'Now Playing'}
+                          {musicState.title || (isJa ? '再生中' : 'Now Playing')}
                         </span>
                         <span className="text-[10px] text-white/60 truncate">
-                          · {musicState.artist || 'Artist'}
+                          · {musicState.artist || (isJa ? 'アーティスト' : 'Artist')}
                         </span>
                       </div>
                       {musicState.lyricLine ? (
@@ -2937,7 +3160,7 @@ export function Desktop() {
                           )
                         }
                         className="w-6 h-6 rounded-full hover:bg-white/15 text-white/80 hover:text-white flex items-center justify-center transition cursor-pointer"
-                        title="前の曲"
+                        title={isJa ? '前の曲' : 'Previous'}
                       >
                         <span className="material-symbols-rounded text-[16px]">skip_previous</span>
                       </button>
@@ -2951,9 +3174,11 @@ export function Desktop() {
                           )
                         }
                         className="px-2.5 py-0.5 rounded-full bg-white text-slate-950 hover:bg-white/90 text-[10px] font-black transition cursor-pointer flex items-center gap-0.5"
-                        title={musicState.isPlaying ? '一時停止' : '再生'}
+                        title={musicState.isPlaying ? (isJa ? '一時停止' : 'Pause') : isJa ? '再生' : 'Play'}
                       >
-                        <span>{musicState.isPlaying ? '一時停止' : '再生'}</span>
+                        <span>
+                          {musicState.isPlaying ? (isJa ? '一時停止' : 'Pause') : isJa ? '再生' : 'Play'}
+                        </span>
                       </button>
                       <button
                         type="button"
@@ -2963,7 +3188,7 @@ export function Desktop() {
                           )
                         }
                         className="w-6 h-6 rounded-full hover:bg-white/15 text-white/80 hover:text-white flex items-center justify-center transition cursor-pointer"
-                        title="次の曲"
+                        title={isJa ? '次の曲' : 'Next'}
                       >
                         <span className="material-symbols-rounded text-[16px]">skip_next</span>
                       </button>
@@ -2974,14 +3199,14 @@ export function Desktop() {
                           setMusicPillExpanded(false);
                         }}
                         className="w-5 h-5 rounded-full hover:bg-rose-500/40 text-white/50 hover:text-white flex items-center justify-center transition cursor-pointer"
-                        title="再生中でも音楽ピルを消す"
+                        title={isJa ? '音楽ピルを隠す' : 'Hide music pill'}
                       >
                         <Icon name="X" size={11} />
                       </button>
                     </div>
                   </div>
 
-                  {/* Expanded Top Music Pill Panel: 2-Line Lyrics, Interactive Seek Scrubber & Volume Slider */}
+                  {/* Expanded Top Music Pill Panel */}
                   {musicPillExpanded && (
                     <div
                       onClick={(e) => e.stopPropagation()}
@@ -2992,10 +3217,10 @@ export function Desktop() {
                         <div className="text-[11px] font-extrabold text-white truncate">
                           {musicState.lyricLine
                             ? `♪ ${musicState.lyricLine}`
-                            : `♪ ${musicState.title || '再生中'} — ${musicState.artist || ''}`}
+                            : `♪ ${musicState.title || (isJa ? '再生中' : 'Now Playing')} — ${musicState.artist || ''}`}
                         </div>
                         <div className="text-[10px] text-white/55 truncate">
-                          {musicState.nextLyricLine || 'Apple Music Live Lyrics 同期中'}
+                          {musicState.nextLyricLine || (isJa ? 'ライブ歌詞同期中' : 'Live lyrics synced')}
                         </div>
                       </div>
 
@@ -3055,7 +3280,7 @@ export function Desktop() {
                             onClick={() => openApp('synth', { payload: { tab: 'lyrics' } })}
                             className="px-2 py-0.5 rounded-md bg-rose-500/25 hover:bg-rose-500/40 text-rose-200 font-bold cursor-pointer"
                           >
-                            歌詞・Singカラオケ →
+                            {isJa ? '歌詞・カラオケ →' : 'Lyrics & Sing →'}
                           </button>
                         </div>
                       </div>
@@ -3066,7 +3291,7 @@ export function Desktop() {
             )}
         </AnimatePresence>
 
-        {/* 3. TOP WEATHER & PRECIPITATION ALERT PILL (#2) */}
+        {/* 3. TOP WEATHER & PRECIPITATION ALERT PILL */}
         <AnimatePresence>
           {weatherPillState?.active && !weatherPillDismissed && (
             <motion.div
@@ -3079,7 +3304,7 @@ export function Desktop() {
               <div
                 onClick={() => openApp('weather')}
                 className="cursor-pointer px-3.5 py-1.5 rounded-full bg-slate-950/85 hover:bg-slate-950/95 backdrop-blur-2xl border border-sky-400/45 shadow-[0_8px_24px_rgba(56,189,248,0.22)] flex items-center gap-2 text-xs text-white transition"
-                title="クリックして天気・雨雲レーダーを開く"
+                title={isJa ? 'クリックして天気・雨雲レーダーを開く' : 'Open Weather & Radar'}
               >
                 <Icon name="CloudRain" size={13} className="text-sky-300 shrink-0" />
                 <span className="text-[11px] font-bold text-sky-100 truncate max-w-[230px]">
@@ -3092,7 +3317,7 @@ export function Desktop() {
                     setWeatherPillDismissed(true);
                   }}
                   className="w-4 h-4 rounded-full hover:bg-white/15 text-white/50 hover:text-white flex items-center justify-center"
-                  title="閉じる"
+                  title={isJa ? '閉じる' : 'Close'}
                 >
                   <Icon name="X" size={10} />
                 </button>
@@ -3101,7 +3326,7 @@ export function Desktop() {
           )}
         </AnimatePresence>
 
-        {/* 4. TOP GARAGEBAND RECORDING / PLAYBACK PILL (#2) */}
+        {/* 4. TOP GARAGEBAND RECORDING / PLAYBACK PILL */}
         <AnimatePresence>
           {garageBandPillState &&
             !garageBandPillDismissed &&
@@ -3122,7 +3347,7 @@ export function Desktop() {
                       ? 'bg-rose-950/90 border-rose-400/70 shadow-[0_8px_28px_rgba(244,63,94,0.35)]'
                       : 'bg-slate-950/85 border-amber-400/45'
                   }`}
-                  title="クリックして GarageBand Studio を表示"
+                  title={isJa ? 'クリックして GarageBand スタジオを開く' : 'Open GarageBand Studio'}
                 >
                   <span
                     className={`w-2.5 h-2.5 rounded-full ${
@@ -3137,7 +3362,7 @@ export function Desktop() {
                     {garageBandPillState.isRecording ? 'GB REC' : 'GARAGEBAND'}
                   </span>
                   <span className="text-[11px] font-bold text-white truncate max-w-[130px]">
-                    {garageBandPillState.instrumentName} · Bar {garageBandPillState.currentBar}
+                    {garageBandPillState.instrumentName} · {isJa ? `${garageBandPillState.currentBar}小節` : `Bar ${garageBandPillState.currentBar}`}
                   </span>
                   <div
                     onClick={(e) => e.stopPropagation()}
@@ -3154,7 +3379,7 @@ export function Desktop() {
                       }
                       className="px-2 py-0.5 rounded-full bg-white text-slate-950 text-[10px] font-black cursor-pointer"
                     >
-                      {garageBandPillState.isPlaying ? '停止' : '再生'}
+                      {garageBandPillState.isPlaying ? (isJa ? '停止' : 'Stop') : isJa ? '再生' : 'Play'}
                     </button>
                     <button
                       type="button"
@@ -3166,9 +3391,9 @@ export function Desktop() {
                         )
                       }
                       className="px-2 py-0.5 rounded-full bg-rose-500 hover:bg-rose-400 text-white text-[10px] font-bold cursor-pointer"
-                      title="GarageBandの曲をMusicアプリへワンクリック書き出し"
+                      title={isJa ? '作成した曲をミュージックへ書き出し' : 'Export track to Music'}
                     >
-                      🎵 Musicへ送る
+                      {isJa ? '🎵 音楽へ送る' : '🎵 Send to Music'}
                     </button>
                     <button
                       type="button"
@@ -3185,8 +3410,7 @@ export function Desktop() {
       </div>
 
       {/* ========================================================
-          OS-LEVEL FLOATING BOTTOM DOCK MUSIC BAR (GlassiumOS Liquid Glass Dock)
-          Fixed at bottom of screen with real-time artwork-pattern moving gradient
+          OS-LEVEL FLOATING BOTTOM DOCK MUSIC BAR
          ======================================================== */}
       <AnimatePresence>
         {musicState?.isPlaying && !pillDismissed && (
@@ -3208,7 +3432,7 @@ export function Desktop() {
                 onPointerUp={handleDesktopPillPointerUp}
                 onPointerCancel={handleDesktopPillPointerUp}
                 className="relative group px-3 py-1.5 rounded-2xl liquid-glass-music-dock liquid-glass-window overflow-hidden flex items-center gap-2.5 cursor-grab active:cursor-grabbing shadow-2xl"
-                title="ドラッグして移動 / 展開ボタンで元のサイズへ"
+                title={isJa ? 'ドラッグして移動 / 展開ボタンで元のサイズへ' : 'Drag to move / Expand'}
               >
                 <span className="material-symbols-rounded text-xs text-white/50 select-none">
                   drag_indicator
@@ -3226,7 +3450,7 @@ export function Desktop() {
                   )}
                 </button>
                 <span className="text-xs font-bold text-white truncate max-w-[130px]">
-                  {musicState.title || 'Playing'}
+                  {musicState.title || (isJa ? '再生中' : 'Playing')}
                 </span>
                 <button
                   type="button"
@@ -3247,7 +3471,7 @@ export function Desktop() {
                   data-no-dock-drag="true"
                   onClick={() => setDesktopPillMinimized(false)}
                   className="w-6 h-6 rounded-lg bg-white/15 hover:bg-white/25 text-white flex items-center justify-center"
-                  title="展開"
+                  title={isJa ? '展開' : 'Expand'}
                 >
                   <span className="material-symbols-rounded text-xs">open_in_full</span>
                 </button>
@@ -3256,7 +3480,7 @@ export function Desktop() {
                   data-no-dock-drag="true"
                   onClick={() => setPillDismissed(true)}
                   className="w-6 h-6 rounded-lg bg-white/10 hover:bg-rose-500/40 text-white/70 hover:text-white flex items-center justify-center"
-                  title="再生中でもピルを消す"
+                  title={isJa ? 'ピルを隠す' : 'Hide pill'}
                 >
                   <span className="material-symbols-rounded text-xs">close</span>
                 </button>
@@ -3301,17 +3525,17 @@ export function Desktop() {
                 <div className="relative z-10 flex items-center gap-3">
                   <span
                     className="material-symbols-rounded text-sm text-white/45 select-none"
-                    title="ドラッグしてピルを移動"
+                    title={isJa ? 'ドラッグして移動' : 'Drag to move'}
                   >
                     drag_indicator
                   </span>
 
-                  {/* Artwork Thumbnail / Clickable to open SynthVisualizer */}
+                  {/* Artwork Thumbnail */}
                   <button
                     type="button"
                     data-no-dock-drag="true"
                     onClick={() => openApp('synth')}
-                    title="Music プレイヤーを開く"
+                    title={isJa ? 'ミュージックを開く' : 'Open Music Player'}
                     className="relative z-10 w-10 h-10 rounded-xl overflow-hidden bg-slate-800 border border-white/25 shrink-0 shadow-[0_6px_16px_rgba(0,0,0,0.5)] group-hover:scale-105 transition flex items-center justify-center cursor-pointer"
                   >
                     {musicState.artworkUrl ? (
@@ -3333,7 +3557,7 @@ export function Desktop() {
                   >
                     <div className="flex items-center gap-1.5 truncate">
                       <span className="text-xs font-bold text-white tracking-tight truncate">
-                        {musicState.title || 'Playing Track'}
+                        {musicState.title || (isJa ? '再生中の曲' : 'Playing Track')}
                       </span>
                       <button
                         type="button"
@@ -3352,9 +3576,9 @@ export function Desktop() {
                           }, 80);
                         }}
                         className="text-[11px] text-white/85 hover:text-[#fa243c] hover:underline truncate font-semibold"
-                        title="アーティストページを開く"
+                        title={isJa ? 'アーティストページを開く' : 'Open artist page'}
                       >
-                        · {musicState.artist || 'Official Artist'}
+                        · {musicState.artist || (isJa ? 'アーティスト' : 'Artist')}
                       </button>
                     </div>
                     {musicState.lyricLine ? (
@@ -3364,7 +3588,7 @@ export function Desktop() {
                       </span>
                     ) : (
                       <span className="text-[10.5px] text-white/50 truncate block">
-                        {musicState.album || 'Lossless Hi-Fi Stream'}
+                        {musicState.album || (isJa ? '高音質ストリーミング' : 'Lossless Hi-Fi Stream')}
                       </span>
                     )}
                   </div>
@@ -3377,7 +3601,7 @@ export function Desktop() {
                     <button
                       type="button"
                       onClick={() => openApp('synth', { payload: { tab: 'mv' } })}
-                      title="MVを開く"
+                      title={isJa ? 'MVを開く' : 'Open MV'}
                       className="hidden sm:flex w-7 h-7 rounded-lg items-center justify-center text-white/70 hover:text-white hover:bg-white/15 transition cursor-pointer"
                     >
                       <span className="material-symbols-rounded text-[16px]">smart_display</span>
@@ -3398,7 +3622,7 @@ export function Desktop() {
                           );
                         }, 80);
                       }}
-                      title="アーティストページ"
+                      title={isJa ? 'アーティストページ' : 'Artist Page'}
                       className="hidden sm:flex w-7 h-7 rounded-lg items-center justify-center text-white/70 hover:text-white hover:bg-white/15 transition cursor-pointer"
                     >
                       <span className="material-symbols-rounded text-[16px]">person</span>
@@ -3411,7 +3635,7 @@ export function Desktop() {
                           new CustomEvent('glassium-music-command', { detail: { action: 'prev' } })
                         )
                       }
-                      title="前の曲"
+                      title={isJa ? '前の曲' : 'Previous'}
                       className="w-8 h-8 rounded-xl flex items-center justify-center text-white/85 hover:text-white hover:bg-white/15 active:scale-90 transition cursor-pointer"
                     >
                       <span className="material-symbols-rounded text-[19px]">skip_previous</span>
@@ -3424,7 +3648,7 @@ export function Desktop() {
                           new CustomEvent('glassium-music-command', { detail: { action: 'toggle-play' } })
                         )
                       }
-                      title={musicState.isPlaying ? '一時停止' : '再生'}
+                      title={musicState.isPlaying ? (isJa ? '一時停止' : 'Pause') : isJa ? '再生' : 'Play'}
                       className="w-8 h-8 rounded-xl bg-white text-slate-950 flex items-center justify-center font-bold shadow-[0_6px_18px_rgba(255,255,255,0.3)] hover:scale-105 active:scale-95 transition cursor-pointer"
                     >
                       <span
@@ -3442,7 +3666,7 @@ export function Desktop() {
                           new CustomEvent('glassium-music-command', { detail: { action: 'next' } })
                         )
                       }
-                      title="次の曲"
+                      title={isJa ? '次の曲' : 'Next'}
                       className="w-8 h-8 rounded-xl flex items-center justify-center text-white/85 hover:text-white hover:bg-white/15 active:scale-90 transition cursor-pointer"
                     >
                       <span className="material-symbols-rounded text-[19px]">skip_next</span>
@@ -3451,7 +3675,7 @@ export function Desktop() {
                     <button
                       type="button"
                       onClick={() => setDesktopPillMinimized(true)}
-                      title="ミニピルに最小化"
+                      title={isJa ? 'ミニピルに最小化' : 'Minimize pill'}
                       className="ml-0.5 w-6 h-6 rounded-lg flex items-center justify-center text-white/65 hover:text-white hover:bg-white/15 transition cursor-pointer"
                     >
                       <span className="material-symbols-rounded text-[15px]">close_fullscreen</span>
@@ -3460,7 +3684,7 @@ export function Desktop() {
                     <button
                       type="button"
                       onClick={() => setPillDismissed(true)}
-                      title="ドックを隠す (バックグラウンド再生は継続)"
+                      title={isJa ? 'ドックを隠す' : 'Hide dock'}
                       className="w-6 h-6 rounded-lg flex items-center justify-center text-white/50 hover:text-white hover:bg-white/15 transition cursor-pointer"
                     >
                       <span className="material-symbols-rounded text-[15px]">close</span>
@@ -3491,7 +3715,7 @@ export function Desktop() {
         )}
       </AnimatePresence>
 
-      {/* Desktop Shell Mode Taskbar (Windows 11, 10, Vista, XP, DeX, ChromeOS, Zorin) */}
+      {/* Desktop Shell Mode Taskbar */}
       {['windows', 'windows11', 'windows10', 'vista', 'xp', 'dex', 'chromeos', 'zorin'].includes(shellMode) && (
         <Taskbar onLock={lockSystem} />
       )}
@@ -3509,7 +3733,7 @@ export function Desktop() {
         userAvatar={user?.avatar}
       />
 
-      {/* Initial Setup Wizard (First Launch Account, Theme, UI Style, DesignEngine & Live Preview) */}
+      {/* Initial Setup Wizard */}
       <AnimatePresence>
         {setupWizardOpen && (
           <InitialSetupWizard
@@ -3527,7 +3751,11 @@ export function Desktop() {
               localStorage.setItem('glassium_setup_completed', 'true');
               setSetupWizardOpen(false);
               unlockSystem();
-              triggerDynamicIsland('Setup Complete', `ようこそ、${result.user.name}さん`, 'Sparkles');
+              triggerDynamicIsland(
+                isJa ? 'セットアップ完了' : 'Setup Complete',
+                isJa ? `ようこそ、${result.user.name}さん` : `Welcome, ${result.user.name}`,
+                'Sparkles'
+              );
             }}
           />
         )}

@@ -17,49 +17,57 @@ const ROOM_MODELS: {
   id: SpatialRoomModel;
   name: string;
   desc: string;
+  descEn: string;
   badge: string;
 }[] = [
   {
     id: 'studio',
     name: 'Studio Reference',
     desc: '初期反射を抑えたニアフィールドモニター空間',
+    descEn: 'Nearfield studio monitor space with minimal early reflections',
     badge: 'Nearfield',
   },
   {
     id: 'theater',
     name: 'Cinema Theater 7.1.4',
     desc: '深いサブベースと広大なフロント・サラウンド音場',
+    descEn: 'Deep sub-bass and expansive cinema surround soundstage',
     badge: 'Dolby 3D',
   },
   {
     id: 'binaural',
     name: 'Headphone Binaural HRTF',
     desc: '頭部伝達関数(HRTF)とクロスフィードによる自然な頭外定位',
+    descEn: 'Natural out-of-head localization with HRTF and crossfeed',
     badge: 'HRTF',
   },
   {
     id: 'concert-hall',
     name: 'Symphony Concert Hall',
     desc: '豊かな初期反射と1.8秒〜2.2秒のホール残響',
+    descEn: 'Rich early reflections with 1.8s–2.2s concert hall decay',
     badge: 'Acoustic',
   },
   {
     id: 'club-arena',
     name: 'Live Arena / Club',
     desc: '重厚なローエンドとアリーナ特有の立体的な広がり',
+    descEn: 'Punchy low-end with wide arena spatial ambience',
     badge: 'Live PA',
   },
   {
     id: 'cathedral',
     name: 'Grand Cathedral',
     desc: '高い天井と長い減衰特性を持つ聖堂空間シミュレーション',
+    descEn: 'High-ceiling cathedral acoustics with long decay tail',
     badge: 'Long Decay',
   },
 ];
 
 export function GlassiumSonicStudio() {
-  const { theme, resolvedAccentHex, saveFile, playSound } = useOS();
+  const { theme, language, resolvedAccentHex, saveFile, playSound } = useOS();
   const isLight = theme === 'light';
+  const isJa = language === 'ja';
 
   const [audioState, setAudioState] = useState<GlobalAudioState>(() => globalAudio.getState());
   const [activeTab, setActiveTab] = useState<'spatial' | 'eq' | 'analyzer'>('spatial');
@@ -222,7 +230,7 @@ export function GlassiumSonicStudio() {
   const handleExportProfile = () => {
     const profileJson = JSON.stringify(
       {
-        version: 'GlassiumOS 5 u4 Sonic 3D Profile',
+        version: 'GlassiumOS 5 u5 Sonic 3D Profile',
         dolbyAtmosEnabled: audioState.dolbyAtmosEnabled,
         spatialDetails: audioState.spatialDetails,
         eqEnabled: audioState.eqEnabled,
@@ -235,7 +243,7 @@ export function GlassiumSonicStudio() {
     );
     saveFile(['Documents'], 'Sonic3D_Audio_Profile.json', profileJson);
     playSound('notify');
-    setStatusMsg('Documents/Sonic3D_Audio_Profile.json に音響プロファイルを保存しました');
+    setStatusMsg(isJa ? 'Documents/Sonic3D_Audio_Profile.json に音響プロファイルを保存しました' : 'Saved audio profile to Documents/Sonic3D_Audio_Profile.json');
     setTimeout(() => setStatusMsg(null), 3200);
   };
 
@@ -272,7 +280,9 @@ export function GlassiumSonicStudio() {
               </span>
             </div>
             <div className="text-[11px] opacity-60">
-              OS全体およびGlassium Musicの立体音響・空間定位・10バンドイコライザーをリアルタイム制御
+              {isJa
+                ? 'OS全体およびGlassium Musicの立体音響・空間定位・10バンドイコライザーをリアルタイム制御'
+                : 'Real-time spatial positioning & 10-band parametric EQ across GlassiumOS & Music'}
             </div>
           </div>
         </div>
@@ -281,9 +291,9 @@ export function GlassiumSonicStudio() {
           <div className="flex rounded-xl p-1 bg-white/[0.06] border border-white/10">
             {(
               [
-                { id: 'spatial', label: '3D 立体音響・空間定位' },
-                { id: 'eq', label: '10バンド EQ・プリアンプ' },
-                { id: 'analyzer', label: 'スペクトラム・音響診断' },
+                { id: 'spatial', label: isJa ? '3D 立体音響・空間定位' : '3D Spatial Soundstage' },
+                { id: 'eq', label: isJa ? '10バンド EQ・プリアンプ' : '10-Band EQ & Preamp' },
+                { id: 'analyzer', label: isJa ? 'スペクトラム・音響診断' : 'Spectrum & Analyzer' },
               ] as const
             ).map((t) => (
               <button
@@ -312,7 +322,7 @@ export function GlassiumSonicStudio() {
                 : 'bg-white/10 text-white/60 hover:bg-white/15'
             }`}
           >
-            3D立体音響: {audioState.dolbyAtmosEnabled ? 'ON' : 'OFF'}
+            {isJa ? '3D立体音響' : '3D Spatial'}: {audioState.dolbyAtmosEnabled ? 'ON' : 'OFF'}
           </button>
 
           <button
@@ -320,7 +330,7 @@ export function GlassiumSonicStudio() {
             onClick={handleExportProfile}
             className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-semibold transition"
           >
-            設定を保存
+            {isJa ? '設定を保存' : 'Save Profile'}
           </button>
         </div>
       </div>
@@ -350,10 +360,12 @@ export function GlassiumSonicStudio() {
               <div className="w-full flex items-center justify-between">
                 <div>
                   <h3 className="text-xs font-bold uppercase tracking-wider opacity-75">
-                    3D HRTF 空間ポジショニング
+                    {isJa ? '3D HRTF 空間ポジショニング' : '3D HRTF Positioning'}
                   </h3>
                   <p className="text-[11px] opacity-55 mt-0.5">
-                    音源ドットをドラッグして方位角({sp.azimuthDeg}°)・距離({sp.distanceMeters}m)を調整
+                    {isJa
+                      ? `音源ドットをドラッグして方位角(${sp.azimuthDeg}°)・距離(${sp.distanceMeters}m)を調整`
+                      : `Drag node to adjust azimuth (${sp.azimuthDeg}°) & distance (${sp.distanceMeters}m)`}
                   </p>
                 </div>
                 <button
@@ -368,7 +380,7 @@ export function GlassiumSonicStudio() {
                   }
                   className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-[11px] font-semibold"
                 >
-                  正面にリセット
+                  {isJa ? '正面にリセット' : 'Reset Center'}
                 </button>
               </div>
 
@@ -447,7 +459,7 @@ export function GlassiumSonicStudio() {
                         : 'bg-white/10 hover:bg-white/15 text-white/80'
                     }`}
                   >
-                    360° 自動オービット回転: {sp.autoOrbit ? 'ON' : 'OFF'}
+                    {isJa ? '360° 自動オービット回転' : '360° Auto-Orbit'}: {sp.autoOrbit ? 'ON' : 'OFF'}
                   </button>
                   <button
                     type="button"
@@ -458,14 +470,14 @@ export function GlassiumSonicStudio() {
                         : 'bg-white/10 hover:bg-white/15'
                     }`}
                   >
-                    {testToneActive ? 'テスト音停止' : '432Hz 空間テスト音'}
+                    {testToneActive ? (isJa ? 'テスト音停止' : 'Stop Tone') : (isJa ? '432Hz 空間テスト音' : '432Hz Test Tone')}
                   </button>
                 </div>
 
                 <div className="grid grid-cols-3 gap-2 text-[11px]">
                   <div className="p-2 rounded-xl bg-white/[0.04] border border-white/10">
                     <div className="flex justify-between font-mono">
-                      <span className="opacity-60">方位角</span>
+                      <span className="opacity-60">{isJa ? '方位角' : 'Azimuth'}</span>
                       <span>{sp.azimuthDeg}°</span>
                     </div>
                     <input
@@ -485,7 +497,7 @@ export function GlassiumSonicStudio() {
                   </div>
                   <div className="p-2 rounded-xl bg-white/[0.04] border border-white/10">
                     <div className="flex justify-between font-mono">
-                      <span className="opacity-60">仰角(高さ)</span>
+                      <span className="opacity-60">{isJa ? '仰角' : 'Elevation'}</span>
                       <span>{sp.elevationDeg}°</span>
                     </div>
                     <input
@@ -502,7 +514,7 @@ export function GlassiumSonicStudio() {
                   </div>
                   <div className="p-2 rounded-xl bg-white/[0.04] border border-white/10">
                     <div className="flex justify-between font-mono">
-                      <span className="opacity-60">音源距離</span>
+                      <span className="opacity-60">{isJa ? '音源距離' : 'Distance'}</span>
                       <span>{sp.distanceMeters.toFixed(1)}m</span>
                     </div>
                     <input
@@ -532,10 +544,10 @@ export function GlassiumSonicStudio() {
               >
                 <div className="flex items-center justify-between mb-3">
                   <span className="text-xs font-bold uppercase tracking-wider opacity-75">
-                    空間ルームモデリング (インパルス応答 &amp; 初期反射)
+                    {isJa ? '空間ルームモデリング' : 'Room Acoustic Modeling'}
                   </span>
                   <span className="text-[11px] font-mono opacity-60">
-                    現在: {ROOM_MODELS.find((r) => r.id === sp.roomModel)?.name || sp.roomModel}
+                    {isJa ? '現在:' : 'Active:'} {ROOM_MODELS.find((r) => r.id === sp.roomModel)?.name || sp.roomModel}
                   </span>
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
@@ -569,7 +581,7 @@ export function GlassiumSonicStudio() {
                             {rm.badge}
                           </span>
                         </div>
-                        <p className="text-[10px] opacity-65 leading-snug line-clamp-2">{rm.desc}</p>
+                        <p className="text-[10px] opacity-65 leading-snug line-clamp-2">{isJa ? rm.desc : rm.descEn}</p>
                       </button>
                     );
                   })}
@@ -584,7 +596,7 @@ export function GlassiumSonicStudio() {
               >
                 {[
                   {
-                    label: 'ステレオ音場拡張 (Stereo Width)',
+                    label: isJa ? 'ステレオ音場拡張' : 'Stereo Width',
                     value: `${sp.stereoWidth}%`,
                     min: 0,
                     max: 200,
@@ -593,7 +605,7 @@ export function GlassiumSonicStudio() {
                     onChange: (v: number) => globalAudio.setSpatialDetails({ stereoWidth: v }),
                   },
                   {
-                    label: '空間リバーブ残響量 (Reverb Wet)',
+                    label: isJa ? '空間リバーブ残響量' : 'Reverb Wet',
                     value: `${sp.reverbWet}%`,
                     min: 0,
                     max: 100,
@@ -602,7 +614,7 @@ export function GlassiumSonicStudio() {
                     onChange: (v: number) => globalAudio.setSpatialDetails({ reverbWet: v }),
                   },
                   {
-                    label: '残響減衰時間 (Room Decay Time)',
+                    label: isJa ? '残響減衰時間' : 'Room Decay Time',
                     value: `${sp.roomDecaySec.toFixed(2)}s`,
                     min: 0.3,
                     max: 3.5,
@@ -611,7 +623,7 @@ export function GlassiumSonicStudio() {
                     onChange: (v: number) => globalAudio.setSpatialDetails({ roomDecaySec: v }),
                   },
                   {
-                    label: 'バイノーラル・クロスフィード (Crossfeed)',
+                    label: isJa ? 'バイノーラル・クロスフィード' : 'Binaural Crossfeed',
                     value: `${sp.crossfeed}%`,
                     min: 0,
                     max: 100,
@@ -620,7 +632,7 @@ export function GlassiumSonicStudio() {
                     onChange: (v: number) => globalAudio.setSpatialDetails({ crossfeed: v }),
                   },
                   {
-                    label: 'LFE 重低音エンハンサー (82Hz Sub-Bass)',
+                    label: isJa ? 'LFE 重低音エンハンサー' : 'Sub-Bass Enhancer (82Hz)',
                     value: `${sp.subBassBoostDb > 0 ? '+' : ''}${sp.subBassBoostDb.toFixed(1)} dB`,
                     min: -6,
                     max: 12,
@@ -629,7 +641,7 @@ export function GlassiumSonicStudio() {
                     onChange: (v: number) => globalAudio.setSpatialDetails({ subBassBoostDb: v }),
                   },
                   {
-                    label: 'ボーカル輪郭フォーカス (3.1kHz Presence)',
+                    label: isJa ? 'ボーカル輪郭フォーカス' : 'Vocal Presence (3.1kHz)',
                     value: `${sp.vocalClarityDb > 0 ? '+' : ''}${sp.vocalClarityDb.toFixed(1)} dB`,
                     min: -6,
                     max: 12,
@@ -638,7 +650,7 @@ export function GlassiumSonicStudio() {
                     onChange: (v: number) => globalAudio.setSpatialDetails({ vocalClarityDb: v }),
                   },
                   {
-                    label: '超高域エアー倍音 (10.2kHz Air Shelf)',
+                    label: isJa ? '超高域エアー倍音' : 'Air Shelf (10.2kHz)',
                     value: `${sp.airBrillianceDb > 0 ? '+' : ''}${sp.airBrillianceDb.toFixed(1)} dB`,
                     min: -6,
                     max: 12,
@@ -647,7 +659,7 @@ export function GlassiumSonicStudio() {
                     onChange: (v: number) => globalAudio.setSpatialDetails({ airBrillianceDb: v }),
                   },
                   {
-                    label: 'オービット回転速度 (Orbit Speed)',
+                    label: isJa ? 'オービット回転速度' : 'Orbit Speed',
                     value: `${sp.orbitSpeed.toFixed(1)}x`,
                     min: 0.2,
                     max: 3.0,
@@ -694,9 +706,9 @@ export function GlassiumSonicStudio() {
           >
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h3 className="text-sm font-bold">10バンド・パラメトリックイコライザー</h3>
+                <h3 className="text-sm font-bold">{isJa ? '10バンド・パラメトリックイコライザー' : '10-Band Parametric Equalizer'}</h3>
                 <p className="text-xs opacity-60">
-                  32Hz〜16kHz の各帯域ゲイン (-12dB〜+12dB) とプリアンプをリアルタイム制御
+                  {isJa ? '32Hz〜16kHz の各帯域ゲイン (-12dB〜+12dB) とプリアンプをリアルタイム制御' : 'Real-time gain (-12dB to +12dB) from 32Hz to 16kHz and preamp'}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -733,7 +745,7 @@ export function GlassiumSonicStudio() {
                         : 'bg-white/10 hover:bg-white/15 opacity-80'
                     }`}
                   >
-                    {p.name}
+                    {isJa ? p.nameJa || p.name : p.name}
                   </button>
                 ))}
               </div>
@@ -741,7 +753,7 @@ export function GlassiumSonicStudio() {
 
             {/* Preamp Slider */}
             <div className="p-3 rounded-xl bg-white/[0.04] border border-white/10 flex items-center gap-4">
-              <span className="text-xs font-bold w-28 shrink-0">プリアンプ (Preamp)</span>
+              <span className="text-xs font-bold w-28 shrink-0">{isJa ? 'プリアンプ' : 'Preamp'}</span>
               <input
                 type="range"
                 min={-12}
@@ -811,12 +823,12 @@ export function GlassiumSonicStudio() {
         >
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs font-bold uppercase tracking-wider opacity-70">
-              リアルタイム FFT スペクトラムアナライザー (Web Audio AnalyserNode)
+              {isJa ? 'リアルタイム FFT スペクトラムアナライザー' : 'Real-Time FFT Spectrum Analyzer'}
             </span>
             <span className="text-[11px] font-mono opacity-60">
               {audioState.track
-                ? `再生中: ${audioState.track.title} — ${audioState.track.artist}`
-                : '待機中 (音楽再生時にリアルタイム波形を表示)'}
+                ? `${isJa ? '再生中' : 'Now Playing'}: ${audioState.track.title} — ${audioState.track.artist}`
+                : (isJa ? '待機中 (音楽再生時にリアルタイム波形を表示)' : 'Standby (Play music to display live spectrum)')}
             </span>
           </div>
           <canvas ref={canvasRef} width={760} height={110} className="w-full h-24 rounded-xl" />
@@ -900,7 +912,7 @@ const INITIAL_SHEETS: SheetTab[] = [
       B8: '=MAX(F2:F5)',
       A9: '最小売上部門額',
       B9: '=MIN(F2:F5)',
-      A10: '達成判定 (IF式)',
+      A10: '達成判定',
       B10: '=IF(F6>1500000,"目標達成","要改善")',
     },
     styles: {
@@ -1058,8 +1070,9 @@ function evaluateSheetCell(
 }
 
 export function GlassiumSheetApp() {
-  const { theme, resolvedAccentHex, saveFile, playSound } = useOS();
+  const { theme, language, resolvedAccentHex, saveFile, playSound } = useOS();
   const isLight = theme === 'light';
+  const isJa = language === 'ja';
 
   const [sheets, setSheets] = useState<SheetTab[]>(() => {
     try {
@@ -1186,7 +1199,7 @@ export function GlassiumSheetApp() {
     const fileName = `${activeSheet.name}.csv`;
     saveFile(['Documents'], fileName, lines.join('\n'));
     playSound('notify');
-    setStatusBanner(`Documents/${fileName} に保存しました`);
+    setStatusBanner(isJa ? `Documents/${fileName} に保存しました` : `Saved to Documents/${fileName}`);
     setTimeout(() => setStatusBanner(null), 3000);
   };
 
@@ -1219,7 +1232,7 @@ export function GlassiumSheetApp() {
           <div>
             <div className="text-xs font-extrabold">Glassium Sheet</div>
             <div className="text-[10px] opacity-50 font-mono">
-              SUM / AVERAGE / IF / MAX / MIN · リアルタイムグラフ連動
+              {isJa ? 'SUM / AVERAGE / IF / MAX / MIN · リアルタイムグラフ連動' : 'SUM / AVERAGE / IF / MAX / MIN · Live Charts'}
             </div>
           </div>
         </div>
@@ -1257,7 +1270,7 @@ export function GlassiumSheetApp() {
                 : 'border-white/10 bg-white/[0.04]'
             }`}
           >
-            ¥ 通貨
+            {isJa ? '¥ 通貨' : '¥ Currency'}
           </button>
           <button
             type="button"
@@ -1278,7 +1291,7 @@ export function GlassiumSheetApp() {
             onClick={() => sortByColumn('B', false)}
             className="px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/10 text-[11px]"
           >
-            降順ソート
+            {isJa ? '降順ソート' : 'Sort Desc'}
           </button>
           <button
             type="button"
@@ -1288,7 +1301,7 @@ export function GlassiumSheetApp() {
               showChartPanel ? 'text-white' : 'bg-white/10'
             }`}
           >
-            📊 グラフ表示
+            {isJa ? '📊 グラフ表示' : '📊 Charts'}
           </button>
           <button
             type="button"
@@ -1296,7 +1309,7 @@ export function GlassiumSheetApp() {
             style={{ backgroundColor: resolvedAccentHex }}
             className="px-3 py-1 rounded-lg text-white text-xs font-bold shadow"
           >
-            CSV保存
+            {isJa ? 'CSV保存' : 'Save CSV'}
           </button>
         </div>
       </div>
@@ -1314,7 +1327,7 @@ export function GlassiumSheetApp() {
         <input
           value={activeSheet.cells[selectedCell] ?? ''}
           onChange={(e) => updateCell(selectedCell, e.target.value)}
-          placeholder="値または数式を入力 (例: =SUM(B2:E2), =AVERAGE(B2:E2), =IF(F6>100000,&quot;達成&quot;,&quot;未達&quot;))"
+          placeholder={isJa ? '値または数式を入力 (例: =SUM(B2:E2), =AVERAGE(B2:E2))' : 'Enter value or formula (e.g. =SUM(B2:E2), =AVERAGE(B2:E2))'}
           className="flex-1 px-3 py-1 rounded-lg bg-white/[0.06] border border-white/15 font-mono text-xs outline-none"
         />
         {statusBanner && <span className="text-emerald-400 font-bold">{statusBanner}</span>}
@@ -1395,7 +1408,7 @@ export function GlassiumSheetApp() {
             }`}
           >
             <div className="flex items-center justify-between">
-              <span className="text-xs font-extrabold">データ可視化チャート</span>
+              <span className="text-xs font-extrabold">{isJa ? 'データ可視化チャート' : 'Live Data Chart'}</span>
               <div className="flex gap-1">
                 {(['bar', 'line', 'pie'] as const).map((t) => (
                   <button
@@ -1503,7 +1516,7 @@ export function GlassiumSheetApp() {
                 )}
               </div>
             ) : (
-              <div className="text-xs opacity-50">数値データのある行を入力すると自動集計されます</div>
+              <div className="text-xs opacity-50">{isJa ? '数値データのある行を入力すると自動集計されます' : 'Enter numeric rows to auto-chart'}</div>
             )}
           </aside>
         )}
@@ -1537,8 +1550,10 @@ export function GlassiumSheetApp() {
                 ...prev,
                 {
                   id,
-                  name: `シート ${prev.length + 1}`,
-                  cells: { A1: '項目', B1: '数値', A2: 'サンプルA', B2: '1200', A3: 'サンプルB', B3: '1850', A4: '合計', B4: '=SUM(B2:B3)' },
+                  name: isJa ? `シート ${prev.length + 1}` : `Sheet ${prev.length + 1}`,
+                  cells: isJa
+                    ? { A1: '項目', B1: '数値', A2: 'サンプルA', B2: '1200', A3: 'サンプルB', B3: '1850', A4: '合計', B4: '=SUM(B2:B3)' }
+                    : { A1: 'Item', B1: 'Value', A2: 'Sample A', B2: '1200', A3: 'Sample B', B3: '1850', A4: 'Total', B4: '=SUM(B2:B3)' },
                   styles: {},
                 },
               ]);
@@ -1546,11 +1561,11 @@ export function GlassiumSheetApp() {
             }}
             className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 font-bold"
           >
-            + 新規シート
+            {isJa ? '+ 新規シート' : '+ New Sheet'}
           </button>
         </div>
         <span className="font-mono text-[11px] opacity-60">
-          Glassium Sheet 5.0 u4
+          Glassium Sheet 5.0 u5
         </span>
       </div>
     </div>
@@ -1594,20 +1609,29 @@ const SLIDE_THEMES = [
 ];
 
 export function GlassiumStageApp() {
-  const { theme, resolvedAccentHex, saveFile, playSound } = useOS();
+  const { theme, language, resolvedAccentHex, saveFile, playSound } = useOS();
   const isLight = theme === 'light';
+  const isJa = language === 'ja';
 
-  const [slides, setSlides] = useState<PresentationSlide[]>([
+  const [slides, setSlides] = useState<PresentationSlide[]>(() => [
     {
       id: 's1',
-      title: 'GlassiumOS 5 u4 Keynote',
+      title: 'GlassiumOS 5 u5 Keynote',
       subtitle: 'GlasispectUI · 3D Spatial Audio · Weather Radar · Office Suite',
-      bullets: [
-        'Spotify風のLiquid Glass音楽プレーヤーとDeepL自動歌詞翻訳',
-        'Open-Meteo + RainViewer 雨雲レーダーによる5分自動更新天気',
-        'Microsoft Store風 App Storeと本格オフィス＆3D音響スイート',
-      ],
-      notes: '冒頭でGlassiumOS 5 u4の3つの主要ピラーを紹介する。',
+      bullets: isJa
+        ? [
+            'Liquid Glass音楽プレーヤーと自動歌詞翻訳',
+            'Open-Meteo + RainViewer 雨雲レーダーによる5分自動更新天気',
+            'App Storeと本格オフィス＆3D音響スイート',
+          ]
+        : [
+            'Liquid Glass music player with automatic lyric translation',
+            'Open-Meteo + RainViewer rain radar with 5-minute auto updates',
+            'App Store with full Office Suite & 3D spatial audio',
+          ],
+      notes: isJa
+        ? '冒頭でGlassiumOS 5 u5の3つの主要ピラーを紹介する。'
+        : 'Introduce the three core pillars of GlassiumOS 5 u5 at the start.',
       themeBg: SLIDE_THEMES[0].bg,
       transition: 'fade',
       elements: [
@@ -1618,21 +1642,31 @@ export function GlassiumStageApp() {
           y: 12,
           w: 32,
           h: 16,
-          text: 'GlassiumOS 5 u4 Official Release',
+          text: 'GlassiumOS 5 u5 Official Release',
           bg: 'rgba(6, 182, 212, 0.28)',
         },
       ],
     },
     {
       id: 's2',
-      title: 'パフォーマンス & 音響アーキテクチャ',
-      subtitle: 'Web Audio HRTF 3D Engine & 高速ストリーム並列解決',
-      bullets: [
-        '並列ストリーム解決により再生開始までのレイテンシを90%短縮',
-        'HRTF 3D PannerNode + 10バンドパラメトリックEQをOS全体で共有',
-        '自作 .tsx アプリをリアルタイムにビルドしてOS上で直接実行',
-      ],
-      notes: 'デモとしてSonic 3DとMusicアプリを切り替えて実演する。',
+      title: isJa ? 'パフォーマンス & 音響アーキテクチャ' : 'Performance & Audio Architecture',
+      subtitle: isJa
+        ? 'Web Audio HRTF 3D Engine & 高速ストリーム並列解決'
+        : 'Web Audio HRTF 3D Engine & Parallel Stream Resolution',
+      bullets: isJa
+        ? [
+            '並列ストリーム解決により再生開始までのレイテンシを90%短縮',
+            'HRTF 3D PannerNode + 10バンドパラメトリックEQをOS全体で共有',
+            '自作 .tsx アプリをリアルタイムにビルドしてOS上で直接実行',
+          ]
+        : [
+            'Parallel stream resolution cuts playback startup latency by 90%',
+            'Shared OS-wide HRTF 3D PannerNode + 10-band parametric EQ',
+            'Build and run custom .tsx apps directly inside the OS',
+          ],
+      notes: isJa
+        ? 'デモとしてSonic 3DとMusicアプリを切り替えて実演する。'
+        : 'Switch between Sonic 3D and Music app to demonstrate spatial audio.',
       themeBg: SLIDE_THEMES[1].bg,
       transition: 'zoom',
       elements: [
@@ -1643,10 +1677,10 @@ export function GlassiumStageApp() {
           y: 48,
           w: 38,
           h: 42,
-          text: '再生開始速度比較 (ミリ秒)',
+          text: isJa ? '再生開始速度比較（ミリ秒）' : 'Playback Startup Comparison (ms)',
           chartValues: [
-            { label: '従来版', value: 4200 },
-            { label: '5 u4 高速エンジン', value: 210 },
+            { label: isJa ? '従来版' : 'Legacy', value: 4200 },
+            { label: isJa ? '5 u5 高速エンジン' : '5 u5 Fast Engine', value: 210 },
           ],
         },
       ],
@@ -1673,7 +1707,7 @@ export function GlassiumStageApp() {
             y: 45,
             w: 38,
             h: 40,
-            text: '四半期成長率',
+            text: isJa ? '四半期成長率' : 'Quarterly Growth',
             chartValues: [
               { label: 'Q1', value: 65 },
               { label: 'Q2', value: 82 },
@@ -1687,7 +1721,14 @@ export function GlassiumStageApp() {
             y: 20,
             w: 34,
             h: 18,
-            text: type === 'shape' ? '強調コールアウトカード' : '自由配置テキストブロック',
+            text:
+              type === 'shape'
+                ? isJa
+                  ? '強調コールアウトカード'
+                  : 'Callout Card'
+                : isJa
+                ? '自由配置テキストブロック'
+                : 'Freeform Text Block',
             bg: type === 'shape' ? 'rgba(249, 115, 22, 0.28)' : 'rgba(255,255,255,0.08)',
           };
     updateCurrent({ elements: [...current.elements, newEl] });
@@ -1769,28 +1810,32 @@ export function GlassiumStageApp() {
         ))}
 
         <div className="flex items-center justify-between pt-6 border-t border-white/15 text-xs z-20 cursor-auto">
-          <span>レーザーポインター有効 (マウス移動で照射)</span>
+          <span>
+            {isJa
+              ? 'レーザーポインター有効（マウス移動で照射）'
+              : 'Laser pointer active (move mouse to point)'}
+          </span>
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => setActiveIdx((i) => Math.max(0, i - 1))}
               className="px-4 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 font-bold"
             >
-              ← 前へ
+              {isJa ? '← 前へ' : '← Prev'}
             </button>
             <button
               type="button"
               onClick={() => setActiveIdx((i) => Math.min(slides.length - 1, i + 1))}
               className="px-4 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 font-bold"
             >
-              次へ →
+              {isJa ? '次へ →' : 'Next →'}
             </button>
             <button
               type="button"
               onClick={() => setPresenting(false)}
               className="px-4 py-1.5 rounded-xl bg-rose-500 text-white font-bold"
             >
-              終了
+              {isJa ? '終了' : 'Exit'}
             </button>
           </div>
         </div>
@@ -1821,9 +1866,9 @@ export function GlassiumStageApp() {
             onClick={() => {
               const ns: PresentationSlide = {
                 id: `s-${Date.now()}`,
-                title: `新規スライド ${slides.length + 1}`,
-                subtitle: 'サブタイトルを入力',
-                bullets: ['ポイント 1', 'ポイント 2'],
+                title: isJa ? `新規スライド ${slides.length + 1}` : `New Slide ${slides.length + 1}`,
+                subtitle: isJa ? 'サブタイトルを入力' : 'Enter subtitle',
+                bullets: isJa ? ['ポイント 1', 'ポイント 2'] : ['Point 1', 'Point 2'],
                 notes: '',
                 themeBg: current.themeBg,
                 transition: 'fade',
@@ -1834,21 +1879,21 @@ export function GlassiumStageApp() {
             }}
             className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-semibold"
           >
-            + スライド追加
+            {isJa ? '+ スライド追加' : '+ Add Slide'}
           </button>
           <button
             type="button"
             onClick={() => addElement('shape')}
             className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-xs"
           >
-            + 図形カード
+            {isJa ? '+ 図形カード' : '+ Shape Card'}
           </button>
           <button
             type="button"
             onClick={() => addElement('chart')}
             className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-xs"
           >
-            + チャート要素
+            {isJa ? '+ チャート要素' : '+ Chart'}
           </button>
           {SLIDE_THEMES.map((t) => (
             <button
@@ -1868,7 +1913,7 @@ export function GlassiumStageApp() {
             }}
             className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-xs"
           >
-            保存
+            {isJa ? '保存' : 'Save'}
           </button>
           <button
             type="button"
@@ -1876,7 +1921,7 @@ export function GlassiumStageApp() {
             style={{ backgroundColor: resolvedAccentHex }}
             className="px-3.5 py-1 rounded-lg text-white text-xs font-bold shadow"
           >
-            ▶ スライドショー再生
+            {isJa ? '▶ スライドショー再生' : '▶ Play Slideshow'}
           </button>
         </div>
       </div>
@@ -1936,11 +1981,16 @@ export function GlassiumStageApp() {
                 <button
                   type="button"
                   onClick={() =>
-                    updateCurrent({ bullets: [...current.bullets, '新しい箇条書き項目'] })
+                    updateCurrent({
+                      bullets: [
+                        ...current.bullets,
+                        isJa ? '新しい箇条書き項目' : 'New bullet item',
+                      ],
+                    })
                   }
                   className="text-[11px] text-cyan-300 hover:underline pt-1"
                 >
-                  + 箇条書きを追加
+                  {isJa ? '+ 箇条書きを追加' : '+ Add bullet'}
                 </button>
               </div>
             </div>
@@ -2014,12 +2064,16 @@ export function GlassiumStageApp() {
               isLight ? 'bg-white border-slate-200' : 'bg-white/[0.04] border-white/10'
             }`}
           >
-            <div className="text-[11px] font-bold opacity-60 mb-1">発表者ノート (Speaker Notes)</div>
+            <div className="text-[11px] font-bold opacity-60 mb-1">
+              {isJa ? '発表者ノート' : 'Speaker Notes'}
+            </div>
             <textarea
               value={current.notes}
               onChange={(e) => updateCurrent({ notes: e.target.value })}
               rows={2}
-              placeholder="プレゼン時のカンペ・発表メモを入力..."
+              placeholder={
+                isJa ? 'プレゼン時の発表メモを入力...' : 'Enter presenter notes...'
+              }
               className="w-full bg-transparent text-xs outline-none resize-none"
             />
           </div>
@@ -2056,40 +2110,57 @@ interface NoteSection {
 }
 
 export function GlassiumNoteApp() {
-  const { theme, resolvedAccentHex, saveFile, playSound } = useOS();
+  const { theme, language, resolvedAccentHex, saveFile, playSound } = useOS();
   const isLight = theme === 'light';
+  const isJa = language === 'ja';
 
-  const [sections, setSections] = useState<NoteSection[]>([
+  const [sections, setSections] = useState<NoteSection[]>(() => [
     {
       id: 'sec-dev',
-      name: 'プロダクト設計',
+      name: isJa ? 'プロダクト設計' : 'Product Design',
       color: '#a855f7',
       pages: [
         {
           id: 'p-1',
-          title: 'GlassiumOS 5 u4 仕様ノート',
-          tags: ['#重要', '#リリース仕様'],
-          body: '・音楽アプリ: DeepL自動翻訳パイプライン + カスタムプレイリスト作成\n・立体音響: 3D HRTF方位角・仰角・距離・ルーム残響・クロスフィード調整\n・天気予報: Open-Meteo直接フォールバック + RainViewerレーダー',
-          checklist: [
-            { id: 'c1', text: 'App Storeからのダウンロード導線を確認', done: true },
-            { id: 'c2', text: 'DeepL歌詞自動翻訳の動作確認', done: true },
-            { id: 'c3', text: 'カスタムプレイリストへの楽曲追加テスト', done: false },
-          ],
+          title: isJa ? 'GlassiumOS 5 u5 仕様ノート' : 'GlassiumOS 5 u5 Spec Notes',
+          tags: isJa ? ['#重要', '#リリース仕様'] : ['#Important', '#ReleaseSpec'],
+          body: isJa
+            ? '・音楽アプリ: 自動歌詞翻訳パイプライン + カスタムプレイリスト作成\n・立体音響: 3D HRTF方位角・仰角・距離・ルーム残響・クロスフィード調整\n・天気予報: Open-Meteo直接フォールバック + RainViewerレーダー'
+            : '• Music App: Auto lyric translation pipeline + custom playlists\n• Spatial Audio: 3D HRTF azimuth, elevation, distance, reverb & crossfeed\n• Weather: Open-Meteo direct fallback + RainViewer radar',
+          checklist: isJa
+            ? [
+                { id: 'c1', text: 'App Storeからのダウンロード導線を確認', done: true },
+                { id: 'c2', text: '歌詞自動翻訳の動作確認', done: true },
+                { id: 'c3', text: 'カスタムプレイリストへの楽曲追加テスト', done: false },
+              ]
+            : [
+                { id: 'c1', text: 'Verify App Store download flow', done: true },
+                { id: 'c2', text: 'Verify auto lyric translation', done: true },
+                { id: 'c3', text: 'Test adding tracks to custom playlist', done: false },
+              ],
           updatedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         },
       ],
     },
     {
       id: 'sec-ideas',
-      name: 'アイデア・議事録',
+      name: isJa ? 'アイデア・議事録' : 'Ideas & Minutes',
       color: '#06b6d4',
       pages: [
         {
           id: 'p-2',
-          title: 'UI デザインブレインストーミング',
-          tags: ['#アイデア'],
-          body: 'Liquid Glassの屈折率とアクセントカラーの動的連動をさらに滑らかにする。',
-          checklist: [{ id: 'c4', text: 'アイコンデザインのブラッシュアップ', done: true }],
+          title: isJa ? 'UI デザインブレインストーミング' : 'UI Design Brainstorming',
+          tags: isJa ? ['#アイデア'] : ['#Ideas'],
+          body: isJa
+            ? 'Liquid Glassの屈折率とアクセントカラーの動的連動をさらに滑らかにする。'
+            : 'Make Liquid Glass refraction and dynamic accent sync even smoother.',
+          checklist: [
+            {
+              id: 'c4',
+              text: isJa ? 'アイコンデザインのブラッシュアップ' : 'Polish icon design',
+              done: true,
+            },
+          ],
           updatedAt: '10:30',
         },
       ],
@@ -2191,7 +2262,7 @@ export function GlassiumNoteApp() {
           style={{ backgroundColor: resolvedAccentHex }}
           className="w-full py-2 rounded-xl text-white text-xs font-bold shadow"
         >
-          ノートを保存
+          {isJa ? 'ノートを保存' : 'Save Note'}
         </button>
       </aside>
 
@@ -2202,14 +2273,16 @@ export function GlassiumNoteApp() {
         }`}
       >
         <div className="flex items-center justify-between">
-          <span className="text-[11px] font-bold opacity-60">ページ一覧</span>
+          <span className="text-[11px] font-bold opacity-60">
+            {isJa ? 'ページ一覧' : 'Pages'}
+          </span>
           <button
             type="button"
             onClick={() => {
               const np: NotePage = {
                 id: `p-${Date.now()}`,
-                title: '新規ページ',
-                tags: ['#メモ'],
+                title: isJa ? '新規ページ' : 'New Page',
+                tags: [isJa ? '#メモ' : '#Note'],
                 body: '',
                 checklist: [],
                 updatedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
@@ -2221,7 +2294,7 @@ export function GlassiumNoteApp() {
             }}
             className="text-xs text-purple-400 font-bold"
           >
-            + 追加
+            {isJa ? '+ 追加' : '+ Add'}
           </button>
         </div>
         {currentSec.pages.map((p) => (
@@ -2250,7 +2323,7 @@ export function GlassiumNoteApp() {
         />
 
         <div className="flex flex-wrap gap-1.5">
-          {['#重要', '#議事録', '#アイデア', '#ToDo'].map((tag) => {
+          {(isJa ? ['#重要', '#議事録', '#アイデア', '#ToDo'] : ['#Important', '#Minutes', '#Ideas', '#ToDo']).map((tag) => {
             const has = currentPage.tags.includes(tag);
             return (
               <button
@@ -2277,13 +2350,13 @@ export function GlassiumNoteApp() {
           value={currentPage.body}
           onChange={(e) => updateCurrentPage({ body: e.target.value })}
           rows={6}
-          placeholder="ここに自由メモ・議事録を入力..."
+          placeholder={isJa ? 'ここに自由メモ・議事録を入力...' : 'Enter notes or meeting minutes...'}
           className="w-full p-3.5 rounded-2xl bg-white/[0.04] border border-white/10 text-xs leading-relaxed outline-none"
         />
 
         {/* Checklist */}
         <div className="p-4 rounded-2xl bg-white/[0.03] border border-white/10 space-y-2.5">
-          <div className="text-xs font-bold">チェックリスト (ToDo)</div>
+          <div className="text-xs font-bold">{isJa ? 'チェックリスト' : 'Checklist'}</div>
           {currentPage.checklist.map((item) => (
             <label key={item.id} className="flex items-center gap-2.5 text-xs cursor-pointer">
               <input
@@ -2317,14 +2390,14 @@ export function GlassiumNoteApp() {
             <input
               value={newTodoText}
               onChange={(e) => setNewTodoText(e.target.value)}
-              placeholder="新しいチェック項目を追加..."
+              placeholder={isJa ? '新しいチェック項目を追加...' : 'Add a new checklist item...'}
               className="flex-1 px-3 py-1.5 rounded-xl bg-white/[0.06] border border-white/10 text-xs outline-none"
             />
             <button
               type="submit"
               className="px-3 py-1.5 rounded-xl bg-purple-600 text-white text-xs font-bold"
             >
-              追加
+              {isJa ? '追加' : 'Add'}
             </button>
           </form>
         </div>
@@ -2332,7 +2405,9 @@ export function GlassiumNoteApp() {
         {/* Freehand Sketch Canvas */}
         <div className="p-4 rounded-2xl bg-white/[0.03] border border-white/10 space-y-2">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold">手書きスケッチ・図解キャンバス</span>
+            <span className="text-xs font-bold">
+              {isJa ? '手書きスケッチ・図解キャンバス' : 'Freehand Sketch Canvas'}
+            </span>
             <div className="flex items-center gap-1.5">
               {['#a855f7', '#06b6d4', '#10b981', '#f43f5e', '#facc15'].map((c) => (
                 <button
@@ -2352,7 +2427,7 @@ export function GlassiumNoteApp() {
                 }}
                 className="px-2 py-0.5 rounded bg-white/10 text-[10px]"
               >
-                クリア
+                {isJa ? 'クリア' : 'Clear'}
               </button>
             </div>
           </div>
@@ -2378,7 +2453,7 @@ export function GlassiumNoteApp() {
 
 export const DEFAULT_SAMPLE_TSX_CODE = `export default function CustomGlassiumApp() {
   const [count, setCount] = React.useState(0);
-  const [notes, setNotes] = React.useState(['GlassiumOS 5 u4 で動作中', 'リアルタイム .tsx コンパイル']);
+  const [notes, setNotes] = React.useState(['GlassiumOS 5 u5 で動作中', 'リアルタイム .tsx コンパイル']);
   const [input, setInput] = React.useState('');
 
   return (
@@ -2386,7 +2461,7 @@ export const DEFAULT_SAMPLE_TSX_CODE = `export default function CustomGlassiumAp
       <div className="flex items-center justify-between">
         <h1 className="text-xl font-black text-cyan-400">Glassium TSX Custom App</h1>
         <span className="px-2.5 py-1 rounded-full bg-cyan-500/20 text-cyan-300 text-xs font-mono">
-          GlassiumOS 5 u4 SDK
+          GlassiumOS 5 u5 SDK
         </span>
       </div>
       <div className="p-4 rounded-2xl bg-white/5 border border-white/10 flex items-center gap-4">
@@ -2441,7 +2516,8 @@ export function GlassiumTsxRunnerApp({
   initialCode?: string;
   initialTitle?: string;
 }) {
-  const { installApp, resolvedAccentHex, playSound } = useOS();
+  const { installApp, language, resolvedAccentHex, playSound } = useOS();
+  const isJa = language === 'ja';
   const [title, setTitle] = useState(initialTitle || 'My Glassium TSX App');
   const [code, setCode] = useState(initialCode || DEFAULT_SAMPLE_TSX_CODE);
   const [publishedBanner, setPublishedBanner] = useState<string | null>(null);
@@ -2501,19 +2577,25 @@ export function GlassiumTsxRunnerApp({
                 id: `tsx-${Date.now()}`,
                 name: title.trim() || 'Custom TSX App',
                 author: 'Glassium Developer',
-                description: 'TSX Studio で作成されたアプリケーション',
+                description: isJa
+                  ? 'TSX Studio で作成されたアプリケーション'
+                  : 'Application built with TSX Studio',
                 category: 'utilities',
                 icon: 'tsxrunner',
                 tsxSource: code,
               });
               playSound('notify');
-              setPublishedBanner('デスクトップ & App Store に追加しました');
+              setPublishedBanner(
+                isJa
+                  ? 'デスクトップ & App Store に追加しました'
+                  : 'Added to Desktop & App Store'
+              );
               setTimeout(() => setPublishedBanner(null), 3000);
             }}
             style={{ backgroundColor: resolvedAccentHex }}
             className="px-3.5 py-1.5 rounded-xl text-white text-xs font-bold shadow"
           >
-            OSにアプリとしてインストール
+            {isJa ? 'OSにアプリとしてインストール' : 'Install as OS App'}
           </button>
         </div>
       </div>

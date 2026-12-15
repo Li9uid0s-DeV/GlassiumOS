@@ -7,7 +7,9 @@ export interface BingWallpaperItem {
   backupUrl?: string;
   proxyUrl?: string;
   title: string;
+  titleEn?: string;
   copyright: string;
+  copyrightEn?: string;
   date: string;
   startdate?: string;
   dominantRgb?: [number, number, number];
@@ -68,7 +70,9 @@ export const DEFAULT_BING_WALLPAPERS: BingWallpaperItem[] = [
     url: 'https://www.bing.com/th?id=OHR.BlueHK_JA-JP0477081186_1920x1080.jpg',
     backupUrl: 'https://img.peapix.com/1a1f985afa6147889000bbc39fee071c_1920.jpg',
     title: '上へ上へと伸びる街 (ビクトリア・ハーバー、香港)',
+    titleEn: 'Looking Up at Victoria Harbour, Hong Kong',
     copyright: 'ビクトリア・ハーバー、香港、中国 (© Juan Romero/Cavan Images)',
+    copyrightEn: 'Victoria Harbour, Hong Kong, China (© Juan Romero/Cavan Images)',
     date: '2026-11-14',
     dominantRgb: [28, 92, 168],
   },
@@ -78,7 +82,9 @@ export const DEFAULT_BING_WALLPAPERS: BingWallpaperItem[] = [
     url: 'https://www.bing.com/th?id=OHR.AbrahamCanada_JA-JP9609532400_1920x1080.jpg',
     backupUrl: 'https://img.peapix.com/90071a3ee0d544f99aa78a1eb86474b9_1920.jpg',
     title: '氷の下の神秘 (アブラハム湖、カナダ)',
+    titleEn: 'Frozen Bubbles at Abraham Lake, Canada',
     copyright: 'アブラハム湖、アルバータ州、カナダ (© Guang Cao/Getty Images)',
+    copyrightEn: 'Abraham Lake, Alberta, Canada (© Guang Cao/Getty Images)',
     date: '2026-11-13',
     dominantRgb: [36, 148, 196],
   },
@@ -88,7 +94,9 @@ export const DEFAULT_BING_WALLPAPERS: BingWallpaperItem[] = [
     url: 'https://www.bing.com/th?id=OHR.NorthWindow_JA-JP8307735119_1920x1080.jpg',
     backupUrl: 'https://img.peapix.com/b95fe7844f4f48f8aea1c8f13e0d855d_1920.jpg',
     title: '自然が生んだ建築美 (アーチーズ国立公園、ユタ州)',
+    titleEn: 'North Window at Arches National Park, Utah',
     copyright: 'ノース・ウィンドウ、アーチーズ国立公園、アメリカ (© lightphoto/Getty Images)',
+    copyrightEn: 'North Window, Arches National Park, USA (© lightphoto/Getty Images)',
     date: '2026-11-12',
     dominantRgb: [198, 98, 52],
   },
@@ -98,7 +106,9 @@ export const DEFAULT_BING_WALLPAPERS: BingWallpaperItem[] = [
     url: 'https://www.bing.com/th?id=OHR.Atlantica_JA-JP3902829738_1920x1080.jpg',
     backupUrl: 'https://img.peapix.com/b2e63b38cd3e42a995a4951c8316f8fe_1920.jpg',
     title: '驚きに満ちた森 (大西洋岸森林、ブラジル)',
+    titleEn: 'Atlantic Forest Canopy, Brazil',
     copyright: '大西洋岸森林、ブラジル (© FG Trade/Getty Images)',
+    copyrightEn: 'Atlantic Forest, Brazil (© FG Trade/Getty Images)',
     date: '2026-11-11',
     dominantRgb: [34, 138, 94],
   },
@@ -108,7 +118,9 @@ export const DEFAULT_BING_WALLPAPERS: BingWallpaperItem[] = [
     url: 'https://www.bing.com/th?id=OHR.RoseIsland_JA-JP3257968381_1920x1080.jpg',
     backupUrl: 'https://img.peapix.com/7d367fff9cc24b438f1b2fc2184e8d52_1920.jpg',
     title: '楽園でひと休み (ローズ島の空撮、バハマ)',
+    titleEn: 'Aerial View of Rose Island, Bahamas',
     copyright: 'ローズ島の空撮、バハマ (© Abstract Aerial Art/Getty Images)',
+    copyrightEn: 'Aerial view of Rose Island, Bahamas (© Abstract Aerial Art/Getty Images)',
     date: '2026-11-10',
     dominantRgb: [20, 168, 184],
   },
@@ -118,7 +130,9 @@ export const DEFAULT_BING_WALLPAPERS: BingWallpaperItem[] = [
     url: 'https://www.bing.com/th?id=OHR.TrianaSpain_JA-JP2076026093_1920x1080.jpg',
     backupUrl: 'https://img.peapix.com/046cba8bfd0b49d9bb84318ead420218_1920.jpg',
     title: '芸術がリズムを刻む街 (セビリア・トリアナ、スペイン)',
+    titleEn: 'Triana District in Seville, Spain',
     copyright: 'セビリアの歴史地区トリアナ、スペイン (© Andrzej Rostek/Getty Images)',
+    copyrightEn: 'Historic Triana district in Seville, Spain (© Andrzej Rostek/Getty Images)',
     date: '2026-11-09',
     dominantRgb: [214, 134, 62],
   },
@@ -209,7 +223,9 @@ export async function fetchBingWallpapers(forceRefresh = false): Promise<BingWal
               backupUrl: im.backupUrl || urls.backup,
               proxyUrl: urls.proxy,
               title: im.title || fb.title,
+              titleEn: fb.titleEn,
               copyright: im.copyright || fb.copyright,
+              copyrightEn: fb.copyrightEn,
               date: im.date || fb.date,
               dominantRgb: fb.dominantRgb,
             });
@@ -220,7 +236,7 @@ export async function fetchBingWallpapers(forceRefresh = false): Promise<BingWal
       // Backend unreachable (e.g. GitHub Pages or script.google.com without backend), continue to direct CORS APIs
     }
 
-    // Strategy B: Direct CORS-friendly Peapix Bing Japan Feed (works directly in browser on GitHub Pages & script.google.com)
+    // Strategy B: Direct CORS-friendly Peapix Bing Feed (works directly in browser on GitHub Pages & script.google.com)
     if (collected.length === 0) {
       try {
         const peaRes = await fetch('https://peapix.com/bing/feed?country=jp', {
@@ -245,7 +261,9 @@ export async function fetchBingWallpapers(forceRefresh = false): Promise<BingWal
                 backupUrl: fb.rawUrl,
                 proxyUrl: `https://wsrv.nl/?url=${encodeURIComponent(full)}`,
                 title: item.title || fb.title,
+                titleEn: fb.titleEn,
                 copyright: item.copyright || fb.copyright,
+                copyrightEn: fb.copyrightEn,
                 date: item.date || fb.date,
                 dominantRgb: fb.dominantRgb,
               });

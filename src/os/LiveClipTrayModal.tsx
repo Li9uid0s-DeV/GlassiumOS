@@ -23,7 +23,8 @@ interface ClipItem {
 }
 
 export const LiveClipTrayModal: React.FC<{ isOpen: boolean; onClose: () => void }> = ({ isOpen, onClose }) => {
-  const { openApp, triggerDynamicIsland, addNotification } = useOS();
+  const { openApp, triggerDynamicIsland, addNotification, language } = useOS();
+  const isJa = language === 'ja';
   const [authUid, setAuthUid] = useState<string | null>(() => auth.currentUser?.uid || null);
   const [clips, setClips] = useState<ClipItem[]>([]);
   const [inputText, setInputText] = useState('');
@@ -64,9 +65,9 @@ export const LiveClipTrayModal: React.FC<{ isOpen: boolean; onClose: () => void 
         if (top && top.id !== lastSeenTopIdRef.current) {
           lastSeenTopIdRef.current = top.id;
           soundService.playNotify();
-          triggerDynamicIsland('LiveClip 受信', top.text.slice(0, 48), 'Layers');
+          triggerDynamicIsland(isJa ? 'LiveClip 受信' : 'LiveClip Received', top.text.slice(0, 48), 'Layers');
           addNotification({
-            title: 'LiveClip 同期受信',
+            title: isJa ? 'LiveClip 同期受信' : 'LiveClip Synced',
             message: top.text.slice(0, 100),
             icon: 'Layers',
             app: 'LiveClip',
@@ -78,7 +79,7 @@ export const LiveClipTrayModal: React.FC<{ isOpen: boolean; onClose: () => void 
       }
     );
     return () => unsubscribe();
-  }, [addNotification, authUid, triggerDynamicIsland]);
+  }, [addNotification, authUid, isJa, triggerDynamicIsland]);
 
   const handleAddClip = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -107,7 +108,11 @@ export const LiveClipTrayModal: React.FC<{ isOpen: boolean; onClose: () => void 
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, path);
     }
-    triggerDynamicIsland('LiveClip Synced', 'Multi-device clipboard', 'Layers');
+    triggerDynamicIsland(
+      isJa ? 'LiveClip 同期完了' : 'LiveClip Synced',
+      isJa ? 'マルチデバイスクリップボード' : 'Multi-device clipboard',
+      'Layers'
+    );
   };
 
   const handleCopy = (item: ClipItem) => {
@@ -138,7 +143,9 @@ export const LiveClipTrayModal: React.FC<{ isOpen: boolean; onClose: () => void 
           <div className="w-7 h-7 rounded-xl bg-cyan-500/20 text-cyan-300 flex items-center justify-center">
             <ClipboardCopy size={14} />
           </div>
-          <span className="font-bold text-xs">LiveClip マルチデバイス同期</span>
+          <span className="font-bold text-xs">
+            {isJa ? 'LiveClip マルチデバイス同期' : 'LiveClip Cross-Device Sync'}
+          </span>
         </div>
         <button type="button" onClick={onClose} className="p-1 rounded-lg text-white/60 hover:text-white cursor-pointer">
           <Icon name="X" size={15} />
@@ -147,7 +154,11 @@ export const LiveClipTrayModal: React.FC<{ isOpen: boolean; onClose: () => void 
 
       {!authUid ? (
         <div className="text-center py-6 text-xs text-white/65 space-y-3">
-          <div>Google またはメールでログインすると複数端末間でクリップボードが自動同期されます。</div>
+          <div>
+            {isJa
+              ? 'Google またはメールでログインすると複数端末間でクリップボードが自動同期されます。'
+              : 'Sign in with Google or email to sync your clipboard automatically across devices.'}
+          </div>
           <button
             type="button"
             onClick={() => {
@@ -156,7 +167,7 @@ export const LiveClipTrayModal: React.FC<{ isOpen: boolean; onClose: () => void 
             }}
             className="px-4 py-2 rounded-xl bg-cyan-400 text-slate-950 font-bold text-xs cursor-pointer"
           >
-            サインインする
+            {isJa ? 'サインインする' : 'Sign In'}
           </button>
         </div>
       ) : (
@@ -166,7 +177,7 @@ export const LiveClipTrayModal: React.FC<{ isOpen: boolean; onClose: () => void 
               type="text"
               value={inputText}
               onChange={(e) => setInputText(e.target.value)}
-              placeholder="テキストやURLを送信して同期..."
+              placeholder={isJa ? 'テキストやURLを送信して同期...' : 'Send text or URL to sync...'}
               className="flex-1 bg-transparent text-xs text-white outline-none placeholder:text-white/40"
             />
             <button
@@ -182,7 +193,9 @@ export const LiveClipTrayModal: React.FC<{ isOpen: boolean; onClose: () => void 
 
       <div className="space-y-2 max-h-64 overflow-y-auto">
         {clips.length === 0 ? (
-          <div className="text-center py-6 text-xs text-white/40">クリップ履歴はありません</div>
+          <div className="text-center py-6 text-xs text-white/40">
+            {isJa ? 'クリップ履歴はありません' : 'No clip history yet'}
+          </div>
         ) : (
           clips.map((item) => (
             <div key={item.id} className="p-3 rounded-2xl bg-white/[0.04] border border-white/10 flex items-center justify-between gap-3 group">
@@ -198,7 +211,7 @@ export const LiveClipTrayModal: React.FC<{ isOpen: boolean; onClose: () => void 
                     type="button"
                     onClick={() => handleOpenUrl(item.text)}
                     className="p-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-cyan-300 transition cursor-pointer"
-                    title="ブラウザで開く"
+                    title={isJa ? 'ブラウザで開く' : 'Open in Browser'}
                   >
                     <Icon name="ExternalLink" size={13} />
                   </button>
@@ -207,7 +220,7 @@ export const LiveClipTrayModal: React.FC<{ isOpen: boolean; onClose: () => void 
                   type="button"
                   onClick={() => handleCopy(item)}
                   className="p-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white transition cursor-pointer"
-                  title="コピー"
+                  title={isJa ? 'コピー' : 'Copy'}
                 >
                   {copiedId === item.id ? (
                     <Check size={13} className="text-emerald-400" />

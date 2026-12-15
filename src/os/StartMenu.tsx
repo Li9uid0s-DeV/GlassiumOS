@@ -1,7 +1,7 @@
 import { useState, useMemo, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useOS } from './OSContext';
-import { TASKBAR_APPS, AppId } from './types';
+import { TASKBAR_APPS, AppId, getLocalizedAppTitle } from './types';
 import { Icon } from './Icon';
 
 interface Props {
@@ -53,73 +53,93 @@ const PINNED: PinnedEntry[] = [
   { uid: 'pin-retrocade', appId: 'retrocade', label: 'RetroCade', icon: 'Gamepad2' },
 ];
 
-const CONSOLIDATED_TOOL_SHORTCUTS: { appId: AppId; label: string; parentLabel: string; icon: string }[] = [
-  { appId: 'unitconverter', label: '単位・通貨変換', parentLabel: 'Calculator', icon: 'SlidersHorizontal' },
-  { appId: 'bmi', label: 'BMI・健康計算', parentLabel: 'Calculator', icon: 'Activity' },
-  { appId: 'expense', label: '収支管理 (家計簿)', parentLabel: 'Calculator', icon: 'Calculator' },
-  { appId: 'pomodoro', label: 'ポモドーロタイマー', parentLabel: 'Clock', icon: 'Clock' },
-  { appId: 'kanban', label: 'カンバンボード', parentLabel: 'Calendar', icon: 'LayoutGrid' },
-  { appId: 'habit', label: '習慣トラッカー', parentLabel: 'Calendar', icon: 'CheckCircle2' },
-  { appId: 'whiteboard', label: 'アイデアメモ', parentLabel: 'Calendar', icon: 'PenTool' },
-  { appId: 'jsonformat', label: 'JSON整形・正規表現', parentLabel: 'Glassium Studio', icon: 'Code2' },
-  { appId: 'passgen', label: 'パスワード生成', parentLabel: 'Glassium Studio', icon: 'Key' },
-  { appId: 'wordcount', label: '文字数・テキスト差分', parentLabel: 'Editor', icon: 'FileText' },
-  { appId: 'drumpad', label: 'ドラムパッド・周波数', parentLabel: 'Music', icon: 'Volume2' },
-  { appId: 'sysinfo', label: 'システム診断', parentLabel: 'Task Manager', icon: 'Cpu' },
+const CONSOLIDATED_TOOL_SHORTCUTS: {
+  appId: AppId;
+  labelJa: string;
+  labelEn: string;
+  parentAppId: AppId;
+  icon: string;
+}[] = [
+  { appId: 'unitconverter', labelJa: '単位・通貨変換', labelEn: 'Unit & Currency Converter', parentAppId: 'calculator', icon: 'SlidersHorizontal' },
+  { appId: 'bmi', labelJa: 'BMI・健康計算', labelEn: 'Health & BMI Calculator', parentAppId: 'calculator', icon: 'Activity' },
+  { appId: 'expense', labelJa: '収支管理', labelEn: 'Expense Ledger', parentAppId: 'calculator', icon: 'Calculator' },
+  { appId: 'pomodoro', labelJa: 'ポモドーロタイマー', labelEn: 'Pomodoro Timer', parentAppId: 'clock', icon: 'Clock' },
+  { appId: 'kanban', labelJa: 'カンバンボード', labelEn: 'Kanban Board', parentAppId: 'calendar', icon: 'LayoutGrid' },
+  { appId: 'habit', labelJa: '習慣トラッカー', labelEn: 'Habit Tracker', parentAppId: 'calendar', icon: 'CheckCircle2' },
+  { appId: 'whiteboard', labelJa: 'アイデアメモ', labelEn: 'Idea Board', parentAppId: 'calendar', icon: 'PenTool' },
+  { appId: 'jsonformat', labelJa: 'JSON整形・正規表現', labelEn: 'JSON & Regex Studio', parentAppId: 'studio', icon: 'Code2' },
+  { appId: 'passgen', labelJa: 'パスワード生成', labelEn: 'Password Generator', parentAppId: 'studio', icon: 'Key' },
+  { appId: 'wordcount', labelJa: '文字数・テキスト差分', labelEn: 'Word & Diff Analyzer', parentAppId: 'notepad', icon: 'FileText' },
+  { appId: 'drumpad', labelJa: 'ドラムパッド・周波数', labelEn: 'Drum Pad & Synth', parentAppId: 'synth', icon: 'Volume2' },
+  { appId: 'sysinfo', labelJa: 'システム診断', labelEn: 'System Diagnostics', parentAppId: 'taskmanager', icon: 'Cpu' },
 ];
 
 const RECOMMENDED_ITEMS: {
   id: string;
-  title: string;
-  subtitle: string;
+  titleJa: string;
+  titleEn: string;
+  subtitleJa: string;
+  subtitleEn: string;
   icon: string;
   appId: AppId;
   payload?: unknown;
 }[] = [
   {
     id: 'rec-ai',
-    title: 'AI Assistant',
-    subtitle: 'いつでも質問・OS操作が可能',
+    titleJa: 'AI アシスタント',
+    titleEn: 'AI Assistant',
+    subtitleJa: 'いつでも質問・OS操作が可能',
+    subtitleEn: 'Ask questions or run OS actions anytime',
     icon: 'ai',
     appId: 'ai',
   },
   {
     id: 'rec-notes',
-    title: 'GlassiumOS_Notes.md',
-    subtitle: '最近編集したドキュメント',
+    titleJa: 'GlassiumOS_Notes.md',
+    titleEn: 'GlassiumOS_Notes.md',
+    subtitleJa: '最近編集したドキュメント',
+    subtitleEn: 'Recently edited document',
     icon: 'notepad',
     appId: 'notepad',
     payload: {
       fileName: 'GlassiumOS_Notes.md',
-      content: '# GlassiumOS 5 u4 (GlasispectUI)\n\nMinimal Refractive Glass & Integrated Desktop Environment.\n',
+      content: '# GlassiumOS 5 u5 (GlasispectUI)\n\nMinimal Refractive Glass & Integrated Desktop Environment.\n',
     },
   },
   {
     id: 'rec-game',
-    title: '3DMaze (50F Roguelike) & Slope',
-    subtitle: '3D ダンジョン RTA ＆ 物理ランナー',
+    titleJa: '3DMaze (50F ローグライク) & Slope',
+    titleEn: '3DMaze (50F Roguelike) & Slope',
+    subtitleJa: '3D ダンジョン RTA ＆ 物理ランナー',
+    subtitleEn: '3D Dungeon Speedrun & Physics Runner',
     icon: 'game',
     appId: 'game',
   },
   {
     id: 'rec-music',
-    title: 'Monochrome Music',
-    subtitle: 'オーディオ & シンセサイザー',
+    titleJa: 'Glassium Music',
+    titleEn: 'Glassium Music',
+    subtitleJa: 'オーディオ & シンセサイザー',
+    subtitleEn: 'Audio Player & Synthesizer',
     icon: 'synth',
     appId: 'synth',
   },
   {
     id: 'rec-files',
-    title: 'Documents',
-    subtitle: 'システム フォルダー',
+    titleJa: 'ドキュメント',
+    titleEn: 'Documents',
+    subtitleJa: 'システムフォルダー',
+    subtitleEn: 'System Folder',
     icon: 'explorer',
     appId: 'explorer',
     payload: { folderPath: ['Documents'] },
   },
   {
     id: 'rec-settings',
-    title: 'Display & Glass UI',
-    subtitle: 'システム設定とカスタマイズ',
+    titleJa: 'ディスプレイとガラス UI',
+    titleEn: 'Display & Glass UI',
+    subtitleJa: 'システム設定とカスタマイズ',
+    subtitleEn: 'System Settings & Customization',
     icon: 'settings',
     appId: 'settings',
   },
@@ -165,8 +185,10 @@ export function StartMenu({ open, onClose }: Props) {
     shellMode,
     taskbarAlign,
     theme,
+    language,
   } = useOS();
   const isLight = theme === 'light';
+  const isJa = language === 'ja';
 
   const [query, setQuery] = useState('');
   const [allProgramsView, setAllProgramsView] = useState(false);
@@ -183,6 +205,10 @@ export function StartMenu({ open, onClose }: Props) {
 
   const allPinned = useMemo<PinnedEntry[]>(() => {
     const pinnedIds = new Set<string>(PINNED.map((p) => p.appId));
+    const localizedBase: PinnedEntry[] = PINNED.map((p) => ({
+      ...p,
+      label: getLocalizedAppTitle(p.appId, language, p.label),
+    }));
     const safeInstalled = Array.isArray(installedApps) ? installedApps : [];
     const extraEntries: PinnedEntry[] = [];
 
@@ -190,7 +216,7 @@ export function StartMenu({ open, onClose }: Props) {
       if (!a || typeof a !== 'object') return;
       const rawId = String(a.id || a.appId || `custom-${idx}`);
       const rawAppId = String(a.appId || a.id || 'browser');
-      const label = String(a.name || rawId);
+      const label = getLocalizedAppTitle(rawAppId, language, String(a.name || rawId));
       const icon = String(a.icon || rawAppId || 'browser');
 
       // Avoid duplicating standard built-in apps already present in PINNED
@@ -209,14 +235,14 @@ export function StartMenu({ open, onClose }: Props) {
       });
     });
 
-    return [...PINNED, ...extraEntries];
-  }, [installedApps]);
+    return [...localizedBase, ...extraEntries];
+  }, [installedApps, language]);
 
   const sortedAllApps = useMemo<PinnedEntry[]>(() => {
     return [...allPinned].sort((a, b) =>
-      String(a.label || '').localeCompare(String(b.label || ''))
+      String(a.label || '').localeCompare(String(b.label || ''), isJa ? 'ja' : 'en')
     );
-  }, [allPinned]);
+  }, [allPinned, isJa]);
 
   const searchResults = useMemo<SearchResult[]>(() => {
     const q = query.trim().toLowerCase();
@@ -227,13 +253,13 @@ export function StartMenu({ open, onClose }: Props) {
       ...CONSOLIDATED_TOOL_SHORTCUTS.map((t) => ({
         uid: `tool-${t.appId}`,
         appId: t.appId,
-        label: `${t.label} (${t.parentLabel})`,
+        label: `${isJa ? t.labelJa : t.labelEn} · ${getLocalizedAppTitle(t.parentAppId, language)}`,
         icon: t.icon,
       })),
       ...TASKBAR_APPS.filter((t) => !allPinned.some((p) => p.appId === t.appId)).map((t) => ({
         uid: `tb-${t.appId}`,
         appId: t.appId,
-        label: t.label,
+        label: getLocalizedAppTitle(t.appId, language, t.label),
         icon: t.icon,
       })),
     ];
@@ -269,7 +295,7 @@ export function StartMenu({ open, onClose }: Props) {
     }
 
     return [...appResults, ...fileResults];
-  }, [query, fileSystem, allPinned]);
+  }, [query, fileSystem, allPinned, isJa, language]);
 
   const filtered = useMemo<PinnedEntry[]>(() => {
     const q = query.trim().toLowerCase();
@@ -355,8 +381,8 @@ export function StartMenu({ open, onClose }: Props) {
                     >
                       <Icon name="browser" size={26} />
                       <div className="min-w-0">
-                        <div className="text-xs font-bold leading-tight">Internet</div>
-                        <div className="text-[10px] text-gray-500 group-hover:text-white/80 truncate">Browser</div>
+                        <div className="text-xs font-bold leading-tight">{isJa ? 'インターネット' : 'Internet'}</div>
+                        <div className="text-[10px] text-gray-500 group-hover:text-white/80 truncate">{getLocalizedAppTitle('browser', language)}</div>
                       </div>
                     </button>
 
@@ -366,19 +392,19 @@ export function StartMenu({ open, onClose }: Props) {
                     >
                       <Icon name="terminal" size={26} />
                       <div className="min-w-0">
-                        <div className="text-xs font-bold leading-tight">Command Prompt</div>
-                        <div className="text-[10px] text-gray-500 group-hover:text-white/80 truncate">Terminal</div>
+                        <div className="text-xs font-bold leading-tight">{isJa ? 'コマンドプロンプト' : 'Command Prompt'}</div>
+                        <div className="text-[10px] text-gray-500 group-hover:text-white/80 truncate">{getLocalizedAppTitle('terminal', language)}</div>
                       </div>
                     </button>
 
                     <div className="h-px bg-gray-300 my-1" />
 
                     {[
-                      { id: 'synth' as AppId, label: 'Music', desc: 'Hi-Fi Audio' },
-                      { id: 'notepad' as AppId, label: 'Editor', desc: 'Text & Markdown' },
-                      { id: 'calculator' as AppId, label: 'Calculator', desc: 'Math & Formulas' },
-                      { id: 'game' as AppId, label: 'Games', desc: '3D & Arcade' },
-                      { id: 'appstore' as AppId, label: 'App Store', desc: 'Software Catalog' },
+                      { id: 'synth' as AppId, desc: isJa ? '高音質オーディオ' : 'Hi-Fi Audio' },
+                      { id: 'notepad' as AppId, desc: isJa ? 'テキスト・Markdown' : 'Text & Markdown' },
+                      { id: 'calculator' as AppId, desc: isJa ? '数式・関数計算' : 'Math & Formulas' },
+                      { id: 'game' as AppId, desc: isJa ? '3D・アーケード' : '3D & Arcade' },
+                      { id: 'appstore' as AppId, desc: isJa ? 'アプリカタログ' : 'Software Catalog' },
                     ].map((app) => (
                       <button
                         key={app.id}
@@ -387,7 +413,7 @@ export function StartMenu({ open, onClose }: Props) {
                       >
                         <Icon name={app.id} size={22} />
                         <div className="min-w-0">
-                          <div className="text-xs font-bold leading-tight truncate">{app.label}</div>
+                          <div className="text-xs font-bold leading-tight truncate">{getLocalizedAppTitle(app.id, language)}</div>
                           <div className="text-[10px] text-gray-500 group-hover:text-white/80 truncate">{app.desc}</div>
                         </div>
                       </button>
@@ -399,24 +425,24 @@ export function StartMenu({ open, onClose }: Props) {
                   <div className="space-y-1">
                     <button onClick={() => { openApp('explorer'); onClose(); }} className="w-full flex items-center gap-2 p-1.5 rounded hover:bg-[#2f71cd] hover:text-white transition text-left font-bold">
                       <Icon name="explorer" size={18} />
-                      <span>My Documents</span>
+                      <span>{isJa ? 'マイドキュメント' : 'My Documents'}</span>
                     </button>
                     <button onClick={() => { openApp('explorer'); onClose(); }} className="w-full flex items-center gap-2 p-1.5 rounded hover:bg-[#2f71cd] hover:text-white transition text-left font-bold">
                       <Icon name="image" size={18} />
-                      <span>My Pictures</span>
+                      <span>{isJa ? 'マイピクチャ' : 'My Pictures'}</span>
                     </button>
                     <button onClick={() => { openApp('synth'); onClose(); }} className="w-full flex items-center gap-2 p-1.5 rounded hover:bg-[#2f71cd] hover:text-white transition text-left font-bold">
                       <Icon name="synth" size={18} />
-                      <span>My Music</span>
+                      <span>{isJa ? 'マイミュージック' : 'My Music'}</span>
                     </button>
                     <div className="h-px bg-[#a6c7ec] my-1" />
                     <button onClick={() => { openApp('settings'); onClose(); }} className="w-full flex items-center gap-2 p-1 rounded hover:bg-[#2f71cd] hover:text-white transition text-left">
                       <Icon name="settings" size={16} />
-                      <span>Control Panel</span>
+                      <span>{isJa ? 'コントロールパネル' : 'Control Panel'}</span>
                     </button>
                     <button onClick={() => { openApp('taskmanager'); onClose(); }} className="w-full flex items-center gap-2 p-1 rounded hover:bg-[#2f71cd] hover:text-white transition text-left">
                       <Icon name="taskmanager" size={16} />
-                      <span>Task Manager</span>
+                      <span>{getLocalizedAppTitle('taskmanager', language)}</span>
                     </button>
                   </div>
                 </div>
@@ -430,7 +456,7 @@ export function StartMenu({ open, onClose }: Props) {
                   <div className="w-5 h-5 rounded bg-rose-600 flex items-center justify-center text-white">
                     <Icon name="Power" size={12} fluent={false} />
                   </div>
-                  <span>Turn Off Computer</span>
+                  <span>{isJa ? '終了オプション' : 'Turn Off Computer'}</span>
                 </button>
               </div>
             </motion.div>
@@ -450,7 +476,7 @@ export function StartMenu({ open, onClose }: Props) {
               <div className="flex-1 flex min-h-0">
                 <div className="flex-1 p-3 flex flex-col justify-between bg-black/40 border-r border-white/10 min-h-0">
                   <div className="space-y-1 overflow-y-auto">
-                    {PINNED.slice(0, 8).map((app) => (
+                    {allPinned.slice(0, 8).map((app) => (
                       <button
                         key={app.uid}
                         onClick={() => { openApp(app.appId); onClose(); }}
@@ -473,7 +499,7 @@ export function StartMenu({ open, onClose }: Props) {
                         autoFocus
                         value={query}
                         onChange={(e) => setQuery(e.target.value)}
-                        placeholder="Start Search"
+                        placeholder={isJa ? '検索の開始' : 'Start Search'}
                         className="bg-transparent text-xs text-white placeholder-white/40 outline-none w-full"
                       />
                     </div>
@@ -485,20 +511,20 @@ export function StartMenu({ open, onClose }: Props) {
                     <button onClick={() => { openApp('explorer'); onClose(); }} className="w-full text-left py-1 hover:text-sky-300 font-semibold truncate">
                       {userName}
                     </button>
-                    <button onClick={() => { openApp('explorer'); onClose(); }} className="w-full text-left py-1 hover:text-sky-300">Documents</button>
-                    <button onClick={() => { openApp('explorer'); onClose(); }} className="w-full text-left py-1 hover:text-sky-300">Pictures</button>
-                    <button onClick={() => { openApp('synth'); onClose(); }} className="w-full text-left py-1 hover:text-sky-300">Music</button>
-                    <button onClick={() => { openApp('game'); onClose(); }} className="w-full text-left py-1 hover:text-sky-300">Games</button>
+                    <button onClick={() => { openApp('explorer'); onClose(); }} className="w-full text-left py-1 hover:text-sky-300">{isJa ? 'ドキュメント' : 'Documents'}</button>
+                    <button onClick={() => { openApp('explorer'); onClose(); }} className="w-full text-left py-1 hover:text-sky-300">{isJa ? 'ピクチャ' : 'Pictures'}</button>
+                    <button onClick={() => { openApp('synth'); onClose(); }} className="w-full text-left py-1 hover:text-sky-300">{getLocalizedAppTitle('synth', language)}</button>
+                    <button onClick={() => { openApp('game'); onClose(); }} className="w-full text-left py-1 hover:text-sky-300">{getLocalizedAppTitle('game', language)}</button>
                     <div className="h-px bg-white/10 my-1" />
-                    <button onClick={() => { openApp('settings'); onClose(); }} className="w-full text-left py-1 hover:text-sky-300">Control Panel</button>
-                    <button onClick={() => { openApp('taskmanager'); onClose(); }} className="w-full text-left py-1 hover:text-sky-300">Task Manager</button>
+                    <button onClick={() => { openApp('settings'); onClose(); }} className="w-full text-left py-1 hover:text-sky-300">{isJa ? 'コントロールパネル' : 'Control Panel'}</button>
+                    <button onClick={() => { openApp('taskmanager'); onClose(); }} className="w-full text-left py-1 hover:text-sky-300">{getLocalizedAppTitle('taskmanager', language)}</button>
                   </div>
 
                   <div className="flex items-center justify-end gap-2 pt-2 border-t border-white/10">
                     <button
                       onClick={() => { onClose(); lockSystem(); }}
                       className="p-1.5 rounded-lg bg-white/10 hover:bg-rose-600 text-white transition"
-                      title="Shut Down"
+                      title={isJa ? 'シャットダウン' : 'Shut Down'}
                     >
                       <Icon name="Power" size={14} fluent={false} />
                     </button>
@@ -524,26 +550,26 @@ export function StartMenu({ open, onClose }: Props) {
                   type="button"
                   onClick={() => setAllProgramsView((v) => !v)}
                   className="p-2 text-white/60 hover:text-white"
-                  title="All Apps"
+                  title={isJa ? 'すべてのアプリ' : 'All Apps'}
                 >
                   <Icon name="LayoutGrid" size={16} fluent={false} />
                 </button>
                 <div className="flex flex-col items-center gap-3">
-                  <button onClick={() => { openApp('explorer'); onClose(); }} className="p-2 text-white/60 hover:text-white" title="Files">
+                  <button onClick={() => { openApp('explorer'); onClose(); }} className="p-2 text-white/60 hover:text-white" title={getLocalizedAppTitle('explorer', language)}>
                     <Icon name="explorer" size={20} />
                   </button>
-                  <button onClick={() => { openApp('settings'); onClose(); }} className="p-2 text-white/60 hover:text-white" title="Settings">
+                  <button onClick={() => { openApp('settings'); onClose(); }} className="p-2 text-white/60 hover:text-white" title={getLocalizedAppTitle('settings', language)}>
                     <Icon name="settings" size={20} />
                   </button>
-                  <button onClick={() => { onClose(); lockSystem(); }} className="p-2 text-rose-400 hover:text-rose-300" title="Power">
+                  <button onClick={() => { onClose(); lockSystem(); }} className="p-2 text-rose-400 hover:text-rose-300" title={isJa ? '電源' : 'Power'}>
                     <Icon name="Power" size={16} fluent={false} />
                   </button>
                 </div>
               </div>
 
               <div className="w-56 p-3 overflow-y-auto border-r border-zinc-800 space-y-1">
-                <div className="text-[11px] font-bold text-cyan-400 px-2 py-1">All Apps</div>
-                {PINNED.map((app) => (
+                <div className="text-[11px] font-bold text-cyan-400 px-2 py-1">{isJa ? 'すべてのアプリ' : 'All Apps'}</div>
+                {allPinned.map((app) => (
                   <button
                     key={app.uid}
                     onClick={() => { openApp(app.appId); onClose(); }}
@@ -556,9 +582,11 @@ export function StartMenu({ open, onClose }: Props) {
               </div>
 
               <div className="flex-1 p-4 overflow-y-auto bg-black/30">
-                <div className="text-xs font-semibold uppercase tracking-wider text-white/50 mb-3">Productivity & Play</div>
+                <div className="text-xs font-semibold uppercase tracking-wider text-white/50 mb-3">
+                  {isJa ? '仕事効率化とメディア' : 'Productivity & Play'}
+                </div>
                 <div className="grid grid-cols-3 gap-2">
-                  {PINNED.slice(0, 9).map((app) => (
+                  {allPinned.slice(0, 9).map((app) => (
                     <button
                       key={app.uid}
                       onClick={() => { openApp(app.appId); onClose(); }}
@@ -591,7 +619,7 @@ export function StartMenu({ open, onClose }: Props) {
                   autoFocus
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  placeholder="アプリを検索..."
+                  placeholder={isJa ? 'アプリを検索...' : 'Search apps...'}
                   className="bg-transparent text-xs text-white placeholder-white/40 outline-none w-full"
                 />
               </div>
@@ -656,7 +684,7 @@ export function StartMenu({ open, onClose }: Props) {
                           launchSearchResult(searchResults[0]);
                         }
                       }}
-                      placeholder="アプリケーション、統合ツール、ファイルを検索..."
+                      placeholder={isJa ? 'アプリケーション、統合ツール、ファイルを検索...' : 'Search apps, tools, and files...'}
                       className="flex-1 bg-transparent text-xs outline-none"
                     />
                     {query && (
@@ -671,7 +699,7 @@ export function StartMenu({ open, onClose }: Props) {
                     className="ml-4 pl-4 border-l border-current/15 text-xs font-medium os-accent-text hover:underline flex items-center gap-1.5 shrink-0"
                   >
                     <Icon name="Sparkles" size={13} fluent={false} />
-                    <span>AI Assistant</span>
+                    <span>{getLocalizedAppTitle('ai', language)}</span>
                   </button>
                 </div>
 
@@ -691,7 +719,13 @@ export function StartMenu({ open, onClose }: Props) {
                             <div className="min-w-0">
                               <div className="text-xs font-medium truncate">{result.label}</div>
                               <div className="text-[10px] opacity-50">
-                                {result.type === 'app' ? 'アプリケーション / 統合機能' : `ファイル · ${result.filePath?.join('/') || '/'}`}
+                                {result.type === 'app'
+                                  ? isJa
+                                    ? 'アプリケーション・統合機能'
+                                    : 'Application & Tools'
+                                  : isJa
+                                  ? `ファイル · ${result.filePath?.join('/') || '/'}`
+                                  : `File · ${result.filePath?.join('/') || '/'}`}
                               </div>
                             </div>
                           </div>
@@ -699,7 +733,9 @@ export function StartMenu({ open, onClose }: Props) {
                         </button>
                       ))
                     ) : (
-                      <div className="py-12 text-center text-xs opacity-45">一致する項目がありません</div>
+                      <div className="py-12 text-center text-xs opacity-45">
+                        {isJa ? '一致する項目がありません' : 'No matching items found'}
+                      </div>
                     )}
                   </div>
                 ) : (
@@ -707,7 +743,9 @@ export function StartMenu({ open, onClose }: Props) {
                     {/* Left 7 Columns: Core Unified Applications */}
                     <div className="sm:col-span-7 p-5 overflow-y-auto flex flex-col justify-between">
                       <div>
-                        <div className="text-[11px] font-medium opacity-50 mb-3 px-1">アプリケーション</div>
+                        <div className="text-[11px] font-medium opacity-50 mb-3 px-1">
+                          {isJa ? 'アプリケーション' : 'Applications'}
+                        </div>
                         <div className="grid grid-cols-3 gap-x-2 gap-y-3">
                           {allPinned.slice(0, 15).map((app) => (
                             <button
@@ -728,7 +766,9 @@ export function StartMenu({ open, onClose }: Props) {
 
                     {/* Right 5 Columns: Consolidated Multi-Tool Shortcuts */}
                     <div className="sm:col-span-5 p-5 overflow-y-auto">
-                      <div className="text-[11px] font-medium opacity-50 mb-2 px-1">統合ツール直接起動</div>
+                      <div className="text-[11px] font-medium opacity-50 mb-2 px-1">
+                        {isJa ? '統合ツール直接起動' : 'Integrated Tools'}
+                      </div>
                       <div className={`divide-y ${isLight ? 'divide-slate-200/70' : 'divide-white/[0.07]'}`}>
                         {CONSOLIDATED_TOOL_SHORTCUTS.map((tool) => (
                           <button
@@ -739,9 +779,11 @@ export function StartMenu({ open, onClose }: Props) {
                           >
                             <div className="flex items-center gap-2.5 min-w-0">
                               <Icon name={tool.icon} size={14} className="os-accent-text shrink-0" fluent={false} />
-                              <span className="text-xs truncate">{tool.label}</span>
+                              <span className="text-xs truncate">{isJa ? tool.labelJa : tool.labelEn}</span>
                             </div>
-                            <span className="text-[10px] font-mono opacity-45 shrink-0">{tool.parentLabel}</span>
+                            <span className="text-[10px] font-mono opacity-45 shrink-0">
+                              {getLocalizedAppTitle(tool.parentAppId, language)}
+                            </span>
                           </button>
                         ))}
                       </div>
@@ -760,7 +802,7 @@ export function StartMenu({ open, onClose }: Props) {
                       {userInitial}
                     </div>
                     <span className="font-medium">{userName}</span>
-                    <span className="text-[10px] font-mono opacity-45">GlassiumOS 5 u4 · GlasispectUI</span>
+                    <span className="text-[10px] font-mono opacity-45">GlassiumOS 5 u5 · GlasispectUI</span>
                   </button>
 
                   <div className="flex items-center gap-4">
@@ -768,7 +810,7 @@ export function StartMenu({ open, onClose }: Props) {
                       type="button"
                       onClick={() => { openApp('game', { payload: { gameId: 'maze' } }); onClose(); }}
                       className="text-[10px] font-mono text-cyan-300 hover:text-cyan-200 transition flex items-center gap-1"
-                      title="3DMaze デイリーチャレンジ最高記録"
+                      title={isJa ? '3DMaze デイリーチャレンジ最高記録' : '3DMaze Daily Challenge Best'}
                     >
                       <Icon name="Compass" size={12} fluent={false} />
                       <span>
@@ -789,7 +831,7 @@ export function StartMenu({ open, onClose }: Props) {
                       className="opacity-70 hover:opacity-100 transition flex items-center gap-1"
                     >
                       <Icon name="Settings" size={13} fluent={false} />
-                      <span>設定</span>
+                      <span>{getLocalizedAppTitle('settings', language)}</span>
                     </button>
                     <button
                       type="button"
@@ -797,7 +839,7 @@ export function StartMenu({ open, onClose }: Props) {
                       className="text-rose-400 hover:text-rose-300 transition flex items-center gap-1"
                     >
                       <Icon name="Power" size={13} fluent={false} />
-                      <span>ロック</span>
+                      <span>{isJa ? 'ロック' : 'Lock'}</span>
                     </button>
                   </div>
                 </div>
@@ -852,7 +894,7 @@ export function StartMenu({ open, onClose }: Props) {
                           launchSearchResult(searchResults[0]);
                         }
                       }}
-                      placeholder="アプリ、設定、ドキュメントを検索"
+                      placeholder={isJa ? 'アプリ、設定、ドキュメントを検索' : 'Search apps, settings, documents'}
                       className={`flex-1 bg-transparent text-xs sm:text-sm outline-none ${
                         isLight ? 'text-slate-900 placeholder:text-slate-400' : 'text-white/95 placeholder:text-white/40'
                       }`}
@@ -882,7 +924,7 @@ export function StartMenu({ open, onClose }: Props) {
                         className="space-y-2 py-1"
                       >
                         <div className="text-xs font-semibold opacity-65 px-1">
-                          検索結果 ({searchResults.length})
+                          {isJa ? `検索結果 (${searchResults.length})` : `Search Results (${searchResults.length})`}
                         </div>
                         {searchResults.length > 0 ? (
                           <div className="space-y-1">
@@ -904,8 +946,12 @@ export function StartMenu({ open, onClose }: Props) {
                                   </div>
                                   <div className="text-[10px] opacity-50">
                                     {result.type === 'app'
-                                      ? 'システム アプリケーション'
-                                      : `ファイル · ${result.filePath?.join('/') || '/'}`}
+                                      ? isJa
+                                        ? 'システムアプリケーション'
+                                        : 'System Application'
+                                      : isJa
+                                      ? `ファイル · ${result.filePath?.join('/') || '/'}`
+                                      : `File · ${result.filePath?.join('/') || '/'}`}
                                   </div>
                                 </div>
                                 <Icon
@@ -919,7 +965,7 @@ export function StartMenu({ open, onClose }: Props) {
                           </div>
                         ) : (
                           <div className="py-12 text-center text-xs opacity-45">
-                            一致するアプリやドキュメントが見つかりませんでした
+                            {isJa ? '一致するアプリやドキュメントが見つかりませんでした' : 'No matching apps or documents found'}
                           </div>
                         )}
                       </motion.div>
@@ -933,7 +979,9 @@ export function StartMenu({ open, onClose }: Props) {
                         className="space-y-2 py-1"
                       >
                         <div className="flex items-center justify-between mb-3 px-1">
-                          <span className="text-xs font-semibold">すべてのアプリ ({sortedAllApps.length})</span>
+                          <span className="text-xs font-semibold">
+                            {isJa ? `すべてのアプリ (${sortedAllApps.length})` : `All Apps (${sortedAllApps.length})`}
+                          </span>
                           <button
                             type="button"
                             onClick={() => setAllProgramsView(false)}
@@ -944,7 +992,7 @@ export function StartMenu({ open, onClose }: Props) {
                             }`}
                           >
                             <Icon name="ChevronLeft" size={12} fluent={false} />
-                            <span>戻る</span>
+                            <span>{isJa ? '戻る' : 'Back'}</span>
                           </button>
                         </div>
 
@@ -978,7 +1026,7 @@ export function StartMenu({ open, onClose }: Props) {
                       >
                         {/* 1. Pinned Section Header */}
                         <div className="flex items-center justify-between mb-2 px-2">
-                          <span className="text-xs font-semibold">ピン留め済み</span>
+                          <span className="text-xs font-semibold">{isJa ? 'ピン留め済み' : 'Pinned'}</span>
                           <button
                             type="button"
                             onClick={() => setAllProgramsView(true)}
@@ -988,7 +1036,7 @@ export function StartMenu({ open, onClose }: Props) {
                                 : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/10 text-white/90'
                             }`}
                           >
-                            <span>すべてのアプリ</span>
+                            <span>{isJa ? 'すべてのアプリ' : 'All Apps'}</span>
                             <Icon name="ChevronRight" size={12} fluent={false} />
                           </button>
                         </div>
@@ -1014,9 +1062,9 @@ export function StartMenu({ open, onClose }: Props) {
                           ))}
                         </div>
 
-                        {/* 2. Recommended (おすすめ) Section Header */}
+                        {/* 2. Recommended Section Header */}
                         <div className="flex items-center justify-between mb-2 px-2">
-                          <span className="text-xs font-semibold">おすすめ</span>
+                          <span className="text-xs font-semibold">{isJa ? 'おすすめ' : 'Recommended'}</span>
                           <button
                             type="button"
                             onClick={() => setAllProgramsView(true)}
@@ -1026,7 +1074,7 @@ export function StartMenu({ open, onClose }: Props) {
                                 : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/10 text-white/90'
                             }`}
                           >
-                            <span>さらに表示</span>
+                            <span>{isJa ? 'さらに表示' : 'More'}</span>
                             <Icon name="ChevronRight" size={12} fluent={false} />
                           </button>
                         </div>
@@ -1053,8 +1101,8 @@ export function StartMenu({ open, onClose }: Props) {
                                 <Icon name={item.icon} size={26} />
                               </div>
                               <div className="min-w-0 flex-1">
-                                <div className="text-xs font-medium truncate">{item.title}</div>
-                                <div className="text-[10px] opacity-50 truncate">{item.subtitle}</div>
+                                <div className="text-xs font-medium truncate">{isJa ? item.titleJa : item.titleEn}</div>
+                                <div className="text-[10px] opacity-50 truncate">{isJa ? item.subtitleJa : item.subtitleEn}</div>
                               </div>
                             </button>
                           ))}
@@ -1101,7 +1149,7 @@ export function StartMenu({ open, onClose }: Props) {
                           ? 'text-slate-600 hover:bg-slate-900/5 hover:text-slate-900'
                           : 'text-white/75 hover:bg-white/10 hover:text-white'
                       }`}
-                      title="電源オプション"
+                      title={isJa ? '電源オプション' : 'Power Options'}
                     >
                       <Icon name="Power" size={16} fluent={false} />
                     </button>
@@ -1131,7 +1179,7 @@ export function StartMenu({ open, onClose }: Props) {
                             }`}
                           >
                             <Icon name="Moon" size={14} className="os-accent-text" fluent={false} />
-                            <span>スリープ / ロック</span>
+                            <span>{isJa ? 'スリープ / ロック' : 'Sleep / Lock'}</span>
                           </button>
                           <button
                             type="button"
@@ -1145,7 +1193,7 @@ export function StartMenu({ open, onClose }: Props) {
                             }`}
                           >
                             <Icon name="RotateCcw" size={14} className="text-amber-500" fluent={false} />
-                            <span>再起動</span>
+                            <span>{isJa ? '再起動' : 'Restart'}</span>
                           </button>
                           <button
                             type="button"
@@ -1157,7 +1205,7 @@ export function StartMenu({ open, onClose }: Props) {
                             className="w-full flex items-center gap-2.5 px-3 py-2 rounded-md hover:bg-rose-500/15 text-xs text-rose-500 transition text-left"
                           >
                             <Icon name="Power" size={14} className="text-rose-500" fluent={false} />
-                            <span>シャットダウン</span>
+                            <span>{isJa ? 'シャットダウン' : 'Shut Down'}</span>
                           </button>
                         </motion.div>
                       )}

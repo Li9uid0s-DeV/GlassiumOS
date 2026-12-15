@@ -60,10 +60,12 @@ export function AppStoreApp() {
     applyThemeConfig,
     isThemeInstalled,
     theme,
+    language,
     resolvedAccentHex,
     playSound,
   } = useOS();
 
+  const isJa = language === 'ja';
   const isLight = theme === 'light';
   const [nav, setNav] = useState<StoreNavId>('home');
   const [query, setQuery] = useState('');
@@ -73,9 +75,11 @@ export function AppStoreApp() {
   const [downloadStage, setDownloadStage] = useState<Record<string, string>>({});
 
   // TSX App Upload State
-  const [tsxAppName, setTsxAppName] = useState('マイ Glassium アプリ');
+  const [tsxAppName, setTsxAppName] = useState(isJa ? 'マイ Glassium アプリ' : 'My Glassium App');
   const [tsxAppAuthor, setTsxAppAuthor] = useState('Developer');
-  const [tsxAppDesc, setTsxAppDesc] = useState('GlassiumOS 用に作成された .tsx アプリ');
+  const [tsxAppDesc, setTsxAppDesc] = useState(
+    isJa ? 'GlassiumOS 用に作成された .tsx アプリ' : 'Custom .tsx app built for GlassiumOS'
+  );
   const [tsxSourceCode, setTsxSourceCode] = useState(DEFAULT_SAMPLE_TSX_CODE);
   const [tsxFileName, setTsxFileName] = useState('CustomApp.tsx');
   const [tsxStatusBanner, setTsxStatusBanner] = useState('');
@@ -95,7 +99,10 @@ export function AppStoreApp() {
     if (downloadProgress[id] !== undefined) return;
     playSound('click');
     setDownloadProgress((prev) => ({ ...prev, [id]: 4 }));
-    setDownloadStage((prev) => ({ ...prev, [id]: 'パッケージを取得中...' }));
+    setDownloadStage((prev) => ({
+      ...prev,
+      [id]: isJa ? 'パッケージを取得中...' : 'Fetching package...',
+    }));
 
     let current = 4;
     const timer = window.setInterval(() => {
@@ -103,7 +110,10 @@ export function AppStoreApp() {
       if (current >= 100) {
         window.clearInterval(timer);
         setDownloadProgress((prev) => ({ ...prev, [id]: 100 }));
-        setDownloadStage((prev) => ({ ...prev, [id]: 'インストール完了' }));
+        setDownloadStage((prev) => ({
+          ...prev,
+          [id]: isJa ? 'インストール完了' : 'Installed',
+        }));
         window.setTimeout(() => {
           onDone();
           setDownloadProgress((prev) => {
@@ -121,7 +131,14 @@ export function AppStoreApp() {
         setDownloadProgress((prev) => ({ ...prev, [id]: current }));
         setDownloadStage((prev) => ({
           ...prev,
-          [id]: current < 70 ? `ダウンロード中 (${current}%)` : `展開・登録中 (${current}%)`,
+          [id]:
+            current < 70
+              ? isJa
+                ? `ダウンロード中 (${current}%)`
+                : `Downloading (${current}%)`
+              : isJa
+              ? `展開・登録中 (${current}%)`
+              : `Installing (${current}%)`,
         }));
       }
     }, 130);
@@ -150,7 +167,7 @@ export function AppStoreApp() {
     const reader = new FileReader();
     reader.onload = () => {
       setTsxSourceCode(String(reader.result || ''));
-      setTsxStatusBanner(`${file.name} を読み込みました`);
+      setTsxStatusBanner(isJa ? `${file.name} を読み込みました` : `Loaded ${file.name}`);
     };
     reader.readAsText(file);
   };
@@ -163,12 +180,13 @@ export function AppStoreApp() {
       id: newId,
       name: tsxAppName.trim(),
       author: tsxAppAuthor.trim() || 'Developer',
-      description: tsxAppDesc.trim() || 'GlassiumOS 用 .tsx アプリケーション',
+      description:
+        tsxAppDesc.trim() || (isJa ? 'GlassiumOS 用 .tsx アプリケーション' : '.tsx app for GlassiumOS'),
       category: 'utilities',
       icon: 'tsxrunner',
       rating: 5.0,
       size: `${Math.max(1, Math.round(tsxSourceCode.length / 1024))} KB`,
-      version: '5.0 u4',
+      version: '5.0 u5',
       tsxSource: tsxSourceCode,
       fileName: tsxFileName,
     };
@@ -176,7 +194,11 @@ export function AppStoreApp() {
     startDownloadWithProgress('tsx-upload-btn', () => {
       installApp(newStoreApp);
       launchInstalledApp(newId);
-      setTsxStatusBanner(`「${newStoreApp.name}」をインストールして起動しました`);
+      setTsxStatusBanner(
+        isJa
+          ? `「${newStoreApp.name}」をインストールして起動しました`
+          : `Installed and launched "${newStoreApp.name}"`
+      );
     });
   };
 
@@ -193,14 +215,14 @@ export function AppStoreApp() {
         name: customName.trim(),
         url,
         description: customDesc.trim() || `Web Application (${url})`,
-        author: 'Custom Package',
+        author: isJa ? 'カスタムパッケージ' : 'Custom Package',
         category: customCategory,
         icon: customIcon,
       });
       setCustomName('');
       setCustomUrl('');
       setCustomDesc('');
-      setCustomSuccess('Webアプリを追加しました');
+      setCustomSuccess(isJa ? 'Webアプリを追加しました' : 'Web app added');
       setTimeout(() => setCustomSuccess(''), 3000);
     });
   };
@@ -216,6 +238,7 @@ export function AppStoreApp() {
         return (
           app.name.toLowerCase().includes(q) ||
           app.description.toLowerCase().includes(q) ||
+          (app.descriptionEn && app.descriptionEn.toLowerCase().includes(q)) ||
           app.author.toLowerCase().includes(q)
         );
       }
@@ -228,11 +251,12 @@ export function AppStoreApp() {
     [storeCatalog]
   );
 
-  // Render Microsoft Store-style App Card with animated Download Progress Bar
+  // Render App Card with animated Download Progress Bar
   const renderAppCard = (app: StoreApp) => {
     const installed = isInstalled(app.id);
     const prog = downloadProgress[app.id];
     const isDownloading = prog !== undefined;
+    const descText = isJa ? app.description : app.descriptionEn || app.description;
 
     return (
       <div
@@ -253,9 +277,7 @@ export function AppStoreApp() {
               <span className="text-[10px] font-mono opacity-55 shrink-0">★ {app.rating}</span>
             </div>
             <div className="text-[11px] opacity-55 truncate">{app.author}</div>
-            <p className="text-xs opacity-75 line-clamp-2 mt-1 leading-relaxed">
-              {app.description}
-            </p>
+            <p className="text-xs opacity-75 line-clamp-2 mt-1 leading-relaxed">{descText}</p>
           </div>
         </div>
 
@@ -264,7 +286,7 @@ export function AppStoreApp() {
           <div className="space-y-1.5 pt-1">
             <div className="flex items-center justify-between text-[11px] font-mono">
               <span style={{ color: resolvedAccentHex }} className="font-bold">
-                {downloadStage[app.id] || 'ダウンロード中...'}
+                {downloadStage[app.id] || (isJa ? 'ダウンロード中...' : 'Downloading...')}
               </span>
               <span className="opacity-70">{prog}%</span>
             </div>
@@ -292,14 +314,14 @@ export function AppStoreApp() {
                     style={{ backgroundColor: resolvedAccentHex }}
                     className="px-3.5 py-1.5 rounded-lg text-white text-xs font-bold shadow-xs hover:opacity-95 transition"
                   >
-                    開く
+                    {isJa ? '開く' : 'Open'}
                   </button>
                   <button
                     type="button"
                     onClick={() => uninstallApp(app.id)}
                     className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-xs opacity-75 hover:opacity-100 transition"
                   >
-                    削除
+                    {isJa ? '削除' : 'Remove'}
                   </button>
                 </>
               ) : (
@@ -309,7 +331,7 @@ export function AppStoreApp() {
                   style={{ backgroundColor: resolvedAccentHex }}
                   className="px-4 py-1.5 rounded-lg text-white text-xs font-bold shadow-xs hover:opacity-95 transition"
                 >
-                  入手
+                  {isJa ? '入手' : 'Get'}
                 </button>
               )}
             </div>
@@ -325,9 +347,7 @@ export function AppStoreApp() {
         isLight ? 'bg-slate-100 text-slate-900' : 'bg-[#0c0f16] text-white'
       }`}
     >
-      {/* ===================================================================
-          LEFT RAIL (Microsoft Store Vertical Navigation Rail)
-         =================================================================== */}
+      {/* LEFT RAIL */}
       <aside
         className={`w-52 border-r flex flex-col justify-between p-2.5 shrink-0 ${
           isLight ? 'bg-white border-slate-200' : 'apple-liquid-glass border-white/10'
@@ -343,21 +363,25 @@ export function AppStoreApp() {
             </div>
             <div>
               <div className="text-xs font-extrabold tracking-tight">Glassium Store</div>
-              <div className="text-[10px] opacity-50 font-mono">GlassiumOS 5 u4</div>
+              <div className="text-[10px] opacity-50 font-mono">GlassiumOS 5 u5</div>
             </div>
           </div>
 
           {(
             [
-              { id: 'home', label: 'ホーム', icon: 'Home' },
-              { id: 'office', label: 'オフィス (Sheet/Stage/Note)', icon: 'glassexcel' },
-              { id: 'audio', label: '立体音響 & EQ', icon: 'sonicstudio' },
-              { id: 'apps', label: 'すべてのアプリ', icon: 'LayoutGrid' },
-              { id: 'games', label: 'ゲーム', icon: 'Gamepad2' },
-              { id: 'themes', label: 'テーマ & 外観', icon: 'Palette' },
-              { id: 'tsx', label: '.tsx アプリを公開/追加', icon: 'tsxrunner' },
-              { id: 'custom', label: 'Webアプリ追加', icon: 'Globe' },
-              { id: 'library', label: `ライブラリ (${installedApps.length})`, icon: 'FolderOpen' },
+              { id: 'home', label: isJa ? 'ホーム' : 'Home', icon: 'Home' },
+              { id: 'office', label: isJa ? 'オフィス' : 'Office Suite', icon: 'glassexcel' },
+              { id: 'audio', label: isJa ? '立体音響・EQ' : '3D Audio & EQ', icon: 'sonicstudio' },
+              { id: 'apps', label: isJa ? 'すべてのアプリ' : 'All Apps', icon: 'LayoutGrid' },
+              { id: 'games', label: isJa ? 'ゲーム' : 'Games', icon: 'Gamepad2' },
+              { id: 'themes', label: isJa ? 'テーマ・外観' : 'Themes & Looks', icon: 'Palette' },
+              { id: 'tsx', label: isJa ? '.tsx アプリを公開' : 'Publish .tsx App', icon: 'tsxrunner' },
+              { id: 'custom', label: isJa ? 'Webアプリ追加' : 'Add Web App', icon: 'Globe' },
+              {
+                id: 'library',
+                label: isJa ? `ライブラリ (${installedApps.length})` : `Library (${installedApps.length})`,
+                icon: 'FolderOpen',
+              },
             ] as { id: StoreNavId; label: string; icon: string }[]
           ).map((item) => {
             const active = nav === item.id;
@@ -389,14 +413,12 @@ export function AppStoreApp() {
         </div>
 
         <div className="p-2.5 rounded-xl bg-white/[0.04] border border-white/10 text-[10px] opacity-65 space-y-0.5">
-          <div className="font-bold">GlassiumOS 5 u4 Store</div>
-          <div>.tsx コンポーネント実行対応</div>
+          <div className="font-bold">GlassiumOS 5 u5 Store</div>
+          <div>{isJa ? '.tsx コンポーネント実行対応' : 'Supports .tsx component runtime'}</div>
         </div>
       </aside>
 
-      {/* ===================================================================
-          RIGHT MAIN STAGE (Microsoft Store Header + Content)
-         =================================================================== */}
+      {/* RIGHT MAIN STAGE */}
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
         {/* Top Search Bar */}
         <header
@@ -412,7 +434,11 @@ export function AppStoreApp() {
                 setQuery(e.target.value);
                 if (nav !== 'apps' && nav !== 'home') setNav('apps');
               }}
-              placeholder="アプリ、オフィス、立体音響、テーマを検索..."
+              placeholder={
+                isJa
+                  ? 'アプリ、オフィス、立体音響、テーマを検索...'
+                  : 'Search apps, office, 3D audio, themes...'
+              }
               className="w-full bg-transparent text-xs outline-none"
             />
             {query && (
@@ -430,27 +456,28 @@ export function AppStoreApp() {
               className="px-3.5 py-1.5 rounded-xl text-white text-xs font-bold shadow flex items-center gap-1.5"
             >
               <Icon name="Code" size={14} />
-              <span>.tsx アプリをアップロード</span>
+              <span>{isJa ? '.tsx アプリをアップロード' : 'Upload .tsx App'}</span>
             </button>
           </div>
         </header>
 
         {/* Scrollable Store Content */}
         <div className="flex-1 overflow-y-auto p-6 space-y-8">
-          {/* 1. HOME VIEW (Microsoft Store Hero Banner + Featured Office & Audio Suite + Catalog) */}
+          {/* 1. HOME VIEW */}
           {nav === 'home' && (
             <>
-              {/* Hero Banner */}
               <div className="relative rounded-3xl overflow-hidden border border-white/20 bg-gradient-to-r from-indigo-900 via-slate-900 to-cyan-950 p-7 sm:p-8 text-white shadow-2xl">
                 <div className="max-w-2xl space-y-3 relative z-10">
                   <div className="inline-flex items-center gap-2 px-3 py-0.5 rounded-full bg-white/15 text-[11px] font-mono font-bold">
-                    <span>NEW IN GLASSIUMOS 5 u4</span>
+                    <span>NEW IN GLASSIUMOS 5 u5</span>
                   </div>
                   <h1 className="text-2xl sm:text-4xl font-black tracking-tight">
-                    Glassium Office &amp; Sonic 3D スイート
+                    {isJa ? 'Glassium Office & Sonic 3D スイート' : 'Glassium Office & Sonic 3D Suite'}
                   </h1>
                   <p className="text-xs sm:text-sm text-white/80 leading-relaxed">
-                    表計算「Glassium Sheet」、プレゼン「Glassium Stage」、デジタルノート「Glassium Note」、およびOS全体の音を立体音響・10バンドEQで調整する「Glassium Sonic 3D」をApp Storeからプログレスバー付きでダウンロードして利用できます。
+                    {isJa
+                      ? '表計算「Glassium Sheet」、プレゼン「Glassium Stage」、デジタルノート「Glassium Note」、およびOS全体の音を立体音響・10バンドEQで調整する「Glassium Sonic 3D」をApp Storeからプログレスバー付きでダウンロードして利用できます。'
+                      : 'Download Glassium Sheet, Glassium Stage, Glassium Note, and Glassium Sonic 3D spatial audio & 10-band EQ right from the App Store.'}
                   </p>
                   <div className="flex flex-wrap gap-2.5 pt-2">
                     <button
@@ -459,14 +486,14 @@ export function AppStoreApp() {
                       style={{ backgroundColor: resolvedAccentHex }}
                       className="px-5 py-2 rounded-xl text-white text-xs font-bold shadow-lg"
                     >
-                      オフィススイートを入手
+                      {isJa ? 'オフィススイートを入手' : 'Get Office Suite'}
                     </button>
                     <button
                       type="button"
                       onClick={() => setNav('tsx')}
                       className="px-4 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold"
                     >
-                      自作 .tsx アプリを追加
+                      {isJa ? '自作 .tsx アプリを追加' : 'Add Custom .tsx App'}
                     </button>
                   </div>
                 </div>
@@ -477,10 +504,14 @@ export function AppStoreApp() {
                 <div className="flex items-center justify-between">
                   <div>
                     <h2 className="text-base sm:text-lg font-extrabold">
-                      注目: オフィス &amp; 3Dオーディオ (GlassiumOS 5 u4)
+                      {isJa
+                        ? '注目: オフィス & 3Dオーディオ'
+                        : 'Featured: Office & 3D Audio'}
                     </h2>
                     <p className="text-xs opacity-60">
-                      Excel / PowerPoint / OneNote 互換スイートと OS全体立体音響・EQ（ダウンロード後にデスクトップとスタートメニューへ追加されます）
+                      {isJa
+                        ? '表計算・プレゼン・ノートとOS全体立体音響・EQ（入手後デスクトップとスタートメニューに追加されます）'
+                        : 'Spreadsheets, presentations, notes, and system-wide spatial audio & EQ.'}
                     </p>
                   </div>
                 </div>
@@ -491,7 +522,9 @@ export function AppStoreApp() {
 
               {/* Section: All Apps */}
               <section className="space-y-3">
-                <h2 className="text-base sm:text-lg font-extrabold">すべてのアプリ &amp; ゲーム</h2>
+                <h2 className="text-base sm:text-lg font-extrabold">
+                  {isJa ? 'すべてのアプリ & ゲーム' : 'All Apps & Games'}
+                </h2>
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                   {filteredCatalog.map(renderAppCard)}
                 </div>
@@ -499,21 +532,31 @@ export function AppStoreApp() {
             </>
           )}
 
-          {/* 2. CATEGORY VIEWS (Office / Audio / Apps / Games) */}
+          {/* 2. CATEGORY VIEWS */}
           {(nav === 'office' || nav === 'audio' || nav === 'apps' || nav === 'games') && (
             <section className="space-y-4">
               <div>
                 <h1 className="text-xl font-extrabold">
                   {nav === 'office'
-                    ? 'Glassium Office (Sheet / Stage / Note)'
+                    ? isJa
+                      ? 'Glassium Office スイート'
+                      : 'Glassium Office Suite'
                     : nav === 'audio'
-                    ? '立体音響 & イコライザー (Glassium Sonic 3D)'
+                    ? isJa
+                      ? '立体音響 & イコライザー'
+                      : '3D Spatial Audio & Equalizer'
                     : nav === 'games'
-                    ? 'ゲーム'
-                    : 'すべてのアプリケーション'}
+                    ? isJa
+                      ? 'ゲーム'
+                      : 'Games'
+                    : isJa
+                    ? 'すべてのアプリケーション'
+                    : 'All Applications'}
                 </h1>
                 <p className="text-xs opacity-60 mt-0.5">
-                  「入手」ボタンを押すとプログレスバー付きでダウンロード・インストールされます
+                  {isJa
+                    ? '「入手」ボタンを押すとプログレスバー付きでダウンロード・インストールされます'
+                    : 'Click Get to download and install directly into GlassiumOS.'}
                 </p>
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -526,9 +569,13 @@ export function AppStoreApp() {
           {nav === 'themes' && (
             <section className="space-y-4">
               <div>
-                <h1 className="text-xl font-extrabold">テーマ &amp; 外観プリセット</h1>
+                <h1 className="text-xl font-extrabold">
+                  {isJa ? 'テーマ & 外観プリセット' : 'Themes & Appearance Presets'}
+                </h1>
                 <p className="text-xs opacity-60 mt-0.5">
-                  シェルレイアウトと壁紙テーマをダウンロードして適用します
+                  {isJa
+                    ? 'シェルレイアウトと壁紙テーマをダウンロードして適用します'
+                    : 'Download and apply complete shell layouts and wallpaper presets.'}
                 </p>
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -546,8 +593,12 @@ export function AppStoreApp() {
                           className={`w-16 h-12 rounded-xl bg-gradient-to-br ${t.previewGradient} border border-white/20 shrink-0`}
                         />
                         <div className="min-w-0">
-                          <div className="text-sm font-bold truncate">{t.name}</div>
-                          <div className="text-xs opacity-65 truncate">{t.descriptionJa}</div>
+                          <div className="text-sm font-bold truncate">
+                            {isJa ? t.nameJa : t.name}
+                          </div>
+                          <div className="text-xs opacity-65 truncate">
+                            {isJa ? t.descriptionJa : t.description}
+                          </div>
                         </div>
                       </div>
 
@@ -555,7 +606,7 @@ export function AppStoreApp() {
                         <div className="space-y-1">
                           <div className="flex justify-between text-[11px] font-mono">
                             <span style={{ color: resolvedAccentHex }}>
-                              {downloadStage[t.id] || 'ダウンロード中...'}
+                              {downloadStage[t.id] || (isJa ? 'ダウンロード中...' : 'Downloading...')}
                             </span>
                             <span>{prog}%</span>
                           </div>
@@ -576,14 +627,20 @@ export function AppStoreApp() {
                                 style={{ backgroundColor: resolvedAccentHex }}
                                 className="px-3.5 py-1.5 rounded-lg text-white text-xs font-bold"
                               >
-                                {isCurrent ? '適用中' : '適用'}
+                                {isCurrent
+                                  ? isJa
+                                    ? '適用中'
+                                    : 'Active'
+                                  : isJa
+                                  ? '適用'
+                                  : 'Apply'}
                               </button>
                               <button
                                 type="button"
                                 onClick={() => uninstallTheme(t.id)}
                                 className="px-3 py-1.5 rounded-lg bg-white/10 text-xs"
                               >
-                                削除
+                                {isJa ? '削除' : 'Remove'}
                               </button>
                             </>
                           ) : (
@@ -593,7 +650,7 @@ export function AppStoreApp() {
                               style={{ backgroundColor: resolvedAccentHex }}
                               className="px-4 py-1.5 rounded-lg text-white text-xs font-bold"
                             >
-                              入手して適用
+                              {isJa ? '入手して適用' : 'Get & Apply'}
                             </button>
                           )}
                         </div>
@@ -610,17 +667,23 @@ export function AppStoreApp() {
             <section className="max-w-3xl space-y-5">
               <div className="border-b border-white/10 pb-3">
                 <h1 className="text-xl font-extrabold">
-                  GlassiumOS 用 .tsx アプリのアップロード・登録
+                  {isJa
+                    ? 'GlassiumOS 用 .tsx アプリのアップロード・登録'
+                    : 'Upload & Register .tsx App for GlassiumOS'}
                 </h1>
                 <p className="text-xs opacity-65 mt-1">
-                  React / TypeScript (`.tsx`) で作成されたアプリケーションファイルをアップロードするか、コードを貼り付けて GlassiumOS のネイティブアプリとして追加・起動できます。
+                  {isJa
+                    ? 'React / TypeScript (`.tsx`) で作成されたアプリケーションファイルをアップロードするか、コードを貼り付けて GlassiumOS のネイティブアプリとして追加・起動できます。'
+                    : 'Upload a React / TypeScript (.tsx) component file or paste code below to install and launch it as a native GlassiumOS app.'}
                 </p>
               </div>
 
               <form onSubmit={handlePublishTsxApp} className="space-y-4">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-xs font-semibold mb-1">アプリ名</label>
+                    <label className="block text-xs font-semibold mb-1">
+                      {isJa ? 'アプリ名' : 'App Name'}
+                    </label>
                     <input
                       required
                       value={tsxAppName}
@@ -629,7 +692,9 @@ export function AppStoreApp() {
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold mb-1">制作者名</label>
+                    <label className="block text-xs font-semibold mb-1">
+                      {isJa ? '制作者名' : 'Author'}
+                    </label>
                     <input
                       value={tsxAppAuthor}
                       onChange={(e) => setTsxAppAuthor(e.target.value)}
@@ -639,7 +704,9 @@ export function AppStoreApp() {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold mb-1">アプリの説明</label>
+                  <label className="block text-xs font-semibold mb-1">
+                    {isJa ? 'アプリの説明' : 'Description'}
+                  </label>
                   <input
                     value={tsxAppDesc}
                     onChange={(e) => setTsxAppDesc(e.target.value)}
@@ -649,7 +716,9 @@ export function AppStoreApp() {
 
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <label className="text-xs font-semibold">
-                    .tsx ファイルを選択 または 下のエディタにコードを入力
+                    {isJa
+                      ? '.tsx ファイルを選択 または 下のエディタにコードを入力'
+                      : 'Select a .tsx file or enter code in the editor below'}
                   </label>
                   <div className="flex items-center gap-2">
                     <input
@@ -664,7 +733,7 @@ export function AppStoreApp() {
                       onClick={() => tsxFileInputRef.current?.click()}
                       className="px-3.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold"
                     >
-                      ファイルを選択 (.tsx)
+                      {isJa ? 'ファイルを選択 (.tsx)' : 'Choose File (.tsx)'}
                     </button>
                   </div>
                 </div>
@@ -681,7 +750,8 @@ export function AppStoreApp() {
                   <div className="space-y-1">
                     <div className="flex justify-between text-xs font-mono">
                       <span style={{ color: resolvedAccentHex }}>
-                        {downloadStage['tsx-upload-btn'] || 'パッケージ登録中...'}
+                        {downloadStage['tsx-upload-btn'] ||
+                          (isJa ? 'パッケージ登録中...' : 'Registering package...')}
                       </span>
                       <span>{downloadProgress['tsx-upload-btn']}%</span>
                     </div>
@@ -704,7 +774,7 @@ export function AppStoreApp() {
                     style={{ backgroundColor: resolvedAccentHex }}
                     className="px-5 py-2 rounded-xl text-white text-xs font-bold shadow-lg"
                   >
-                    ストアに登録して起動
+                    {isJa ? 'ストアに登録して起動' : 'Install & Launch'}
                   </button>
                 </div>
               </form>
@@ -714,15 +784,19 @@ export function AppStoreApp() {
           {/* 5. CUSTOM WEB APP VIEW */}
           {nav === 'custom' && (
             <section className="max-w-2xl space-y-4">
-              <h1 className="text-xl font-extrabold">Web アプリケーション追加</h1>
+              <h1 className="text-xl font-extrabold">
+                {isJa ? 'Web アプリケーション追加' : 'Add Web Application'}
+              </h1>
               <form onSubmit={handleAddCustomApp} className="space-y-4">
                 <div>
-                  <label className="block text-xs font-semibold mb-1">アプリ名</label>
+                  <label className="block text-xs font-semibold mb-1">
+                    {isJa ? 'アプリ名' : 'App Name'}
+                  </label>
                   <input
                     required
                     value={customName}
                     onChange={(e) => setCustomName(e.target.value)}
-                    placeholder="例: My Web App"
+                    placeholder={isJa ? '例: My Web App' : 'e.g. My Web App'}
                     className="w-full rounded-xl bg-white/[0.06] border border-white/15 px-3 py-2 text-xs outline-none"
                   />
                 </div>
@@ -737,7 +811,9 @@ export function AppStoreApp() {
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold mb-1">説明</label>
+                  <label className="block text-xs font-semibold mb-1">
+                    {isJa ? '説明' : 'Description'}
+                  </label>
                   <input
                     value={customDesc}
                     onChange={(e) => setCustomDesc(e.target.value)}
@@ -767,7 +843,11 @@ export function AppStoreApp() {
                     checked={useJsDelivr}
                     onChange={(e) => setUseJsDelivr(e.target.checked)}
                   />
-                  <span>GitHub URLをjsDelivr CDNへ自動変換する</span>
+                  <span>
+                    {isJa
+                      ? 'GitHub URLをjsDelivr CDNへ自動変換する'
+                      : 'Automatically convert GitHub URLs to jsDelivr CDN'}
+                  </span>
                 </label>
                 <div className="flex items-center justify-between">
                   <span className="text-xs text-emerald-400">{customSuccess}</span>
@@ -776,7 +856,7 @@ export function AppStoreApp() {
                     style={{ backgroundColor: resolvedAccentHex }}
                     className="px-5 py-2 rounded-xl text-white text-xs font-bold"
                   >
-                    インストール
+                    {isJa ? 'インストール' : 'Install'}
                   </button>
                 </div>
               </form>
@@ -787,11 +867,13 @@ export function AppStoreApp() {
           {nav === 'library' && (
             <section className="space-y-4">
               <h1 className="text-xl font-extrabold">
-                インストール済みライブラリ ({installedApps.length}件)
+                {isJa
+                  ? `インストール済みライブラリ (${installedApps.length}件)`
+                  : `Installed Library (${installedApps.length})`}
               </h1>
               {installedApps.length === 0 ? (
                 <div className="py-12 text-center text-xs opacity-55">
-                  インストール済みのアプリはまだありません
+                  {isJa ? 'インストール済みのアプリはまだありません' : 'No installed apps yet'}
                 </div>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -816,14 +898,14 @@ export function AppStoreApp() {
                           style={{ backgroundColor: resolvedAccentHex }}
                           className="px-3.5 py-1.5 rounded-lg text-white text-xs font-bold"
                         >
-                          起動
+                          {isJa ? '起動' : 'Launch'}
                         </button>
                         <button
                           type="button"
                           onClick={() => uninstallApp(app.id)}
                           className="px-2.5 py-1.5 rounded-lg bg-white/10 text-xs"
                         >
-                          削除
+                          {isJa ? '削除' : 'Remove'}
                         </button>
                       </div>
                     </div>

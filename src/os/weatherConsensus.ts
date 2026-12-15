@@ -49,25 +49,25 @@ export interface WeatherConsensusResult {
 // Convert Open-Meteo WMO weather code to unified WeatherConditionKey
 export function wmoCodeToCondition(code: number): { condition: WeatherConditionKey; labelJa: string; icon: string } {
   if (code === 0) {
-    return { condition: 'Sunny', labelJa: '快晴 (Clear)', icon: 'Sun' };
+    return { condition: 'Sunny', labelJa: '快晴', icon: 'Sun' };
   }
   if (code === 1 || code === 2) {
     return { condition: 'Sunny', labelJa: '晴れ / 薄曇り', icon: 'Sun' };
   }
   if (code === 3) {
-    return { condition: 'Cloudy', labelJa: '曇り (Overcast)', icon: 'Cloud' };
+    return { condition: 'Cloudy', labelJa: '曇り', icon: 'Cloud' };
   }
   if (code >= 45 && code <= 48) {
-    return { condition: 'Cloudy', labelJa: '霧 / 靄 (Fog)', icon: 'Cloud' };
+    return { condition: 'Cloudy', labelJa: '霧 / 靄', icon: 'Cloud' };
   }
   if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) {
-    return { condition: 'Rainy', labelJa: '雨 (Rain)', icon: 'CloudRain' };
+    return { condition: 'Rainy', labelJa: '雨', icon: 'CloudRain' };
   }
   if ((code >= 71 && code <= 77) || (code >= 85 && code <= 86)) {
-    return { condition: 'Snow', labelJa: '雪 (Snow)', icon: 'Sparkles' };
+    return { condition: 'Snow', labelJa: '雪', icon: 'Sparkles' };
   }
   if (code >= 95 && code <= 99) {
-    return { condition: 'Thunderstorm', labelJa: '雷雨 (Thunderstorm)', icon: 'Zap' };
+    return { condition: 'Thunderstorm', labelJa: '雷雨', icon: 'Zap' };
   }
   return { condition: 'Cloudy', labelJa: '曇り', icon: 'Cloud' };
 }
@@ -100,19 +100,19 @@ export const CITY_COORDINATES: Record<
 function conditionToMeta(cond: WeatherConditionKey): { labelJa: string; icon: string; rawCode: number } {
   switch (cond) {
     case 'Sunny':
-      return { labelJa: '快晴 (Clear Sky)', icon: 'Sun', rawCode: 0 };
+      return { labelJa: '快晴', icon: 'Sun', rawCode: 0 };
     case 'Cloudy':
-      return { labelJa: '曇天 (Overcast)', icon: 'Cloud', rawCode: 3 };
+      return { labelJa: '曇天', icon: 'Cloud', rawCode: 3 };
     case 'Rainy':
-      return { labelJa: '降雨 (Rain Showers)', icon: 'CloudRain', rawCode: 61 };
+      return { labelJa: '降雨', icon: 'CloudRain', rawCode: 61 };
     case 'Thunderstorm':
-      return { labelJa: '雷雨・嵐 (Thunderstorm)', icon: 'Zap', rawCode: 95 };
+      return { labelJa: '雷雨・嵐', icon: 'Zap', rawCode: 95 };
     case 'Snow':
-      return { labelJa: '降雪・吹雪 (Snowfall)', icon: 'Sparkles', rawCode: 71 };
+      return { labelJa: '降雪・吹雪', icon: 'Sparkles', rawCode: 71 };
     case 'Aurora':
-      return { labelJa: '磁気嵐・オーロラ (Aurora)', icon: 'Sparkles', rawCode: 96 };
+      return { labelJa: '磁気嵐・オーロラ', icon: 'Sparkles', rawCode: 96 };
     case 'Cosmic Dust':
-      return { labelJa: '星間塵・重力レンズ (Cosmic)', icon: 'Compass', rawCode: 45 };
+      return { labelJa: '星間塵・重力レンズ', icon: 'Compass', rawCode: 45 };
   }
 }
 
@@ -155,35 +155,35 @@ export async function fetchMultiSourceWeatherConsensus(
           {
             id: 'jma',
             name: 'JMA Seamless',
-            agency: '気象庁 (JMA Japan)',
+            agency: '気象庁',
             country: '日本',
             key: 'current_jma_seamless',
           },
           {
             id: 'ecmwf',
             name: 'ECMWF IFS',
-            agency: '欧州中期予報センター (ECMWF)',
+            agency: '欧州中期予報センター',
             country: '欧州',
             key: 'current_ecmwf_ifs025',
           },
           {
             id: 'gfs',
             name: 'NOAA GFS',
-            agency: '米国海洋大気庁 (NOAA / GFS)',
+            agency: '米国海洋大気庁',
             country: 'アメリカ',
             key: 'current_gfs_seamless',
           },
           {
             id: 'dwd',
             name: 'DWD ICON',
-            agency: 'ドイツ気象局 (DWD)',
+            agency: 'ドイツ気象局',
             country: 'ドイツ',
             key: 'current_dwd_icon',
           },
           {
             id: 'meteofrance',
             name: 'Météo-France',
-            agency: 'フランス気象局 (Météo-France)',
+            agency: 'フランス気象局',
             country: 'フランス',
             key: 'current_meteofrance_seamless',
           },
@@ -223,24 +223,24 @@ export async function fetchMultiSourceWeatherConsensus(
         if (current) {
           const desc = (current.weatherDesc?.[0]?.value || '').toLowerCase();
           let cond: WeatherConditionKey = 'Sunny';
-          let lbl = '晴れ (Clear)';
+          let lbl = '晴れ';
           let ic = 'Sun';
 
           if (desc.includes('thunder') || desc.includes('storm')) {
             cond = 'Thunderstorm';
-            lbl = '雷雨 (Thunderstorm)';
+            lbl = '雷雨';
             ic = 'Zap';
           } else if (desc.includes('rain') || desc.includes('drizzle') || desc.includes('shower')) {
             cond = 'Rainy';
-            lbl = '雨 (Rain)';
+            lbl = '雨';
             ic = 'CloudRain';
           } else if (desc.includes('snow') || desc.includes('ice') || desc.includes('sleet')) {
             cond = 'Snow';
-            lbl = '雪 (Snow)';
+            lbl = '雪';
             ic = 'Sparkles';
           } else if (desc.includes('cloud') || desc.includes('overcast') || desc.includes('fog')) {
             cond = 'Cloudy';
-            lbl = '曇り (Overcast)';
+            lbl = '曇り';
             ic = 'Cloud';
           }
 
@@ -283,7 +283,7 @@ export async function fetchMultiSourceWeatherConsensus(
     predictions.push(
       {
         sourceId: 'jma-local',
-        sourceName: 'JMA Japan (気象庁)',
+        sourceName: '気象庁',
         agencyLabel: '気象庁 高解像度数値予報',
         country: '日本',
         condition: baseCond,
@@ -308,7 +308,7 @@ export async function fetchMultiSourceWeatherConsensus(
       {
         sourceId: 'gfs-local',
         sourceName: 'NOAA GFS',
-        agencyLabel: '米国国立気象局 (NWS)',
+        agencyLabel: '米国国立気象局',
         country: 'アメリカ',
         condition: baseCond,
         conditionLabelJa: meta.labelJa,
@@ -320,7 +320,7 @@ export async function fetchMultiSourceWeatherConsensus(
       {
         sourceId: 'dwd-local',
         sourceName: 'DWD ICON',
-        agencyLabel: 'ドイツ気象局 (DWD)',
+        agencyLabel: 'ドイツ気象局',
         country: 'ドイツ',
         condition: altCond,
         conditionLabelJa: altMeta.labelJa,
@@ -332,7 +332,7 @@ export async function fetchMultiSourceWeatherConsensus(
       {
         sourceId: 'meteofrance-local',
         sourceName: 'Météo-France',
-        agencyLabel: 'フランス気象局 (ARPEGE)',
+        agencyLabel: 'フランス気象局',
         country: 'フランス',
         condition: baseCond,
         conditionLabelJa: meta.labelJa,

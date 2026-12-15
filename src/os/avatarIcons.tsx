@@ -4,6 +4,7 @@ export interface DefaultAvatarOption {
   id: string;
   name: string;
   sub: string;
+  subEn: string;
   svg: React.ReactNode;
 }
 
@@ -12,6 +13,7 @@ export const DEFAULT_VECTOR_AVATARS: DefaultAvatarOption[] = [
     id: 'avatar-liquid-crystal',
     name: 'Liquid Crystal',
     sub: '流体クリスタル',
+    subEn: 'Fluid Crystal',
     svg: (
       <svg viewBox="0 0 100 100" className="w-full h-full" fill="none">
         <defs>
@@ -37,6 +39,7 @@ export const DEFAULT_VECTOR_AVATARS: DefaultAvatarOption[] = [
     id: 'avatar-fluid-orb',
     name: 'Fluid Orb',
     sub: '光学リキッドオーブ',
+    subEn: 'Optical Liquid Orb',
     svg: (
       <svg viewBox="0 0 100 100" className="w-full h-full" fill="none">
         <defs>
@@ -58,6 +61,7 @@ export const DEFAULT_VECTOR_AVATARS: DefaultAvatarOption[] = [
     id: 'avatar-cyber-visor',
     name: 'Cyber Visor',
     sub: 'サイバーバイザー',
+    subEn: 'Cyber Visor',
     svg: (
       <svg viewBox="0 0 100 100" className="w-full h-full" fill="none">
         <defs>
@@ -85,6 +89,7 @@ export const DEFAULT_VECTOR_AVATARS: DefaultAvatarOption[] = [
     id: 'avatar-cosmic-nebula',
     name: 'Cosmic Nebula',
     sub: '深宇宙ネビュラ',
+    subEn: 'Deep Space Nebula',
     svg: (
       <svg viewBox="0 0 100 100" className="w-full h-full" fill="none">
         <defs>
@@ -106,6 +111,7 @@ export const DEFAULT_VECTOR_AVATARS: DefaultAvatarOption[] = [
     id: 'avatar-minimal-user',
     name: 'Minimal Silhouette',
     sub: 'グラスシルエット',
+    subEn: 'Glass Silhouette',
     svg: (
       <svg viewBox="0 0 100 100" className="w-full h-full" fill="none">
         <defs>
@@ -127,6 +133,7 @@ export const DEFAULT_VECTOR_AVATARS: DefaultAvatarOption[] = [
     id: 'avatar-sound-wave',
     name: 'Sound Wave',
     sub: 'オーディオスペクトラム',
+    subEn: 'Audio Spectrum',
     svg: (
       <svg viewBox="0 0 100 100" className="w-full h-full" fill="none">
         <defs>
@@ -149,6 +156,7 @@ export const DEFAULT_VECTOR_AVATARS: DefaultAvatarOption[] = [
     id: 'avatar-quantum-core',
     name: 'Quantum Core',
     sub: 'クォンタムコア',
+    subEn: 'Quantum Core',
     svg: (
       <svg viewBox="0 0 100 100" className="w-full h-full" fill="none">
         <defs>
@@ -168,6 +176,7 @@ export const DEFAULT_VECTOR_AVATARS: DefaultAvatarOption[] = [
     id: 'avatar-golden-crest',
     name: 'Golden Crest',
     sub: 'ゴールドクレスト',
+    subEn: 'Golden Crest',
     svg: (
       <svg viewBox="0 0 100 100" className="w-full h-full" fill="none">
         <defs>

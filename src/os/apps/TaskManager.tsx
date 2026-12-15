@@ -24,7 +24,8 @@ function resolveInitialTaskTab(tab?: string): TaskTab {
 }
 
 export function TaskManager({ initialTab }: { initialTab?: string } = {}) {
-  const { windows, closeWindow, openApp } = useOS();
+  const { windows, closeWindow, openApp, language } = useOS();
+  const isJa = language === 'ja';
   const [activeTab, setActiveTab] = useState<TaskTab>(() => resolveInitialTaskTab(initialTab));
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedProcessId, setSelectedProcessId] = useState<string | null>(null);
@@ -171,10 +172,10 @@ export function TaskManager({ initialTab }: { initialTab?: string } = {}) {
       <div className="flex items-center justify-between border-b border-white/10 px-4 text-xs">
         <div className="flex items-center gap-5">
           {[
-            { id: 'processes' as const, label: 'プロセス', icon: 'List' },
-            { id: 'performance' as const, label: 'パフォーマンス', icon: 'Activity' },
-            { id: 'sysinfo' as const, label: 'システム診断', icon: 'Cpu' },
-            { id: 'history' as const, label: '実行履歴', icon: 'History' },
+            { id: 'processes' as const, label: isJa ? 'プロセス' : 'Processes', icon: 'List' },
+            { id: 'performance' as const, label: isJa ? 'パフォーマンス' : 'Performance', icon: 'Activity' },
+            { id: 'sysinfo' as const, label: isJa ? 'システム診断' : 'Diagnostics', icon: 'Cpu' },
+            { id: 'history' as const, label: isJa ? '実行履歴' : 'App History', icon: 'History' },
           ].map((t) => (
             <button
               key={t.id}
@@ -196,13 +197,13 @@ export function TaskManager({ initialTab }: { initialTab?: string } = {}) {
             disabled={!selectedProcessId || selectedProcessId.startsWith('sys-')}
             className="flex items-center gap-1.5 py-1 text-rose-400 transition-colors hover:text-rose-300 disabled:opacity-30"
           >
-            <Icon name="XCircle" size={14} /> タスクを終了
+            <Icon name="XCircle" size={14} /> {isJa ? 'タスクを終了' : 'End Task'}
           </button>
           <button
-            onClick={() => openApp('terminal', { title: 'Terminal', icon: 'SquareTerminal' })}
+            onClick={() => openApp('terminal', { title: isJa ? 'ターミナル' : 'Terminal', icon: 'SquareTerminal' })}
             className="flex items-center gap-1.5 py-1 text-white/75 transition-colors hover:text-white"
           >
-            <Icon name="Plus" size={14} /> 新しいタスクを実行
+            <Icon name="Plus" size={14} /> {isJa ? '新しいタスクを実行' : 'Run New Task'}
           </button>
         </div>
       </div>
@@ -215,7 +216,7 @@ export function TaskManager({ initialTab }: { initialTab?: string } = {}) {
               <Icon name="Search" size={13} className="text-white/40" />
               <input
                 type="text"
-                placeholder="プロセスを検索..."
+                placeholder={isJa ? 'プロセスを検索...' : 'Search processes...'}
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 className="w-full bg-transparent text-xs text-white placeholder-white/40 outline-none"
@@ -227,10 +228,10 @@ export function TaskManager({ initialTab }: { initialTab?: string } = {}) {
                 CPU: <span className="font-mono font-semibold text-sky-400">{totalCpuUsage}%</span>
               </div>
               <div>
-                メモリ: <span className="font-mono font-semibold text-purple-400">{totalMemUsage}%</span>
+                {isJa ? 'メモリ' : 'Memory'}: <span className="font-mono font-semibold text-purple-400">{totalMemUsage}%</span>
               </div>
               <div>
-                実行数: <span className="font-mono font-semibold text-emerald-400">{allProcesses.length}</span>
+                {isJa ? '実行数' : 'Processes'}: <span className="font-mono font-semibold text-emerald-400">{allProcesses.length}</span>
               </div>
             </div>
           </div>
@@ -239,12 +240,12 @@ export function TaskManager({ initialTab }: { initialTab?: string } = {}) {
             <table className="w-full border-collapse text-left text-xs">
               <thead className="sticky top-0 bg-slate-900/90 text-white/60 backdrop-blur-md">
                 <tr className="border-b border-white/10">
-                  <th className="py-2.5 pl-4 pr-2 font-medium">名前</th>
-                  <th className="py-2.5 px-3 font-medium">状態</th>
+                  <th className="py-2.5 pl-4 pr-2 font-medium">{isJa ? '名前' : 'Name'}</th>
+                  <th className="py-2.5 px-3 font-medium">{isJa ? '状態' : 'Status'}</th>
                   <th className="py-2.5 px-3 text-right font-medium">CPU</th>
-                  <th className="py-2.5 px-3 text-right font-medium">メモリ</th>
-                  <th className="py-2.5 px-3 text-right font-medium">ディスク</th>
-                  <th className="py-2.5 pr-4 text-right font-medium">種別</th>
+                  <th className="py-2.5 px-3 text-right font-medium">{isJa ? 'メモリ' : 'Memory'}</th>
+                  <th className="py-2.5 px-3 text-right font-medium">{isJa ? 'ディスク' : 'Disk'}</th>
+                  <th className="py-2.5 pr-4 text-right font-medium">{isJa ? '種別' : 'Type'}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/10">
@@ -275,7 +276,7 @@ export function TaskManager({ initialTab }: { initialTab?: string } = {}) {
                             proc.status === 'Running' ? 'text-emerald-300' : 'text-amber-300'
                           }`}
                         >
-                          {proc.status}
+                          {isJa ? (proc.status === 'Running' ? '実行中' : '中断') : proc.status}
                         </span>
                       </td>
                       <td className="py-2.5 px-3 text-right font-mono text-white/90">{proc.cpu}%</td>
@@ -283,7 +284,7 @@ export function TaskManager({ initialTab }: { initialTab?: string } = {}) {
                       <td className="py-2.5 px-3 text-right font-mono text-white/60">{proc.disk} MB/s</td>
                       <td className="py-2.5 pr-4 text-right">
                         <span className="text-[11px] text-white/40">
-                          {proc.isSystem ? 'System' : 'Application'}
+                          {isJa ? (proc.isSystem ? 'システム' : 'アプリ') : proc.isSystem ? 'System' : 'Application'}
                         </span>
                       </td>
                     </tr>
@@ -300,17 +301,17 @@ export function TaskManager({ initialTab }: { initialTab?: string } = {}) {
         <div className="flex flex-1 flex-col gap-6 p-6 overflow-y-auto">
           <div className="grid grid-cols-3 divide-x divide-white/10 border-b border-white/10 pb-5">
             <div className="pr-4">
-              <div className="text-xs text-sky-300 font-medium">CPU 使用率</div>
+              <div className="text-xs text-sky-300 font-medium">{isJa ? 'CPU 使用率' : 'CPU Utilization'}</div>
               <div className="mt-1 font-mono text-2xl font-semibold text-white">{totalCpuUsage}%</div>
               <div className="mt-1 text-[11px] text-white/50">8 Cores @ 3.60 GHz</div>
             </div>
             <div className="px-4">
-              <div className="text-xs text-purple-300 font-medium">メモリ (RAM)</div>
+              <div className="text-xs text-purple-300 font-medium">{isJa ? 'メモリ' : 'Memory (RAM)'}</div>
               <div className="mt-1 font-mono text-2xl font-semibold text-white">4.8 / 16.0 GB</div>
-              <div className="mt-1 text-[11px] text-white/50">{totalMemUsage}% 使用中</div>
+              <div className="mt-1 text-[11px] text-white/50">{isJa ? `${totalMemUsage}% 使用中` : `${totalMemUsage}% in use`}</div>
             </div>
             <div className="pl-4">
-              <div className="text-xs text-emerald-300 font-medium">GPU 描画パイプライン</div>
+              <div className="text-xs text-emerald-300 font-medium">{isJa ? 'GPU 描画パイプライン' : 'GPU Pipeline'}</div>
               <div className="mt-1 font-mono text-2xl font-semibold text-white">
                 {perfHistory[perfHistory.length - 1]?.gpu || 20}%
               </div>
@@ -325,10 +326,10 @@ export function TaskManager({ initialTab }: { initialTab?: string } = {}) {
                   <span className="h-2 w-2 rounded-full bg-sky-400 inline-block" /> CPU %
                 </span>
                 <span className="flex items-center gap-1.5">
-                  <span className="h-2 w-2 rounded-full bg-purple-400 inline-block" /> メモリ %
+                  <span className="h-2 w-2 rounded-full bg-purple-400 inline-block" /> {isJa ? 'メモリ %' : 'Memory %'}
                 </span>
               </div>
-              <span className="text-[11px] text-white/40">60秒リアルタイム推移</span>
+              <span className="text-[11px] text-white/40">{isJa ? '60秒リアルタイム推移' : '60s real-time history'}</span>
             </div>
             <canvas ref={canvasRef} className="flex-1 w-full h-full border-b border-white/10" />
           </div>
@@ -345,20 +346,26 @@ export function TaskManager({ initialTab }: { initialTab?: string } = {}) {
       {/* History Tab */}
       {activeTab === 'history' && (
         <div className="flex flex-1 flex-col p-6">
-          <div className="text-xs text-white/60 mb-3">アプリケーション別の累積リソース使用履歴:</div>
+          <div className="text-xs text-white/60 mb-3">
+            {isJa ? 'アプリケーション別の累積リソース使用履歴:' : 'Cumulative resource usage history by app:'}
+          </div>
           <div className="divide-y divide-white/10 border-t border-b border-white/10 overflow-y-auto">
             {TASK_HISTORY.map((item, idx) => (
               <div key={idx} className="flex items-center justify-between py-3.5 text-xs">
                 <div className="flex items-center gap-3">
                   <Icon name={item.icon} size={16} className="text-sky-400" />
                   <div>
-                    <div className="font-medium text-white">{item.name}</div>
-                    <div className="text-[11px] text-white/40">最終起動: {item.lastRun}</div>
+                    <div className="font-medium text-white">{isJa ? item.nameJa : item.nameEn}</div>
+                    <div className="text-[11px] text-white/40">
+                      {isJa ? `最終起動: ${item.lastRunJa}` : `Last run: ${item.lastRunEn}`}
+                    </div>
                   </div>
                 </div>
                 <div className="text-right font-mono text-white/80">
-                  <div>CPU 時間: {item.cpuTime}</div>
-                  <div className="text-[11px] text-white/50">最大メモリ: {item.peakMem} MB</div>
+                  <div>{isJa ? `CPU 時間: ${item.cpuTime}` : `CPU Time: ${item.cpuTime}`}</div>
+                  <div className="text-[11px] text-white/50">
+                    {isJa ? `最大メモリ: ${item.peakMem} MB` : `Peak Memory: ${item.peakMem} MB`}
+                  </div>
                 </div>
               </div>
             ))}
@@ -370,9 +377,9 @@ export function TaskManager({ initialTab }: { initialTab?: string } = {}) {
 }
 
 const TASK_HISTORY = [
-  { name: 'Games & 3D Engine', icon: 'Gamepad2', lastRun: '2 mins ago', cpuTime: '00:04:12', peakMem: 310 },
-  { name: 'Browser', icon: 'Globe', lastRun: '15 mins ago', cpuTime: '00:12:45', peakMem: 210 },
-  { name: 'Music & Synth Studio', icon: 'Music', lastRun: '1 hour ago', cpuTime: '00:08:20', peakMem: 95 },
-  { name: 'Terminal', icon: 'SquareTerminal', lastRun: 'Today, 10:24 AM', cpuTime: '00:01:14', peakMem: 42 },
-  { name: 'Editor', icon: 'FileText', lastRun: 'Today, 09:15 AM', cpuTime: '00:00:48', peakMem: 38 },
+  { nameJa: 'ゲーム & 3Dエンジン', nameEn: 'Games & 3D Engine', icon: 'Gamepad2', lastRunJa: '2分前', lastRunEn: '2 mins ago', cpuTime: '00:04:12', peakMem: 310 },
+  { nameJa: 'ブラウザ', nameEn: 'Browser', icon: 'Globe', lastRunJa: '15分前', lastRunEn: '15 mins ago', cpuTime: '00:12:45', peakMem: 210 },
+  { nameJa: 'ミュージック', nameEn: 'Music & Synth Studio', icon: 'Music', lastRunJa: '1時間前', lastRunEn: '1 hour ago', cpuTime: '00:08:20', peakMem: 95 },
+  { nameJa: 'ターミナル', nameEn: 'Terminal', icon: 'SquareTerminal', lastRunJa: '今日 10:24', lastRunEn: 'Today, 10:24 AM', cpuTime: '00:01:14', peakMem: 42 },
+  { nameJa: 'メモ帳', nameEn: 'Editor', icon: 'FileText', lastRunJa: '今日 09:15', lastRunEn: 'Today, 09:15 AM', cpuTime: '00:00:48', peakMem: 38 },
 ];

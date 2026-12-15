@@ -7,7 +7,8 @@ import { JsonFormatView, RegexView, Base64MorseView, PassGenView } from './Extra
 type StudioToolTab = 'workspace' | 'jsonformat' | 'regex' | 'base64' | 'passgen';
 
 export function GlassiumStudioApp({ initialTab }: { initialTab?: string }) {
-  const { playSound, addNotification } = useOS();
+  const { playSound, addNotification, language } = useOS();
+  const isJa = language === 'ja';
   const [toolTab, setToolTab] = useState<StudioToolTab>(() => {
     if (initialTab === 'jsonformat' || initialTab === 'regex' || initialTab === 'base64' || initialTab === 'passgen') {
       return initialTab;
@@ -75,7 +76,12 @@ export function GlassiumStudioApp({ initialTab }: { initialTab?: string }) {
   const saveApiKey = (key: string) => {
     setApiKey(key);
     localStorage.setItem('glassium_ai_key', key);
-    addNotification({ title: '設定', message: 'Gemini APIキーを保存しました。', app: 'Glassium Studio', icon: 'Key' });
+    addNotification({
+      title: isJa ? '設定' : 'Settings',
+      message: isJa ? 'Gemini APIキーを保存しました。' : 'Gemini API key saved.',
+      app: 'Glassium Studio',
+      icon: 'Key',
+    });
   };
 
   const handleGenerate = async () => {
@@ -94,12 +100,27 @@ export function GlassiumStudioApp({ initialTab }: { initialTab?: string }) {
       if (generated.includes('<!DOCTYPE html>') || generated.includes('<html')) {
         setCode(generated);
         setActiveTab('preview');
-        addNotification({ title: 'Glassium Studio', message: 'AIによるコード生成が完了しました。', app: 'Glassium Studio', icon: 'Code2' });
+        addNotification({
+          title: 'Glassium Studio',
+          message: isJa ? 'AIによるコード生成が完了しました。' : 'AI code generation completed.',
+          app: 'Glassium Studio',
+          icon: 'Code2',
+        });
       } else {
-        addNotification({ title: 'Glassium Studio', message: 'コード生成レスポンスを確認してください。', app: 'Glassium Studio', icon: 'Code2' });
+        addNotification({
+          title: 'Glassium Studio',
+          message: isJa ? 'コード生成レスポンスを確認してください。' : 'Check generated code response.',
+          app: 'Glassium Studio',
+          icon: 'Code2',
+        });
       }
     } catch {
-      addNotification({ title: 'エラー', message: 'AIコード生成に失敗しました。', app: 'Glassium Studio', icon: 'AlertCircle' });
+      addNotification({
+        title: isJa ? 'エラー' : 'Error',
+        message: isJa ? 'AIコード生成に失敗しました。' : 'Failed to generate AI code.',
+        app: 'Glassium Studio',
+        icon: 'AlertCircle',
+      });
     } finally {
       setIsGenerating(false);
     }
@@ -107,28 +128,43 @@ export function GlassiumStudioApp({ initialTab }: { initialTab?: string }) {
 
   const handlePushToGithub = async () => {
     if (!githubToken) {
-      addNotification({ title: 'GitHub', message: 'Personal Access Tokenを入力してください。', app: 'Glassium Studio', icon: 'GitBranch' });
+      addNotification({
+        title: 'GitHub',
+        message: isJa ? 'Personal Access Tokenを入力してください。' : 'Please enter your Personal Access Token.',
+        app: 'Glassium Studio',
+        icon: 'GitBranch',
+      });
       return;
     }
     setIsPushing(true);
     playSound('click');
     try {
       await new Promise((r) => setTimeout(r, 1200));
-      addNotification({ title: 'GitHub', message: `${repoTarget} へのプッシュが完了しました。`, app: 'Glassium Studio', icon: 'GitBranch' });
+      addNotification({
+        title: 'GitHub',
+        message: isJa ? `${repoTarget} へのプッシュが完了しました。` : `Pushed changes to ${repoTarget}.`,
+        app: 'Glassium Studio',
+        icon: 'GitBranch',
+      });
       setShowGithubModal(false);
     } catch {
-      addNotification({ title: 'GitHub エラー', message: 'プッシュに失敗しました。', app: 'Glassium Studio', icon: 'AlertCircle' });
+      addNotification({
+        title: isJa ? 'GitHub エラー' : 'GitHub Error',
+        message: isJa ? 'プッシュに失敗しました。' : 'Push failed.',
+        app: 'Glassium Studio',
+        icon: 'AlertCircle',
+      });
     } finally {
       setIsPushing(false);
     }
   };
 
   const STUDIO_TABS: { id: StudioToolTab; label: string }[] = [
-    { id: 'workspace', label: 'AI コード生成' },
-    { id: 'jsonformat', label: 'JSON整形' },
-    { id: 'regex', label: '正規表現テスト' },
-    { id: 'base64', label: 'Base64・モールス' },
-    { id: 'passgen', label: 'パスワード生成' },
+    { id: 'workspace', label: isJa ? 'AI コード生成' : 'AI Code Gen' },
+    { id: 'jsonformat', label: isJa ? 'JSON整形' : 'JSON Formatter' },
+    { id: 'regex', label: isJa ? '正規表現テスト' : 'Regex Tester' },
+    { id: 'base64', label: isJa ? 'Base64・モールス' : 'Base64 & Morse' },
+    { id: 'passgen', label: isJa ? 'パスワード生成' : 'Password Gen' },
   ];
 
   return (
@@ -158,7 +194,7 @@ export function GlassiumStudioApp({ initialTab }: { initialTab?: string }) {
               className="text-white/60 hover:text-white transition flex items-center gap-1.5"
             >
               <Icon name="Key" size={13} />
-              <span>API Key</span>
+              <span>{isJa ? 'APIキー' : 'API Key'}</span>
             </button>
             <span className="text-white/20">|</span>
             <button
@@ -166,7 +202,7 @@ export function GlassiumStudioApp({ initialTab }: { initialTab?: string }) {
               className="text-cyan-400 hover:text-cyan-300 transition flex items-center gap-1.5 font-medium"
             >
               <Icon name="Github" size={13} />
-              <span>GitHub Push</span>
+              <span>{isJa ? 'GitHub へ送信' : 'GitHub Push'}</span>
             </button>
           </div>
         )}
@@ -192,7 +228,7 @@ export function GlassiumStudioApp({ initialTab }: { initialTab?: string }) {
         <>
           {showSettings && (
             <div className="px-5 py-3 bg-slate-900 border-b border-white/10 flex items-center gap-3 shrink-0">
-              <span className="text-xs text-white/70">Gemini API Key:</span>
+              <span className="text-xs text-white/70">{isJa ? 'Gemini APIキー:' : 'Gemini API Key:'}</span>
               <input
                 type="password"
                 value={apiKey}
@@ -204,7 +240,7 @@ export function GlassiumStudioApp({ initialTab }: { initialTab?: string }) {
                 onClick={() => { saveApiKey(apiKey); setShowSettings(false); }}
                 className="px-3 py-1 bg-cyan-500 text-slate-950 text-xs font-semibold hover:bg-cyan-400 transition"
               >
-                保存
+                {isJa ? '保存' : 'Save'}
               </button>
             </div>
           )}
@@ -216,7 +252,11 @@ export function GlassiumStudioApp({ initialTab }: { initialTab?: string }) {
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && handleGenerate()}
-              placeholder="作成したいWebアプリケーションの要件を入力..."
+              placeholder={
+                isJa
+                  ? '作成したいWebアプリケーションの要件を入力...'
+                  : 'Describe the web app you want to generate...'
+              }
               className="flex-1 bg-transparent border-b border-white/15 py-1.5 text-xs text-white outline-none focus:border-cyan-400"
             />
             <button
@@ -224,7 +264,7 @@ export function GlassiumStudioApp({ initialTab }: { initialTab?: string }) {
               disabled={isGenerating}
               className="px-4 py-1.5 bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold text-xs transition flex items-center gap-1.5 disabled:opacity-40"
             >
-              {isGenerating ? '生成中...' : 'AI生成'}
+              {isGenerating ? (isJa ? '生成中...' : 'Generating...') : isJa ? 'AI生成' : 'Generate'}
             </button>
           </div>
 
@@ -235,14 +275,14 @@ export function GlassiumStudioApp({ initialTab }: { initialTab?: string }) {
                 onClick={() => setActiveTab('preview')}
                 className={activeTab === 'preview' ? 'text-cyan-400 font-semibold' : 'text-white/50 hover:text-white'}
               >
-                プレビュー
+                {isJa ? 'プレビュー' : 'Preview'}
               </button>
               <span className="text-white/20">|</span>
               <button
                 onClick={() => setActiveTab('code')}
                 className={activeTab === 'code' ? 'text-cyan-400 font-semibold' : 'text-white/50 hover:text-white'}
               >
-                ソースコード
+                {isJa ? 'ソースコード' : 'Source Code'}
               </button>
             </div>
 
@@ -276,7 +316,7 @@ export function GlassiumStudioApp({ initialTab }: { initialTab?: string }) {
             <div className="flex items-center justify-between pb-2 border-b border-white/10">
               <span className="text-xs font-bold text-white flex items-center gap-2">
                 <Icon name="Github" size={15} />
-                <span>GitHub リポジトリへ保存</span>
+                <span>{isJa ? 'GitHub リポジトリへ保存' : 'Push to GitHub Repository'}</span>
               </span>
               <button onClick={() => setShowGithubModal(false)} className="text-white/40 hover:text-white">
                 <Icon name="X" size={14} />
@@ -285,7 +325,7 @@ export function GlassiumStudioApp({ initialTab }: { initialTab?: string }) {
 
             <div className="space-y-3 text-xs">
               <div>
-                <label className="block text-white/60 mb-1">リポジトリ (owner/repo)</label>
+                <label className="block text-white/60 mb-1">{isJa ? 'リポジトリ' : 'Repository (owner/repo)'}</label>
                 <input
                   type="text"
                   value={repoTarget}
@@ -306,7 +346,7 @@ export function GlassiumStudioApp({ initialTab }: { initialTab?: string }) {
               </div>
 
               <div>
-                <label className="block text-white/60 mb-1">コミットメッセージ</label>
+                <label className="block text-white/60 mb-1">{isJa ? 'コミットメッセージ' : 'Commit Message'}</label>
                 <input
                   type="text"
                   value={commitMessage}
@@ -321,14 +361,14 @@ export function GlassiumStudioApp({ initialTab }: { initialTab?: string }) {
                 onClick={() => setShowGithubModal(false)}
                 className="text-xs text-white/60 hover:text-white"
               >
-                キャンセル
+                {isJa ? 'キャンセル' : 'Cancel'}
               </button>
               <button
                 onClick={handlePushToGithub}
                 disabled={isPushing}
                 className="px-4 py-1.5 bg-cyan-500 text-slate-950 text-xs font-semibold hover:bg-cyan-400 transition disabled:opacity-50"
               >
-                {isPushing ? '送信中...' : 'プッシュ'}
+                {isPushing ? (isJa ? '送信中...' : 'Pushing...') : isJa ? 'プッシュ' : 'Push'}
               </button>
             </div>
           </div>

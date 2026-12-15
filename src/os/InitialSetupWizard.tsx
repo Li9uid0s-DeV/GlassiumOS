@@ -3,7 +3,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { Icon } from './Icon';
 import { soundService } from './soundService';
 import { UserProfile, UIStyle, DesignEngine, ACCENT_COLOR_PRESETS } from './types';
-import { Theme } from './OSContext';
+import { Theme, useOS } from './OSContext';
 import { DEFAULT_VECTOR_AVATARS, AvatarRenderer } from './avatarIcons';
 import {
   auth,
@@ -74,14 +74,18 @@ const UI_STYLE_OPTIONS: Array<{
   id: UIStyle;
   title: string;
   sub: string;
+  subEn: string;
   desc: string;
+  descEn: string;
   diagram: (accent: string) => React.ReactNode;
 }> = [
   {
     id: 'glassium',
-    title: 'GlasispectUI (推奨)',
-    sub: '流体ガラス · センタードック',
+    title: 'GlasispectUI',
+    sub: '推奨 · 流体ガラス · センタードック',
+    subEn: 'Recommended · Fluid Glass · Center Dock',
     desc: '透過・屈折・深度を備えた標準UI。',
+    descEn: 'Signature UI with optical refraction and fluid depth.',
     diagram: (accent) => (
       <svg viewBox="0 0 120 72" className="w-full h-14" aria-hidden="true">
         <rect x="2" y="2" width="116" height="68" rx="10" fill="rgba(15,23,42,0.55)" stroke="rgba(255,255,255,0.22)" strokeWidth="1.2" />
@@ -100,7 +104,9 @@ const UI_STYLE_OPTIONS: Array<{
     id: 'macos',
     title: 'macOS Liquid Aqua',
     sub: 'トップバー · 信号機ボタン · ドック',
+    subEn: 'Top Bar · Traffic Lights · Floating Dock',
     desc: '上部メニューと信号機ボタンの空間設計。',
+    descEn: 'Spatial layout with a top menu bar and traffic-light controls.',
     diagram: () => (
       <svg viewBox="0 0 120 72" className="w-full h-14" aria-hidden="true">
         <rect x="2" y="2" width="116" height="68" rx="9" fill="rgba(15,23,42,0.55)" stroke="rgba(255,255,255,0.22)" strokeWidth="1.2" />
@@ -118,7 +124,9 @@ const UI_STYLE_OPTIONS: Array<{
     id: 'one-ui',
     title: 'One UI Comfort',
     sub: '大角丸スクワークル · 下部操作重心',
+    subEn: 'Rounded Squircles · Bottom Focus',
     desc: '大きな角丸と片手でも届きやすい配置。',
+    descEn: 'Large rounded corners and effortless bottom-reach ergonomics.',
     diagram: (accent) => (
       <svg viewBox="0 0 120 72" className="w-full h-14" aria-hidden="true">
         <rect x="2" y="2" width="116" height="68" rx="14" fill="rgba(15,23,42,0.55)" stroke="rgba(255,255,255,0.22)" strokeWidth="1.2" />
@@ -134,7 +142,9 @@ const UI_STYLE_OPTIONS: Array<{
     id: 'miui',
     title: 'MIUI Alive / HyperOS',
     sub: '超楕円カード · グロー枠線',
+    subEn: 'Superellipse Cards · Glow Borders',
     desc: '光沢ハイライトと滑らかな超楕円ウィンドウ。',
+    descEn: 'Glossy highlights and smooth superellipse windows.',
     diagram: (accent) => (
       <svg viewBox="0 0 120 72" className="w-full h-14" aria-hidden="true">
         <rect x="2" y="2" width="116" height="68" rx="12" fill="rgba(15,23,42,0.55)" stroke={accent} strokeWidth="1.2" strokeOpacity="0.55" />
@@ -148,8 +158,10 @@ const UI_STYLE_OPTIONS: Array<{
   {
     id: 'material3',
     title: 'Material You 3',
-    sub: 'トナルパレット · 28px大曲率 · カプセル',
+    sub: 'トナルパレット · 大曲率 · カプセル',
+    subEn: 'Tonal Palette · 28px Radius · Capsules',
     desc: '色の調和と柔らかなピル型ボタンを統一。',
+    descEn: 'Harmonized tonal surfaces and soft capsule buttons.',
     diagram: (accent) => (
       <svg viewBox="0 0 120 72" className="w-full h-14" aria-hidden="true">
         <rect x="2" y="2" width="116" height="68" rx="15" fill="rgba(26,21,38,0.8)" stroke="rgba(255,255,255,0.2)" strokeWidth="1.2" />
@@ -165,7 +177,9 @@ const UI_STYLE_OPTIONS: Array<{
     id: 'the-ai',
     title: 'The AI Matrix',
     sub: 'サイバーグリッド · シャープ角 · 等幅',
+    subEn: 'Cyber Grid · Sharp Edges · Monospace',
     desc: 'エッジの効いた構造線とターミナル感。',
+    descEn: 'Crisp structural grid lines with a terminal-inspired feel.',
     diagram: () => (
       <svg viewBox="0 0 120 72" className="w-full h-14" aria-hidden="true">
         <rect x="2" y="2" width="116" height="68" rx="4" fill="rgba(3,14,10,0.88)" stroke="rgba(16,185,129,0.55)" strokeWidth="1.2" />
@@ -180,7 +194,9 @@ const UI_STYLE_OPTIONS: Array<{
     id: 'nyan-cat',
     title: 'Nyan Cat Pop',
     sub: 'レインボーグラデーション · アーケード',
+    subEn: 'Rainbow Gradients · Arcade Vibe',
     desc: 'カラフルな虹色バーと遊び心のある配色。',
+    descEn: 'Vibrant rainbow accents with playful arcade energy.',
     diagram: () => (
       <svg viewBox="0 0 120 72" className="w-full h-14" aria-hidden="true">
         <defs>
@@ -203,7 +219,9 @@ const UI_STYLE_OPTIONS: Array<{
     id: 'meme',
     title: 'Meme / Doge OS',
     sub: 'ゴールデンハイライト · ポップウィンドウ',
+    subEn: 'Golden Highlights · Pop Windows',
     desc: '金色エッジとユニークなアクセント。',
+    descEn: 'Golden borders and bold playful highlights.',
     diagram: () => (
       <svg viewBox="0 0 120 72" className="w-full h-14" aria-hidden="true">
         <rect x="2" y="2" width="116" height="68" rx="10" fill="rgba(24,20,10,0.75)" stroke="#facc15" strokeWidth="1.2" />
@@ -221,42 +239,49 @@ const DESIGN_ENGINE_OPTIONS: Array<{
   id: DesignEngine;
   title: string;
   sub: string;
+  subEn: string;
   swatch: string;
 }> = [
   {
     id: 'liquid-glass',
-    title: 'Liquid Glass (標準)',
-    sub: '高透明・光屈折スペキュラエッジ',
+    title: 'Liquid Glass',
+    sub: '標準 · 高透明・光屈折スペキュラエッジ',
+    subEn: 'Standard · High Clarity & Specular Edges',
     swatch: 'from-cyan-400/40 via-white/25 to-blue-500/35',
   },
   {
     id: 'frosted-blur',
-    title: 'Frosted Blur (すりガラス)',
-    sub: '濃密なボカシと高い可読性',
+    title: 'Frosted Blur',
+    sub: 'すりガラス · 濃密なボカシと高い可読性',
+    subEn: 'Frosted · Dense Blur & High Legibility',
     swatch: 'from-slate-200/35 via-white/20 to-slate-400/30',
   },
   {
     id: 'windows-mica',
     title: 'Windows Mica',
     sub: '背景色を馴染ませる落ち着いた質感',
+    subEn: 'Subtle tint blended with desktop wallpaper',
     swatch: 'from-sky-400/30 via-slate-500/25 to-indigo-500/30',
   },
   {
     id: 'dark-slate',
     title: 'Crisp Dark Slate',
     sub: 'コントラスト重視の低透過パネル',
+    subEn: 'High-contrast low-translucency panels',
     swatch: 'from-slate-700/80 via-slate-800/80 to-slate-900/90',
   },
   {
     id: 'cyberpunk-neon',
     title: 'Cyberpunk Neon',
     sub: '鮮烈なネオン発光エッジ',
+    subEn: 'Vivid luminous neon edge lighting',
     swatch: 'from-fuchsia-500/45 via-purple-600/30 to-cyan-400/45',
   },
   {
     id: 'miuix-glass',
     title: 'MIUIX HyperGlass',
     sub: '立体的な環境反射とソフトグラデ',
+    subEn: '3D ambient reflections & soft gradients',
     swatch: 'from-emerald-400/35 via-teal-500/25 to-sky-400/35',
   },
 ];
@@ -269,6 +294,8 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
   initialTheme = 'dark',
   initialAccent = '#06b6d4',
 }) => {
+  const { language } = useOS();
+  const isJa = language === 'ja';
   const savedGuest = useMemo(() => loadSavedGuest(), []);
   const setupAlreadyCompleted = useMemo(() => {
     try {
@@ -354,7 +381,7 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
       setSelectedAvatar(profile.avatar);
       await proceedWithUser(profile, false);
     } catch (err: unknown) {
-      setAuthError((err as Error).message || 'Google ログインに失敗しました');
+      setAuthError((err as Error).message || (isJa ? 'Google ログインに失敗しました' : 'Google sign-in failed'));
     } finally {
       setIsAuthenticating(false);
     }
@@ -378,7 +405,7 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
       setName(profile.name);
       await proceedWithUser(profile, false);
     } catch (err: unknown) {
-      setAuthError((err as Error).message || '認証エラーが発生しました');
+      setAuthError((err as Error).message || (isJa ? '認証エラーが発生しました' : 'Authentication error'));
     } finally {
       setIsAuthenticating(false);
     }
@@ -515,8 +542,12 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
                 <div className="text-[11px] font-mono tracking-widest uppercase text-cyan-300 font-bold mb-1">
                   GLASSIUM OS 5
                 </div>
-                <h1 className="text-xl font-black tracking-tight text-white">次世代クラウドWebOSへようこそ</h1>
-                <p className="text-xs text-white/65 mt-1">アカウントを選択してデスクトップを開始</p>
+                <h1 className="text-xl font-black tracking-tight text-white">
+                  {isJa ? '次世代クラウドWebOSへようこそ' : 'Welcome to GlassiumOS 5'}
+                </h1>
+                <p className="text-xs text-white/65 mt-1">
+                  {isJa ? 'アカウントを選択してデスクトップを開始' : 'Choose an account to start your desktop'}
+                </p>
               </div>
 
               {authError && (
@@ -531,7 +562,7 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
                   className="w-full py-3 px-4 rounded-2xl bg-white hover:bg-slate-100 text-slate-950 font-bold text-xs shadow-lg transition flex items-center justify-center gap-2.5 cursor-pointer"
                 >
                   <span className="material-symbols-rounded text-[18px] text-blue-600">language</span>
-                  <span>Google アカウントで続ける</span>
+                  <span>{isJa ? 'Google アカウントで続ける' : 'Continue with Google'}</span>
                 </button>
 
                 <button
@@ -543,7 +574,7 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
                   className="w-full py-3 px-4 rounded-2xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs border border-white/15 transition flex items-center justify-center gap-2.5 cursor-pointer"
                 >
                   <span className="material-symbols-rounded text-[18px] text-cyan-300">mail</span>
-                  <span>メールアドレスでログイン</span>
+                  <span>{isJa ? 'メールアドレスでログイン' : 'Sign in with Email'}</span>
                 </button>
 
                 <button
@@ -554,8 +585,12 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
                   <span className="material-symbols-rounded text-[18px] text-cyan-300">person</span>
                   <span>
                     {savedGuest
-                      ? `ゲストとして再開 (${savedGuest.user.name})`
-                      : 'ゲストとして続ける'}
+                      ? isJa
+                        ? `ゲストとして再開 (${savedGuest.user.name})`
+                        : `Resume as Guest (${savedGuest.user.name})`
+                      : isJa
+                      ? 'ゲストとして続ける'
+                      : 'Continue as Guest'}
                   </span>
                 </button>
               </div>
@@ -567,7 +602,7 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
                     onClick={() => setAuthMode('wizard')}
                     className="text-xs text-white/55 hover:text-white transition cursor-pointer"
                   >
-                    初期設定をやり直す
+                    {isJa ? '初期設定をやり直す' : 'Re-run Initial Setup'}
                   </button>
                 </div>
               )}
@@ -578,7 +613,13 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
             <form onSubmit={handleEmailAuth} className="space-y-4">
               <div className="flex items-center justify-between pb-3 border-b border-white/10">
                 <div className="font-bold text-sm">
-                  {authMode === 'email-signin' ? 'Email Sign In' : 'Create Account'}
+                  {authMode === 'email-signin'
+                    ? isJa
+                      ? 'メールでサインイン'
+                      : 'Email Sign In'
+                    : isJa
+                    ? 'アカウント新規作成'
+                    : 'Create Account'}
                 </div>
                 <button
                   type="button"
@@ -588,7 +629,7 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
                   }}
                   className="text-xs text-white/60 hover:text-white cursor-pointer"
                 >
-                  戻る
+                  {isJa ? '戻る' : 'Back'}
                 </button>
               </div>
 
@@ -597,7 +638,9 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
               )}
 
               <div>
-                <label className="block text-xs font-bold text-white/80 mb-1">Email Address</label>
+                <label className="block text-xs font-bold text-white/80 mb-1">
+                  {isJa ? 'メールアドレス' : 'Email Address'}
+                </label>
                 <input
                   type="email"
                   value={email}
@@ -609,7 +652,9 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-white/80 mb-1">Password</label>
+                <label className="block text-xs font-bold text-white/80 mb-1">
+                  {isJa ? 'パスワード' : 'Password'}
+                </label>
                 <input
                   type="password"
                   value={password}
@@ -625,7 +670,13 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
                 disabled={isAuthenticating}
                 className="w-full py-3 rounded-2xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-black text-xs shadow-lg transition cursor-pointer mt-2"
               >
-                {authMode === 'email-signin' ? 'Sign In' : 'Sign Up & Continue'}
+                {authMode === 'email-signin'
+                  ? isJa
+                    ? 'サインイン'
+                    : 'Sign In'
+                  : isJa
+                  ? '登録して続ける'
+                  : 'Sign Up & Continue'}
               </button>
 
               <div className="text-center pt-2">
@@ -634,7 +685,13 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
                   onClick={() => setAuthMode(authMode === 'email-signin' ? 'email-signup' : 'email-signin')}
                   className="text-xs text-cyan-300 hover:underline cursor-pointer"
                 >
-                  {authMode === 'email-signin' ? 'アカウントをお持ちでない場合は新規登録' : 'すでにアカウントをお持ちの場合はサインイン'}
+                  {authMode === 'email-signin'
+                    ? isJa
+                      ? 'アカウントをお持ちでない場合は新規登録'
+                      : "Don't have an account? Create one"
+                    : isJa
+                    ? 'すでにアカウントをお持ちの場合はサインイン'
+                    : 'Already have an account? Sign in'}
                 </button>
               </div>
             </form>
@@ -650,13 +707,13 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
                   </div>
                   <div className="min-w-0">
                     <div className="text-[10px] font-mono tracking-wider text-cyan-300 font-bold">
-                      Step {step} / 4 · スリープ無効中
+                      {isJa ? `ステップ ${step} / 4 · スリープ無効中` : `Step ${step} / 4 · Sleep Disabled`}
                     </div>
                     <h2 className="text-sm font-bold truncate">
-                      {step === 1 && 'プロフィール・アイコン設定'}
-                      {step === 2 && 'UIスタイル選択 (略図プレビュー)'}
-                      {step === 3 && 'UIデザイン・テーマ選択'}
-                      {step === 4 && 'セットアップ完了'}
+                      {step === 1 && (isJa ? 'プロフィール・アイコン設定' : 'Profile & Avatar')}
+                      {step === 2 && (isJa ? 'UIスタイル選択' : 'Choose UI Style')}
+                      {step === 3 && (isJa ? 'UIデザイン・テーマ選択' : 'UI Design & Theme')}
+                      {step === 4 && (isJa ? 'セットアップ完了' : 'Setup Complete')}
                     </h2>
                   </div>
                 </div>
@@ -666,7 +723,7 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
                   onClick={handleSkipSetup}
                   className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white/85 hover:text-white text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0 flex items-center gap-1"
                 >
-                  <span>スキップ</span>
+                  <span>{isJa ? 'スキップ' : 'Skip'}</span>
                   <span className="material-symbols-rounded text-[14px]">skip_next</span>
                 </button>
               </div>
@@ -696,18 +753,22 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
                       className="space-y-4"
                     >
                       <div>
-                        <label className="block text-xs font-bold text-white/80 mb-1.5">ユーザー名</label>
+                        <label className="block text-xs font-bold text-white/80 mb-1.5">
+                          {isJa ? 'ユーザー名' : 'Username'}
+                        </label>
                         <input
                           type="text"
                           value={name}
                           onChange={(e) => setName(e.target.value)}
-                          placeholder="お名前を入力..."
+                          placeholder={isJa ? 'お名前を入力...' : 'Enter your name...'}
                           className="w-full px-4 py-2.5 rounded-xl bg-black/45 border border-white/20 text-white text-xs outline-none focus:border-cyan-400"
                         />
                       </div>
 
                       <div>
-                        <label className="block text-xs font-bold text-white/80 mb-2">アバターアイコン</label>
+                        <label className="block text-xs font-bold text-white/80 mb-2">
+                          {isJa ? 'アバターアイコン' : 'Avatar Icon'}
+                        </label>
                         <div className="flex items-center gap-3.5 p-3 rounded-2xl bg-white/[0.04] border border-white/10 mb-3">
                           <div className="w-14 h-14 rounded-2xl overflow-hidden border border-white/25 bg-black/40 flex items-center justify-center shrink-0">
                             <AvatarRenderer avatar={selectedAvatar} size={56} />
@@ -719,7 +780,7 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
                               className="px-3.5 py-2 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-bold text-xs transition cursor-pointer inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
                             >
                               <span className="material-symbols-rounded text-[16px]">upload</span>
-                              <span>画像をアップロード</span>
+                              <span>{isJa ? '画像をアップロード' : 'Upload Image'}</span>
                             </button>
                             {isCustomImageAvatar ? (
                               <button
@@ -727,10 +788,12 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
                                 onClick={() => setSelectedAvatar(DEFAULT_VECTOR_AVATARS[0].id)}
                                 className="text-[11px] text-white/60 hover:text-white text-left cursor-pointer"
                               >
-                                デフォルトアイコンに戻す
+                                {isJa ? 'デフォルトアイコンに戻す' : 'Reset to default icon'}
                               </button>
                             ) : (
-                              <span className="text-[11px] text-white/55">PNG / JPG / WebP に対応</span>
+                              <span className="text-[11px] text-white/55">
+                                {isJa ? 'PNG / JPG / WebP に対応' : 'Supports PNG / JPG / WebP'}
+                              </span>
                             )}
                           </div>
                         </div>
@@ -759,14 +822,14 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
                           onClick={handleSkipSetup}
                           className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-medium cursor-pointer whitespace-nowrap"
                         >
-                          スキップして開始
+                          {isJa ? 'スキップして開始' : 'Skip & Start'}
                         </button>
                         <button
                           type="button"
                           onClick={() => setStep(2)}
                           className="px-5 py-2.5 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-black text-xs transition cursor-pointer flex items-center gap-1 whitespace-nowrap"
                         >
-                          <span>次へ</span>
+                          <span>{isJa ? '次へ' : 'Next'}</span>
                           <Icon name="ArrowRight" size={13} />
                         </button>
                       </div>
@@ -802,7 +865,9 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
                                 {opt.diagram(previewAccentHex)}
                               </div>
                               <div className="font-bold text-xs text-white truncate">{opt.title}</div>
-                              <div className="text-[10px] text-white/60 truncate">{opt.sub}</div>
+                              <div className="text-[10px] text-white/60 truncate">
+                                {isJa ? opt.sub : opt.subEn}
+                              </div>
                             </button>
                           );
                         })}
@@ -814,14 +879,14 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
                           onClick={() => setStep(1)}
                           className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs cursor-pointer"
                         >
-                          戻る
+                          {isJa ? '戻る' : 'Back'}
                         </button>
                         <button
                           type="button"
                           onClick={() => setStep(3)}
                           className="px-5 py-2.5 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-black text-xs cursor-pointer"
                         >
-                          次へ
+                          {isJa ? '次へ' : 'Next'}
                         </button>
                       </div>
                     </motion.div>
@@ -837,7 +902,7 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
                     >
                       <div>
                         <label className="block text-xs font-bold text-white/80 mb-2">
-                          UIデザイン (質感エンジン)
+                          {isJa ? 'UIデザイン' : 'UI Design Engine'}
                         </label>
                         <div className="grid grid-cols-2 gap-2 max-h-[190px] overflow-y-auto pr-1">
                           {DESIGN_ENGINE_OPTIONS.map((eng) => {
@@ -859,7 +924,9 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
                                 <span className={`w-7 h-7 rounded-lg bg-gradient-to-br ${eng.swatch} border border-white/25 shrink-0`} />
                                 <div className="min-w-0">
                                   <div className="text-[11px] font-bold truncate">{eng.title}</div>
-                                  <div className="text-[10px] text-white/55 truncate">{eng.sub}</div>
+                                  <div className="text-[10px] text-white/55 truncate">
+                                    {isJa ? eng.sub : eng.subEn}
+                                  </div>
                                 </div>
                               </button>
                             );
@@ -868,11 +935,13 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
                       </div>
 
                       <div>
-                        <label className="block text-xs font-bold text-white/80 mb-1.5">テーマモード</label>
+                        <label className="block text-xs font-bold text-white/80 mb-1.5">
+                          {isJa ? 'テーマモード' : 'Theme Mode'}
+                        </label>
                         <div className="grid grid-cols-2 gap-2">
                           {[
-                            { id: 'dark' as const, label: 'ディープダーク', icon: 'dark_mode' },
-                            { id: 'light' as const, label: 'スノーライト', icon: 'light_mode' },
+                            { id: 'dark' as const, label: isJa ? 'ディープダーク' : 'Deep Dark', icon: 'dark_mode' },
+                            { id: 'light' as const, label: isJa ? 'スノーライト' : 'Snow Light', icon: 'light_mode' },
                           ].map((t) => (
                             <button
                               key={t.id}
@@ -892,7 +961,9 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
                       </div>
 
                       <div>
-                        <label className="block text-xs font-bold text-white/80 mb-1.5">アクセントカラー</label>
+                        <label className="block text-xs font-bold text-white/80 mb-1.5">
+                          {isJa ? 'アクセントカラー' : 'Accent Color'}
+                        </label>
                         <div className="flex flex-wrap items-center gap-2">
                           {ACCENT_COLOR_PRESETS.map((ac) => {
                             const active = chosenAccent === ac.id || chosenAccent === ac.hex;
@@ -901,7 +972,7 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
                                 key={ac.id}
                                 type="button"
                                 onClick={() => setChosenAccent(ac.id)}
-                                title={ac.labelJa}
+                                title={isJa ? ac.labelJa : ac.label}
                                 className={`w-7 h-7 rounded-full border-2 transition cursor-pointer ${
                                   active ? 'border-white scale-110 shadow-md' : 'border-white/20 opacity-80 hover:opacity-100'
                                 }`}
@@ -918,14 +989,14 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
                           onClick={() => setStep(2)}
                           className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs cursor-pointer"
                         >
-                          戻る
+                          {isJa ? '戻る' : 'Back'}
                         </button>
                         <button
                           type="button"
                           onClick={() => setStep(4)}
                           className="px-5 py-2.5 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-black text-xs cursor-pointer"
                         >
-                          次へ
+                          {isJa ? '次へ' : 'Next'}
                         </button>
                       </div>
                     </motion.div>
@@ -943,7 +1014,9 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
                         <AvatarRenderer avatar={selectedAvatar} size={64} />
                       </div>
                       <div>
-                        <h3 className="font-bold text-base text-white">{name || 'Glassium User'} · 準備完了</h3>
+                        <h3 className="font-bold text-base text-white">
+                          {isJa ? `${name || 'Glassium User'} · 準備完了` : `${name || 'Glassium User'} · Ready`}
+                        </h3>
                         <p className="text-xs text-white/65 mt-1">
                           {activeStyleMeta.title} · {activeEngineMeta.title}
                         </p>
@@ -955,14 +1028,14 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
                           onClick={handleFinish}
                           className="w-full py-3.5 rounded-2xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-black text-sm shadow-[0_10px_28px_rgba(34,211,238,0.4)] transition cursor-pointer"
                         >
-                          GlassiumOS を開始する
+                          {isJa ? 'GlassiumOS を開始する' : 'Launch GlassiumOS'}
                         </button>
                         <button
                           type="button"
                           onClick={() => setStep(3)}
                           className="w-full py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs text-white/75 cursor-pointer"
                         >
-                          設定を調整する
+                          {isJa ? '設定を調整する' : 'Adjust Settings'}
                         </button>
                       </div>
                     </motion.div>
@@ -979,7 +1052,7 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
             <div className="flex items-center justify-between text-xs text-white/70">
               <span className="font-semibold flex items-center gap-1.5">
                 <span className="material-symbols-rounded text-[16px] text-cyan-300">desktop_windows</span>
-                リアルタイムデスクトッププレビュー
+                {isJa ? 'リアルタイムデスクトッププレビュー' : 'Live Desktop Preview'}
               </span>
               <span className="text-[11px] text-white/55">
                 {activeStyleMeta.title} · {activeEngineMeta.title}
@@ -1011,7 +1084,7 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
                 }}
               />
 
-              {/* Top Menu Bar (macOS / Glassium top strip) */}
+              {/* Top Menu Bar */}
               <div
                 className={`relative z-10 flex items-center justify-between px-3 py-1.5 rounded-xl text-[11px] backdrop-blur-xl border ${
                   chosenTheme === 'light'
@@ -1026,7 +1099,7 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
                   <span>GlassiumOS 5</span>
                 </div>
                 <div className="flex items-center gap-2.5 text-[10px] opacity-80">
-                  <span>{chosenTheme === 'light' ? 'Light' : 'Dark'}</span>
+                  <span>{chosenTheme === 'light' ? (isJa ? 'ライト' : 'Light') : isJa ? 'ダーク' : 'Dark'}</span>
                   <span>12:00</span>
                 </div>
               </div>
@@ -1049,7 +1122,9 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
                         <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
                       </div>
                     ) : (
-                      <span className="text-[11px] font-bold">Glasispect Window</span>
+                      <span className="text-[11px] font-bold">
+                        {isJa ? 'Glasispect ウィンドウ' : 'Glasispect Window'}
+                      </span>
                     )}
                     <div className="flex items-center gap-1 opacity-60">
                       <span className="material-symbols-rounded text-[13px]">remove</span>
@@ -1063,7 +1138,9 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
                       <AvatarRenderer avatar={selectedAvatar} size={36} />
                     </div>
                     <div className="min-w-0">
-                      <div className="text-xs font-bold truncate">こんにちは、{name || 'User'}</div>
+                      <div className="text-xs font-bold truncate">
+                        {isJa ? `こんにちは、${name || 'User'}` : `Hello, ${name || 'User'}`}
+                      </div>
                       <div className="text-[10px] opacity-65 truncate">{activeStyleMeta.title}</div>
                     </div>
                   </div>
@@ -1073,10 +1150,10 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
                       className="px-3 py-1.5 rounded-lg text-[10px] font-bold text-slate-950"
                       style={{ backgroundColor: previewAccentHex }}
                     >
-                      プライマリボタン
+                      {isJa ? 'プライマリボタン' : 'Primary Action'}
                     </div>
                     <div className="px-3 py-1.5 rounded-lg text-[10px] font-medium bg-current/10">
-                      サブ操作
+                      {isJa ? 'サブ操作' : 'Secondary'}
                     </div>
                   </div>
                 </div>
@@ -1089,9 +1166,13 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
                       : 'bg-slate-900/60 border-white/15 text-white'
                   }`}
                 >
-                  <div className="text-[10px] font-bold opacity-70 mb-1.5">UI構成の略図</div>
+                  <div className="text-[10px] font-bold opacity-70 mb-1.5">
+                    {isJa ? 'UI構成の略図' : 'Layout Diagram'}
+                  </div>
                   {activeStyleMeta.diagram(previewAccentHex)}
-                  <div className="text-[10px] opacity-75 mt-1.5 leading-snug">{activeStyleMeta.desc}</div>
+                  <div className="text-[10px] opacity-75 mt-1.5 leading-snug">
+                    {isJa ? activeStyleMeta.desc : activeStyleMeta.descEn}
+                  </div>
                 </div>
               </div>
 
@@ -1116,8 +1197,20 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
             </div>
 
             <div className="text-[11px] text-white/50 flex items-center justify-between">
-              <span>設定はいつでも「Settings」アプリから変更できます</span>
-              <span>{chosenTheme === 'dark' ? 'Dark Mode' : 'Light Mode'}</span>
+              <span>
+                {isJa
+                  ? '設定はいつでも「設定」アプリから変更できます'
+                  : 'You can change these anytime in Settings'}
+              </span>
+              <span>
+                {chosenTheme === 'dark'
+                  ? isJa
+                    ? 'ダークモード'
+                    : 'Dark Mode'
+                  : isJa
+                  ? 'ライトモード'
+                  : 'Light Mode'}
+              </span>
             </div>
           </div>
         )}

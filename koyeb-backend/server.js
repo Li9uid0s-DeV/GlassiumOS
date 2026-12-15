@@ -98,7 +98,7 @@ function stripHtmlFrameBlockers(html) {
 }
 
 // 動作確認＆スリープ解除＆ヘルスチェック用エンドポイント
-app.get(['/', '/api/health', '/healthz', '/api/wisp-info'], (req, res) => {
+app.get(['/', '/health', '/api/health', '/healthz', '/api/wisp-info'], (req, res) => {
   const proto = req.headers['x-forwarded-proto'] === 'https' ? 'wss' : 'ws';
   const host = req.headers.host || `localhost:${PORT}`;
   const aiConfigured = Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim() !== '');
@@ -106,8 +106,10 @@ app.get(['/', '/api/health', '/healthz', '/api/wisp-info'], (req, res) => {
     status: 'online',
     ok: true,
     service: 'GlassiumOS Backend',
+    version: '5.0-u5',
     aiConfigured,
     endpoints: {
+      health: '/health',
       wisp: '/wisp/',
       bare: '/bare/',
     },

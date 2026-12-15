@@ -1,6 +1,7 @@
 import React, { useRef, useEffect, useState, useCallback } from 'react';
 import * as THREE from 'three';
 import { Icon } from '../Icon';
+import { useOS } from '../OSContext';
 import { wasmGcPhysics } from '../rustWasmCore';
 import { PuzzleGamesView } from './ExtraAppsSuite';
 import { CloudAndAIGameHub } from './CloudAndAIGameHub';
@@ -73,6 +74,7 @@ export type MazeAreaId = 'ground' | 'gracia' | 'void' | 'cyber' | 'core';
 export interface MazeWeapon {
   id: string;
   name: string;
+  nameEn?: string;
   category: WeaponCategory;
   element: MazeAreaId;
   variantIndex: 0 | 1 | 2;
@@ -80,18 +82,52 @@ export interface MazeWeapon {
   damage: number;
   range: number;
   skillName?: string;
+  skillNameEn?: string;
   skillDesc?: string;
+  skillDescEn?: string;
   cooldownSec?: number;
 }
 
 export const WEAPON_CATEGORY_META: Record<
   WeaponCategory,
-  { label: string; icon: string; baseRange: number; dmgMult: number; desc: string }
+  { label: string; labelEn: string; icon: string; baseRange: number; dmgMult: number; desc: string; descEn: string }
 > = {
-  sword: { label: '剣 (Sword)', icon: '⚔️', baseRange: 3.1, dmgMult: 1.0, desc: 'バランス型・高速斬撃ウェーブ' },
-  gun: { label: '銃 (Gun)', icon: '🔫', baseRange: 7.4, dmgMult: 0.88, desc: '遠距離射撃・高弾速プラズマレーザー' },
-  spear: { label: '槍 (Spear)', icon: '🔱', baseRange: 4.6, dmgMult: 1.05, desc: '中距離貫通・直線上の複数敵を同時突き' },
-  axe: { label: '斧 (Axe)', icon: '🪓', baseRange: 3.3, dmgMult: 1.32, desc: '重撃粉砕・高威力＆盾ガード貫通(40%)' },
+  sword: {
+    label: '剣',
+    labelEn: 'Sword',
+    icon: '⚔️',
+    baseRange: 3.1,
+    dmgMult: 1.0,
+    desc: 'バランス型・高速斬撃ウェーブ',
+    descEn: 'Balanced · High-speed slash wave',
+  },
+  gun: {
+    label: '銃',
+    labelEn: 'Gun',
+    icon: '🔫',
+    baseRange: 7.4,
+    dmgMult: 0.88,
+    desc: '遠距離射撃・高弾速プラズマレーザー',
+    descEn: 'Long-range · High-velocity plasma laser',
+  },
+  spear: {
+    label: '槍',
+    labelEn: 'Spear',
+    icon: '🔱',
+    baseRange: 4.6,
+    dmgMult: 1.05,
+    desc: '中距離貫通・直線上の複数敵を同時突き',
+    descEn: 'Mid-range pierce · Strikes multiple foes in a line',
+  },
+  axe: {
+    label: '斧',
+    labelEn: 'Axe',
+    icon: '🪓',
+    baseRange: 3.3,
+    dmgMult: 1.32,
+    desc: '重撃粉砕・高威力＆盾ガード貫通(40%)',
+    descEn: 'Heavy cleave · High power & 40% shield pierce',
+  },
 };
 
 export const WEAPON_RARITY_XP_VALUE: Record<WeaponRarity, number> = {
@@ -171,44 +207,131 @@ const WEAPON_VARIANT_NAMES: Record<WeaponRarity, Record<WeaponCategory, [string,
   },
 };
 
+const WEAPON_VARIANT_NAMES_EN: Record<WeaponRarity, Record<WeaponCategory, [string, string, string]>> = {
+  Common: {
+    sword: ['Iron Blade', 'Soldier Gladius', 'Rusty Broadsword'],
+    gun: ['Flint Pistol', 'Iron Revolver', 'Scout Handgun'],
+    spear: ['Iron Spear', 'Guard Pike', 'Short Halberd'],
+    axe: ['Iron Tomahawk', 'Woodman Axe', 'Heavy Handaxe'],
+  },
+  Uncommon: {
+    sword: ['Steel Saber', 'Knight Longsword', 'Edge Scimitar'],
+    gun: ['Pulse Carbine', 'Dual Magnum', 'Tactical Shotgun'],
+    spear: ['Steel Lance', 'Strike Glaive', 'Spiral Javelin'],
+    axe: ['Steel Battleaxe', 'War Crescent', 'Crusher Bardiche'],
+  },
+  Rare: {
+    sword: ['Astral Rapier', 'Crystal Falchion', 'Rune Claymore'],
+    gun: ['Photon Rifle', 'Astral Blaster', 'Laser Sniper'],
+    spear: ['Astral Partisan', 'Crystal Trident', 'Rune Impaler'],
+    axe: ['Astral Greataxe', 'Crystal Guillotine', 'Rune Warhammer'],
+  },
+  Epic: {
+    sword: ['Phantom Katana', 'Nightmare Bringer', 'Shadow Dualblade'],
+    gun: ['Phantom Railgun', 'Void Plasma Cannon', 'Cyber Gatling'],
+    spear: ['Phantom Dragoon Lance', 'Shadow Longinus', 'Void Halberd'],
+    axe: ['Phantom Destroyer', 'Dark Executioner Axe', 'Gravity Cleaver'],
+  },
+  Exotic: {
+    sword: ['Neon Valkyrie Blade', 'Prism Aurora Sword', 'Quantum Edge'],
+    gun: ['Neon Singularity Gun', 'Prism Particle Cannon', 'Quantum Disruptor'],
+    spear: ['Neon Valkyrie Spear', 'Prism Star Lance', 'Quantum Gungnir'],
+    axe: ['Neon Valkyrie Axe', 'Prism Starbreaker', 'Quantum Titan Axe'],
+  },
+  Legendary: {
+    sword: ['Solar Excalibur', 'Amenomurakumo Legend', 'Arc Ragnarok'],
+    gun: ['Solar Nova Cannon', 'Seraphim Rifle', 'Arc Rail Cannon'],
+    spear: ['Solar Brionac', 'Amenonuhoko Legend', 'Arc Longinus'],
+    axe: ['Solar Earthshaker', 'Heaven-Cleaver Axe', 'Arc Leviathan Axe'],
+  },
+  MYTHIC: {
+    sword: ['Abyss Calamity Sword I', 'Abyss Calamity Sword II', 'Abyss Calamity Sword III'],
+    gun: ['Abyss Calamity Gun I', 'Abyss Calamity Gun II', 'Abyss Calamity Gun III'],
+    spear: ['Abyss Calamity Spear I', 'Abyss Calamity Spear II', 'Abyss Calamity Spear III'],
+    axe: ['Abyss Calamity Axe I', 'Abyss Calamity Axe II', 'Abyss Calamity Axe III'],
+  },
+  SECRET: {
+    sword: ['Void Secret Sword Alpha', 'Void Secret Sword Beta', 'Void Secret Sword Omega'],
+    gun: ['Void Secret Gun Alpha', 'Void Secret Gun Beta', 'Void Secret Gun Omega'],
+    spear: ['Void Secret Spear Alpha', 'Void Secret Spear Beta', 'Void Secret Spear Omega'],
+    axe: ['Void Secret Axe Alpha', 'Void Secret Axe Beta', 'Void Secret Axe Omega'],
+  },
+  ETERNAL: {
+    sword: ['Eternal Starfrost Sword Zenith', 'Eternal Starfrost Sword Radiance', 'Eternal Starfrost Sword Zero'],
+    gun: ['Eternal Starfrost Gun Zenith', 'Eternal Starfrost Gun Radiance', 'Eternal Starfrost Gun Zero'],
+    spear: ['Eternal Starfrost Spear Zenith', 'Eternal Starfrost Spear Radiance', 'Eternal Starfrost Spear Zero'],
+    axe: ['Eternal Starfrost Axe Zenith', 'Eternal Starfrost Axe Radiance', 'Eternal Starfrost Axe Zero'],
+  },
+  OG: {
+    sword: ['Genesis Blade Glasispect OG-I', 'Oblivion Blade Glasispect OG-II', 'Infinity Blade Glasispect OG-III'],
+    gun: ['Genesis Cannon Glasispect OG-I', 'Oblivion Cannon Glasispect OG-II', 'Infinity Cannon Glasispect OG-III'],
+    spear: ['Genesis Lance Glasispect OG-I', 'Oblivion Lance Glasispect OG-II', 'Infinity Lance Glasispect OG-III'],
+    axe: ['Genesis Greataxe Glasispect OG-I', 'Oblivion Greataxe Glasispect OG-II', 'Infinity Greataxe Glasispect OG-III'],
+  },
+};
+
 export const ELEMENT_PREFIX_META: Record<
   MazeAreaId,
-  { prefix: string; colorHex: number; subColorHex: number; bossSkillName: string; bossSkillDesc: string }
+  {
+    prefix: string;
+    prefixEn: string;
+    colorHex: number;
+    subColorHex: number;
+    bossSkillName: string;
+    bossSkillNameEn: string;
+    bossSkillDesc: string;
+    bossSkillDescEn: string;
+  }
 > = {
   ground: {
     prefix: '【翠土】',
+    prefixEn: '[Terra] ',
     colorHex: 0x10b981,
     subColorHex: 0xd97706,
     bossSkillName: 'ガイア・フォートレス',
+    bossSkillNameEn: 'Gaia Fortress',
     bossSkillDesc: 'フロア全域に大地破砕ダメージ＋最大HP+20＆HP35%回復＋制限時間+25秒',
+    bossSkillDescEn: 'Floor-wide earth-shatter damage + Max HP +20, 35% heal & +25s timer',
   },
   gracia: {
     prefix: '【蒼氷】',
+    prefixEn: '[Glacia] ',
     colorHex: 0x06b6d4,
     subColorHex: 0x67e8f9,
     bossSkillName: 'アブソリュート・ゼロ',
+    bossSkillNameEn: 'Absolute Zero',
     bossSkillDesc: 'フロア全域に絶対零度ダメージ＋全敵を8秒間完全氷結停止＋制限時間+25秒',
+    bossSkillDescEn: 'Floor-wide cryo damage + freezes all enemies for 8s & +25s timer',
   },
   void: {
     prefix: '【深淵】',
+    prefixEn: '[Abyss] ',
     colorHex: 0xa855f7,
     subColorHex: 0xe879f9,
     bossSkillName: 'アビス・シンギュラリティ',
+    bossSkillNameEn: 'Abyss Singularity',
     bossSkillDesc: 'フロア全域に虚無重力ダメージ＋松明燃料100%全回復＆HP40%吸収＋制限時間+30秒',
+    bossSkillDescEn: 'Floor-wide void gravity damage + 100% torch fuel, 40% heal & +30s timer',
   },
   cyber: {
     prefix: '【電脳】',
+    prefixEn: '[Cyber] ',
     colorHex: 0xec4899,
     subColorHex: 0x00f2ff,
     bossSkillName: 'システム・オーバークロック',
+    bossSkillNameEn: 'System Overclock',
     bossSkillDesc: 'フロア全域に電脳雷撃ダメージ＋25秒間クロノブースト(1.6倍速＆高火力)＋制限時間+30秒',
+    bossSkillDescEn: 'Floor-wide cyber lightning + 25s Chrono Boost (1.6x speed/ATK) & +30s timer',
   },
   core: {
     prefix: '【紅蓮】',
+    prefixEn: '[Crimson] ',
     colorHex: 0xef4444,
     subColorHex: 0xfacc15,
     bossSkillName: 'プロミネンス・メルトダウン',
+    bossSkillNameEn: 'Prominence Meltdown',
     bossSkillDesc: 'フロア全域に炉心融解3.0倍ダメージ(盾貫通)＋HP50%回復＋制限時間+45秒',
+    bossSkillDescEn: 'Floor-wide 3.0x meltdown damage (pierces shields) + 50% heal & +45s timer',
   },
 };
 
@@ -226,26 +349,92 @@ export type MazeItemId =
 export interface MazeItemDef {
   id: MazeItemId;
   name: string;
+  nameEn: string;
   desc: string;
+  descEn: string;
   icon: string;
 }
 
 export const MAZE_ITEMS: Record<MazeItemId, MazeItemDef> = {
-  neon_paint: { id: 'neon_paint', name: 'ネオンペイント', desc: '現在地に光の目印を設置し迷子を防止', icon: '🎨' },
-  potion_s: { id: 'potion_s', name: '小回復ポーション', desc: 'HPを35%回復する', icon: '🧪' },
-  mapping_scroll: { id: 'mapping_scroll', name: 'マッピング・スクロール', desc: '現在階層の全マップ・階段・罠を可視化', icon: '📜' },
-  potion_m: { id: 'potion_m', name: '中回復ポーション', desc: 'HPを65%回復する', icon: '⚗️' },
-  safety_shoes: { id: 'safety_shoes', name: 'セーフティ・シューズ', desc: '落とし穴の即死(80%)を1回無効化し+1Fへ変換', icon: '🥾' },
-  potion_full: { id: 'potion_full', name: '全回復ポーション', desc: 'HPを100%完全回復する', icon: '💖' },
-  time_clock: { id: 'time_clock', name: 'タイム・クロック', desc: '制限時間を+120秒延長する', icon: '⏳' },
-  direction_eye: { id: 'direction_eye', name: 'ディレクション・アイ', desc: '階段(出口)の方角と座標をハイライト', icon: '👁️' },
-  chrono_boost: { id: 'chrono_boost', name: 'クロノ・ブースト', desc: '30秒間、移動速度と攻撃力が1.6倍に上昇', icon: '⚡' },
+  neon_paint: {
+    id: 'neon_paint',
+    name: 'ネオンペイント',
+    nameEn: 'Neon Paint',
+    desc: '現在地に光の目印を設置し迷子を防止',
+    descEn: 'Place a glowing floor marker at your position to avoid getting lost',
+    icon: '🎨',
+  },
+  potion_s: {
+    id: 'potion_s',
+    name: '小回復ポーション',
+    nameEn: 'Small Potion',
+    desc: 'HPを35%回復する',
+    descEn: 'Restores 35% of your Max HP',
+    icon: '🧪',
+  },
+  mapping_scroll: {
+    id: 'mapping_scroll',
+    name: 'マッピング・スクロール',
+    nameEn: 'Mapping Scroll',
+    desc: '現在階層の全マップ・階段・罠を可視化',
+    descEn: 'Reveals the entire floor map, stairs, and traps',
+    icon: '📜',
+  },
+  potion_m: {
+    id: 'potion_m',
+    name: '中回復ポーション',
+    nameEn: 'Medium Potion',
+    desc: 'HPを65%回復する',
+    descEn: 'Restores 65% of your Max HP',
+    icon: '⚗️',
+  },
+  safety_shoes: {
+    id: 'safety_shoes',
+    name: 'セーフティ・シューズ',
+    nameEn: 'Safety Shoes',
+    desc: '落とし穴の即死(80%)を1回無効化し+1Fへ変換',
+    descEn: 'Negates 1 lethal pitfall trap and safely drops you +1F',
+    icon: '🥾',
+  },
+  potion_full: {
+    id: 'potion_full',
+    name: '全回復ポーション',
+    nameEn: 'Full Elixir',
+    desc: 'HPを100%完全回復する',
+    descEn: 'Fully restores 100% of your HP',
+    icon: '💖',
+  },
+  time_clock: {
+    id: 'time_clock',
+    name: 'タイム・クロック',
+    nameEn: 'Time Clock',
+    desc: '制限時間を+120秒延長する',
+    descEn: 'Extends the floor time limit by +120s',
+    icon: '⏳',
+  },
+  direction_eye: {
+    id: 'direction_eye',
+    name: 'ディレクション・アイ',
+    nameEn: 'Direction Eye',
+    desc: '階段(出口)の方角と座標をハイライト',
+    descEn: 'Highlights the exit stairs direction and coordinates',
+    icon: '👁️',
+  },
+  chrono_boost: {
+    id: 'chrono_boost',
+    name: 'クロノ・ブースト',
+    nameEn: 'Chrono Boost',
+    desc: '30秒間、移動速度と攻撃力が1.6倍に上昇',
+    descEn: 'Boosts movement speed and ATK by 1.6x for 30s',
+    icon: '⚡',
+  },
 };
 
 export interface MazeAreaTheme {
   id: MazeAreaId;
   name: string;
   jpName: string;
+  enName: string;
   badge: string;
   floorRange: string;
   fogColorHex: number;
@@ -263,12 +452,14 @@ export function getAreaThemeForFloor(floor: number): MazeAreaTheme {
   const cycleFloor = ((Math.max(1, floor) - 1) % 50) + 1;
   const abyssTier = Math.floor((Math.max(1, floor) - 1) / 50) + 1;
   const tierSuffix = abyssTier > 1 ? ` [深淵周回 Tier.${abyssTier}]` : '';
+  const tierSuffixEn = abyssTier > 1 ? ` [Abyss Tier ${abyssTier}]` : '';
 
   if (cycleFloor <= 10) {
     return {
       id: 'ground',
       name: 'Ground',
-      jpName: `${floor}F 土の迷宮 (Ground)${tierSuffix}`,
+      jpName: `${floor}F 土の迷宮${tierSuffix}`,
+      enName: `${floor}F Earth Labyrinth${tierSuffixEn}`,
       badge: '🟢',
       floorRange: 'Ground Element',
       fogColorHex: 0x091912,
@@ -285,7 +476,8 @@ export function getAreaThemeForFloor(floor: number): MazeAreaTheme {
     return {
       id: 'gracia',
       name: 'Gracia',
-      jpName: `${floor}F 水晶氷窟 (Gracia)${tierSuffix}`,
+      jpName: `${floor}F 水晶氷窟${tierSuffix}`,
+      enName: `${floor}F Crystal Cavern${tierSuffixEn}`,
       badge: '🔵',
       floorRange: 'Gracia Element',
       fogColorHex: 0x061a2e,
@@ -302,7 +494,8 @@ export function getAreaThemeForFloor(floor: number): MazeAreaTheme {
     return {
       id: 'void',
       name: 'Void Deep',
-      jpName: `${floor}F 深淵虚無 (Void Deep)${tierSuffix}`,
+      jpName: `${floor}F 深淵虚無${tierSuffix}`,
+      enName: `${floor}F Void Abyss${tierSuffixEn}`,
       badge: '🟣',
       floorRange: 'Void Element',
       fogColorHex: 0x05020a,
@@ -319,7 +512,8 @@ export function getAreaThemeForFloor(floor: number): MazeAreaTheme {
     return {
       id: 'cyber',
       name: 'Neon Cyber',
-      jpName: `${floor}F 電脳回廊 (Neon Cyber)${tierSuffix}`,
+      jpName: `${floor}F 電脳回廊${tierSuffix}`,
+      enName: `${floor}F Neon Cyber Corridor${tierSuffixEn}`,
       badge: '💗',
       floorRange: 'Cyber Element',
       fogColorHex: 0x16051f,
@@ -335,7 +529,8 @@ export function getAreaThemeForFloor(floor: number): MazeAreaTheme {
   return {
     id: 'core',
     name: 'Inferno Core',
-    jpName: `${floor}F 灼熱炉心 (Inferno Core)${tierSuffix}`,
+    jpName: `${floor}F 灼熱炉心${tierSuffix}`,
+    enName: `${floor}F Inferno Core${tierSuffixEn}`,
     badge: '🔴',
     floorRange: 'Core Element',
     fogColorHex: 0x1f0604,
@@ -375,6 +570,7 @@ const RARITY_COLORS: Record<WeaponRarity, string> = {
 const INITIAL_DAGGER: MazeWeapon = {
   id: 'starter-dagger',
   name: '【翠土】クリスタル・ダガー (初期装備)',
+  nameEn: '[Terra] Crystal Dagger (Starter)',
   category: 'sword',
   element: 'ground',
   variantIndex: 0,
@@ -407,6 +603,7 @@ function buildWeaponInstance(
   const variantDmgMult = variantIndex === 1 ? 1.16 : variantIndex === 2 ? 1.08 : 1.0;
   const variantRangeAdd = variantIndex === 0 ? 0.55 : variantIndex === 2 ? 0.3 : 0;
   const baseName = WEAPON_VARIANT_NAMES[rarity][category][variantIndex];
+  const baseNameEn = WEAPON_VARIANT_NAMES_EN[rarity][category][variantIndex];
   const dmg = Math.round((28 + floor * 4.8) * multMap[rarity] * catMeta.dmgMult * variantDmgMult);
   const finalRange = Number(
     (catMeta.baseRange + variantRangeAdd + (rarity === 'Legendary' || rarity === 'Exotic' ? 0.5 : 0)).toFixed(1)
@@ -415,6 +612,7 @@ function buildWeaponInstance(
   return {
     id: `wpn-${Date.now()}-${Math.random()}`,
     name: `${elemMeta.prefix}${baseName} +${floor}`,
+    nameEn: `${elemMeta.prefixEn}${baseNameEn} +${floor}`,
     category,
     element,
     variantIndex,
@@ -422,7 +620,9 @@ function buildWeaponInstance(
     damage: dmg,
     range: finalRange,
     skillName: hasSkill ? elemMeta.bossSkillName : undefined,
+    skillNameEn: hasSkill ? elemMeta.bossSkillNameEn : undefined,
     skillDesc: hasSkill ? elemMeta.bossSkillDesc : undefined,
+    skillDescEn: hasSkill ? elemMeta.bossSkillDescEn : undefined,
     cooldownSec: hasSkill ? 18 : undefined,
   };
 }
@@ -478,6 +678,7 @@ function rollSwordChestWeapon(chestTier: 'wood' | 'silver' | 'gold', floor: numb
   const variantRangeAdd = variantIndex === 0 ? 0.55 : variantIndex === 2 ? 0.3 : 0;
 
   const baseName = WEAPON_VARIANT_NAMES[rarity][category][variantIndex];
+  const baseNameEn = WEAPON_VARIANT_NAMES_EN[rarity][category][variantIndex];
   const dmg = Math.round((28 + floor * 4.8) * multMap[rarity] * catMeta.dmgMult * variantDmgMult);
   const finalRange = Number(
     (catMeta.baseRange + variantRangeAdd + (rarity === 'Legendary' || rarity === 'Exotic' ? 0.5 : 0)).toFixed(1)
@@ -489,6 +690,7 @@ function rollSwordChestWeapon(chestTier: 'wood' | 'silver' | 'gold', floor: numb
   return {
     id: `wpn-${Date.now()}-${Math.random()}`,
     name: `${elemMeta.prefix}${baseName} +${floor}`,
+    nameEn: `${elemMeta.prefixEn}${baseNameEn} +${floor}`,
     category,
     element,
     variantIndex,
@@ -496,7 +698,9 @@ function rollSwordChestWeapon(chestTier: 'wood' | 'silver' | 'gold', floor: numb
     damage: dmg,
     range: finalRange,
     skillName: hasSkill ? elemMeta.bossSkillName : undefined,
+    skillNameEn: hasSkill ? elemMeta.bossSkillNameEn : undefined,
     skillDesc: hasSkill ? elemMeta.bossSkillDesc : undefined,
+    skillDescEn: hasSkill ? elemMeta.bossSkillDescEn : undefined,
     cooldownSec: hasSkill ? 18 : undefined,
   };
 }
@@ -522,6 +726,7 @@ function rollBossChestWeapon(floor: number, isMajorOrFinal: boolean): MazeWeapon
   const elemMeta = ELEMENT_PREFIX_META[element];
   const catMeta = WEAPON_CATEGORY_META[category];
   const baseName = WEAPON_VARIANT_NAMES[rarity][category][variantIndex];
+  const baseNameEn = WEAPON_VARIANT_NAMES_EN[rarity][category][variantIndex];
 
   const rarityBaseDmg =
     rarity === 'OG'
@@ -538,6 +743,7 @@ function rollBossChestWeapon(floor: number, isMajorOrFinal: boolean): MazeWeapon
   return {
     id: `boss-${rarity.toLowerCase()}-${floor}-${Date.now()}`,
     name: `${elemMeta.prefix}${baseName} [F${floor}]`,
+    nameEn: `${elemMeta.prefixEn}${baseNameEn} [F${floor}]`,
     category,
     element,
     variantIndex,
@@ -545,7 +751,9 @@ function rollBossChestWeapon(floor: number, isMajorOrFinal: boolean): MazeWeapon
     damage: Math.round(rarityBaseDmg * catMeta.dmgMult * variantDmgMult),
     range: Number((catMeta.baseRange + 0.8 + variantRangeAdd).toFixed(1)),
     skillName: elemMeta.bossSkillName,
+    skillNameEn: elemMeta.bossSkillNameEn,
     skillDesc: elemMeta.bossSkillDesc,
+    skillDescEn: elemMeta.bossSkillDescEn,
     cooldownSec: rarity === 'OG' ? 14 : rarity === 'ETERNAL' ? 16 : 19,
   };
 }
@@ -553,7 +761,9 @@ function rollBossChestWeapon(floor: number, isMajorOrFinal: boolean): MazeWeapon
 export interface LevelUpUpgradeOption {
   id: string;
   title: string;
+  titleEn: string;
   desc: string;
+  descEn: string;
   icon: string;
   badgeColor: string;
 }
@@ -561,63 +771,81 @@ export interface LevelUpUpgradeOption {
 export const LEVEL_UP_UPGRADE_POOL: LevelUpUpgradeOption[] = [
   {
     id: 'atk_up',
-    title: '剛力強化 (Power Surge)',
+    title: '剛力強化',
+    titleEn: 'Power Surge',
     desc: '基礎攻撃力 +15 ＆ HPを20%回復',
+    descEn: 'Base ATK +15 & Restores 20% HP',
     icon: '⚔️',
     badgeColor: 'border-rose-400/50 bg-rose-950/70 text-rose-200',
   },
   {
     id: 'maxhp_up',
-    title: '生命の器 (Vitality Vessel)',
+    title: '生命の器',
+    titleEn: 'Vitality Vessel',
     desc: '最大HP +45 ＆ 現在HP +55 回復',
+    descEn: 'Max HP +45 & Restores 55 HP',
     icon: '🛡️',
     badgeColor: 'border-emerald-400/50 bg-emerald-950/70 text-emerald-200',
   },
   {
     id: 'wpn_mastery',
-    title: '武具習熟 (Weapon Mastery)',
+    title: '武具習熟',
+    titleEn: 'Weapon Mastery',
     desc: '装備中の武器攻撃力 +18%強化 ＆ 射程 +0.4m',
+    descEn: 'Equipped weapon DMG +18% & Range +0.4m',
     icon: '🎯',
     badgeColor: 'border-amber-400/50 bg-amber-950/70 text-amber-200',
   },
   {
     id: 'swift_stride',
-    title: '疾風迅速 (Swift Stride)',
+    title: '疾風迅速',
+    titleEn: 'Swift Stride',
     desc: '移動速度 +12% 恒久UP ＆ クロノブースト +15秒',
+    descEn: 'Permanent Move Speed +12% & Chrono Boost +15s',
     icon: '⚡',
     badgeColor: 'border-cyan-400/50 bg-cyan-950/70 text-cyan-200',
   },
   {
     id: 'time_extend',
-    title: '時空拡張 (Chrono Expansion)',
+    title: '時空拡張',
+    titleEn: 'Chrono Expansion',
     desc: '現在階層の制限時間 +90秒 ＆ スキルCD即座にリセット',
+    descEn: 'Floor timer +90s & resets Skill cooldown',
     icon: '⏳',
     badgeColor: 'border-purple-400/50 bg-purple-950/70 text-purple-200',
   },
   {
     id: 'full_heal',
-    title: '完全再生 (Full Restoration)',
+    title: '完全再生',
+    titleEn: 'Full Restoration',
     desc: 'HPを100%完全回復 ＆ 最大HP +20',
+    descEn: 'Full 100% HP heal & Max HP +20',
     icon: '💖',
     badgeColor: 'border-pink-400/50 bg-pink-950/70 text-pink-200',
   },
   {
     id: 'abyss_ward',
-    title: '深淵の加護 (Abyssal Ward)',
+    title: '深淵の加護',
+    titleEn: 'Abyssal Ward',
     desc: '松明燃料100%回復 ＆ セーフティ・シューズ+1個 ＆ 小ポーション+1',
+    descEn: '100% Torch Fuel +1 Safety Shoes & +1 Small Potion',
     icon: '🕯️',
     badgeColor: 'border-yellow-400/50 bg-yellow-950/70 text-yellow-200',
   },
   {
     id: 'xp_boost',
-    title: '叡智の結晶 (Scholar Blessing)',
+    title: '叡智の結晶',
+    titleEn: 'Scholar Blessing',
     desc: '獲得XPボーナス +25% 恒久UP ＆ 基礎攻撃力 +9',
+    descEn: 'Permanent XP Gain +25% & Base ATK +9',
     icon: '💎',
     badgeColor: 'border-sky-400/50 bg-sky-950/70 text-sky-200',
   },
 ];
 
 export function GameApp({ initialTab, payload }: GameAppProps) {
+  const { language } = useOS();
+  const isJa = language === 'ja';
   const effectiveGameId = payload?.gameId || initialTab;
   const [mode, setMode] = useState<GameMode>(() => mapPayloadToMode(effectiveGameId));
   const [score, setScore] = useState(0);
@@ -703,6 +931,7 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
     weapon: MazeWeapon;
     spinning: boolean;
     previewName: string;
+    previewNameEn: string;
     previewRarity: WeaponRarity;
     previewCategory: WeaponCategory;
     secondsLeft: number;
@@ -738,9 +967,15 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
   });
   const [causeOfDeath, setCauseOfDeath] = useState<string | null>(null);
   const [mazeVictory, setMazeVictory] = useState(false);
-  const [combatLog, setCombatLog] = useState<string>('1F 土の迷宮へ進入。壁の松明を頼りにランダム配置された階段を探せ！');
+  const [combatLog, setCombatLog] = useState<string>(() =>
+    isJa
+      ? '1F 土の迷宮へ進入。壁の松明を頼りにランダム配置された階段を探せ！'
+      : 'Entered 1F Earth Labyrinth. Follow the wall torches to find the randomized exit stairs!'
+  );
   const [showArchiveModal, setShowArchiveModal] = useState(false);
-  const [discoveredWeapons, setDiscoveredWeapons] = useState<string[]>([INITIAL_DAGGER.name]);
+  const [discoveredWeapons, setDiscoveredWeapons] = useState<{ ja: string; en: string }[]>([
+    { ja: INITIAL_DAGGER.name, en: INITIAL_DAGGER.nameEn || INITIAL_DAGGER.name },
+  ]);
 
   // Minimap state (wide grid: 0=empty, 1=wall, 2=stairs, 3=chest, 4=pitfall, 5=warp, 6=magma/glitch, 7=spike/pendulum)
   const [minimapGrid, setMinimapGrid] = useState<number[][]>([]);
@@ -749,6 +984,7 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
 
   // Refs for inside the 60fps Three.js loop
   const mazeStateRef = useRef({
+    isJa,
     floor: mazeFloor,
     hp: mazeHp,
     maxHp: mazeMaxHp,
@@ -769,6 +1005,7 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
   });
   useEffect(() => {
     mazeStateRef.current = {
+      isJa,
       floor: mazeFloor,
       hp: mazeHp,
       maxHp: mazeMaxHp,
@@ -788,6 +1025,7 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
       customConfig,
     };
   }, [
+    isJa,
     mazeFloor,
     mazeHp,
     mazeMaxHp,
@@ -945,7 +1183,9 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
           setMazeAtk((a) => a + gainedLevels * 5);
           setPendingLevelUpCount((c) => c + gainedLevels);
           setCombatLog(
-            `🎉 LEVEL UP! (+${gainedLevels}LV) 画面上部の3択アップグレード[1/2/3キー]から強化項目を選択してください！`
+            mazeStateRef.current.isJa
+              ? `🎉 LEVEL UP! (+${gainedLevels}LV) 画面上部の3択アップグレード[1/2/3キー]から強化項目を選択してください！`
+              : `🎉 LEVEL UP! (+${gainedLevels} LV) Pick an upgrade from the 3 choices above using [1/2/3]!`
           );
         } else if (reasonText) {
           setCombatLog(`${reasonText} (+${scaledAmount} XP)`);
@@ -996,7 +1236,11 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
         setMazeAtk((a) => a + 9);
       }
 
-      setCombatLog(`✨ レベルアップ強化「${opt.title}」を習得しました！`);
+      setCombatLog(
+        mazeStateRef.current.isJa
+          ? `✨ レベルアップ強化「${opt.title}」を習得しました！`
+          : `✨ Learned upgrade: ${opt.titleEn}!`
+      );
       setLevelUpChoices(null);
       setPendingLevelUpCount((c) => Math.max(0, c - 1));
     },
@@ -1006,13 +1250,18 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
   // Trigger Non-Blocking Top Roulette Banner when opening a Weapon or Boss Chest
   const triggerTopWeaponRoulette = useCallback((chestTitle: string, rolledWeapon: MazeWeapon, candidates?: MazeWeapon[]) => {
     setWeaponBag((bag) => [rolledWeapon, ...bag]);
-    setDiscoveredWeapons((d) => (d.includes(rolledWeapon.name) ? d : [...d, rolledWeapon.name]));
+    setDiscoveredWeapons((d) =>
+      d.some((x) => x.ja === rolledWeapon.name)
+        ? d
+        : [...d, { ja: rolledWeapon.name, en: rolledWeapon.nameEn || rolledWeapon.name }]
+    );
     const firstCandidate = candidates && candidates.length > 0 ? candidates[0] : rolledWeapon;
     setTopRoulette({
       chestTitle,
       weapon: rolledWeapon,
       spinning: true,
       previewName: firstCandidate.name,
+      previewNameEn: firstCandidate.nameEn || firstCandidate.name,
       previewRarity: firstCandidate.rarity,
       previewCategory: firstCandidate.category,
       secondsLeft: 10,
@@ -1030,11 +1279,13 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
       const r = rarities[step % rarities.length];
       const c = categories[step % categories.length];
       const sampleName = WEAPON_VARIANT_NAMES[r][c][step % 3];
+      const sampleNameEn = WEAPON_VARIANT_NAMES_EN[r][c][step % 3];
       setTopRoulette((prev) =>
         prev
           ? {
               ...prev,
               previewName: sampleName,
+              previewNameEn: sampleNameEn,
               previewRarity: r,
               previewCategory: c,
             }
@@ -1048,6 +1299,7 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
                 ...prev,
                 spinning: false,
                 previewName: prev.weapon.name,
+                previewNameEn: prev.weapon.nameEn || prev.weapon.name,
                 previewRarity: prev.weapon.rarity,
                 previewCategory: prev.weapon.category,
                 secondsLeft: 10,
@@ -1068,7 +1320,13 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
         if (prev.secondsLeft <= 1) {
           const xpVal = WEAPON_RARITY_XP_VALUE[prev.weapon.rarity] || 80;
           setTimeout(() => {
-            gainMazeXp(xpVal, `⏱ 10秒経過により「${prev.weapon.name}」[${prev.weapon.rarity}] を経験値へ自動変換`);
+            const wLabel = mazeStateRef.current.isJa ? prev.weapon.name : prev.weapon.nameEn || prev.weapon.name;
+            gainMazeXp(
+              xpVal,
+              mazeStateRef.current.isJa
+                ? `⏱ 10秒経過により「${wLabel}」[${prev.weapon.rarity}] を経験値へ自動変換`
+                : `⏱ 10s elapsed — converted "${wLabel}" [${prev.weapon.rarity}] to XP`
+            );
           }, 0);
           return null;
         }
@@ -1085,7 +1343,12 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
       playSound('levelup');
       setEquippedWeapon(prev.weapon);
       const icon = WEAPON_CATEGORY_META[prev.weapon.category].icon;
-      setCombatLog(`${icon} 新武器「${prev.weapon.name}」(${prev.weapon.rarity}) を装備した！`);
+      const wLabel = mazeStateRef.current.isJa ? prev.weapon.name : prev.weapon.nameEn || prev.weapon.name;
+      setCombatLog(
+        mazeStateRef.current.isJa
+          ? `${icon} 新武器「${wLabel}」(${prev.weapon.rarity}) を装備した！`
+          : `${icon} Equipped "${wLabel}" (${prev.weapon.rarity})!`
+      );
       return null;
     });
   }, [playSound]);
@@ -1096,7 +1359,13 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
       if (!prev) return null;
       const xpVal = WEAPON_RARITY_XP_VALUE[prev.weapon.rarity] || 80;
       setTimeout(() => {
-        gainMazeXp(xpVal, `💎 「${prev.weapon.name}」[${prev.weapon.rarity}] を経験値に変換`);
+        const wLabel = mazeStateRef.current.isJa ? prev.weapon.name : prev.weapon.nameEn || prev.weapon.name;
+        gainMazeXp(
+          xpVal,
+          mazeStateRef.current.isJa
+            ? `💎 「${wLabel}」[${prev.weapon.rarity}] を経験値に変換`
+            : `💎 Converted "${wLabel}" [${prev.weapon.rarity}] into XP`
+        );
       }, 0);
       return null;
     });
@@ -1184,7 +1453,11 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
 
       setFloorTimeLeft((prev) => {
         if (prev <= 1) {
-          triggerMazeDeath(`${mazeStateRef.current.floor}Fにて制限時間切れにより空間崩壊に巻き込まれた`);
+          triggerMazeDeath(
+            mazeStateRef.current.isJa
+              ? `${mazeStateRef.current.floor}Fにて制限時間切れにより空間崩壊に巻き込まれた`
+              : `Time expired on ${mazeStateRef.current.floor}F — consumed by spatial collapse`
+          );
           return 0;
         }
         return prev - 1;
@@ -1196,7 +1469,11 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
         setTorchFuel((prev) => {
           const next = Math.max(0, prev - 2);
           if (next === 0 && Math.random() < 0.35) {
-            triggerMazeDeath(`${mazeFloor}F (Void) にて手持ち松明の燃料が尽き、即死モンスター「深淵の影」に呑み込まれた`);
+            triggerMazeDeath(
+              mazeStateRef.current.isJa
+                ? `${mazeFloor}F (Void) にて手持ち松明の燃料が尽き、即死モンスター「深淵の影」に呑み込まれた`
+                : `Handheld torch ran out of fuel on ${mazeFloor}F (Void) — devoured by the Shadow of the Abyss`
+            );
           }
           return next;
         });
@@ -1252,10 +1529,16 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
         setCombatLog(logMessage);
       } else {
         const theme = getAreaThemeForFloor(clampedTarget);
+        const jaMode = mazeStateRef.current.isJa;
+        const areaDisplay = jaMode ? theme.jpName : theme.enName;
         setCombatLog(
           cycleF >= 21 && cycleF <= 30
-            ? `${clampedTarget}F [${theme.name}] へ進入！ 壁の松明が消滅し、左手の手持ち松明が頼りだ！`
-            : `${clampedTarget}F / 50F [${theme.name}] へ進入！ 広大な自動生成迷宮とランダム配置の階段を探索せよ！`
+            ? jaMode
+              ? `${areaDisplay} へ進入！ 壁の松明が消滅し、左手の手持ち松明が頼りだ！`
+              : `Entered ${areaDisplay}! Wall torches are gone — rely on your handheld torch!`
+            : jaMode
+            ? `${areaDisplay} / 50F へ進入！ 広大な自動生成迷宮とランダム配置の階段を探索せよ！`
+            : `Entered ${areaDisplay} / 50F! Explore the procedural labyrinth and find the randomized stairs!`
         );
       }
       if (isDailyChallenge) {
@@ -1334,10 +1617,15 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
     setCauseOfDeath(null);
     setMazeVictory(false);
     setGameOver(false);
+    const wLabel = isJa ? startWpn.name : startWpn.nameEn || startWpn.name;
     setCombatLog(
       daily
-        ? `🏆 デイリーチャレンジ (RTA) 開始！ 初期装備「${startWpn.name}」で全50階層踏破を目指せ！`
-        : `Glasia Dungeons [難易度: ${diff}] 1F/50F へ進入！ 壁の松明を頼りにランダム配置された出口階段を探せ！`
+        ? isJa
+          ? `🏆 デイリーチャレンジ (RTA) 開始！ 初期装備「${wLabel}」で全50階層踏破を目指せ！`
+          : `🏆 Daily Speedrun started! Conquer all 50 floors starting with "${wLabel}"!`
+        : isJa
+        ? `Glasia Dungeons [難易度: ${diff}] 1F/50F へ進入！ 壁の松明を頼りにランダム配置された出口階段を探せ！`
+        : `Glasia Dungeons [${diff}] 1F/50F! Follow the wall torches to find the randomized exit stairs!`
     );
     setTimeout(() => {
       containerRef.current?.focus();
@@ -1353,32 +1641,40 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
     if (id === 'potion_s') {
       const heal = Math.round(mazeMaxHp * 0.35);
       setMazeHp((h) => Math.min(mazeMaxHp, h + heal));
-      setCombatLog(`🧪 小回復ポーションを使用！ HPが ${heal} 回復した。`);
+      setCombatLog(isJa ? `🧪 小回復ポーションを使用！ HPが ${heal} 回復した。` : `🧪 Used Small Potion! Restored ${heal} HP.`);
     } else if (id === 'potion_m') {
       const heal = Math.round(mazeMaxHp * 0.65);
       setMazeHp((h) => Math.min(mazeMaxHp, h + heal));
-      setCombatLog(`⚗️ 中回復ポーションを使用！ HPが ${heal} 回復した。`);
+      setCombatLog(isJa ? `⚗️ 中回復ポーションを使用！ HPが ${heal} 回復した。` : `⚗️ Used Medium Potion! Restored ${heal} HP.`);
     } else if (id === 'potion_full') {
       setMazeHp(mazeMaxHp);
-      setCombatLog(`💖 全回復ポーションを使用！ HPが完全回復した！`);
+      setCombatLog(isJa ? `💖 全回復ポーションを使用！ HPが完全回復した！` : `💖 Used Full Elixir! HP completely restored!`);
     } else if (id === 'mapping_scroll') {
       setMapRevealed(true);
-      setCombatLog(`📜 マッピング・スクロールを使用！ 現在階層の構造・階段・罠がすべてミニマップに表示された！`);
+      setCombatLog(
+        isJa
+          ? `📜 マッピング・スクロールを使用！ 現在階層の構造・階段・罠がすべてミニマップに表示された！`
+          : `📜 Used Mapping Scroll! All corridors, stairs, and traps are now revealed on the minimap!`
+      );
     } else if (id === 'time_clock') {
       setFloorTimeLeft((t) => t + 120);
-      setCombatLog(`⏳ タイム・クロックを使用！ 制限時間が +120秒 延長された！`);
+      setCombatLog(isJa ? `⏳ タイム・クロックを使用！ 制限時間が +120秒 延長された！` : `⏳ Used Time Clock! Floor timer extended by +120s!`);
     } else if (id === 'direction_eye') {
       setDirectionEyeActive(true);
-      setCombatLog(`👁️ ディレクション・アイ発動！ 出口階段へのナビゲーション矢印を表示中。`);
+      setCombatLog(isJa ? `👁️ ディレクション・アイ発動！ 出口階段へのナビゲーション矢印を表示中。` : `👁️ Direction Eye activated! Highlighting exit stairs coordinates.`);
     } else if (id === 'chrono_boost') {
       setChronoBoostSec(30);
-      setCombatLog(`⚡ クロノ・ブースト発動！ 30秒間、移動速度と攻撃力が1.6倍に上昇！`);
+      setCombatLog(isJa ? `⚡ クロノ・ブースト発動！ 30秒間、移動速度と攻撃力が1.6倍に上昇！` : `⚡ Chrono Boost activated! Move speed & ATK +60% for 30s!`);
     } else if (id === 'neon_paint') {
       mazeActionsRef.current.paintFloor();
-      setCombatLog(`🎨 ネオンペイントで足元の床に発光マーカーをペイントした！`);
+      setCombatLog(isJa ? `🎨 ネオンペイントで足元の床に発光マーカーをペイントした！` : `🎨 Painted a glowing Neon Marker at your feet!`);
     } else if (id === 'safety_shoes') {
       setItemBag((prev) => ({ ...prev, safety_shoes: (prev.safety_shoes || 0) + 1 }));
-      setCombatLog(`🥾 セーフティ・シューズは所持しているだけで落とし穴の即死を自動無効化します（残り ${itemBag.safety_shoes} 回）。`);
+      setCombatLog(
+        isJa
+          ? `🥾 セーフティ・シューズは所持しているだけで落とし穴の即死を自動無効化します（残り ${itemBag.safety_shoes} 回）。`
+          : `🥾 Safety Shoes trigger automatically in your bag to negate pitfall traps (${itemBag.safety_shoes} remaining).`
+      );
     }
   };
 
@@ -3133,6 +3429,7 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
     interface MazeEnemy {
       id: string;
       name: string;
+      nameEn: string;
       archetype: EnemyArchetype;
       mesh: THREE.Group;
       parts: EnemyModelParts;
@@ -3174,6 +3471,11 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
         : isMajorBoss
         ? `【大ボス】${elMeta.prefix}${areaTheme.name}・オーバーロード (F${activeFloor})`
         : `【中ボス】${elMeta.prefix}${areaTheme.name}・ガーディアン (F${activeFloor})`;
+      const bossNameEn = isFinalBoss
+        ? `[Abyss Overlord] ${elMeta.prefixEn}Overheated Core System (F${activeFloor})`
+        : isMajorBoss
+        ? `[Major Boss] ${elMeta.prefixEn}${areaTheme.name} Overlord (F${activeFloor})`
+        : `[Mid-Boss] ${elMeta.prefixEn}${areaTheme.name} Guardian (F${activeFloor})`;
       const bossHp = Math.round((220 + activeFloor * 55) * (isFinalBoss ? 2.2 : isMajorBoss ? 1.5 : 1.1) * diffMult);
       const bossColor = isFinalBoss ? 0xff2200 : elMeta.colorHex;
       const bossParts = buildEnemyCharacterModel('boss', bossColor, isFinalBoss, isMajorBoss);
@@ -3184,6 +3486,7 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
       enemies.push({
         id: `boss-${activeFloor}`,
         name: bossName,
+        nameEn: bossNameEn,
         archetype: 'boss',
         mesh: bossParts.root,
         parts: bossParts,
@@ -3202,7 +3505,7 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
         freezeTimer: 0,
       });
       setCurrentFloorBossAlive(true);
-      setCurrentFloorBossName(bossName);
+      setCurrentFloorBossName(mazeStateRef.current.isJa ? bossName : bossNameEn);
       setCurrentFloorBossHpPct(100);
     } else {
       setCurrentFloorBossAlive(false);
@@ -3216,7 +3519,8 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
       const ePos = gridToWorld(er, ec);
       let specialType: MazeEnemy['specialType'] = 'normal';
       let archetype: EnemyArchetype = 'golem';
-      let eName = `${areaTheme.name} Sentinel`;
+      let eName = `${areaTheme.name} センチネル`;
+      let eNameEn = `${areaTheme.name} Sentinel`;
       let eColor = 0x38bdf8;
 
       if (cycleFloor >= 41) {
@@ -3224,28 +3528,34 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
           specialType = 'shield_ifrit';
           archetype = 'shield_ifrit';
           eName = 'シールド・イフリート';
+          eNameEn = 'Shield Ifrit';
           eColor = 0xf97316;
         } else {
           specialType = 'burning_soul';
           archetype = 'burning_soul';
-          eName = 'バーニング・ソウル (自爆-60s)';
+          eName = 'バーニング・ソウル';
+          eNameEn = 'Burning Soul';
           eColor = 0xef4444;
         }
       } else if (cycleFloor >= 31) {
         archetype = 'phantom';
         eName = 'グリッチ・ファントム';
+        eNameEn = 'Glitch Phantom';
         eColor = 0xec4899;
       } else if (cycleFloor >= 21) {
         archetype = 'stalker';
         eName = 'ヴォイド・ストーカー';
+        eNameEn = 'Void Stalker';
         eColor = 0xa855f7;
       } else if (cycleFloor >= 11) {
         archetype = 'wisp';
         eName = 'クリスタル・ウィスプ';
+        eNameEn = 'Crystal Wisp';
         eColor = 0x06b6d4;
       } else {
         archetype = 'golem';
         eName = 'アース・ゴーレム';
+        eNameEn = 'Earth Golem';
         eColor = 0x10b981;
       }
 
@@ -3257,6 +3567,7 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
       enemies.push({
         id: `enemy-${i}`,
         name: eName,
+        nameEn: eNameEn,
         archetype,
         mesh: parts.root,
         parts,
@@ -3316,7 +3627,9 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
       scene.remove(en.mesh);
       playSound('levelup');
 
-      gainMazeXp(en.xpValue, en.name);
+      const ja = mazeStateRef.current.isJa;
+      const enDisplayName = ja ? en.name : en.nameEn;
+      gainMazeXp(en.xpValue, enDisplayName);
 
       if (en.isBoss) {
         setCurrentFloorBossAlive(false);
@@ -3336,13 +3649,21 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
         ];
         triggerTopWeaponRoulette(
           activeFloor === 50
-            ? `🏆 50F 深淵覇王撃破！ 階段から脱出で完全制覇！`
-            : `👑 ボスチェスト (${en.name})`,
+            ? ja
+              ? '🏆 50F 深淵覇王撃破！ 階段から脱出で完全制覇！'
+              : '🏆 50F Abyss Overlord Defeated! Reach the stairs to complete the run!'
+            : ja
+              ? `👑 ボスチェスト (${en.name})`
+              : `👑 Boss Chest (${en.nameEn})`,
           bossWpn,
           candidates
         );
       } else {
-        setCombatLog(`⚔️ ${en.name} を撃破！ (+${en.xpValue} XP)`);
+        setCombatLog(
+          ja
+            ? `⚔️ ${en.name} を撃破！ (+${en.xpValue} XP)`
+            : `⚔️ Defeated ${en.nameEn}! (+${en.xpValue} XP)`
+        );
       }
     };
 
@@ -3430,17 +3751,26 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
           spawnShockwaveRing(new THREE.Vector3(pPos.x, 0.1, pPos.z), wpnColor, 0.3, 1.8, 15, true, 0.01);
           scene.remove(prop.mesh);
           playSound('score');
+          const ja = st.isJa;
           const rollDrop = Math.random();
           if (rollDrop < 0.45) {
             const xpDrop = 25 + activeFloor * 5;
-            gainMazeXp(xpDrop, '🏺 古代の壺を破壊');
+            gainMazeXp(xpDrop, ja ? '🏺 古代の壺を破壊' : '🏺 Smashed Ancient Urn');
           } else if (rollDrop < 0.78) {
             setMazeHp((h) => Math.min(st.maxHp, h + 15));
-            setCombatLog('🛢️ 木樽を破壊！ 回復ポーションの雫で HP +15 回復！');
+            setCombatLog(
+              ja
+                ? '🛢️ 木樽を破壊！ 回復ポーションの雫で HP +15 回復！'
+                : '🛢️ Smashed Wooden Barrel! Restored +15 HP!'
+            );
           } else {
             setTorchFuel((f) => Math.min(100, f + 25));
             setFloorTimeLeft((t) => t + 10);
-            setCombatLog('🏺 壺から時空の灯火を発見！ 燃料 +25% & 制限時間 +10秒！');
+            setCombatLog(
+              ja
+                ? '🏺 壺から時空の灯火を発見！ 燃料 +25% & 制限時間 +10秒！'
+                : '🏺 Found Chrono Ember in Urn! Fuel +25% & Timer +10s!'
+            );
           }
         }
       }
@@ -3463,7 +3793,11 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
             spawnShockwaveRing(hitPos, 0xf97316, 0.35, 1.5, 14, false, 0);
             cameraShakeTimer = 6;
             cameraShakeIntensity = 0.04;
-            setCombatLog('🛡️ シールド・イフリートが正面ガード中！（斧ならガード貫通可能）');
+            setCombatLog(
+              st.isJa
+                ? '🛡️ シールド・イフリートが正面ガード中！（斧ならガード貫通可能）'
+                : '🛡️ Shield Ifrit blocked the strike! (Axes can pierce its guard)'
+            );
             return;
           }
           const appliedDmg =
@@ -3497,7 +3831,9 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
             handleEnemyDefeated(en);
           } else {
             setCombatLog(
-              `${WEAPON_CATEGORY_META[wpn.category].icon}${isCrit ? '⚡会心！ ' : ' '} ${en.name} に ${appliedDmg} ダメージ！ (残りHP: ${en.hp})`
+              st.isJa
+                ? `${WEAPON_CATEGORY_META[wpn.category].icon}${isCrit ? '⚡会心！ ' : ' '} ${en.name} に ${appliedDmg} ダメージ！ (残りHP: ${en.hp})`
+                : `${WEAPON_CATEGORY_META[wpn.category].icon}${isCrit ? '⚡CRIT! ' : ' '} ${appliedDmg} DMG to ${en.nameEn}! (HP: ${en.hp})`
             );
           }
           if ((wpn.category === 'sword' || wpn.category === 'gun') || hitCount >= 2) {
@@ -3506,15 +3842,25 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
         }
       }
       if (hitCount === 0) {
-        setCombatLog(`💨 空振り！ (${WEAPON_CATEGORY_META[wpn.category].label} 射程: ${wpn.range}m)`);
+        setCombatLog(
+          st.isJa
+            ? `💨 空振り！ (${WEAPON_CATEGORY_META[wpn.category].label} 射程: ${wpn.range}m)`
+            : `💨 Missed! (${WEAPON_CATEGORY_META[wpn.category].labelEn} Range: ${wpn.range}m)`
+        );
       }
     };
 
     mazeActionsRef.current.useSkill = () => {
+      const ja = mazeStateRef.current.isJa;
       const wpn = mazeStateRef.current.weapon;
       if (!wpn.skillName) return;
+      const localizedSkillName = ja ? wpn.skillName : (wpn.skillNameEn || wpn.skillName);
       if (skillCooldown > 0) {
-        setCombatLog(`⏳ スキル「${wpn.skillName}」はクールダウン中です (${skillCooldown}s)`);
+        setCombatLog(
+          ja
+            ? `⏳ スキル「${wpn.skillName}」はクールダウン中です (${skillCooldown}s)`
+            : `⏳ Skill "${localizedSkillName}" is on cooldown (${skillCooldown}s)`
+        );
         return;
       }
       playSound('boost');
@@ -3584,7 +3930,9 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
       }
 
       setCombatLog(
-        `✨ ${elMetaSkill.prefix}スキル「${wpn.skillName}」発動！ 全域に ${skillDmg} ダメージ (${elMetaSkill.bossSkillDesc})`
+        ja
+          ? `✨ ${elMetaSkill.prefix}スキル「${wpn.skillName}」発動！ 全域に ${skillDmg} ダメージ (${elMetaSkill.bossSkillDesc})`
+          : `✨ Cast ${elMetaSkill.prefixEn}Skill "${localizedSkillName}"! ${skillDmg} AoE DMG (${elMetaSkill.bossSkillDescEn})`
       );
     };
 
@@ -3837,7 +4185,11 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
         const bossStillAlive = enemies.some((e) => e.isBoss && e.alive);
         if (bossStillAlive) {
           if (ticks % 45 === 0) {
-            setCombatLog('🔒 ボスを撃破するまで次の階層への階段は封印されています！');
+            setCombatLog(
+              st.isJa
+                ? '🔒 ボスを撃破するまで次の階層への階段は封印されています！'
+                : '🔒 The stairs to the next floor are sealed until the Boss is defeated!'
+            );
           }
         } else {
           playSound('levelup');
@@ -3863,11 +4215,19 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
             setMazeHp((h) => {
               const next = h - 12;
               if (next <= 0) {
-                triggerMazeDeath(`${activeFloor}Fの通路スパイク罠に貫かれて倒れた`);
+                triggerMazeDeath(
+                  st.isJa
+                    ? `${activeFloor}Fの通路スパイク罠に貫かれて倒れた`
+                    : `Impaled by a corridor spike trap on ${activeFloor}F`
+                );
               }
               return Math.max(0, next);
             });
-            setCombatLog('🩸 床のスパイク罠が作動！ 12 ダメージ！');
+            setCombatLog(
+              st.isJa
+                ? '🩸 床のスパイク罠が作動！ 12 ダメージ！'
+                : '🩸 Floor spike trap triggered! 12 DMG!'
+            );
           }
           continue;
         }
@@ -3888,11 +4248,19 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
             setMazeHp((h) => {
               const next = h - 16;
               if (next <= 0) {
-                triggerMazeDeath(`${activeFloor}Fの振り子ギロチン罠に斬り裂かれて倒れた`);
+                triggerMazeDeath(
+                  st.isJa
+                    ? `${activeFloor}Fの振り子ギロチン罠に斬り裂かれて倒れた`
+                    : `Slashed by a swinging pendulum guillotine on ${activeFloor}F`
+                );
               }
               return Math.max(0, next);
             });
-            setCombatLog('⚔️ 振り子ギロチン罠に接触！ 16 ダメージ！');
+            setCombatLog(
+              st.isJa
+                ? '⚔️ 振り子ギロチン罠に接触！ 16 ダメージ！'
+                : '⚔️ Hit by swinging guillotine trap! 16 DMG!'
+            );
           }
           continue;
         }
@@ -3917,11 +4285,19 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
               setMazeHp((h) => {
                 const next = h - 8;
                 if (next <= 0) {
-                  triggerMazeDeath(`${activeFloor}F (Core) のマグマ溜まりによる灼熱ダメージで力尽きた`);
+                  triggerMazeDeath(
+                    st.isJa
+                      ? `${activeFloor}Fのマグマ溜まりによる灼熱ダメージで力尽きた`
+                      : `Incinerated by molten magma on ${activeFloor}F`
+                  );
                 }
                 return Math.max(0, next);
               });
-              setCombatLog('🔥 マグマ溜まりの上！ 継続ダメージを受けている！');
+              setCombatLog(
+                st.isJa
+                  ? '🔥 マグマ溜まりの上！ 継続ダメージを受けている！'
+                  : '🔥 Standing in molten magma! Taking continuous burn damage!'
+              );
             }
             continue;
           }
@@ -3943,7 +4319,17 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
               rollSwordChestWeapon('silver', activeFloor),
             ];
             triggerTopWeaponRoulette(
-              tier === 'gold' ? '✨ 金の武器チェスト' : tier === 'silver' ? '🥈 銀の武器チェスト' : '📦 木の武器チェスト',
+              tier === 'gold'
+                ? st.isJa
+                  ? '✨ 金の武器チェスト'
+                  : '✨ Gold Weapon Chest'
+                : tier === 'silver'
+                  ? st.isJa
+                    ? '🥈 銀の武器チェスト'
+                    : '🥈 Silver Weapon Chest'
+                  : st.isJa
+                    ? '📦 木の武器チェスト'
+                    : '📦 Wooden Weapon Chest',
               rolled,
               candidates
             );
@@ -3976,34 +4362,56 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
               xpReward = 75;
             }
             const floorScaledXp = Math.round(xpReward * (1 + activeFloor * 0.05));
-            gainMazeXp(floorScaledXp, `💠 [${xpRarity}] 経験値チェスト`);
+            gainMazeXp(
+              floorScaledXp,
+              st.isJa ? `💠 [${xpRarity}] 経験値チェスト` : `💠 [${xpRarity}] XP Chest`
+            );
           } else if (item.kind === 'item_chest') {
             playSound('score');
             setChestCounts((c) => ({ ...c, item: c.item + 1 }));
             const itemKeys = Object.keys(MAZE_ITEMS) as MazeItemId[];
             const picked = itemKeys[Math.floor(Math.random() * itemKeys.length)];
             setItemBag((b) => ({ ...b, [picked]: (b[picked] || 0) + 1 }));
-            setCombatLog(`🎁 アイテムチェストから「${MAZE_ITEMS[picked].name}」を獲得！`);
+            setCombatLog(
+              st.isJa
+                ? `🎁 アイテムチェストから「${MAZE_ITEMS[picked].name}」を獲得！`
+                : `🎁 Found "${MAZE_ITEMS[picked].nameEn}" in Item Chest!`
+            );
           } else if (item.kind === 'fuel_crystal') {
             playSound('score');
             setTorchFuel((f) => Math.min(100, f + 45));
-            setCombatLog('🕯️ 燃料クリスタルを回収！ 松明の燃料が +45% 回復した！');
+            setCombatLog(
+              st.isJa
+                ? '🕯️ 燃料クリスタルを回収！ 松明の燃料が +45% 回復した！'
+                : '🕯️ Collected Fuel Crystal! Torch fuel restored +45%!'
+            );
           } else if (item.kind === 'pitfall') {
             if (Math.random() < 0.2) {
               const skip = Math.floor(Math.random() * 5) + 1;
               playSound('boost');
-              advanceToFloor(Math.min(50, activeFloor + skip), `🕳️ 落とし穴の大スキップ(20%)成功！ 一気に +${skip}F 進んだ！`);
+              advanceToFloor(
+                Math.min(50, activeFloor + skip),
+                st.isJa
+                  ? `🕳️ 落とし穴の大スキップ(20%)成功！ 一気に +${skip}F 進んだ！`
+                  : `🕳️ Lucky Pitfall Skip (20%)! Warped ahead +${skip}F!`
+              );
               return;
             } else if (st.safetyShoesCount > 0) {
               playSound('score');
               setItemBag((b) => ({ ...b, safety_shoes: Math.max(0, (b.safety_shoes || 0) - 1) }));
               advanceToFloor(
                 activeFloor + 1,
-                '🥾 落とし穴(80%即死)に落下したが、セーフティ・シューズが発動して+1Fへ安全に着地した！'
+                st.isJa
+                  ? '🥾 落とし穴に落下したが、セーフティ・シューズが発動して+1Fへ安全に着地した！'
+                  : '🥾 Fell into a pitfall, but Safety Shoes cushioned your landing to +1F!'
               );
               return;
             } else {
-              triggerMazeDeath(`${activeFloor}Fにて落とし穴(80%即死トラップ)の奈落へ落下した`);
+              triggerMazeDeath(
+                st.isJa
+                  ? `${activeFloor}Fにて落とし穴の奈落へ落下した`
+                  : `Fell into a lethal pitfall abyss on ${activeFloor}F`
+              );
               return;
             }
           } else if (item.kind === 'warp') {
@@ -4011,7 +4419,9 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
             playSound('boost');
             advanceToFloor(
               Math.max(1, activeFloor + delta),
-              `🌀 ワープ魔法陣が作動！ ${delta > 0 ? '+1F 前進' : '-1F 後退'}した！`
+              st.isJa
+                ? `🌀 ワープ魔法陣が作動！ ${delta > 0 ? '+1F 前進' : '-1F 後退'}した！`
+                : `🌀 Warp Circle triggered! ${delta > 0 ? 'Warped +1F ahead' : 'Sent back -1F'}!`
             );
             return;
           } else if (item.kind === 'glitch_pit') {
@@ -4019,10 +4429,19 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
             if (Math.random() < 0.5) {
               const newTimer = Math.floor(Math.random() * 150) + 45;
               setFloorTimeLeft(newTimer);
-              setCombatLog(`⚡ グリッチ・ピット作動！ 残り制限時間が ${newTimer}秒 にシャッフルされた！`);
+              setCombatLog(
+                st.isJa
+                  ? `⚡ グリッチ・ピット作動！ 残り制限時間が ${newTimer}秒 にシャッフルされた！`
+                  : `⚡ Glitch Pit triggered! Remaining floor timer shuffled to ${newTimer}s!`
+              );
             } else {
               const delta = Math.random() < 0.5 ? 2 : -2;
-              advanceToFloor(Math.max(1, activeFloor + delta), `⚡ グリッチ・ハッチ作動！ ${delta > 0 ? '+2F' : '-2F'} へ空間転移！`);
+              advanceToFloor(
+                Math.max(1, activeFloor + delta),
+                st.isJa
+                  ? `⚡ グリッチ・ハッチ作動！ ${delta > 0 ? '+2F' : '-2F'} へ空間転移！`
+                  : `⚡ Glitch Hatch triggered! Warped ${delta > 0 ? '+2F' : '-2F'}!`
+              );
               return;
             }
           }
@@ -4192,7 +4611,11 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
             cameraShakeIntensity = 0.085;
             scene.remove(en.mesh);
             setFloorTimeLeft((t) => Math.max(5, t - 60));
-            setCombatLog('💥 バーニング・ソウルが自爆！ 制限時間が -60秒 削られた！');
+            setCombatLog(
+              st.isJa
+                ? '💥 バーニング・ソウルが自爆！ 制限時間が -60秒 削られた！'
+                : '💥 Burning Soul self-destructed! Floor timer reduced by -60s!'
+            );
             return;
           }
 
@@ -4214,7 +4637,11 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
           setMazeHp((h) => {
             const next = h - en.atk;
             if (next <= 0) {
-              triggerMazeDeath(`${activeFloor}Fにて「${en.name}」の攻撃により倒れた`);
+              triggerMazeDeath(
+                st.isJa
+                  ? `${activeFloor}Fにて「${en.name}」の攻撃により倒れた`
+                  : `Defeated by "${en.nameEn}" on ${activeFloor}F`
+              );
             }
             return Math.max(0, next);
           });
@@ -4438,12 +4865,12 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
   };
 
   const GAME_TABS: { id: GameMode; label: string; mIcon: string }[] = [
-    { id: 'cloudhub', label: 'Cloud Games Hub', mIcon: 'cloud' },
-    { id: 'aistudio', label: 'AI Studio', mIcon: 'auto_awesome' },
+    { id: 'cloudhub', label: isJa ? 'クラウドゲームハブ' : 'Cloud Games Hub', mIcon: 'cloud' },
+    { id: 'aistudio', label: isJa ? 'AI ゲームスタジオ' : 'AI Studio', mIcon: 'auto_awesome' },
     { id: 'velocity', label: 'Slope 3D', mIcon: 'speed' },
     { id: 'maze', label: 'Glasia Dungeons', mIcon: 'explore' },
     { id: '2048', label: '2048', mIcon: 'grid_view' },
-    { id: 'puzzles', label: 'Puzzles', mIcon: 'extension' },
+    { id: 'puzzles', label: isJa ? 'パズル' : 'Puzzles', mIcon: 'extension' },
     { id: 'gameboy', label: 'Game Boy', mIcon: 'videogame_asset' },
   ];
 
@@ -4515,7 +4942,7 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
                   }}
                   className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white text-[11px] font-sans font-semibold transition cursor-pointer"
                 >
-                  タイトル
+                  {isJa ? 'タイトル' : 'Title'}
                 </button>
               )}
             </div>
@@ -4525,7 +4952,7 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
             type="button"
             onClick={() => setSoundEnabled(!soundEnabled)}
             className="w-8 h-8 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] text-white/85 flex items-center justify-center transition cursor-pointer"
-            title="サウンド切替"
+            title={isJa ? 'サウンド切替' : 'Toggle Sound'}
           >
             <span className="material-symbols-rounded text-[17px]">
               {soundEnabled ? 'volume_up' : 'volume_off'}
@@ -4549,18 +4976,18 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
             <div className="w-full flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-white/70">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="px-2.5 py-1 rounded-full bg-cyan-500/15 border border-cyan-400/40 text-cyan-300 font-bold">
-                  GLSL SHADER: {SHADER_MODE_META[graphicsSettings.shaderMode].label}
+                  GLSL SHADER: {isJa ? SHADER_MODE_META[graphicsSettings.shaderMode].label : SHADER_MODE_META[graphicsSettings.shaderMode].labelEn}
                 </span>
                 <span className="px-2.5 py-1 rounded-full bg-amber-500/15 border border-amber-400/40 text-amber-300 font-bold">
-                  QUALITY: {graphicsSettings.preset}
+                  {isJa ? `品質: ${graphicsSettings.preset}` : `QUALITY: ${graphicsSettings.preset}`}
                 </span>
                 <span className="hidden sm:inline px-2.5 py-1 rounded-full bg-white/5 border border-white/10 text-white/60">
-                  64×64 PBR TEXTURES · 50 FLOORS WIDE LABYRINTH
+                  {isJa ? '64×64 PBR テクスチャ · 全50階層広大迷宮' : '64×64 PBR TEXTURES · 50 FLOORS WIDE LABYRINTH'}
                 </span>
               </div>
               {lunaticCleared && (
                 <span className="px-3 py-1 rounded-full bg-gradient-to-r from-rose-500/30 to-amber-500/30 border border-amber-400/60 text-amber-200 font-bold">
-                  👑 LUNATIC 50F 制覇済 · CUSTOM解放中
+                  {isJa ? '👑 LUNATIC 50F 制覇済 · CUSTOM解放中' : '👑 LUNATIC 50F CLEARED · CUSTOM UNLOCKED'}
                 </span>
               )}
             </div>
@@ -4568,13 +4995,15 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
             {/* Center Hero Title & Action Buttons */}
             <div className="flex flex-col items-center text-center max-w-2xl my-auto">
               <div className="text-[11px] font-mono uppercase tracking-[0.45em] text-cyan-300/90 mb-2">
-                DARK FANTASY PROCEDURAL ABYSS ROGUELIKE
+                {isJa ? 'ダークファンタジー自動生成ローグライク' : 'DARK FANTASY PROCEDURAL ABYSS ROGUELIKE'}
               </div>
               <h1 className="text-4xl sm:text-6xl font-black tracking-tight bg-gradient-to-b from-white via-cyan-100 to-amber-300 bg-clip-text text-transparent drop-shadow-[0_6px_30px_rgba(0,242,255,0.35)]">
                 Glasia Dungeons
               </h1>
               <p className="mt-3 text-xs sm:text-sm text-white/70 max-w-lg leading-relaxed">
-                松明の炎だけが照らす漆黒の50階層。PTGI (スクリーンスペース・パストレーシングGI) と標準GLSLシェーダーを自在に切り替え、広大な迷宮と120種の属性武器で深淵を攻略せよ。
+                {isJa
+                  ? '松明の炎だけが照らす漆黒の50階層。PTGIと標準GLSLシェーダーを自在に切り替え、広大な迷宮と120種の属性武器で深淵を攻略せよ。'
+                  : 'Fifty pitch-black floors lit only by torchlight. Switch seamlessly between PTGI and standard GLSL shaders while conquering the labyrinth with 120 elemental weapons.'}
               </p>
 
               {/* Main Title Buttons: Quick Play / Difficulty Select / Codex / Settings */}
@@ -4584,34 +5013,36 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
                   className="w-64 sm:w-52 py-4 px-6 rounded-2xl bg-gradient-to-r from-cyan-400 via-sky-400 to-amber-300 hover:brightness-110 text-slate-950 font-black text-base shadow-[0_0_30px_rgba(56,189,248,0.45)] transition transform active:scale-95 flex items-center justify-center gap-2"
                 >
                   <Icon name="Play" size={18} />
-                  <span>いますぐプレイ</span>
+                  <span>{isJa ? 'いますぐプレイ' : 'Play Now'}</span>
                 </button>
                 <button
                   onClick={() => setTitleSubModal('DIFFICULTY')}
                   className="w-64 sm:w-44 py-4 px-5 rounded-2xl bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/50 text-cyan-200 font-bold text-sm backdrop-blur-xl transition flex items-center justify-center gap-2"
                 >
                   <Icon name="Compass" size={17} />
-                  <span>難易度選択</span>
+                  <span>{isJa ? '難易度選択' : 'Difficulty'}</span>
                 </button>
                 <button
                   onClick={() => setTitleSubModal('CODEX')}
                   className="w-64 sm:w-44 py-4 px-5 rounded-2xl bg-white/10 hover:bg-white/20 border border-white/25 text-white font-bold text-sm backdrop-blur-xl transition flex items-center justify-center gap-2"
                 >
                   <Icon name="BookOpen" size={17} />
-                  <span>図鑑 ({discoveredWeapons.length}/120)</span>
+                  <span>{isJa ? `図鑑 (${discoveredWeapons.length}/120)` : `Codex (${discoveredWeapons.length}/120)`}</span>
                 </button>
                 <button
                   onClick={() => setTitleSubModal('SETTINGS')}
                   className="w-64 sm:w-48 py-4 px-5 rounded-2xl bg-white/10 hover:bg-white/20 border border-white/25 text-white font-bold text-sm backdrop-blur-xl transition flex items-center justify-center gap-2"
                 >
                   <Icon name="Sliders" size={17} />
-                  <span>設定 (PTGI / 標準Shader)</span>
+                  <span>{isJa ? '描画設定' : 'Graphics Settings'}</span>
                 </button>
               </div>
 
               {/* Instant Shader Switcher Strip on Title Screen */}
               <div className="mt-4 flex flex-wrap items-center justify-center gap-1.5 bg-black/55 border border-white/15 rounded-2xl px-3 py-2">
-                <span className="text-[10px] font-bold text-white/60 mr-1">シェーダー切替:</span>
+                <span className="text-[10px] font-bold text-white/60 mr-1">
+                  {isJa ? 'シェーダー切替:' : 'Shader Mode:'}
+                </span>
                 {(['FULL_PT', 'PTGI', 'STANDARD', 'CEL', 'CRT', 'OFF'] as ShaderMode[]).map((sm) => {
                   const active = graphicsSettings.shaderMode === sm;
                   return (
@@ -4630,7 +5061,7 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
                           : 'bg-white/5 text-white/70 hover:bg-white/15 hover:text-white'
                       }`}
                     >
-                      {SHADER_MODE_META[sm].shortLabel}
+                      {isJa ? SHADER_MODE_META[sm].shortLabel : SHADER_MODE_META[sm].shortLabelEn}
                     </button>
                   );
                 })}
@@ -4640,20 +5071,36 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
             {/* Bottom Feature Highlights */}
             <div className="w-full grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] text-white/65 border-t border-white/10 pt-3">
               <div className="bg-black/45 px-3 py-2 rounded-xl border border-white/10">
-                <span className="text-amber-300 font-bold">🕯️ 壁の松明 & Void手持ち松明</span>
-                <div className="text-[10px] text-white/50">通常階層は壁の松明のみ・Void階層は左手に松明を携行</div>
+                <span className="text-amber-300 font-bold">
+                  {isJa ? '🕯️ 壁の松明と携帯松明' : '🕯️ Wall & Handheld Torches'}
+                </span>
+                <div className="text-[10px] text-white/50">
+                  {isJa ? '通常階層は壁の松明・Void階層は左手に松明を携行' : 'Wall sconces on standard floors; handheld torch in the Void'}
+                </div>
               </div>
               <div className="bg-black/45 px-3 py-2 rounded-xl border border-white/10">
-                <span className="text-cyan-300 font-bold">🗺️ 広大な50階層 & ランダム出口</span>
-                <div className="text-[10px] text-white/50">24×24〜32×32の広大な迷宮・毎回異なるゴール配置</div>
+                <span className="text-cyan-300 font-bold">
+                  {isJa ? '🗺️ 広大な50階層と出口' : '🗺️ 50 Wide Floors & Exits'}
+                </span>
+                <div className="text-[10px] text-white/50">
+                  {isJa ? '24×24〜32×32の広大な迷宮・毎回異なるゴール配置' : '24×24 to 32×32 mazes with randomized goal placement'}
+                </div>
               </div>
               <div className="bg-black/45 px-3 py-2 rounded-xl border border-white/10">
-                <span className="text-rose-300 font-bold">⚔️ 通路ギミック & 破壊オブジェクト</span>
-                <div className="text-[10px] text-white/50">床スパイク・天井振り子ギロチン・破壊可能な樽と古代壺</div>
+                <span className="text-rose-300 font-bold">
+                  {isJa ? '⚔️ 通路ギミックと破壊要素' : '⚔️ Corridor Traps & Props'}
+                </span>
+                <div className="text-[10px] text-white/50">
+                  {isJa ? '床スパイク・振り子ギロチン・破壊可能な樽と壺' : 'Floor spikes, pendulum guillotines, smashable barrels & urns'}
+                </div>
               </div>
               <div className="bg-black/45 px-3 py-2 rounded-xl border border-white/10">
-                <span className="text-purple-300 font-bold">✨ GLSL パストレーシング GI</span>
-                <div className="text-[10px] text-white/50">リアルタイム間接光バウンス & GLSLプラズマ斬撃シェーダー</div>
+                <span className="text-purple-300 font-bold">
+                  {isJa ? '✨ GLSL パストレーシング GI' : '✨ GLSL Path Tracing GI'}
+                </span>
+                <div className="text-[10px] text-white/50">
+                  {isJa ? 'リアルタイム間接光とプラズマ斬撃シェーダー' : 'Real-time indirect light bounces & GLSL slash shaders'}
+                </div>
               </div>
             </div>
 
@@ -4663,8 +5110,14 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
                 <div className="max-w-xl w-full bg-zinc-900/95 border border-white/20 rounded-3xl p-6 shadow-2xl flex flex-col gap-4 max-h-[90%] overflow-y-auto">
                   <div className="flex items-center justify-between border-b border-white/10 pb-3">
                     <div>
-                      <h2 className="text-base font-black text-cyan-300">⚔️ 難易度を選択してダンジョンへ出発 (全50階層)</h2>
-                      <p className="text-[11px] text-white/60">最高難易度「LUNATIC」で50Fを制覇すると「CUSTOM (カスタム)」が解放されます</p>
+                      <h2 className="text-base font-black text-cyan-300">
+                        {isJa ? '⚔️ 難易度を選択してダンジョンへ出発' : '⚔️ Select Difficulty & Enter the 50F Labyrinth'}
+                      </h2>
+                      <p className="text-[11px] text-white/60">
+                        {isJa
+                          ? '最高難易度「LUNATIC」で50Fを制覇すると「CUSTOM」モードが解放されます'
+                          : 'Clear all 50 floors on LUNATIC difficulty to unlock CUSTOM mode'}
+                      </p>
                     </div>
                     <button onClick={() => setTitleSubModal('NONE')} className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white">
                       <Icon name="X" size={16} />
@@ -4673,10 +5126,34 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                     {[
-                      { id: 'EASY' as MazeDifficulty, title: 'EASY (探索重視)', desc: '敵ステータス 0.75x · 初心者でも安心の探索モード', badge: '推奨: 初見', color: 'border-emerald-400/50 bg-emerald-950/40 text-emerald-200' },
-                      { id: 'NORMAL' as MazeDifficulty, title: 'NORMAL (標準)', desc: '敵ステータス 1.0x · Glasia Dungeonsの標準バランス', badge: '標準', color: 'border-sky-400/50 bg-sky-950/40 text-sky-200' },
-                      { id: 'HARD' as MazeDifficulty, title: 'HARD (熟練者)', desc: '敵ステータス 1.35x · 罠と強敵が牙を剥く高難度', badge: '高難度', color: 'border-amber-400/50 bg-amber-950/40 text-amber-200' },
-                      { id: 'LUNATIC' as MazeDifficulty, title: 'LUNATIC (最高難易度)', desc: '敵ステータス 1.75x · 50F踏破で「CUSTOM」モード解放！', badge: '🔥 最高難度', color: 'border-rose-500/60 bg-rose-950/50 text-rose-200' },
+                      {
+                        id: 'EASY' as MazeDifficulty,
+                        title: 'EASY',
+                        desc: isJa ? '敵ステータス 0.75x · 初心者でも安心の探索モード' : 'Enemy stats 0.75x · Relaxed exploration mode',
+                        badge: isJa ? '初見推奨' : 'Beginner',
+                        color: 'border-emerald-400/50 bg-emerald-950/40 text-emerald-200',
+                      },
+                      {
+                        id: 'NORMAL' as MazeDifficulty,
+                        title: 'NORMAL',
+                        desc: isJa ? '敵ステータス 1.0x · Glasia Dungeonsの標準バランス' : 'Enemy stats 1.0x · Standard balanced challenge',
+                        badge: isJa ? '標準' : 'Standard',
+                        color: 'border-sky-400/50 bg-sky-950/40 text-sky-200',
+                      },
+                      {
+                        id: 'HARD' as MazeDifficulty,
+                        title: 'HARD',
+                        desc: isJa ? '敵ステータス 1.35x · 罠と強敵が牙を剥く高難度' : 'Enemy stats 1.35x · Deadlier traps & fiercer foes',
+                        badge: isJa ? '熟練者向け' : 'Veteran',
+                        color: 'border-amber-400/50 bg-amber-950/40 text-amber-200',
+                      },
+                      {
+                        id: 'LUNATIC' as MazeDifficulty,
+                        title: 'LUNATIC',
+                        desc: isJa ? '敵ステータス 1.75x · 50F踏破で「CUSTOM」解放' : 'Enemy stats 1.75x · Clear 50F to unlock CUSTOM',
+                        badge: isJa ? '🔥 最高難度' : '🔥 Extreme',
+                        color: 'border-rose-500/60 bg-rose-950/50 text-rose-200',
+                      },
                     ].map((d) => (
                       <button
                         key={d.id}
@@ -4698,10 +5175,18 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
                     className="w-full p-3 rounded-2xl border border-amber-400/50 bg-gradient-to-r from-amber-500/20 to-yellow-500/20 hover:brightness-125 text-left flex items-center justify-between"
                   >
                     <div>
-                      <div className="text-xs font-black text-amber-300">🏆 デイリーRTAチャレンジ (50Fタイムアタック)</div>
-                      <div className="text-[11px] text-white/70">本日のベスト到達: {dailyBestFloor}F {dailyBestTimeSec ? `(${dailyBestTimeSec}s)` : ''}</div>
+                      <div className="text-xs font-black text-amber-300">
+                        {isJa ? '🏆 デイリーRTAチャレンジ (50Fタイムアタック)' : '🏆 Daily RTA Challenge (50F Speedrun)'}
+                      </div>
+                      <div className="text-[11px] text-white/70">
+                        {isJa
+                          ? `本日のベスト到達: ${dailyBestFloor}F ${dailyBestTimeSec ? `(${dailyBestTimeSec}s)` : ''}`
+                          : `Today's Best: ${dailyBestFloor}F ${dailyBestTimeSec ? `(${dailyBestTimeSec}s)` : ''}`}
+                      </div>
                     </div>
-                    <span className="px-3 py-1.5 rounded-xl bg-amber-400 text-black font-black text-xs">RTA開始</span>
+                    <span className="px-3 py-1.5 rounded-xl bg-amber-400 text-black font-black text-xs">
+                      {isJa ? 'RTA開始' : 'Start RTA'}
+                    </span>
                   </button>
 
                   {/* Custom Mode Section (Unlocked by Lunatic 50F Clear or Instant Unlock Toggle) */}
@@ -4709,16 +5194,22 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
                     <div className="flex items-center justify-between">
                       <div>
                         <span className="text-xs font-black text-purple-300">
-                          ⚙️ CUSTOM (カスタム難易度) {lunaticCleared ? '— 解放済！' : '— 🔒 LUNATIC 50F制覇で解放'}
+                          {isJa
+                            ? `⚙️ カスタム難易度 ${lunaticCleared ? '— 解放済！' : '— 🔒 LUNATIC 50F制覇で解放'}`
+                            : `⚙️ CUSTOM Mode ${lunaticCleared ? '— Unlocked!' : '— 🔒 Clear LUNATIC 50F to Unlock'}`}
                         </span>
-                        <div className="text-[10px] text-white/55">階層の広さ・敵の倍率・罠密度・松明の明るさ・初期武器レア度を自由設定</div>
+                        <div className="text-[10px] text-white/55">
+                          {isJa
+                            ? '階層の広さ・敵倍率・罠密度・松明の明るさ・初期武器レア度を自由設定'
+                            : 'Customize floor grid size, enemy/trap multipliers, torch brightness & starting rarity'}
+                        </div>
                       </div>
                       {!lunaticCleared && (
                         <button
                           onClick={() => setLunaticCleared(true)}
                           className="px-2.5 py-1 rounded-lg bg-purple-500/30 hover:bg-purple-500/50 border border-purple-400/50 text-[10px] text-purple-200 font-bold"
                         >
-                          🔓 テスト用に即時解放
+                          {isJa ? '🔓 テスト用に即時解放' : '🔓 Unlock for Testing'}
                         </button>
                       )}
                     </div>
@@ -4726,7 +5217,10 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
                     {lunaticCleared && (
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[11px] pt-2 border-t border-white/10">
                         <div>
-                          <label className="text-white/70 block mb-1">1階層の広さ (Grid Size): <span className="text-cyan-300 font-mono">{customConfig.gridSize}×{customConfig.gridSize}</span></label>
+                          <label className="text-white/70 block mb-1">
+                            {isJa ? '1階層の広さ' : 'Floor Grid Size'}:{' '}
+                            <span className="text-cyan-300 font-mono">{customConfig.gridSize}×{customConfig.gridSize}</span>
+                          </label>
                           <input
                             type="range"
                             min={20}
@@ -4738,7 +5232,10 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
                           />
                         </div>
                         <div>
-                          <label className="text-white/70 block mb-1">敵ステータス・密度倍率: <span className="text-rose-300 font-mono">{customConfig.enemyMultiplier.toFixed(1)}x</span></label>
+                          <label className="text-white/70 block mb-1">
+                            {isJa ? '敵ステータス・密度倍率' : 'Enemy Stat Multiplier'}:{' '}
+                            <span className="text-rose-300 font-mono">{customConfig.enemyMultiplier.toFixed(1)}x</span>
+                          </label>
                           <input
                             type="range"
                             min={0.5}
@@ -4750,7 +5247,10 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
                           />
                         </div>
                         <div>
-                          <label className="text-white/70 block mb-1">通路の罠・ギミック密度: <span className="text-amber-300 font-mono">{customConfig.trapMultiplier.toFixed(1)}x</span></label>
+                          <label className="text-white/70 block mb-1">
+                            {isJa ? '通路の罠・ギミック密度' : 'Trap Density Multiplier'}:{' '}
+                            <span className="text-amber-300 font-mono">{customConfig.trapMultiplier.toFixed(1)}x</span>
+                          </label>
                           <input
                             type="range"
                             min={0.5}
@@ -4762,7 +5262,10 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
                           />
                         </div>
                         <div>
-                          <label className="text-white/70 block mb-1">松明の光源輝度倍率: <span className="text-yellow-300 font-mono">{customConfig.torchLightMultiplier.toFixed(1)}x</span></label>
+                          <label className="text-white/70 block mb-1">
+                            {isJa ? '松明の光源輝度倍率' : 'Torch Light Multiplier'}:{' '}
+                            <span className="text-yellow-300 font-mono">{customConfig.torchLightMultiplier.toFixed(1)}x</span>
+                          </label>
                           <input
                             type="range"
                             min={0.5}
@@ -4774,7 +5277,9 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
                           />
                         </div>
                         <div className="sm:col-span-2 flex items-center justify-between gap-2">
-                          <span className="text-white/70">初期装備レア度:</span>
+                          <span className="text-white/70">
+                            {isJa ? '初期装備レア度:' : 'Starting Weapon Rarity:'}
+                          </span>
                           <div className="flex flex-wrap gap-1">
                             {(['Common', 'Rare', 'Epic', 'Legendary', 'MYTHIC', 'OG'] as const).map((r) => (
                               <button
@@ -4795,7 +5300,7 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
                           onClick={() => startNewMazeRun('CUSTOM', false)}
                           className="sm:col-span-2 py-2.5 rounded-xl bg-gradient-to-r from-purple-500 via-fuchsia-500 to-cyan-400 text-black font-black text-xs shadow-lg hover:brightness-110 transition"
                         >
-                          🚀 このカスタム設定で Glasia Dungeons に出撃！
+                          {isJa ? '🚀 このカスタム設定で Glasia Dungeons に出撃！' : '🚀 Launch Glasia Dungeons with Custom Rules!'}
                         </button>
                       </div>
                     )}
@@ -4810,8 +5315,14 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
                 <div className="max-w-lg w-full bg-zinc-900/95 border border-white/20 rounded-3xl p-6 shadow-2xl flex flex-col gap-4 max-h-[90%] overflow-y-auto">
                   <div className="flex items-center justify-between border-b border-white/10 pb-3">
                     <div>
-                      <h2 className="text-base font-black text-cyan-300">⚡ 設定 (GLSL シェーダーモード & クオリティプリセット)</h2>
-                      <p className="text-[11px] text-white/60">PTGI (パストレーシングGI) と標準シェーダー・セルシェーダー・CRTをリアルタイム切り替え</p>
+                      <h2 className="text-base font-black text-cyan-300">
+                        {isJa ? '⚡ 描画設定とシェーダーモード' : '⚡ Graphics Settings & Shader Modes'}
+                      </h2>
+                      <p className="text-[11px] text-white/60">
+                        {isJa
+                          ? 'PTGI・標準シェーダー・セルシェーダー・CRTをリアルタイム切り替え'
+                          : 'Switch between PTGI, Standard Shader, Cel Shading, and CRT in real time'}
+                      </p>
                     </div>
                     <button onClick={() => setTitleSubModal('NONE')} className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white">
                       <Icon name="X" size={16} />
@@ -4820,7 +5331,9 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
 
                   {/* GLSL Shader Mode Selector (Full PT + PTGI + Normal Shaders) */}
                   <div>
-                    <div className="text-xs font-bold text-cyan-200 mb-2">✨ GLSL シェーダーモード選択 (フルパストレーシング / PTGI / 標準シェーダー / 特殊シェーダー)</div>
+                    <div className="text-xs font-bold text-cyan-200 mb-2">
+                      {isJa ? '✨ GLSL シェーダーモード選択' : '✨ GLSL Shader Mode'}
+                    </div>
                     <div className="grid grid-cols-1 gap-2">
                       {(['FULL_PT', 'PTGI', 'STANDARD', 'CEL', 'CRT', 'OFF'] as ShaderMode[]).map((sm) => {
                         const meta = SHADER_MODE_META[sm];
@@ -4842,15 +5355,15 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
                             }`}
                           >
                             <div>
-                              <div className="text-xs font-black">{meta.label}</div>
-                              <div className="text-[10px] opacity-75 mt-0.5">{meta.desc}</div>
+                              <div className="text-xs font-black">{isJa ? meta.label : meta.labelEn}</div>
+                              <div className="text-[10px] opacity-75 mt-0.5">{isJa ? meta.desc : meta.descEn}</div>
                             </div>
                             <span
                               className={`px-2.5 py-1 rounded-lg text-[10px] font-black shrink-0 ${
                                 active ? 'bg-cyan-400 text-slate-950' : 'bg-white/10 text-white/60'
                               }`}
                             >
-                              {active ? '選択中' : '切替'}
+                              {active ? (isJa ? '選択中' : 'Active') : (isJa ? '切替' : 'Select')}
                             </span>
                           </button>
                         );
@@ -4860,7 +5373,9 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
 
                   {/* Quality Preset Selector */}
                   <div>
-                    <div className="text-xs font-bold text-white/80 mb-2">🎨 クオリティプリセット (Quality Preset)</div>
+                    <div className="text-xs font-bold text-white/80 mb-2">
+                      {isJa ? '🎨 クオリティプリセット' : '🎨 Quality Preset'}
+                    </div>
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                       {(['LOW', 'MEDIUM', 'HIGH', 'ULTRA'] as QualityPreset[]).map((preset) => {
                         const cfg = QUALITY_PRESET_CONFIG[preset];
@@ -4888,7 +5403,8 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                     <div className="p-3 rounded-xl bg-black/40 border border-white/10">
                       <label className="block text-white/75 mb-1">
-                        ブルーム発光強度: <span className="text-amber-300 font-mono">{graphicsSettings.bloomIntensity.toFixed(1)}</span>
+                        {isJa ? 'ブルーム発光強度' : 'Bloom Intensity'}:{' '}
+                        <span className="text-amber-300 font-mono">{graphicsSettings.bloomIntensity.toFixed(1)}</span>
                       </label>
                       <input
                         type="range"
@@ -4902,7 +5418,8 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
                     </div>
                     <div className="p-3 rounded-xl bg-black/40 border border-white/10">
                       <label className="block text-white/75 mb-1">
-                        カメラ視野角 (FOV): <span className="text-cyan-300 font-mono">{graphicsSettings.fov}°</span>
+                        {isJa ? 'カメラ視野角' : 'Camera FOV'}:{' '}
+                        <span className="text-cyan-300 font-mono">{graphicsSettings.fov}°</span>
                       </label>
                       <input
                         type="range"
@@ -4921,26 +5438,28 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
                       onClick={() => setSoundEnabled(!soundEnabled)}
                       className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold"
                     >
-                      🔊 サウンド効果音: {soundEnabled ? 'ON' : 'OFF'}
+                      {isJa ? `🔊 サウンド効果音: ${soundEnabled ? 'ON' : 'OFF'}` : `🔊 Sound FX: ${soundEnabled ? 'ON' : 'OFF'}`}
                     </button>
                     <button
                       onClick={() => setTitleSubModal('NONE')}
                       className="px-5 py-2 rounded-xl bg-cyan-400 text-black font-black text-xs"
                     >
-                      完了
+                      {isJa ? '完了' : 'Done'}
                     </button>
                   </div>
                 </div>
               </div>
             )}
 
-            {/* Sub-Modal 3: Codex (図鑑) on Title Screen */}
+            {/* Sub-Modal 3: Codex on Title Screen */}
             {titleSubModal === 'CODEX' && (
               <div className="absolute inset-0 z-40 bg-black/80 backdrop-blur-xl flex items-center justify-center p-4">
                 <div className="max-w-2xl w-full bg-zinc-900/95 border border-white/20 rounded-3xl p-6 shadow-2xl flex flex-col gap-4 max-h-[88%] overflow-hidden">
                   <div className="flex items-center justify-between border-b border-white/10 pb-3">
                     <span className="text-base font-black text-cyan-300">
-                      📖 Glasia Dungeons 大図鑑 (4カテゴリー × 10レア度 × 3種 = 全120種武器 & 階層ギミック)
+                      {isJa
+                        ? '📖 Glasia Dungeons 大図鑑 (全120種武器と階層ギミック)'
+                        : '📖 Glasia Dungeons Codex (120 Weapons & Floor Mechanics)'}
                     </span>
                     <button onClick={() => setTitleSubModal('NONE')} className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white">
                       <Icon name="X" size={16} />
@@ -4948,7 +5467,9 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
                   </div>
                   <div className="overflow-y-auto space-y-4 text-xs pr-1">
                     <div>
-                      <div className="text-white/60 font-bold mb-1.5">🏆 撃破済みボス階層 (5F〜50F):</div>
+                      <div className="text-white/60 font-bold mb-1.5">
+                        {isJa ? '🏆 撃破済みボス階層 (5F〜50F):' : '🏆 Defeated Boss Floors (5F–50F):'}
+                      </div>
                       <div className="flex flex-wrap gap-1.5">
                         {[5, 10, 15, 20, 25, 30, 35, 40, 45, 50].map((bf) => {
                           const cleared = defeatedBossFloors.includes(bf);
@@ -4961,7 +5482,7 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
                                   : 'bg-white/5 border-white/10 text-white/35'
                               }`}
                             >
-                              {bf}F {cleared ? '✓撃破' : '未撃破'}
+                              {bf}F {cleared ? (isJa ? '✓撃破' : '✓Cleared') : (isJa ? '未撃破' : 'Locked')}
                             </span>
                           );
                         })}
@@ -4969,15 +5490,21 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
                     </div>
 
                     <div>
-                      <div className="text-white/60 font-bold mb-1.5">⚔️ 4種武器カテゴリー & 各レアリティ3種バリエーション:</div>
+                      <div className="text-white/60 font-bold mb-1.5">
+                        {isJa ? '⚔️ 4種武器カテゴリー (各30種):' : '⚔️ 4 Weapon Categories (30 Each):'}
+                      </div>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                         {(['sword', 'gun', 'spear', 'axe'] as WeaponCategory[]).map((cat) => {
                           const meta = WEAPON_CATEGORY_META[cat];
                           return (
                             <div key={cat} className="p-2.5 rounded-xl bg-black/45 border border-white/10">
-                              <div className="font-bold text-amber-300">{meta.icon} {meta.label} (全30種 · 各レア度3種)</div>
+                              <div className="font-bold text-amber-300">
+                                {meta.icon} {isJa ? `${meta.label} (全30種 · 各レア度3種)` : `${meta.labelEn} (30 Total · 3 Variants per Rarity)`}
+                              </div>
                               <div className="text-[11px] text-white/65 mt-0.5">
-                                基本射程: {meta.baseRange}m · 攻撃倍率: {meta.dmgMult}x
+                                {isJa
+                                  ? `基本射程: ${meta.baseRange}m · 攻撃倍率: ${meta.dmgMult}x`
+                                  : `Base Range: ${meta.baseRange}m · DMG Mult: ${meta.dmgMult}x`}
                               </div>
                             </div>
                           );
@@ -4986,7 +5513,11 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
                     </div>
 
                     <div>
-                      <div className="text-white/60 font-bold mb-1.5">🎒 所持武器コレクション ({weaponBag.length}種 — クリックで初期装備に選択):</div>
+                      <div className="text-white/60 font-bold mb-1.5">
+                        {isJa
+                          ? `🎒 所持武器コレクション (${weaponBag.length}種 — クリックで初期装備に選択):`
+                          : `🎒 Weapon Bag (${weaponBag.length} — Click to set starting weapon):`}
+                      </div>
                       <div className="space-y-1.5">
                         {weaponBag.map((w) => (
                           <button
@@ -4995,7 +5526,7 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
                             className={`w-full p-2.5 rounded-xl border text-left flex items-center justify-between ${RARITY_COLORS[w.rarity]}`}
                           >
                             <span>
-                              {WEAPON_CATEGORY_META[w.category].icon} {w.name} ({w.rarity} · {WEAPON_CATEGORY_META[w.category].label})
+                              {WEAPON_CATEGORY_META[w.category].icon} {isJa ? w.name : (w.nameEn || w.name)} ({w.rarity} · {isJa ? WEAPON_CATEGORY_META[w.category].label : WEAPON_CATEGORY_META[w.category].labelEn})
                             </span>
                             <span className="font-mono">ATK {w.damage} · {w.range}m</span>
                           </button>
@@ -5021,10 +5552,14 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
                   <div className="flex items-center justify-between gap-2 text-[11px]">
                     <span className="font-bold text-amber-300 truncate">{topRoulette.chestTitle}</span>
                     {topRoulette.spinning ? (
-                      <span className="text-cyan-300 font-mono font-bold animate-pulse">🎰 ルーレット抽選中...</span>
+                      <span className="text-cyan-300 font-mono font-bold animate-pulse">
+                        {isJa ? '🎰 ルーレット抽選中...' : '🎰 Rolling Roulette...'}
+                      </span>
                     ) : (
                       <span className="text-amber-200 font-mono font-bold">
-                        ⏳ 自動XP変換まで {topRoulette.secondsLeft}秒 (+{WEAPON_RARITY_XP_VALUE[topRoulette.weapon.rarity]} XP)
+                        {isJa
+                          ? `⏳ 自動XP変換まで ${topRoulette.secondsLeft}秒 (+${WEAPON_RARITY_XP_VALUE[topRoulette.weapon.rarity]} XP)`
+                          : `⏳ Auto XP in ${topRoulette.secondsLeft}s (+${WEAPON_RARITY_XP_VALUE[topRoulette.weapon.rarity]} XP)`}
                       </span>
                     )}
                   </div>
@@ -5032,15 +5567,24 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
                   {(() => {
                     const shownRarity = topRoulette.spinning ? topRoulette.previewRarity : topRoulette.weapon.rarity;
                     const shownCat = topRoulette.spinning ? topRoulette.previewCategory : topRoulette.weapon.category;
-                    const shownName = topRoulette.spinning ? topRoulette.previewName : topRoulette.weapon.name;
+                    const shownName = topRoulette.spinning
+                      ? isJa
+                        ? topRoulette.previewName
+                        : topRoulette.previewNameEn
+                      : isJa
+                        ? topRoulette.weapon.name
+                        : topRoulette.weapon.nameEn || topRoulette.weapon.name;
                     const catMeta = WEAPON_CATEGORY_META[shownCat];
+                    const shownSkill = isJa
+                      ? topRoulette.weapon.skillName
+                      : topRoulette.weapon.skillNameEn || topRoulette.weapon.skillName;
                     return (
                       <div className={`mt-1.5 px-3 py-2 rounded-xl border flex items-center justify-between gap-3 ${RARITY_COLORS[shownRarity]}`}>
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider opacity-90">
                             <span>[{shownRarity}]</span>
                             <span>·</span>
-                            <span>{catMeta.icon} {catMeta.label}</span>
+                            <span>{catMeta.icon} {isJa ? catMeta.label : catMeta.labelEn}</span>
                             <span>·</span>
                             <span>Variant #{topRoulette.weapon.variantIndex + 1}</span>
                           </div>
@@ -5048,8 +5592,9 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
                             {catMeta.icon} {shownName}
                           </div>
                           <div className="text-[11px] opacity-90">
-                            ATK <span className="font-bold">{topRoulette.weapon.damage}</span> · 射程 {topRoulette.weapon.range}m
-                            {topRoulette.weapon.skillName ? ` · ✨${topRoulette.weapon.skillName}` : ''}
+                            ATK <span className="font-bold">{topRoulette.weapon.damage}</span> ·{' '}
+                            {isJa ? `射程 ${topRoulette.weapon.range}m` : `Range ${topRoulette.weapon.range}m`}
+                            {shownSkill ? ` · ✨${shownSkill}` : ''}
                           </div>
                         </div>
 
@@ -5059,7 +5604,7 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
                               onClick={equipTopRouletteWeapon}
                               className="px-3 py-1.5 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-black font-black text-xs shadow-lg transition"
                             >
-                              [Pキー] 装備
+                              {isJa ? '[Pキー] 装備' : '[P] Equip'}
                             </button>
                             <button
                               onClick={convertTopRouletteToXp}
@@ -5089,11 +5634,13 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
                 <div className="w-full rounded-2xl bg-indigo-950/92 border border-cyan-400/60 backdrop-blur-xl p-3 shadow-2xl pointer-events-auto">
                   <div className="flex items-center justify-between text-xs mb-2">
                     <span className="font-black text-cyan-300">
-                      🆙 LEVEL UP! アップグレードを3択から選択 (1 / 2 / 3 キー)
+                      {isJa
+                        ? '🆙 LEVEL UP! アップグレードを3択から選択 (1 / 2 / 3 キー)'
+                        : '🆙 LEVEL UP! Choose 1 of 3 Upgrades (Keys 1 / 2 / 3)'}
                     </span>
                     {pendingLevelUpCount > 1 && (
                       <span className="px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-200 font-mono text-[10px]">
-                        残り +{pendingLevelUpCount}回
+                        {isJa ? `残り +${pendingLevelUpCount}回` : `+${pendingLevelUpCount} Left`}
                       </span>
                     )}
                   </div>
@@ -5105,12 +5652,12 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
                         className="p-2 rounded-xl bg-black/55 hover:bg-cyan-500/25 border border-white/15 hover:border-cyan-400 text-left transition flex flex-col justify-between gap-1 group"
                       >
                         <div className="flex items-center justify-between text-[11px] font-extrabold text-white group-hover:text-cyan-200">
-                          <span className="truncate">{choice.icon} {choice.title}</span>
+                          <span className="truncate">{choice.icon} {isJa ? choice.title : choice.titleEn}</span>
                           <span className="px-1.5 py-0.2 rounded bg-white/15 font-mono text-[10px] text-amber-300">
                             [{idx + 1}]
                           </span>
                         </div>
-                        <div className="text-[10px] text-white/70 leading-tight">{choice.desc}</div>
+                        <div className="text-[10px] text-white/70 leading-tight">{isJa ? choice.desc : choice.descEn}</div>
                       </button>
                     ))}
                   </div>
@@ -5123,7 +5670,7 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
               <div className={`p-3 rounded-2xl border backdrop-blur-xl pointer-events-auto shadow-xl ${activeAreaTheme.uiBorder} ${activeAreaTheme.uiBg}`}>
                 <div className="flex items-center justify-between gap-2 mb-1">
                   <span className={`text-xs font-extrabold ${activeAreaTheme.uiText}`}>
-                    {activeAreaTheme.badge} {activeAreaTheme.jpName} ({mazeFloor}F/50F)
+                    {activeAreaTheme.badge} {isJa ? activeAreaTheme.jpName : activeAreaTheme.enName} ({mazeFloor}F/50F)
                   </span>
                   <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-black/40 text-white/80">
                     LV.{mazeLevel} ({mazeXp}/{mazeXpNext} XP)
@@ -5134,10 +5681,11 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
                 <div className={`mt-1.5 px-2.5 py-1.5 rounded-xl border text-xs flex items-center justify-between gap-2 ${RARITY_COLORS[equippedWeapon.rarity]}`}>
                   <div className="truncate">
                     <div className="font-bold truncate">
-                      {WEAPON_CATEGORY_META[equippedWeapon.category].icon} {equippedWeapon.name}
+                      {WEAPON_CATEGORY_META[equippedWeapon.category].icon}{' '}
+                      {isJa ? equippedWeapon.name : equippedWeapon.nameEn || equippedWeapon.name}
                     </div>
                     <div className="text-[10px] opacity-80">
-                      [{equippedWeapon.rarity} · {WEAPON_CATEGORY_META[equippedWeapon.category].label}] ATK: {equippedWeapon.damage + mazeAtk} · 射程: {(equippedWeapon.range + weaponRangeBonus).toFixed(1)}m
+                      [{equippedWeapon.rarity} · {isJa ? WEAPON_CATEGORY_META[equippedWeapon.category].label : WEAPON_CATEGORY_META[equippedWeapon.category].labelEn}] ATK: {equippedWeapon.damage + mazeAtk} · {isJa ? '射程' : 'Range'}: {(equippedWeapon.range + weaponRangeBonus).toFixed(1)}m
                     </div>
                   </div>
                 </div>
@@ -5148,8 +5696,11 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
                     onClick={() => mazeActionsRef.current.useSkill()}
                     className="mt-1.5 w-full py-1.5 px-2.5 rounded-xl bg-gradient-to-r from-fuchsia-500 via-amber-400 to-cyan-400 text-black font-extrabold text-[11px] hover:brightness-110 transition shadow-md"
                   >
-                    ✨ {ELEMENT_PREFIX_META[equippedWeapon.element]?.prefix}スキル: {equippedWeapon.skillName}{' '}
-                    {skillCooldown > 0 ? `(${skillCooldown}s)` : '[Rキー]'}
+                    ✨{' '}
+                    {isJa
+                      ? `${ELEMENT_PREFIX_META[equippedWeapon.element]?.prefix}スキル: ${equippedWeapon.skillName}`
+                      : `${ELEMENT_PREFIX_META[equippedWeapon.element]?.prefixEn}Skill: ${equippedWeapon.skillNameEn || equippedWeapon.skillName}`}{' '}
+                    {skillCooldown > 0 ? `(${skillCooldown}s)` : isJa ? '[Rキー]' : '[R]'}
                   </button>
                 )}
 
@@ -5157,7 +5708,9 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
                 {cycleFloorHud >= 21 && cycleFloorHud <= 30 && (
                   <div className="mt-2 pt-2 border-t border-white/10">
                     <div className="flex items-center justify-between text-[10px] text-amber-300 mb-1">
-                      <span>🕯️ 左手の松明の燃料 (Void階層は壁松明なし)</span>
+                      <span>
+                        {isJa ? '🕯️ 左手の松明の燃料' : '🕯️ Handheld Torch Fuel'}
+                      </span>
                       <span className="font-mono font-bold">{torchFuel}%</span>
                     </div>
                     <div className="h-1.5 w-full bg-black/50 rounded-full overflow-hidden">
@@ -5188,7 +5741,7 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
                             : 'bg-black/40 text-white/65 hover:text-white'
                         }`}
                       >
-                        {SHADER_MODE_META[sm].shortLabel}
+                        {isJa ? SHADER_MODE_META[sm].shortLabel : SHADER_MODE_META[sm].shortLabelEn}
                       </button>
                     ))}
                   </div>
@@ -5210,7 +5763,7 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
                       onClick={() => setShowArchiveModal(true)}
                       className="px-2 py-0.5 rounded text-[9px] bg-white/10 hover:bg-white/20 text-cyan-200 font-semibold ml-auto"
                     >
-                      📖 図鑑
+                      {isJa ? '📖 図鑑' : '📖 Codex'}
                     </button>
                   </div>
                 </div>
@@ -5234,7 +5787,7 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
                   <span>MAP ({playerGridPos.c},{playerGridPos.r})</span>
                   {directionEyeActive && (
                     <span className="text-amber-300 font-bold">
-                      👁️ 出口: ({stairsGridPos.c},{stairsGridPos.r})
+                      {isJa ? `👁️ 出口: (${stairsGridPos.c},${stairsGridPos.r})` : `👁️ Exit: (${stairsGridPos.c},${stairsGridPos.r})`}
                     </span>
                   )}
                 </div>
@@ -5270,17 +5823,21 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
 
               {/* 9-Item Bag Quick Bar */}
               <div className={`p-2 rounded-2xl border backdrop-blur-xl pointer-events-auto max-w-xs ${activeAreaTheme.uiBorder} ${activeAreaTheme.uiBg}`}>
-                <div className="text-[10px] text-white/60 mb-1 font-semibold">アイテムバッグ (クリックで使用):</div>
+                <div className="text-[10px] text-white/60 mb-1 font-semibold">
+                  {isJa ? 'アイテムバッグ (クリックで使用):' : 'Item Bag (Click to Use):'}
+                </div>
                 <div className="grid grid-cols-3 gap-1">
                   {(Object.keys(MAZE_ITEMS) as MazeItemId[]).map((id) => {
                     const def = MAZE_ITEMS[id];
                     const count = itemBag[id] || 0;
+                    const itemName = isJa ? def.name : def.nameEn;
+                    const itemDesc = isJa ? def.desc : def.descEn;
                     return (
                       <button
                         key={id}
                         onClick={() => handleUseMazeItem(id)}
                         disabled={count <= 0}
-                        title={`${def.name}: ${def.desc}`}
+                        title={`${itemName}: ${itemDesc}`}
                         className={`px-1.5 py-1 rounded-lg text-[10px] flex items-center justify-between gap-1 border transition ${
                           count > 0
                             ? 'bg-black/40 hover:bg-white/15 border-white/15 text-white'
@@ -5288,7 +5845,7 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
                         }`}
                       >
                         <span className="truncate">
-                          {def.icon} {def.name.slice(0, 4)}
+                          {def.icon} {itemName.slice(0, isJa ? 4 : 6)}
                         </span>
                         <span className="font-mono text-cyan-300 font-bold">{count}</span>
                       </button>
@@ -5308,7 +5865,7 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
                   onPointerLeave={() => setControl('left', false)}
                   className="w-10 h-10 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center text-xs font-bold"
                 >
-                  ↺左
+                  {isJa ? '↺左' : '↺L'}
                 </button>
                 <div className="flex flex-col gap-1">
                   <button
@@ -5317,7 +5874,7 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
                     onPointerLeave={() => setControl('up', false)}
                     className="w-10 h-10 rounded-xl bg-cyan-500/30 hover:bg-cyan-500/50 border border-cyan-400/40 flex items-center justify-center text-xs font-bold"
                   >
-                    ▲前
+                    {isJa ? '▲前' : '▲Fwd'}
                   </button>
                   <button
                     onPointerDown={() => setControl('down', true)}
@@ -5325,7 +5882,7 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
                     onPointerLeave={() => setControl('down', false)}
                     className="w-10 h-10 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center text-xs font-bold"
                   >
-                    ▼後
+                    {isJa ? '▼後' : '▼Back'}
                   </button>
                 </div>
                 <button
@@ -5334,7 +5891,7 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
                   onPointerLeave={() => setControl('right', false)}
                   className="w-10 h-10 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center text-xs font-bold"
                 >
-                  右↻
+                  {isJa ? '右↻' : 'R↻'}
                 </button>
               </div>
 
@@ -5342,7 +5899,9 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
               <div className="flex-1 max-w-md px-3.5 py-2 rounded-2xl bg-black/65 backdrop-blur-xl border border-white/15 text-xs text-cyan-100 pointer-events-auto">
                 <div className="truncate font-medium">{combatLog}</div>
                 <div className="text-[10px] text-white/45 mt-0.5">
-                  操作: W/S(前後) · A/D(旋回) · Space(攻撃/樽破壊) · R(属性スキル) · P(ルーレット装備) · 1/2/3(Lv強化)
+                  {isJa
+                    ? '操作: W/S(前後) · A/D(旋回) · Space(攻撃) · R(スキル) · P(装備) · 1/2/3(Lv強化)'
+                    : 'Controls: W/S(Move) · A/D(Turn) · Space(Attack) · R(Skill) · P(Equip) · 1/2/3(Upgrade)'}
                 </div>
               </div>
 
@@ -5351,7 +5910,7 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
                 onClick={() => mazeActionsRef.current.attack()}
                 className="px-5 py-3.5 rounded-2xl bg-gradient-to-r from-amber-500 to-rose-600 text-white font-extrabold text-xs shadow-xl active:scale-95 pointer-events-auto border border-white/20"
               >
-                {WEAPON_CATEGORY_META[equippedWeapon.category].icon} 攻撃 (Space)
+                {WEAPON_CATEGORY_META[equippedWeapon.category].icon} {isJa ? '攻撃 (Space)' : 'Attack (Space)'}
               </button>
             </div>
 
@@ -5360,14 +5919,18 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
               <div className="absolute inset-0 z-40 bg-black/75 backdrop-blur-xl flex items-center justify-center p-6">
                 <div className="max-w-lg w-full bg-zinc-900 border border-white/20 rounded-3xl p-6 shadow-2xl flex flex-col gap-4 max-h-[85%] overflow-hidden">
                   <div className="flex items-center justify-between border-b border-white/10 pb-3">
-                    <span className="text-sm font-bold text-cyan-300">📖 Glasia Dungeons 図鑑 (剣・銃・槍・斧)</span>
+                    <span className="text-sm font-bold text-cyan-300">
+                      {isJa ? '📖 Glasia Dungeons 図鑑' : '📖 Glasia Dungeons Codex'}
+                    </span>
                     <button onClick={() => setShowArchiveModal(false)} className="text-white/50 hover:text-white">
                       <Icon name="X" size={16} />
                     </button>
                   </div>
                   <div className="overflow-y-auto space-y-3 text-xs">
                     <div>
-                      <div className="text-white/50 mb-1">撃破済みボス階層:</div>
+                      <div className="text-white/50 mb-1">
+                        {isJa ? '撃破済みボス階層:' : 'Defeated Boss Floors:'}
+                      </div>
                       <div className="flex flex-wrap gap-1.5">
                         {Array.from(new Set([...[5, 10, 15, 20, 25, 30, 35, 40, 45, 50], ...defeatedBossFloors])).map((bf) => {
                           const cleared = defeatedBossFloors.includes(bf);
@@ -5380,14 +5943,18 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
                                   : 'bg-white/5 border-white/10 text-white/30'
                               }`}
                             >
-                              {bf}F {cleared ? '✓撃破' : '未撃破'}
+                              {bf}F {cleared ? (isJa ? '✓撃破' : '✓Cleared') : (isJa ? '未撃破' : 'Locked')}
                             </span>
                           );
                         })}
                       </div>
                     </div>
                     <div>
-                      <div className="text-white/50 mb-1">所持武器コレクション ({weaponBag.length}種 — クリックで装備切替):</div>
+                      <div className="text-white/50 mb-1">
+                        {isJa
+                          ? `所持武器コレクション (${weaponBag.length}種 — クリックで装備切替):`
+                          : `Weapon Bag (${weaponBag.length} — Click to Equip):`}
+                      </div>
                       <div className="space-y-1.5">
                         {weaponBag.map((w) => (
                           <button
@@ -5399,7 +5966,7 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
                             className={`w-full p-2 rounded-xl border text-left flex items-center justify-between ${RARITY_COLORS[w.rarity]}`}
                           >
                             <span>
-                              {WEAPON_CATEGORY_META[w.category].icon} {w.name} ({w.rarity} · {WEAPON_CATEGORY_META[w.category].label})
+                              {WEAPON_CATEGORY_META[w.category].icon} {isJa ? w.name : (w.nameEn || w.name)} ({w.rarity} · {isJa ? WEAPON_CATEGORY_META[w.category].label : WEAPON_CATEGORY_META[w.category].labelEn})
                             </span>
                             <span className="font-mono">ATK {w.damage} · {w.range}m</span>
                           </button>
@@ -5407,8 +5974,12 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
                       </div>
                     </div>
                     <div>
-                      <div className="text-white/50 mb-1">発見済み武器履歴 ({discoveredWeapons.length}種):</div>
-                      <div className="text-white/70 leading-relaxed">{discoveredWeapons.join(' / ')}</div>
+                      <div className="text-white/50 mb-1">
+                        {isJa ? `発見済み武器履歴 (${discoveredWeapons.length}種):` : `Discovered Weapons (${discoveredWeapons.length}):`}
+                      </div>
+                      <div className="text-white/70 leading-relaxed">
+                        {discoveredWeapons.map((d) => (isJa ? d.ja : d.en)).join(' / ')}
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -5461,7 +6032,7 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
                 }}
                 className="ml-3 px-4 py-2 rounded-xl glass-jelly text-xs text-sky-300 font-semibold"
               >
-                リセット
+                {isJa ? 'リセット' : 'Reset'}
               </button>
             </div>
           </div>
@@ -5526,7 +6097,7 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
           </div>
         )}
 
-        {/* Cloud & Unblocked Game Hub (GB-Math, TGLSC, Lumin, CloudMoon, Ultimate Game Stash) & AI Game Maker Studio */}
+        {/* Cloud & Unblocked Game Hub & AI Game Maker Studio */}
         {(mode === 'cloudhub' || mode === 'aistudio') && (
           <div className="absolute inset-0 z-30 bg-slate-950 overflow-hidden">
             <CloudAndAIGameHub
@@ -5557,7 +6128,9 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
               <Icon name="ChevronLeft" size={28} />
             </button>
             <div className="px-3.5 py-1.5 rounded-xl bg-black/55 backdrop-blur-md border border-white/10 text-[11px] text-white/75 pointer-events-none">
-              ← / → キー、A / D キー、または画面ドラッグでボールを左右ステアリング
+              {isJa
+                ? '← / → キー、A / D キー、または画面ドラッグでボールを左右ステアリング'
+                : 'Use ← / → keys, A / D keys, or drag screen to steer left & right'}
             </div>
             <button
               onPointerDown={(e) => {
@@ -5580,57 +6153,72 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
             {mode === 'maze' ? (
               <div className="max-w-md w-full bg-zinc-900/95 border border-white/20 rounded-3xl p-6 shadow-2xl flex flex-col items-center text-center gap-3">
                 <div className={`text-2xl sm:text-3xl font-black tracking-tight ${mazeVictory ? 'text-amber-300' : 'text-rose-400'}`}>
-                  {mazeVictory ? '🏆 GLASIA DUNGEONS 50F CONQUERED!' : '💀 EXPEDITION FAILED'}
+                  {mazeVictory
+                    ? isJa
+                      ? '🏆 GLASIA DUNGEONS 50F 制覇！'
+                      : '🏆 GLASIA DUNGEONS 50F CONQUERED!'
+                    : isJa
+                      ? '💀 探索失敗'
+                      : '💀 EXPEDITION FAILED'}
                 </div>
                 <div className="text-xs text-white/80 font-mono">
-                  到達階層: <span className="text-cyan-300 font-bold">{mazeFloor}F / 50F</span> · 難易度: {mazeDifficulty}
+                  {isJa ? '到達階層' : 'Floor Reached'}:{' '}
+                  <span className="text-cyan-300 font-bold">{mazeFloor}F / 50F</span> ·{' '}
+                  {isJa ? '難易度' : 'Difficulty'}: {mazeDifficulty}
                 </div>
                 {mazeVictory && mazeDifficulty === 'LUNATIC' && (
                   <div className="w-full p-2.5 rounded-2xl bg-amber-500/20 border border-amber-400 text-xs text-amber-200 font-bold">
-                    👑 最高難易度「LUNATIC」全50階層制覇！ タイトル画面に「CUSTOM (カスタム難易度)」が解放されました！
+                    {isJa
+                      ? '👑 最高難易度「LUNATIC」全50階層制覇！ タイトル画面に「CUSTOM」モードが解放されました！'
+                      : '👑 Cleared all 50F on LUNATIC! CUSTOM difficulty mode is now unlocked on the title screen!'}
                   </div>
                 )}
                 {causeOfDeath && !mazeVictory && (
                   <div className="w-full p-3 rounded-2xl bg-rose-950/60 border border-rose-500/40 text-xs text-rose-200">
-                    <div className="text-[10px] uppercase tracking-wider text-rose-400 font-bold mb-0.5">死因 (Cause of Death)</div>
+                    <div className="text-[10px] uppercase tracking-wider text-rose-400 font-bold mb-0.5">
+                      {isJa ? '死因' : 'Cause of Death'}
+                    </div>
                     <div>{causeOfDeath}</div>
                   </div>
                 )}
                 <div className="w-full p-3 rounded-2xl bg-white/5 border border-white/10 text-xs grid grid-cols-3 gap-2">
                   <div>
-                    <div className="text-[10px] text-white/50">木のチェスト</div>
+                    <div className="text-[10px] text-white/50">{isJa ? '木のチェスト' : 'Wood Chests'}</div>
                     <div className="font-mono font-bold text-amber-300">{chestCounts.wood}</div>
                   </div>
                   <div>
-                    <div className="text-[10px] text-white/50">銀のチェスト</div>
+                    <div className="text-[10px] text-white/50">{isJa ? '銀のチェスト' : 'Silver Chests'}</div>
                     <div className="font-mono font-bold text-slate-200">{chestCounts.silver}</div>
                   </div>
                   <div>
-                    <div className="text-[10px] text-white/50">金のチェスト</div>
+                    <div className="text-[10px] text-white/50">{isJa ? '金のチェスト' : 'Gold Chests'}</div>
                     <div className="font-mono font-bold text-yellow-300">{chestCounts.gold}</div>
                   </div>
                   <div>
-                    <div className="text-[10px] text-white/50">ボスチェスト</div>
+                    <div className="text-[10px] text-white/50">{isJa ? 'ボスチェスト' : 'Boss Chests'}</div>
                     <div className="font-mono font-bold text-fuchsia-300">{chestCounts.boss}</div>
                   </div>
                   <div>
-                    <div className="text-[10px] text-white/50">アイテム箱</div>
+                    <div className="text-[10px] text-white/50">{isJa ? 'アイテム箱' : 'Item Chests'}</div>
                     <div className="font-mono font-bold text-emerald-300">{chestCounts.item}</div>
                   </div>
                   <div>
-                    <div className="text-[10px] text-white/50">経験値箱</div>
+                    <div className="text-[10px] text-white/50">{isJa ? '経験値箱' : 'XP Chests'}</div>
                     <div className="font-mono font-bold text-sky-300">{chestCounts.xp}</div>
                   </div>
                 </div>
                 <div className="text-xs text-white/70">
-                  最終装備: <span className="text-white font-semibold">{equippedWeapon.name}</span> ({equippedWeapon.rarity})
+                  {isJa ? '最終装備' : 'Final Weapon'}:{' '}
+                  <span className="text-white font-semibold">
+                    {isJa ? equippedWeapon.name : (equippedWeapon.nameEn || equippedWeapon.name)}
+                  </span> ({equippedWeapon.rarity})
                 </div>
                 <div className="w-full flex items-center gap-2 mt-2">
                   <button
                     onClick={() => startNewMazeRun(mazeDifficulty, isDailyChallenge)}
                     className="flex-1 flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-cyan-500 to-purple-500 text-black px-4 py-3 font-extrabold text-xs hover:brightness-110 transition"
                   >
-                    <Icon name="RotateCcw" size={15} /> 1Fから再挑戦
+                    <Icon name="RotateCcw" size={15} /> {isJa ? '1Fから再挑戦' : 'Retry from 1F'}
                   </button>
                   <button
                     onClick={() => {
@@ -5641,7 +6229,7 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
                     }}
                     className="px-4 py-3 rounded-2xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs transition"
                   >
-                    タイトルへ
+                    {isJa ? 'タイトルへ' : 'Title Screen'}
                   </button>
                 </div>
               </div>
@@ -5649,13 +6237,13 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
               <>
                 <div className="text-3xl sm:text-4xl font-black tracking-tight text-white">GAME OVER</div>
                 <div className="mt-2 text-sm text-white/80">
-                  スコア: <span className="font-mono text-sky-300 font-bold">{score}</span>
+                  {isJa ? 'スコア' : 'Score'}: <span className="font-mono text-sky-300 font-bold">{score}</span>
                 </div>
                 <button
                   onClick={() => setGameOver(false)}
                   className="mt-6 flex items-center gap-2 rounded-2xl glass-jelly px-7 py-3 font-semibold text-white text-sm"
                 >
-                  <Icon name="RotateCcw" size={16} /> もう一度プレイ
+                  <Icon name="RotateCcw" size={16} /> {isJa ? 'もう一度プレイ' : 'Play Again'}
                 </button>
               </>
             )}

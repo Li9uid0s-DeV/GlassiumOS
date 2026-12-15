@@ -3,6 +3,7 @@ import { Icon } from '../Icon';
 import { useOS } from '../OSContext';
 import { VintageAndroidWeatherSky } from './VintageAndroidWeatherSky';
 import { WeatherConditionKey } from '../weatherConsensus';
+import { backendFetch } from '../backendConfig';
 
 export interface SavedWeatherLocation {
   id: string;
@@ -73,6 +74,14 @@ const DEFAULT_LOCATIONS: SavedWeatherLocation[] = [
   { id: '26.212,127.681', name: '那覇', region: '沖縄県, 日本', lat: 26.2124, lon: 127.6809 },
 ];
 
+const DEFAULT_LOCATIONS_EN: SavedWeatherLocation[] = [
+  { id: '35.676,139.650', name: 'Tokyo', region: 'Tokyo, Japan', lat: 35.6762, lon: 139.6503 },
+  { id: '34.694,135.502', name: 'Osaka', region: 'Osaka, Japan', lat: 34.6937, lon: 135.5023 },
+  { id: '43.062,141.354', name: 'Sapporo', region: 'Hokkaido, Japan', lat: 43.0618, lon: 141.3545 },
+  { id: '33.590,130.402', name: 'Fukuoka', region: 'Fukuoka, Japan', lat: 33.5902, lon: 130.4017 },
+  { id: '26.212,127.681', name: 'Naha', region: 'Okinawa, Japan', lat: 26.2124, lon: 127.6809 },
+];
+
 const LS_SAVED_LOCATIONS_KEY = 'glassium_weather_saved_locations_v4';
 const FIVE_MINUTES_MS = 5 * 60 * 1000;
 
@@ -89,7 +98,8 @@ function lat2tile(lat: number, zoom: number): number {
 }
 
 export function WeatherApp() {
-  const { theme, resolvedAccentHex } = useOS();
+  const { theme, resolvedAccentHex, language } = useOS();
+  const isJa = language === 'ja';
   const isLight = theme === 'light';
 
   const [savedLocations, setSavedLocations] = useState<SavedWeatherLocation[]>(() => {
@@ -102,7 +112,7 @@ export function WeatherApp() {
     } catch {
       // ignore
     }
-    return DEFAULT_LOCATIONS;
+    return isJa ? DEFAULT_LOCATIONS : DEFAULT_LOCATIONS_EN;
   });
 
   const [activeLoc, setActiveLoc] = useState<SavedWeatherLocation>(() => savedLocations[0] || DEFAULT_LOCATIONS[0]);
@@ -165,20 +175,20 @@ export function WeatherApp() {
     }
   }, [savedLocations]);
 
-  const wmoCodeToCondition = (code: number): { condition: string; icon: string } => {
-    if (code === 0) return { condition: '快晴', icon: '☀️' };
-    if (code === 1) return { condition: '晴れ', icon: '🌤️' };
-    if (code === 2) return { condition: '一部曇り', icon: '⛅' };
-    if (code === 3) return { condition: '曇り', icon: '☁️' };
-    if (code === 45 || code === 48) return { condition: '霧', icon: '🌫️' };
-    if (code >= 51 && code <= 57) return { condition: '霧雨', icon: '🌦️' };
-    if (code >= 61 && code <= 67) return { condition: '雨', icon: '🌧️' };
-    if (code >= 71 && code <= 77) return { condition: '雪', icon: '❄️' };
-    if (code >= 80 && code <= 82) return { condition: 'にわか雨', icon: '🌦️' };
-    if (code >= 85 && code <= 86) return { condition: '吹雪', icon: '🌨️' };
-    if (code >= 95) return { condition: '雷雨', icon: '⛈️' };
-    return { condition: '晴れ時々曇り', icon: '⛅' };
-  };
+  const wmoCodeToCondition = useCallback((code: number): { condition: string; icon: string } => {
+    if (code === 0) return { condition: isJa ? '快晴' : 'Clear', icon: '☀️' };
+    if (code === 1) return { condition: isJa ? '晴れ' : 'Mainly Clear', icon: '🌤️' };
+    if (code === 2) return { condition: isJa ? '一部曇り' : 'Partly Cloudy', icon: '⛅' };
+    if (code === 3) return { condition: isJa ? '曇り' : 'Overcast', icon: '☁️' };
+    if (code === 45 || code === 48) return { condition: isJa ? '霧' : 'Fog', icon: '🌫️' };
+    if (code >= 51 && code <= 57) return { condition: isJa ? '霧雨' : 'Drizzle', icon: '🌦️' };
+    if (code >= 61 && code <= 67) return { condition: isJa ? '雨' : 'Rain', icon: '🌧️' };
+    if (code >= 71 && code <= 77) return { condition: isJa ? '雪' : 'Snow', icon: '❄️' };
+    if (code >= 80 && code <= 82) return { condition: isJa ? 'にわか雨' : 'Showers', icon: '🌦️' };
+    if (code >= 85 && code <= 86) return { condition: isJa ? '吹雪' : 'Snow Showers', icon: '🌨️' };
+    if (code >= 95) return { condition: isJa ? '雷雨' : 'Thunderstorm', icon: '⛈️' };
+    return { condition: isJa ? '晴れ時々曇り' : 'Partly Cloudy', icon: '⛅' };
+  }, [isJa]);
 
   const fetchWeatherDirectFallback = useCallback(
     async (loc: SavedWeatherLocation): Promise<WeatherApiResponse> => {
@@ -230,11 +240,14 @@ export function WeatherApp() {
         };
       });
 
-      const dayNames = ['日', '月', '火', '水', '木', '金', '土'];
+      const dayNamesJa = ['日', '月', '火', '水', '木', '金', '土'];
+      const dayNamesEn = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
       const dailyTimes: string[] = Array.isArray(meteo?.daily?.time) ? meteo.daily.time : [];
       const daily: DailyForecastItem[] = dailyTimes.slice(0, 7).map((dateStr, i) => {
         const d = new Date(dateStr);
-        const dayLabel = i === 0 ? '今日' : i === 1 ? '明日' : `${dayNames[d.getDay()] || '月'}曜`;
+        const dayLabel = isJa
+          ? i === 0 ? '今日' : i === 1 ? '明日' : `${dayNamesJa[d.getDay()] || '月'}曜`
+          : i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : dayNamesEn[d.getDay()] || 'Mon';
         const code = Number(meteo?.daily?.weather_code?.[i] ?? 1);
         const info = wmoCodeToCondition(code);
         return {
@@ -277,7 +290,7 @@ export function WeatherApp() {
         updateIntervalMinutes: 5,
       };
     },
-    []
+    [isJa, wmoCodeToCondition]
   );
 
   const fetchWeatherForLocation = useCallback(
@@ -288,7 +301,7 @@ export function WeatherApp() {
         let data: WeatherApiResponse | null = null;
         try {
           const url = `/api/weather?lat=${encodeURIComponent(loc.lat)}&lon=${encodeURIComponent(loc.lon)}&name=${encodeURIComponent(loc.name)}${force ? '&force=1' : ''}`;
-          const res = await fetch(url);
+          const res = await backendFetch(url, { signal: AbortSignal.timeout(8000) });
           if (res.ok) {
             const ct = res.headers.get('content-type') || '';
             if (ct.includes('json')) {
@@ -316,12 +329,16 @@ export function WeatherApp() {
         );
         setCountdownSec(remSec);
       } catch {
-        setErrorMsg('天気情報の取得に失敗しました。ネットワーク接続を確認してください。');
+        setErrorMsg(
+          isJa
+            ? '天気情報の取得に失敗しました。ネットワーク接続を確認してください。'
+            : 'Failed to fetch weather data. Please check your network connection.'
+        );
       } finally {
         setLoading(false);
       }
     },
-    [fetchWeatherDirectFallback]
+    [fetchWeatherDirectFallback, isJa]
   );
 
   // Initial fetch & 5-minute automatic server sync
@@ -367,7 +384,9 @@ export function WeatherApp() {
     try {
       let found: SavedWeatherLocation[] | null = null;
       try {
-        const res = await fetch(`/api/weather/search?q=${encodeURIComponent(q)}`);
+        const res = await backendFetch(`/api/weather/search?q=${encodeURIComponent(q)}`, {
+          signal: AbortSignal.timeout(8000),
+        });
         if (res.ok) {
           const ct = res.headers.get('content-type') || '';
           if (ct.includes('json')) {
@@ -383,7 +402,7 @@ export function WeatherApp() {
 
       if (!found) {
         const geoRes = await fetch(
-          `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=8&language=ja&format=json`
+          `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=8&language=${isJa ? 'ja' : 'en'}&format=json`
         );
         if (geoRes.ok) {
           const geoData = await geoRes.json();
@@ -405,7 +424,7 @@ export function WeatherApp() {
     } finally {
       setSearching(false);
     }
-  }, []);
+  }, [isJa]);
 
   // Debounced live search when typing city names
   useEffect(() => {
@@ -525,7 +544,7 @@ export function WeatherApp() {
                   setSearchQuery(e.target.value);
                   if (!e.target.value.trim()) setSearchResults([]);
                 }}
-                placeholder="都市名・地域を検索 (例: 横浜, 京都, 仙台, London)..."
+                placeholder={isJa ? '都市名・地域を検索 (例: 横浜, 京都, 仙台, London)...' : 'Search city or region (e.g. Tokyo, London, New York)...'}
                 className="w-full bg-transparent text-xs outline-none"
               />
               {searchQuery && (
@@ -547,7 +566,7 @@ export function WeatherApp() {
               style={{ backgroundColor: resolvedAccentHex }}
               className="px-3 py-1.5 rounded-xl text-xs font-bold text-slate-950 hover:brightness-110 transition cursor-pointer shrink-0"
             >
-              {searching ? '検索中' : '検索'}
+              {searching ? (isJa ? '検索中' : 'Searching') : (isJa ? '検索' : 'Search')}
             </button>
 
             {/* Search Dropdown Results */}
@@ -597,7 +616,7 @@ export function WeatherApp() {
                           alreadySaved ? 'bg-emerald-500/20 text-emerald-400' : ''
                         }`}
                       >
-                        {alreadySaved ? '登録済み' : '＋ 地点登録'}
+                        {alreadySaved ? (isJa ? '登録済み' : 'Saved') : (isJa ? '＋ 地点登録' : '+ Save')}
                       </button>
                     </div>
                   );
@@ -625,7 +644,7 @@ export function WeatherApp() {
                   activeTab === 'forecast' ? '' : 'opacity-70 hover:opacity-100'
                 }`}
               >
-                天気予報
+                {isJa ? '天気予報' : 'Forecast'}
               </button>
               <button
                 type="button"
@@ -639,7 +658,7 @@ export function WeatherApp() {
                   activeTab === 'radar' ? '' : 'opacity-70 hover:opacity-100'
                 }`}
               >
-                雨雲レーダー・マップ
+                {isJa ? '雨雲レーダー・マップ' : 'Radar & Map'}
               </button>
             </div>
 
@@ -655,9 +674,9 @@ export function WeatherApp() {
                   ? 'bg-slate-100 border-slate-200 opacity-60 hover:opacity-100'
                   : 'bg-white/5 border-white/10 opacity-60 hover:opacity-100'
               }`}
-              title="Three.js 3D動的天空・気象背景の表示/非表示を切り替え"
+              title={isJa ? '3D動的天空・気象背景の表示/非表示を切り替え' : 'Toggle 3D dynamic weather sky background'}
             >
-              <span>3D天球: {show3dSky ? 'ON' : 'OFF'}</span>
+              <span>{isJa ? `3D天球: ${show3dSky ? 'ON' : 'OFF'}` : `3D Sky: ${show3dSky ? 'ON' : 'OFF'}`}</span>
             </button>
 
             {show3dSky && (
@@ -670,15 +689,15 @@ export function WeatherApp() {
                       ? 'bg-slate-100 border-slate-200 text-slate-800'
                       : 'bg-slate-900 border-white/15 text-white'
                   }`}
-                  title="3D天球シミュレーション天候切り替え"
+                  title={isJa ? '3D天球シミュレーション天候切り替え' : 'Switch 3D sky weather simulation'}
                 >
-                  <option value="auto">🔄 現地の天候に連動 ({conditionKey})</option>
-                  <option value="Sunny">☀️ 快晴 (Sunny)</option>
-                  <option value="Cloudy">☁️ 曇天 (Cloudy)</option>
-                  <option value="Rainy">🌧️ 雨 (Rainy)</option>
-                  <option value="Thunderstorm">⛈️ 雷雨 (Thunderstorm)</option>
-                  <option value="Snow">❄️ 雪 (Snow)</option>
-                  <option value="Aurora">🌌 オーロラ (Aurora)</option>
+                  <option value="auto">🔄 {isJa ? '現地の天候に連動' : 'Live Weather'} ({conditionKey})</option>
+                  <option value="Sunny">☀️ {isJa ? '快晴' : 'Sunny'}</option>
+                  <option value="Cloudy">☁️ {isJa ? '曇天' : 'Cloudy'}</option>
+                  <option value="Rainy">🌧️ {isJa ? '雨' : 'Rainy'}</option>
+                  <option value="Thunderstorm">⛈️ {isJa ? '雷雨' : 'Thunderstorm'}</option>
+                  <option value="Snow">❄️ {isJa ? '雪' : 'Snow'}</option>
+                  <option value="Aurora">🌌 {isJa ? 'オーロラ' : 'Aurora'}</option>
                 </select>
 
                 <button
@@ -694,9 +713,9 @@ export function WeatherApp() {
                       ? 'bg-slate-100 border-slate-200 opacity-60'
                       : 'bg-white/5 border-white/10 opacity-60'
                   }`}
-                  title="クリックでフロントガラス・ワイパーを動作"
+                  title={isJa ? 'クリックでフロントガラス・ワイパーを動作' : 'Trigger windshield wiper'}
                 >
-                  <span>🧹 ワイパー動作</span>
+                  <span>🧹 {isJa ? 'ワイパー動作' : 'Wiper'}</span>
                 </button>
               </>
             )}
@@ -718,11 +737,11 @@ export function WeatherApp() {
               className={`px-2.5 py-1 rounded-xl border text-[11px] font-medium flex items-center gap-1.5 cursor-pointer ${
                 isLight ? 'bg-slate-100 border-slate-200' : 'bg-white/5 border-white/10 hover:bg-white/10'
               }`}
-              title="5分ごとにサーバーから自動更新されます（クリックで手動更新）"
+              title={isJa ? '5分ごとに自動更新されます（クリックで手動更新）' : 'Auto-refreshes every 5 min (click to refresh now)'}
             >
               <Icon name="RefreshCw" size={12} className={loading ? 'animate-spin' : ''} />
               <span>
-                {lastSyncStr} 更新 (次回 {nextMin}:{nextSec})
+                {isJa ? `${lastSyncStr} 更新 (次回 ${nextMin}:${nextSec})` : `Updated ${lastSyncStr} (Next ${nextMin}:${nextSec})`}
               </span>
             </button>
           </div>
@@ -730,7 +749,7 @@ export function WeatherApp() {
 
         {/* Registered Locations Bar */}
         <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-          <span className="text-[11px] opacity-60 shrink-0 mr-1">登録地点:</span>
+          <span className="text-[11px] opacity-60 shrink-0 mr-1">{isJa ? '登録地点:' : 'Saved:'}</span>
           {savedLocations.map((loc) => {
             const isActive =
               loc.id === activeLoc.id ||
@@ -760,7 +779,7 @@ export function WeatherApp() {
                     className={`opacity-50 hover:opacity-100 text-[10px] leading-none px-0.5 rounded cursor-pointer ${
                       isActive ? 'text-slate-900' : ''
                     }`}
-                    title={`${loc.name} を登録解除`}
+                    title={isJa ? `${loc.name} を登録解除` : `Remove ${loc.name}`}
                   >
                     ✕
                   </button>
@@ -776,7 +795,7 @@ export function WeatherApp() {
               style={{ borderColor: resolvedAccentHex, color: resolvedAccentHex }}
               className="px-2.5 py-1 rounded-xl border text-xs font-bold shrink-0 cursor-pointer hover:bg-white/5"
             >
-              ＋ 「{activeLoc.name}」を地点登録
+              {isJa ? `＋ 「${activeLoc.name}」を地点登録` : `+ Save "${activeLoc.name}"`}
             </button>
           )}
         </div>
@@ -826,15 +845,17 @@ export function WeatherApp() {
                             : 'border-current/25 opacity-75 hover:opacity-100'
                         }`}
                       >
-                        {isLocationSaved ? '★ 登録地点' : '☆ 地点登録'}
+                        {isLocationSaved ? (isJa ? '★ 登録地点' : '★ Saved') : (isJa ? '☆ 地点登録' : '☆ Save')}
                       </button>
                     </div>
                     <div className="text-sm opacity-85 mt-0.5">
-                      {weather?.condition || '取得中...'} ・ 最高 {fmtTemp(weather?.high ?? 22)}°{unit} / 最低{' '}
+                      {weather?.condition || (isJa ? '取得中...' : 'Loading...')} ・ {isJa ? '最高' : 'H'} {fmtTemp(weather?.high ?? 22)}°{unit} / {isJa ? '最低' : 'L'}{' '}
                       {fmtTemp(weather?.low ?? 14)}°{unit}
                     </div>
                     <div className="text-[11px] opacity-65 mt-1 font-mono">
-                      緯度 {activeLoc.lat.toFixed(2)}° / 経度 {activeLoc.lon.toFixed(2)}° ・ 5分自動更新サーバー接続中
+                      {isJa
+                        ? `緯度 ${activeLoc.lat.toFixed(2)}° / 経度 ${activeLoc.lon.toFixed(2)}° ・ 5分自動更新接続中`
+                        : `Lat ${activeLoc.lat.toFixed(2)}° / Lon ${activeLoc.lon.toFixed(2)}° · 5-Min Auto Sync`}
                     </div>
                   </div>
                 </div>
@@ -844,7 +865,7 @@ export function WeatherApp() {
                     {fmtTemp(weather?.temp ?? 20)}°{unit}
                   </span>
                   <span className="text-xs opacity-70">
-                    体感 {fmtTemp(weather?.feelsLike ?? 19)}°{unit}
+                    {isJa ? '体感' : 'Feels like'} {fmtTemp(weather?.feelsLike ?? 19)}°{unit}
                   </span>
                 </div>
               </div>
@@ -852,12 +873,12 @@ export function WeatherApp() {
               {/* Key Weather Metrics Grid */}
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
                 {[
-                  { label: '湿度', value: `${weather?.humidity ?? 55}%`, sub: '相対湿度' },
-                  { label: '風速', value: `${weather?.wind ?? 8} km/h`, sub: `風向 ${weather?.windDirection ?? 180}°` },
-                  { label: '気圧', value: `${weather?.pressure ?? 1013} hPa`, sub: '海面更正気圧' },
-                  { label: '降水量', value: `${weather?.precipitation ?? 0} mm`, sub: '直近1時間' },
-                  { label: 'UV指数', value: `${weather?.uvIndex ?? 4}`, sub: (weather?.uvIndex ?? 4) >= 6 ? '強い' : '中程度' },
-                  { label: '日の出 / 日の入り', value: `${weather?.sunrise ?? '05:45'}`, sub: `日没 ${weather?.sunset ?? '18:15'}` },
+                  { label: isJa ? '湿度' : 'Humidity', value: `${weather?.humidity ?? 55}%`, sub: isJa ? '相対湿度' : 'Relative' },
+                  { label: isJa ? '風速' : 'Wind', value: `${weather?.wind ?? 8} km/h`, sub: isJa ? `風向 ${weather?.windDirection ?? 180}°` : `Dir ${weather?.windDirection ?? 180}°` },
+                  { label: isJa ? '気圧' : 'Pressure', value: `${weather?.pressure ?? 1013} hPa`, sub: isJa ? '海面更正気圧' : 'Sea Level' },
+                  { label: isJa ? '降水量' : 'Precipitation', value: `${weather?.precipitation ?? 0} mm`, sub: isJa ? '直近1時間' : 'Last 1h' },
+                  { label: isJa ? 'UV指数' : 'UV Index', value: `${weather?.uvIndex ?? 4}`, sub: (weather?.uvIndex ?? 4) >= 6 ? (isJa ? '強い' : 'High') : (isJa ? '中程度' : 'Moderate') },
+                  { label: isJa ? '日の出 / 日の入り' : 'Sunrise / Sunset', value: `${weather?.sunrise ?? '05:45'}`, sub: `${isJa ? '日没' : 'Sunset'} ${weather?.sunset ?? '18:15'}` },
                 ].map((m) => (
                   <div
                     key={m.label}
@@ -873,14 +894,14 @@ export function WeatherApp() {
               {/* Hourly Forecast (24 Hours) */}
               <div className={`p-4 rounded-2xl border ${cardGlassClass}`}>
                 <div className="flex items-center justify-between mb-3">
-                  <h3 className="text-xs font-bold">時間ごとの天気予報 (24時間)</h3>
+                  <h3 className="text-xs font-bold">{isJa ? '時間ごとの天気予報 (24時間)' : 'Hourly Forecast (24h)'}</h3>
                   <button
                     type="button"
                     onClick={() => setActiveTab('radar')}
                     style={{ color: resolvedAccentHex }}
                     className="text-xs font-bold hover:underline cursor-pointer"
                   >
-                    雨雲レーダーを見る →
+                    {isJa ? '雨雲レーダーを見る →' : 'View Radar Map →'}
                   </button>
                 </div>
                 <div className="flex gap-2.5 overflow-x-auto pb-2">
@@ -893,7 +914,7 @@ export function WeatherApp() {
                         precipMm: 0,
                         windSpeed: 6,
                         icon: '⛅',
-                        condition: '晴れ',
+                        condition: isJa ? '晴れ' : 'Clear',
                       }))
                   ).map((h, i) => (
                     <div
@@ -902,7 +923,7 @@ export function WeatherApp() {
                         isLight ? 'bg-slate-100/80 border-slate-200' : 'bg-black/35 border-white/10'
                       }`}
                     >
-                      <span className="text-[11px] opacity-70 font-mono">{i === 0 ? '現在' : h.time}</span>
+                      <span className="text-[11px] opacity-70 font-mono">{i === 0 ? (isJa ? '現在' : 'Now') : h.time}</span>
                       <span className="text-xl my-0.5">{h.icon}</span>
                       <span className="text-xs font-bold">
                         {fmtTemp(h.temp)}°{unit}
@@ -915,7 +936,7 @@ export function WeatherApp() {
 
               {/* 7-Day Forecast */}
               <div className={`p-4 rounded-2xl border ${cardGlassClass}`}>
-                <h3 className="text-xs font-bold mb-3">週間天気予報 (7日間)</h3>
+                <h3 className="text-xs font-bold mb-3">{isJa ? '週間天気予報 (7日間)' : '7-Day Forecast'}</h3>
                 <div className={`divide-y ${isLight ? 'divide-slate-200' : 'divide-white/10'}`}>
                   {(Array.isArray(weather?.daily) ? weather.daily : []).map((d) => (
                     <div key={d.date} className="py-2.5 flex items-center justify-between text-xs gap-3">
@@ -928,7 +949,7 @@ export function WeatherApp() {
                         <span className="opacity-90 truncate">{d.condition}</span>
                       </div>
                       <div className="w-20 text-sky-400 font-mono text-[11px]">
-                        降水 {d.precipProb}%
+                        {isJa ? '降水' : 'Rain'} {d.precipProb}%
                       </div>
                       <div className="flex items-center gap-2 font-mono">
                         <span className="opacity-65">{fmtTemp(d.low)}°</span>
@@ -955,10 +976,12 @@ export function WeatherApp() {
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h3 className="text-sm font-bold">
-                      {activeLoc.name} 周辺の雨雲レーダー・気象マップ
+                      {isJa ? `${activeLoc.name} 周辺の雨雲レーダー・気象マップ` : `Precipitation Radar & Map — ${activeLoc.name}`}
                     </h3>
                     <p className="text-[11px] opacity-65">
-                      OpenStreetMap 地図タイル ＋ RainViewer 降水レーダーオーバーレイ（ドラッグで移動・5分周期自動更新）
+                      {isJa
+                        ? 'OpenStreetMap 地図タイル ＋ RainViewer 降水レーダー（ドラッグで移動・5分周期自動更新）'
+                        : 'OpenStreetMap tiles + RainViewer precipitation radar (drag to pan, auto-refreshes every 5 min)'}
                     </p>
                   </div>
 
@@ -969,7 +992,7 @@ export function WeatherApp() {
                         checked={showWindOverlay}
                         onChange={(e) => setShowWindOverlay(e.target.checked)}
                       />
-                      <span>風向・気象情報表示</span>
+                      <span>{isJa ? '風向・気象情報表示' : 'Show Weather HUD'}</span>
                     </label>
                     {(mapPanOffset.x !== 0 || mapPanOffset.y !== 0) && (
                       <button
@@ -979,7 +1002,7 @@ export function WeatherApp() {
                           isLight ? 'bg-slate-200 hover:bg-slate-300 text-slate-800' : 'bg-white/10 hover:bg-white/20 text-white'
                         }`}
                       >
-                        📍 中心へ戻す
+                        📍 {isJa ? '中心へ戻す' : 'Recenter'}
                       </button>
                     )}
                     <div className="flex items-center gap-1">
@@ -990,7 +1013,7 @@ export function WeatherApp() {
                           isLight ? 'bg-slate-200 hover:bg-slate-300 text-slate-800' : 'bg-white/10 hover:bg-white/20 text-white'
                         }`}
                       >
-                        － 縮小
+                        {isJa ? '－ 縮小' : '− Zoom Out'}
                       </button>
                       <span className="text-xs font-mono px-1.5">Zoom {mapZoom}</span>
                       <button
@@ -1000,7 +1023,7 @@ export function WeatherApp() {
                           isLight ? 'bg-slate-200 hover:bg-slate-300 text-slate-800' : 'bg-white/10 hover:bg-white/20 text-white'
                         }`}
                       >
-                        ＋ 拡大
+                        {isJa ? '＋ 拡大' : '+ Zoom In'}
                       </button>
                     </div>
                   </div>
@@ -1089,7 +1112,7 @@ export function WeatherApp() {
                       style={{ backgroundColor: resolvedAccentHex }}
                       className="px-2.5 py-1 rounded-full text-[11px] font-bold text-slate-950 shadow-lg mb-1 whitespace-nowrap"
                     >
-                      {activeLoc.name} {fmtTemp(weather?.temp ?? 20)}°{unit} ({weather?.condition || '晴れ'})
+                      {activeLoc.name} {fmtTemp(weather?.temp ?? 20)}°{unit} ({weather?.condition || (isJa ? '晴れ' : 'Clear')})
                     </div>
                     <div
                       style={{ backgroundColor: resolvedAccentHex }}
@@ -1101,24 +1124,24 @@ export function WeatherApp() {
                   {showWindOverlay && (
                     <div className="weather-map-hud absolute top-3 left-3 z-20 p-3 rounded-xl bg-slate-950/85 backdrop-blur-md border border-white/15 text-white text-xs space-y-1 pointer-events-none">
                       <div className="font-bold flex items-center gap-1.5">
-                        <span>🌧️ 降水量: {weather?.precipitation ?? 0} mm/h</span>
+                        <span>🌧️ {isJa ? '降水量' : 'Precip'}: {weather?.precipitation ?? 0} mm/h</span>
                       </div>
                       <div className="opacity-85">
-                        💨 風速: {weather?.wind ?? 8} km/h (風向 {weather?.windDirection ?? 180}°)
+                        💨 {isJa ? `風速: ${weather?.wind ?? 8} km/h (風向 ${weather?.windDirection ?? 180}°)` : `Wind: ${weather?.wind ?? 8} km/h (Dir ${weather?.windDirection ?? 180}°)`}
                       </div>
                       <div className="opacity-85">
-                        💧 湿度: {weather?.humidity ?? 55}% / 気圧: {weather?.pressure ?? 1013} hPa
+                        💧 {isJa ? `湿度: ${weather?.humidity ?? 55}% / 気圧: ${weather?.pressure ?? 1013} hPa` : `Humidity: ${weather?.humidity ?? 55}% / Pressure: ${weather?.pressure ?? 1013} hPa`}
                       </div>
                     </div>
                   )}
 
                   {/* Rain Intensity Legend */}
                   <div className="weather-map-hud absolute bottom-3 right-3 z-20 px-3 py-2 rounded-xl bg-slate-950/85 backdrop-blur-md border border-white/15 text-white text-[10px] flex items-center gap-2 pointer-events-none">
-                    <span>雨雲強度:</span>
-                    <span className="px-1.5 py-0.5 rounded bg-sky-400/50">弱</span>
-                    <span className="px-1.5 py-0.5 rounded bg-blue-500/70">中</span>
-                    <span className="px-1.5 py-0.5 rounded bg-amber-500/80">強</span>
-                    <span className="px-1.5 py-0.5 rounded bg-rose-600/90">激しい雨</span>
+                    <span>{isJa ? '雨雲強度:' : 'Intensity:'}</span>
+                    <span className="px-1.5 py-0.5 rounded bg-sky-400/50">{isJa ? '弱' : 'Light'}</span>
+                    <span className="px-1.5 py-0.5 rounded bg-blue-500/70">{isJa ? '中' : 'Mod'}</span>
+                    <span className="px-1.5 py-0.5 rounded bg-amber-500/80">{isJa ? '強' : 'Heavy'}</span>
+                    <span className="px-1.5 py-0.5 rounded bg-rose-600/90">{isJa ? '激しい雨' : 'Severe'}</span>
                   </div>
                 </div>
 
@@ -1131,15 +1154,15 @@ export function WeatherApp() {
                       style={{ backgroundColor: resolvedAccentHex }}
                       className="px-3 py-1.5 rounded-xl text-xs font-bold text-slate-950 cursor-pointer"
                     >
-                      {radarPlaying ? '⏸ 一時停止' : '▶ 雨雲の動きを再生'}
+                      {radarPlaying ? (isJa ? '⏸ 一時停止' : '⏸ Pause') : (isJa ? '▶ 雨雲の動きを再生' : '▶ Play Radar')}
                     </button>
                     <span className="text-xs font-mono opacity-80">
                       {activeRadarFrame?.time
-                        ? new Date(activeRadarFrame.time * 1000).toLocaleTimeString('ja-JP', {
+                        ? new Date(activeRadarFrame.time * 1000).toLocaleTimeString(isJa ? 'ja-JP' : 'en-US', {
                             hour: '2-digit',
                             minute: '2-digit',
                           })
-                        : '現在時刻'}
+                        : (isJa ? '現在時刻' : 'Current')}
                     </span>
                   </div>
 
@@ -1158,7 +1181,7 @@ export function WeatherApp() {
                   )}
 
                   <div className="flex items-center gap-2 text-xs">
-                    <span className="opacity-65">レーダー透過度</span>
+                    <span className="opacity-65">{isJa ? 'レーダー透過度' : 'Opacity'}</span>
                     <input
                       type="range"
                       min={0.2}

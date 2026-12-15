@@ -21,16 +21,18 @@ import {
   loadDynamicWorldConfig,
   saveDynamicWorldConfig,
 } from '../DynamicWorldWallpaper';
-import { WALLPAPERS } from '../wallpapers';
+import { WALLPAPERS, getWallpaperLabel } from '../wallpapers';
 import { Icon } from '../Icon';
 import { requestAIChat } from '../aiClient';
 import {
+  DEFAULT_BACKEND_URL,
   getBackendBaseUrl,
   setBackendBaseUrl,
-  autoConnectBackendServer,
+  wakeupBackendOnStartup,
   getBackendConnectionState,
   diagnoseBackendUrl,
   BackendDiagnosticResult,
+  BackendConnectionState,
 } from '../backendConfig';
 import {
   DEFAULT_BING_WALLPAPERS,
@@ -56,12 +58,18 @@ import {
   materialAcousticSynth,
 } from '../glasispectMaterialEngine';
 import { PINNABLE_APPS_CATALOG } from '../Glassium6BetaOverlay';
+import {
+  CURRENT_OS_VERSION,
+  CURRENT_OS_BUILD,
+  CURRENT_OS_CODENAME,
+  applyOtaUpdateAndReload,
+} from '../otaUpdateService';
 
 const WALLPAPER_KEYS = Object.keys(WALLPAPERS) as Wallpaper[];
 
 type NavCategory = 'system' | 'personalization' | 'apps' | 'accounts';
 
-type SystemSubView = 'main' | 'display' | 'sound' | 'power' | 'multitasking' | 'language' | 'aicomponents';
+type SystemSubView = 'main' | 'update' | 'display' | 'sound' | 'power' | 'multitasking' | 'language' | 'aicomponents';
 type PersonalizationSubView = 'main' | 'uistyle' | 'surface' | 'accent' | 'wallpaper' | 'glass';
 type AccountsSubView = 'main' | 'profile' | 'security';
 
@@ -121,6 +129,16 @@ interface SystemCard {
 }
 
 const SYSTEM_CARDS: SystemCard[] = [
+  {
+    id: 'update',
+    titleJa: 'システムアップデート',
+    titleEn: 'System Update',
+    descJa: '現在のバージョン、OTA自動検知、更新履歴、キャッシュクリア再起動',
+    descEn: 'Current version, OTA auto-detection, release history, and cache-clearing restart',
+    icon: 'Download',
+    badgeGradient: 'from-sky-500/25 via-cyan-500/15 to-indigo-600/10 border-sky-400/30',
+    iconColor: 'text-sky-300',
+  },
   {
     id: 'display',
     titleJa: 'ディスプレイと背景',
@@ -185,50 +203,64 @@ const SYSTEM_CARDS: SystemCard[] = [
 
 const RESTORED_DEFAULT_LIVE2D_PALETTES: {
   id: AuroraColor;
-  label: string;
-  desc: string;
+  labelJa: string;
+  labelEn: string;
+  descJa: string;
+  descEn: string;
   cssGradient: string;
   accentWave: string;
 }[] = [
   {
     id: 'golden-sparkle',
-    label: 'Golden Sparkle',
-    desc: 'PS5風 黄金の光の波・ボケ玉・4方向ダイヤモンドスパークル',
+    labelJa: 'ゴールデンスパークル',
+    labelEn: 'Golden Sparkle',
+    descJa: '黄金の光の波・ボケ玉・4方向ダイヤモンドスパークル',
+    descEn: 'Volumetric golden waves, warm bokeh orbs & diamond sparkles',
     cssGradient: 'linear-gradient(135deg, #060402 0%, #3b2306 38%, #d97706 74%, #fde047 100%)',
     accentWave: '#fde047',
   },
   {
     id: 'amethyst-cyan-silk',
-    label: 'Amethyst & Cyan Silk',
-    desc: 'GlassiumOS 4.7 復刻: マウス連動 S字シルクオーロラ',
+    labelJa: 'アメジスト & シアンシルク',
+    labelEn: 'Amethyst & Cyan Silk',
+    descJa: 'マウス連動の S字シルクオーロラ',
+    descEn: 'Mouse-reactive S-curve silk aurora',
     cssGradient: 'linear-gradient(135deg, #030712 0%, #0e7490 48%, #4c1d95 100%)',
     accentWave: '#38bdf8',
   },
   {
     id: 'abyssal-deep-ocean',
-    label: 'Abyssal Deep Ocean',
-    desc: 'GlassiumOS 4.7 復刻: 深海アビスブルーとアクア発光シルク',
+    labelJa: '深海アビスブルー',
+    labelEn: 'Abyssal Deep Ocean',
+    descJa: '深海ブルーとアクア発光のシルクウェーブ',
+    descEn: 'Abyssal marine blue with glowing aqua silk currents',
     cssGradient: 'linear-gradient(135deg, #010916 0%, #062845 50%, #0284c7 100%)',
     accentWave: '#0ea5e9',
   },
   {
     id: 'polar-emerald-aurora',
-    label: 'Polar Emerald Aurora',
-    desc: 'GlassiumOS 4.7 復刻: 極地エメラルドとスカイブルーのオーロラ帯',
+    labelJa: '極地エメラルドオーロラ',
+    labelEn: 'Polar Emerald Aurora',
+    descJa: '極地エメラルドとスカイブルーのオーロラ帯',
+    descEn: 'Polar emerald curtains and sky-blue aurora ribbons',
     cssGradient: 'linear-gradient(135deg, #011f18 0%, #059669 50%, #0369a1 100%)',
     accentWave: '#10b981',
   },
   {
     id: 'neon-cyber-dusk',
-    label: 'Neon Cyber Dusk',
-    desc: 'GlassiumOS 4.7 復刻: サイバーマゼンタ＆ネオンシアンの黄昏',
+    labelJa: 'ネオンサイバーダスク',
+    labelEn: 'Neon Cyber Dusk',
+    descJa: 'サイバーマゼンタ＆ネオンシアンの黄昏',
+    descEn: 'Cyber magenta and neon cyan twilight glow',
     cssGradient: 'linear-gradient(135deg, #090418 0%, #701a75 50%, #06b6d4 100%)',
     accentWave: '#e879f9',
   },
   {
     id: 'crimson-rose-nebula',
-    label: 'Crimson Rose Nebula',
-    desc: 'GlassiumOS 4.7 復刻: クリムゾンローズ星雲とアンバーシルク',
+    labelJa: 'クリムゾンローズ星雲',
+    labelEn: 'Crimson Rose Nebula',
+    descJa: 'クリムゾンローズ星雲とアンバーシルク',
+    descEn: 'Crimson rose nebula with warm amber silk ribbons',
     cssGradient: 'linear-gradient(135deg, #1a0612 0%, #9f1239 50%, #d97706 100%)',
     accentWave: '#f43f5e',
   },
@@ -236,85 +268,109 @@ const RESTORED_DEFAULT_LIVE2D_PALETTES: {
 
 const AURORA_PALETTES: {
   id: AuroraColor;
-  label: string;
-  desc: string;
+  labelJa: string;
+  labelEn: string;
+  descJa: string;
+  descEn: string;
   cssGradient: string;
   accentWave: string;
 }[] = [
   {
     id: 'golden-sparkle',
-    label: 'Golden Sparkle',
-    desc: 'Volumetric golden waves, warm bokeh orbs & diamond starlight sparkles',
+    labelJa: 'ゴールデンスパークル',
+    labelEn: 'Golden Sparkle',
+    descJa: '立体的な黄金の光波、暖かいボケ玉、ダイヤモンドの輝き',
+    descEn: 'Volumetric golden waves, warm bokeh orbs & diamond starlight sparkles',
     cssGradient: 'linear-gradient(135deg, #060402 0%, #3b2306 38%, #d97706 74%, #fde047 100%)',
     accentWave: '#fde047',
   },
   {
     id: 'cyan-violet',
-    label: 'Cyan & Violet Silk',
-    desc: 'Deep indigo night with cyan and violet aurora waves',
+    labelJa: 'シアン & バイオレットシルク',
+    labelEn: 'Cyan & Violet Silk',
+    descJa: '深い藍色の夜空にシアンとバイオレットのオーロラ波',
+    descEn: 'Deep indigo night with cyan and violet aurora waves',
     cssGradient: 'linear-gradient(135deg, #020617 0%, #0e7490 50%, #4c1d95 100%)',
     accentWave: '#38bdf8',
   },
   {
     id: 'emerald-sky',
-    label: 'Polar Emerald Sky',
-    desc: 'Northern emerald curtains with sky-blue particles',
+    labelJa: '極地エメラルドスカイ',
+    labelEn: 'Polar Emerald Sky',
+    descJa: '極北のエメラルドカーテンと空色の粒子',
+    descEn: 'Northern emerald curtains with sky-blue particles',
     cssGradient: 'linear-gradient(135deg, #022c22 0%, #059669 52%, #0369a1 100%)',
     accentWave: '#34d399',
   },
   {
     id: 'rose-gold',
-    label: 'Crimson Rose Gold',
-    desc: 'Warm rose nebula with amber gold silk ribbons',
+    labelJa: 'クリムゾンローズゴールド',
+    labelEn: 'Crimson Rose Gold',
+    descJa: '温かみのあるローズ星雲と琥珀ゴールドのシルク',
+    descEn: 'Warm rose nebula with amber gold silk ribbons',
     cssGradient: 'linear-gradient(135deg, #1f1224 0%, #be123c 50%, #d97706 100%)',
     accentWave: '#fb7185',
   },
   {
     id: 'ocean-blue',
-    label: 'Abyssal Ocean Blue',
-    desc: 'Deep marine blue with bioluminescent aqua currents',
+    labelJa: '深海オーシャンブルー',
+    labelEn: 'Abyssal Ocean Blue',
+    descJa: '深海の青と生物発光アクアの潮流',
+    descEn: 'Deep marine blue with bioluminescent aqua currents',
     cssGradient: 'linear-gradient(135deg, #020b18 0%, #0369a1 52%, #1d4ed8 100%)',
     accentWave: '#38bdf8',
   },
   {
     id: 'sunset-magenta',
-    label: 'Sunset Magenta',
-    desc: 'Twilight fuchsia and warm dusk horizon waves',
+    labelJa: 'サンセットマゼンタ',
+    labelEn: 'Sunset Magenta',
+    descJa: '黄昏のフューシャと夕焼けの地平線',
+    descEn: 'Twilight fuchsia and warm dusk horizon waves',
     cssGradient: 'linear-gradient(135deg, #180628 0%, #a21caf 50%, #e11d48 100%)',
     accentWave: '#e879f9',
   },
   {
     id: 'solar-gold',
-    label: 'Solar Corona Gold',
-    desc: 'Radiant amber corona streams over deep violet space',
+    labelJa: 'ソーラーコロナゴールド',
+    labelEn: 'Solar Corona Gold',
+    descJa: '深宇宙バイオレットに輝く琥珀色のコロナストリーム',
+    descEn: 'Radiant amber corona streams over deep violet space',
     cssGradient: 'linear-gradient(135deg, #1a1005 0%, #b45309 50%, #581c87 100%)',
     accentWave: '#facc15',
   },
   {
     id: 'arctic-ice',
-    label: 'Arctic Crystal Ice',
-    desc: 'Crisp glacier cyan and frost-white shimmer',
+    labelJa: 'アークティックアイス',
+    labelEn: 'Arctic Crystal Ice',
+    descJa: '澄んだ氷河シアンとフロストホワイトの煌めき',
+    descEn: 'Crisp glacier cyan and frost-white shimmer',
     cssGradient: 'linear-gradient(135deg, #081426 0%, #0891b2 55%, #bae6fd 100%)',
     accentWave: '#67e8f9',
   },
   {
     id: 'sakura-silk',
-    label: 'Sakura Silk Breeze',
-    desc: 'Floating cherry blossom petals over twilight plum',
+    labelJa: 'サクラシルクブリーズ',
+    labelEn: 'Sakura Silk Breeze',
+    descJa: '夕暮れのプラム色に舞う桜の花びら',
+    descEn: 'Floating cherry blossom petals over twilight plum',
     cssGradient: 'linear-gradient(135deg, #1a0b16 0%, #9d174d 52%, #f472b6 100%)',
     accentWave: '#f9a8d4',
   },
   {
     id: 'cyber-grid',
-    label: 'Cyber Horizon Grid',
-    desc: 'Perspective synthwave horizon grid with neon aurora',
+    labelJa: 'サイバーホライズングリッド',
+    labelEn: 'Cyber Horizon Grid',
+    descJa: '遠近感のあるシンセウェイヴグリッドとネオンオーロラ',
+    descEn: 'Perspective synthwave horizon grid with neon aurora',
     cssGradient: 'linear-gradient(135deg, #030712 0%, #1e1b4b 50%, #06b6d4 100%)',
     accentWave: '#22d3ee',
   },
   {
     id: 'starlight-pulse',
-    label: 'Starlight Constellation',
-    desc: 'Connected starlight nodes and deep cosmos waves',
+    labelJa: 'スターライト星座',
+    labelEn: 'Starlight Constellation',
+    descJa: '星々を結ぶ星座ノードと深宇宙ウェーブ',
+    descEn: 'Connected starlight nodes and deep cosmos waves',
     cssGradient: 'linear-gradient(135deg, #02040a 0%, #1e1b4b 55%, #4f46e5 100%)',
     accentWave: '#a5b4fc',
   },
@@ -322,64 +378,82 @@ const AURORA_PALETTES: {
 
 const CLASSIC_LIVE2D_PALETTES: {
   id: AuroraColor;
-  label: string;
-  desc: string;
+  labelJa: string;
+  labelEn: string;
+  descJa: string;
+  descEn: string;
   cssGradient: string;
   accentWave: string;
 }[] = [
   {
     id: 'classic-aurora-orbs',
-    label: 'Classic Aurora & Meteors',
-    desc: '旧バージョン復刻: 浮遊ボケ玉・オーロラカーテン・流れ星',
+    labelJa: 'クラシックオーロラと流星',
+    labelEn: 'Classic Aurora & Meteors',
+    descJa: '浮遊ボケ玉・オーロラカーテン・流れ星',
+    descEn: 'Floating bokeh orbs, aurora curtains, and shooting stars',
     cssGradient: 'linear-gradient(135deg, #030712 0%, #1e1b4b 48%, #0284c7 100%)',
     accentWave: '#38bdf8',
   },
   {
     id: 'classic-synthwave-sun',
-    label: 'Retrowave Sunset Sun',
-    desc: '旧バージョン復刻: 80s シンセウェイヴ太陽とネオン地平線グリッド',
+    labelJa: 'レトロウェイヴの夕陽',
+    labelEn: 'Retrowave Sunset Sun',
+    descJa: '80年代風シンセウェイヴ太陽とネオン地平線グリッド',
+    descEn: 'Retro synthwave sun over a neon horizon grid',
     cssGradient: 'linear-gradient(135deg, #090014 0%, #701a75 50%, #f43f5e 100%)',
     accentWave: '#f43f5e',
   },
   {
     id: 'classic-deep-ocean',
-    label: 'Bioluminescent Deep Sea',
-    desc: '旧バージョン復刻: 海底に差し込む光の筋と発光バブル',
+    labelJa: '生物発光ディープシー',
+    labelEn: 'Bioluminescent Deep Sea',
+    descJa: '海底に差し込む光の筋と発光バブル',
+    descEn: 'Underwater sunbeams and bioluminescent bubbles',
     cssGradient: 'linear-gradient(135deg, #010a14 0%, #0369a1 52%, #0d9488 100%)',
     accentWave: '#2dd4bf',
   },
   {
     id: 'classic-matrix-rain',
-    label: 'Cyber Matrix Digital Rain',
-    desc: '旧バージョン復刻: サイバーネティック・デジタルコードレイン',
+    labelJa: 'マトリックス・デジタルレイン',
+    labelEn: 'Cyber Matrix Digital Rain',
+    descJa: 'サイバーネティック・デジタルコードレイン',
+    descEn: 'Cascading cybernetic digital code rain',
     cssGradient: 'linear-gradient(135deg, #010804 0%, #064e3b 55%, #10b981 100%)',
     accentWave: '#34d399',
   },
   {
     id: 'classic-galaxy-vortex',
-    label: 'Spiral Galaxy Vortex',
-    desc: '旧バージョン復刻: 回転する銀河スパイラルと星雲コア',
+    labelJa: 'スパイラル銀河渦',
+    labelEn: 'Spiral Galaxy Vortex',
+    descJa: '回転する銀河スパイラルと星雲コア',
+    descEn: 'Rotating spiral galaxy arms and bright nebula core',
     cssGradient: 'linear-gradient(135deg, #020208 0%, #3b0764 52%, #2563eb 100%)',
     accentWave: '#c084fc',
   },
   {
     id: 'classic-crystal-net',
-    label: 'Liquid Crystal Network',
-    desc: '旧バージョン復刻: マウス連動クリスタル・ニューラルネットワーク',
+    labelJa: 'リキッドクリスタルネット',
+    labelEn: 'Liquid Crystal Network',
+    descJa: 'マウス連動クリスタル・ニューラルネットワーク',
+    descEn: 'Mouse-interactive crystalline neural network',
     cssGradient: 'linear-gradient(135deg, #030816 0%, #1e3a8a 52%, #06b6d4 100%)',
     accentWave: '#38bdf8',
   },
   {
     id: 'classic-fireflies-forest',
-    label: 'Enchanted Forest Fireflies',
-    desc: '旧バージョン復刻: 幻想的な夜の森と黄金色に明滅する蛍の光',
+    labelJa: '夜の森と蛍の光',
+    labelEn: 'Enchanted Forest Fireflies',
+    descJa: '幻想的な夜の森と黄金色に明滅する蛍の光',
+    descEn: 'Mystic night forest illuminated by golden fireflies',
     cssGradient: 'linear-gradient(135deg, #02100d 0%, #065f46 55%, #ca8a04 100%)',
     accentWave: '#facc15',
   },
   {
     id: 'classic-plasma-nebula',
-    label: 'Liquid Plasma Bokeh Orbs',
-    desc: '旧バージョン復刻: 多色発光プラズマオーブの流体ブレンド',
+    labelJa: 'プラズマボケオーブ',
+    labelEn: 'Liquid Plasma Bokeh Orbs',
+    descJa: '多色発光プラズマオーブの流体ブレンド',
+    descEn: 'Fluid blend of glowing multi-color plasma orbs',
     cssGradient: 'linear-gradient(135deg, #060314 0%, #581c87 50%, #db2777 100%)',
     accentWave: '#e879f9',
   },
@@ -387,43 +461,55 @@ const CLASSIC_LIVE2D_PALETTES: {
 
 const SPACE_3D_PRESETS: {
   id: NebulaPreset;
-  label: string;
-  desc: string;
+  labelJa: string;
+  labelEn: string;
+  descJa: string;
+  descEn: string;
   cssGradient: string;
   ringColor: string;
 }[] = [
   {
     id: 'gargantua',
-    label: '3D Gargantua Singularity',
-    desc: '3D ブラックホール・黄金の相対論的降着円盤と環を持つ惑星',
+    labelJa: '3D ガルガンチュア特異点',
+    labelEn: '3D Gargantua Singularity',
+    descJa: '3D ブラックホール・黄金の相対論的降着円盤と環を持つ惑星',
+    descEn: '3D black hole with golden relativistic accretion disk and ringed planet',
     cssGradient: 'linear-gradient(135deg, #000000 0%, #431407 52%, #d97706 100%)',
     ringColor: '#f59e0b',
   },
   {
     id: 'ultraviolet',
-    label: '3D Cosmic Ultraviolet',
-    desc: '3D ウルトラバイオレット・クエーサー降着円盤と深宇宙星雲',
+    labelJa: '3D コズミック・ウルトラバイオレット',
+    labelEn: '3D Cosmic Ultraviolet',
+    descJa: '3D ウルトラバイオレット・クエーサー降着円盤と深宇宙星雲',
+    descEn: 'Ultraviolet quasar accretion disk and deep cosmic nebula',
     cssGradient: 'linear-gradient(135deg, #030014 0%, #4c1d95 52%, #a855f7 100%)',
     ringColor: '#c084fc',
   },
   {
     id: 'indigo',
-    label: '3D Deep Indigo Horizon',
-    desc: '3D ディープインディゴ・蒼白く輝く事象の地平線',
+    labelJa: '3D ディープインディゴ地平線',
+    labelEn: '3D Deep Indigo Horizon',
+    descJa: '3D ディープインディゴ・蒼白く輝く事象の地平線',
+    descEn: 'Deep indigo event horizon with glowing pale-blue corona',
     cssGradient: 'linear-gradient(135deg, #020617 0%, #1e3a8a 52%, #3b82f6 100%)',
     ringColor: '#60a5fa',
   },
   {
     id: 'cyan-quasar',
-    label: '3D Cyan Quasar Jet',
-    desc: '3D シアンクエーサー・高エネルギーシアン光学リング',
+    labelJa: '3D シアンクエーサー・ジェット',
+    labelEn: '3D Cyan Quasar Jet',
+    descJa: '3D シアンクエーサー・高エネルギーシアン光学リング',
+    descEn: 'High-energy cyan optical ring and relativistic plasma jet',
     cssGradient: 'linear-gradient(135deg, #020b18 0%, #155e75 52%, #06b6d4 100%)',
     ringColor: '#22d3ee',
   },
   {
     id: 'solar-flare',
-    label: '3D Solar Flare Corona',
-    desc: '3D ソーラーフレア・灼熱のコロナプラズマ円盤',
+    labelJa: '3D ソーラーフレア・コロナ',
+    labelEn: '3D Solar Flare Corona',
+    descJa: '3D ソーラーフレア・灼熱のコロナプラズマ円盤',
+    descEn: 'Scorching solar corona plasma ring and fiery gravitational lens',
     cssGradient: 'linear-gradient(135deg, #1a0505 0%, #7c2d12 52%, #ef4444 100%)',
     ringColor: '#fb923c',
   },
@@ -431,97 +517,134 @@ const SPACE_3D_PRESETS: {
 
 interface ShellModeOption {
   id: ShellMode;
-  label: string;
-  desc: string;
+  labelJa: string;
+  labelEn: string;
+  descJa: string;
+  descEn: string;
   mockupType: 'gl5' | 'win11' | 'win10' | 'win8' | 'ubuntu' | 'mac' | 'dex' | 'chromeos';
 }
 
 const SHELL_MODES: ShellModeOption[] = [
   {
     id: 'windows',
-    label: 'GlasispectUI (GlassiumOS 5 u4 標準)',
-    desc: '直線と余白による GlasispectUI ミニマルデザイン・タスクバーAIオムニバー統合',
+    labelJa: 'GlasispectUI（GlassiumOS 5 u5 標準）',
+    labelEn: 'GlasispectUI (GlassiumOS 5 u5 Standard)',
+    descJa: '直線と余白による GlasispectUI ミニマルデザイン・タスクバーAIオムニバー統合',
+    descEn: 'Crisp GlasispectUI minimal geometry with integrated taskbar AI omnibar',
     mockupType: 'gl5',
   },
   {
     id: 'windows11',
-    label: 'Windows 11',
-    desc: '中央揃えタスクバーとフローティングスタートメニュー',
+    labelJa: 'Windows 11',
+    labelEn: 'Windows 11',
+    descJa: '中央揃えタスクバーとフローティングスタートメニュー',
+    descEn: 'Centered taskbar and floating Start menu',
     mockupType: 'win11',
   },
   {
     id: 'windows10',
-    label: 'Windows 10',
-    desc: '左揃えタスクバーとライブタイルスタートメニュー',
+    labelJa: 'Windows 10',
+    labelEn: 'Windows 10',
+    descJa: '左揃えタスクバーとライブタイルスタートメニュー',
+    descEn: 'Left-aligned taskbar with live-tile Start menu',
     mockupType: 'win10',
   },
   {
     id: 'windows8',
-    label: 'Windows 8.1',
-    desc: 'フルスクリーンスタート画面とライブタイルグリッド',
+    labelJa: 'Windows 8.1',
+    labelEn: 'Windows 8.1',
+    descJa: 'フルスクリーンスタート画面とライブタイルグリッド',
+    descEn: 'Full-screen Start screen with live tile grid',
     mockupType: 'win8',
   },
   {
     id: 'ubuntu',
-    label: 'Ubuntu Desktop',
-    desc: '左垂直ランチャードックと上部アクティビティバー',
+    labelJa: 'Ubuntu デスクトップ',
+    labelEn: 'Ubuntu Desktop',
+    descJa: '左垂直ランチャードックと上部アクティビティバー',
+    descEn: 'Vertical left dock launcher and top activities bar',
     mockupType: 'ubuntu',
   },
   {
     id: 'mac',
-    label: 'macOS',
-    desc: '上部メニューバー、左上の3色ウィンドウボタン、下部Dock',
+    labelJa: 'macOS',
+    labelEn: 'macOS',
+    descJa: '上部メニューバー、左上の3色ウィンドウボタン、下部Dock',
+    descEn: 'Top menu bar, traffic-light window controls, and bottom Dock',
     mockupType: 'mac',
   },
   {
     id: 'dex',
-    label: 'DeX Workstation',
-    desc: 'デスクトップワークステーション＆アプリランチャー',
+    labelJa: 'DeX ワークステーション',
+    labelEn: 'DeX Workstation',
+    descJa: 'デスクトップワークステーション＆アプリランチャー',
+    descEn: 'Desktop workstation layout and app launcher',
     mockupType: 'dex',
   },
   {
     id: 'chromeos',
-    label: 'ChromeOS',
-    desc: 'ボトムシェルフとアプリランチャー',
+    labelJa: 'ChromeOS',
+    labelEn: 'ChromeOS',
+    descJa: 'ボトムシェルフとアプリランチャー',
+    descEn: 'Bottom shelf bar and centered app launcher',
     mockupType: 'chromeos',
   },
 ];
 
-const DESIGN_ENGINES: { id: DesignEngine; label: string; desc: string; cssBg: string }[] = [
+const DESIGN_ENGINES: {
+  id: DesignEngine;
+  labelJa: string;
+  labelEn: string;
+  descJa: string;
+  descEn: string;
+  cssBg: string;
+}[] = [
   {
     id: 'liquid-glass',
-    label: 'Liquid Refraction Glass',
-    desc: '屈折と反射を伴う液体ガラスサーフェス',
+    labelJa: 'リキッド屈折ガラス',
+    labelEn: 'Liquid Refraction Glass',
+    descJa: '屈折と反射を伴う液体ガラスサーフェス',
+    descEn: 'Translucent liquid glass surface with dynamic refraction and specular highlights',
     cssBg: 'linear-gradient(135deg, rgba(8,145,178,0.7), rgba(88,28,135,0.7))',
   },
   {
     id: 'windows-mica',
-    label: 'Flat Mica Surface',
-    desc: '落ち着いた半透明マイカサーフェス',
+    labelJa: 'フラット・マイカ',
+    labelEn: 'Flat Mica Surface',
+    descJa: '落ち着いた半透明マイカサーフェス',
+    descEn: 'Subtle tinted mica backdrop for clean readability',
     cssBg: 'linear-gradient(135deg, #0f172a, #1e293b)',
   },
   {
     id: 'frosted-blur',
-    label: 'Frosted Acrylic',
-    desc: '高精細すりガラスディープアクリル',
+    labelJa: 'フロステッドアクリル',
+    labelEn: 'Frosted Acrylic',
+    descJa: '高精細すりガラスディープアクリル',
+    descEn: 'High-density deep frosted acrylic blur',
     cssBg: 'linear-gradient(135deg, #020617, #172554)',
   },
   {
     id: 'dark-slate',
-    label: 'Crisp High-Contrast Slate',
-    desc: 'ハイコントラストで明瞭なフラットスレート',
+    labelJa: 'ハイコントラストスレート',
+    labelEn: 'Crisp High-Contrast Slate',
+    descJa: 'ハイコントラストで明瞭なフラットスレート',
+    descEn: 'High-contrast flat slate for crisp clarity',
     cssBg: 'linear-gradient(135deg, #090d16, #000000)',
   },
   {
     id: 'cyberpunk-neon',
-    label: 'Cyberpunk HUD Neon',
-    desc: '高輝度アクセントラインとダークサーフェス',
+    labelJa: 'サイバーパンクネオン',
+    labelEn: 'Cyberpunk HUD Neon',
+    descJa: '高輝度アクセントラインとダークサーフェス',
+    descEn: 'Dark cybernetic surface with high-luminance neon edges',
     cssBg: 'linear-gradient(135deg, #000000, #083344, #064e3b)',
   },
   {
     id: 'miuix-glass',
-    label: 'Soft Translucent Glass',
-    desc: '滑らかな透過グラデーションサーフェス',
+    labelJa: 'ソフト半透明ガラス',
+    labelEn: 'Soft Translucent Glass',
+    descJa: '滑らかな透過グラデーションサーフェス',
+    descEn: 'Smooth translucent gradient glass surface',
     cssBg: 'linear-gradient(135deg, #312e81, #581c87, #831843)',
   },
 ];
@@ -535,6 +658,148 @@ const PRESET_AVATARS = [
   { id: 'av-6', name: 'Aurora Explorer', icon: 'Compass' },
   { id: 'av-7', name: 'Minimal Slate', icon: 'User' },
   { id: 'av-8', name: 'Retro Gamer', icon: 'Gamepad2' },
+];
+
+interface OSUpdateRelease {
+  version: string;
+  tagColor: string;
+  titleJa: string;
+  titleEn: string;
+  summaryJa: string;
+  summaryEn: string;
+  changesJa: string[];
+  changesEn: string[];
+}
+
+const OS_UPDATE_HISTORY: OSUpdateRelease[] = [
+  {
+    version: 'u5',
+    tagColor: 'bg-cyan-500/20 border-cyan-400/40 text-cyan-300',
+    titleJa: 'GlassiumOS 5 u5（最終ブラッシュアップ版）— OTAアップデート ＆ UI精密調整',
+    titleEn: 'GlassiumOS 5 u5 (Final Polish) — OTA Auto-Update, Backend Stability & Pure Single-Language UI',
+    summaryJa:
+      'Render 新バックエンド（https://backend-fnys.onrender.com）への一元接続、起動時 /health 自動スリープ解除、OTA自動バージョン検知、Super Island 背景ディミング、アイコン＆プレイヤーUI修正を統合しました。',
+    summaryEn:
+      'Unifies Render backend connectivity, startup wakeup probe, OTA version detection with Super Island & Notification Center alerts, background dimming, and refined icon and music player layouts.',
+    changesJa: [
+      'デスクトップアイコンのアプリ名ラベルを最大2行折り返し（line-clamp-2）に変更し、「...」による文字切れを解消',
+      'Glassium Groove（ミュージック）ミニプレイヤー内の「歌詞・翻訳」「設定」ボタンに折り返し防止を適用',
+      'Super Island 展開時に背景全体をわずかに暗く（backdrop-brightness-75）して視認性を向上',
+      'public/version.json による OTA 自動バージョン検知、Super Island＆通知センター自動通知、Service Workerキャッシュクリア再起動アップデートを実装',
+      'VITE_BACKEND_URL 一元管理、起動時 /health 自動ウェイクアップ、単一言語表示統一、u1〜u5 更新履歴を収録',
+    ],
+    changesEn: [
+      'Wrapped desktop icon labels to up to 2 lines (line-clamp-2) to eliminate ellipsis truncation',
+      'Applied whitespace-nowrap to Lyrics and Settings buttons inside the Glassium Groove mini-player',
+      'Dimmed the backdrop behind expanded Super Island panels (backdrop-brightness-75) for clearer focus',
+      'Added OTA version detection via public/version.json, Super Island & Notification Center alerts, and cache-clearing restart updates',
+      'Centralized VITE_BACKEND_URL, startup /health wakeup, strict single-language UI, and full u1–u5 release history',
+    ],
+  },
+  {
+    version: 'u4 Fix 1',
+    tagColor: 'bg-fuchsia-500/20 border-fuchsia-400/40 text-fuchsia-300',
+    titleJa: 'GlassiumOS 5 u4 Fix 1 — 24bit動的テーマ・フル尺音楽 ＆ プロキシ修正',
+    titleEn: 'GlassiumOS 5 u4 Fix 1 — 24-Bit Dynamic Theme, Full Music Stream & Proxy Fixes',
+    summaryJa:
+      '壁紙連動の24bit連続カラー抽出、ミュージックのフル尺再生と歌詞同期改善、Ultraviolet XOR復号修正、Renderコールドスタート耐性、認証/初期設定UXを大幅に修正しました。',
+    summaryEn:
+      'Delivered continuous 24-bit dynamic theme extraction, full-length music streaming with synced lyrics, Ultraviolet XOR codec fixes, Render cold-start tolerance, and Glassblox / setup improvements.',
+    changesJa: [
+      'テーマ＆アクセントカラーの24bit自由選択・連続スペクトラム・Liquid Glass ガラス色反映に対応',
+      'ミュージックの30秒制限フォールバック（Piped / Invidious / SoundCloud 経由のフル尺ストリーム）と単語単位歌詞同期・ピル非表示に対応',
+      '独自ドメインルート（base: /・/sw-proxy.js）対応、X-Frame-Options/CSP除去、詳細エラー診断を実装',
+      'Guest ログイン時の初期設定スキップ・初期設定中の自動スリープ無効・アバターアップロード・Glassblox 2.5Dアイコン＆アカウントデータ消去（PIN確認付き）を追加',
+    ],
+    changesEn: [
+      'Added free 24-bit theme/accent color picker, continuous spectrum slider, and Liquid Glass surface tinting',
+      'Implemented full-length music stream fallback via Piped / Invidious / SoundCloud with word-by-word lyric sync and dismissible pills',
+      'Fixed root domain SW proxy paths, stripped X-Frame-Options/CSP headers, and added detailed connection error diagnostics',
+      'Fixed Guest login setup loop, disabled auto-sleep during setup, added avatar upload, Glassblox 2.5D client UI, and PIN-protected data erase',
+    ],
+  },
+  {
+    version: 'u4',
+    tagColor: 'bg-emerald-500/20 border-emerald-400/40 text-emerald-300',
+    titleJa: 'GlassiumOS 5 u4 — ミュージック刷新・雨雲レーダー・Office スイート ＆ Store',
+    titleEn: 'GlassiumOS 5 u4 — Music Overhaul, Weather Radar, Office Suite & App Store',
+    summaryJa:
+      '歌詞自動翻訳付きミュージック、天気アプリの雨雲レーダー、Glassium Office スイート、Sonic 3D 音響エンジン、GlassiumOS 6 future BETA（物理マテリアル・Dock）を追加しました。',
+    summaryEn:
+      'Introduced Music playlist import & dual-language lyrics, precipitation Weather radar, Glassium Office Suite, Sonic 3D audio engine, and GlassiumOS 6 future BETA materials.',
+    changesJa: [
+      'ミュージックアプリを刷新し、プレイリスト取込・カラオケガイド翻訳・Dynamic Island ミニプレイヤー連動を搭載',
+      '天気＆カレンダーに48時間雨雲レーダーマップと都市検索を追加',
+      'Glassium Sheet / Stage / Note（Office スイート）、App Store、Sonic 3D イコライザー、TSX ランナー・Studio を搭載',
+      'Bing 日替わり自然壁紙（マルチCDN）とロック画面壁紙カスタマイズ、Glasispect UI 2 物理マテリアル＆音響エンジン（BETA）を追加',
+    ],
+    changesEn: [
+      'Overhauled Music with playlist import, karaoke lyric translation guide, and Dynamic Island mini-player integration',
+      'Added 48-hour precipitation radar map and city lookup across Weather and Calendar',
+      'Added Glassium Office Suite (Sheet/Stage/Note), App Store, Sonic 3D equalizer studio, and TSX Runner/Studio',
+      'Added multi-CDN Bing daily nature wallpapers, lock screen wallpaper modes, and GlassiumOS 6 future BETA material & acoustic studio',
+    ],
+  },
+  {
+    version: 'u3',
+    tagColor: 'bg-sky-500/20 border-sky-400/40 text-sky-300',
+    titleJa: 'GlassiumOS 5 u3 — Dynamic World 環境連動壁紙 ＆ ウィンドウ管理強化',
+    titleEn: 'GlassiumOS 5 u3 — Dynamic World Wallpaper & Window Management',
+    summaryJa:
+      '時間・天候・季節・風・積雪とリアルタイム連動する Dynamic World ライブ壁紙、トップフローティングピル、タイル記憶グループを実装しました。',
+    summaryEn:
+      'Added time/weather/season-reactive Dynamic World live wallpaper, auto-hide top floating pill bar, and window tile group memory.',
+    changesJa: [
+      '場所・地形（都市/郊外平原/山岳）・全12種天候・積雪量・時間帯が変化する Dynamic World ライブ壁紙を搭載',
+      'ウィンドウのマルチデスクトップ状態保存とタイルグループ記憶（⌘K Spotlight・50/50スナップ）を実装',
+      '画面上部センサーによる自動表示トップピルバー（音楽・タイマー・クイックコマンド）を追加',
+    ],
+    changesEn: [
+      'Launched Dynamic World live wallpaper adapting terrain, 12 weather states, snow depth, wind, and sun/moon cycles',
+      'Upgraded window state persistence, Spotlight palette (⌘K), and tile group memory',
+      'Added auto-reveal top floating pill bar with quick Spotlight, Timer, and Now Playing controls',
+    ],
+  },
+  {
+    version: 'u2',
+    tagColor: 'bg-indigo-500/20 border-indigo-400/40 text-indigo-300',
+    titleJa: 'GlassiumOS 5 u2 — デスクトップ整列・Bing壁紙 ＆ ロック画面刷新',
+    titleEn: 'GlassiumOS 5 u2 — Desktop Grid Snap, Bing Wallpapers & Lock Screen',
+    summaryJa:
+      'デスクトップアイコン位置の自由配置とグリッドスナップ、サイズ切替、3D深度ロックスクリーン時計・自動ロック設定を導入しました。',
+    summaryEn:
+      'Added persistent desktop icon positioning, grid snap & icon sizes, 3D depth lock screen clock styles, and auto-lock timeout.',
+    changesJa: [
+      'デスクトップアイコンのドラッグ配置記憶・グリッドスナップ・アイコンサイズ（小/中/大）切替に対応',
+      'Glassium Depth・Windows Hello・Ambient Glass など複数のロック画面＆スリープ時計スタイルを追加',
+      'Golden Sparkle や復刻 Live2D・3D ブラックホール背景など多数のライブ壁紙コレクションを収録',
+    ],
+    changesEn: [
+      'Added persistent desktop icon coordinates, grid snap, and Small/Medium/Large icon presets',
+      'Introduced Depth, Windows Hello, Minimal, and Ambient Glass lock screen and sleep clock layouts',
+      'Expanded wallpaper library with Golden Sparkle, restored Live2D aurora ribbons, and 3D cosmic shaders',
+    ],
+  },
+  {
+    version: 'u1',
+    tagColor: 'bg-slate-500/20 border-slate-400/40 text-slate-300',
+    titleJa: 'GlassiumOS 5 u1 — GlasispectUI 初回メジャーリリース',
+    titleEn: 'GlassiumOS 5 u1 — Initial Major Release with GlasispectUI',
+    summaryJa:
+      'ブラウザ上で動作する次世代デスクトップ環境 GlassiumOS 5 の基盤となる GlasispectUI、8種OSレイアウト、初期セットアップウィザード、標準アプリ群を公開しました。',
+    summaryEn:
+      'Launched GlassiumOS 5 featuring GlasispectUI liquid glass surfaces, 8 switchable OS shell layouts, initial setup wizard, and core productivity/media apps.',
+    changesJa: [
+      'Liquid Refraction Glass をはじめとする6種のサーフェスマテリアルエンジンと詳細光学パラメータを実装',
+      'GlasispectUI・Windows 11/10/8.1・macOS・Ubuntu・DeX・ChromeOS の8種デスクトップシェル切替を搭載',
+      'プロキシ内蔵ブラウザ・ファイルエクスプローラー・ターミナル・メモ帳・電卓・ゲーム・AIアシスタント等の中核アプリ群を構築',
+    ],
+    changesEn: [
+      'Built 6 surface material engines including Liquid Refraction Glass with live blur, radius, opacity, and refraction sliders',
+      'Shipped 8 instant-switch OS shell layouts (GlasispectUI, Windows 11/10/8.1, macOS, Ubuntu, DeX, ChromeOS)',
+      'Delivered core suite including built-in Browser, File Explorer, Terminal, Editor, Calculator, Games, and AI Assistant',
+    ],
+  },
 ];
 
 function ToggleSwitch({
@@ -860,6 +1125,8 @@ export function SettingsApp() {
     resetDesktopIconPositions,
     autoLockMinutes,
     setAutoLockMinutes,
+    otaStatus,
+    refreshOtaStatus,
   } = useOS();
 
   const isLight = theme === 'light';
@@ -875,6 +1142,19 @@ export function SettingsApp() {
   const [systemSubView, setSystemSubView] = useState<SystemSubView>('main');
   const [personalSubView, setPersonalSubView] = useState<PersonalizationSubView>('main');
   const [accountsSubView, setAccountsSubView] = useState<AccountsSubView>('main');
+  const [expandedReleaseVersion, setExpandedReleaseVersion] = useState<string>('u5');
+  const [checkingOta, setCheckingOta] = useState(false);
+  const [applyingOta, setApplyingOta] = useState(false);
+
+  useEffect(() => {
+    const onOpenSystemUpdate = () => {
+      setActiveCategory('system');
+      setSystemSubView('update');
+      void refreshOtaStatus();
+    };
+    window.addEventListener('glassium-open-system-update', onOpenSystemUpdate);
+    return () => window.removeEventListener('glassium-open-system-update', onOpenSystemUpdate);
+  }, [refreshOtaStatus]);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const lockWallpaperInputRef = useRef<HTMLInputElement>(null);
@@ -944,8 +1224,10 @@ export function SettingsApp() {
     if (exists) {
       if (betaCfg.pinnedApps.length <= 1) {
         addNotification({
-          title: 'GlassiumOS 6 future (BETA)',
-          message: '最低1つのアプリはピン留めしておく必要があります。',
+          title: isJa ? 'GlassiumOS 6 future（ベータ）' : 'GlassiumOS 6 future (BETA)',
+          message: isJa
+            ? '最低1つのアプリはピン留めしておく必要があります。'
+            : 'At least one app must remain pinned.',
         });
         return;
       }
@@ -953,8 +1235,10 @@ export function SettingsApp() {
     } else {
       if (betaCfg.pinnedApps.length >= 9) {
         addNotification({
-          title: 'GlassiumOS 6 future (BETA)',
-          message: 'ピン留めできるアプリは最大9個までです。別のアプリのピン留めを解除してから選択してください。',
+          title: isJa ? 'GlassiumOS 6 future（ベータ）' : 'GlassiumOS 6 future (BETA)',
+          message: isJa
+            ? 'ピン留めできるアプリは最大9個までです。別のアプリのピン留めを解除してから選択してください。'
+            : 'You can pin up to 9 apps. Unpin another app first.',
         });
         return;
       }
@@ -962,7 +1246,7 @@ export function SettingsApp() {
     }
   };
 
-  // AI Assistant & Koyeb Backend state
+  // AI Assistant & Backend state
   const [aiResponseStyle, setAiResponseStyle] = useState<'balanced' | 'concise' | 'detailed'>('balanced');
   const [aiAutoExecute, setAiAutoExecute] = useState(true);
   const [aiTestStatus, setAiTestStatus] = useState<'idle' | 'testing' | 'success' | 'error'>('idle');
@@ -978,16 +1262,22 @@ export function SettingsApp() {
   const [koyebTestMessage, setKoyebTestMessage] = useState<string>(() => {
     const st = getBackendConnectionState();
     if (st.lastDiagnostic) {
-      return `${st.lastDiagnostic.titleJa} — ${st.lastDiagnostic.detailJa}`;
+      return language === 'ja'
+        ? `${st.lastDiagnostic.titleJa} — ${st.lastDiagnostic.detailJa}`
+        : `${st.lastDiagnostic.titleEn} — ${st.lastDiagnostic.detailEn}`;
     }
     return st.status === 'connected'
-      ? `接続済み (${st.url}) — 稼働エンジン: ${st.engines.join(', ')}`
-      : `接続待機中 (${st.url}) — 「保存して接続テスト」で確認できます`;
+      ? language === 'ja'
+        ? `接続済み (${st.url}) — 稼働エンジン: ${st.engines.join(', ')}`
+        : `Connected (${st.url}) — Active engines: ${st.engines.join(', ')}`
+      : language === 'ja'
+      ? `接続待機中 (${st.url}) — 「保存して接続テスト」で確認できます`
+      : `Standby (${st.url}) — Click "Save & Test" to verify`;
   });
 
   useEffect(() => {
     let mounted = true;
-    autoConnectBackendServer().then((st) => {
+    const applyState = (st: BackendConnectionState) => {
       if (!mounted) return;
       if (st.lastDiagnostic) {
         setKoyebDiagnostic(st.lastDiagnostic);
@@ -996,8 +1286,15 @@ export function SettingsApp() {
         setKoyebTestStatus('success');
         setKoyebTestMessage(
           language === 'ja'
-            ? `${st.lastDiagnostic?.titleJa || `接続済み (${st.url})`} — 稼働エンジン: ${st.engines.join(', ')}`
-            : `${st.lastDiagnostic?.titleEn || `Connected (${st.url})`} — Active engines: ${st.engines.join(', ')}`
+            ? `${st.lastDiagnostic?.titleJa || `オンライン (${st.url})`} — 稼働エンジン: ${st.engines.join(', ')}`
+            : `${st.lastDiagnostic?.titleEn || `Online (${st.url})`} — Active engines: ${st.engines.join(', ')}`
+        );
+      } else if (st.status === 'waking') {
+        setKoyebTestStatus('testing');
+        setKoyebTestMessage(
+          language === 'ja'
+            ? `スリープ起動中 (${st.url}/health)...`
+            : `Waking from sleep (${st.url}/health)...`
         );
       } else {
         setKoyebTestStatus('error');
@@ -1007,9 +1304,20 @@ export function SettingsApp() {
             : `${st.lastDiagnostic?.titleEn || 'Standby'} — ${st.lastDiagnostic?.detailEn || st.url}`
         );
       }
-    });
+    };
+
+    const onBackendStatus = (e: Event) => {
+      const detail = (e as CustomEvent<BackendConnectionState>).detail;
+      if (detail) applyState(detail);
+    };
+
+    window.addEventListener('glassium-backend-status', onBackendStatus);
+    applyState(getBackendConnectionState());
+    void wakeupBackendOnStartup().then(applyState);
+
     return () => {
       mounted = false;
+      window.removeEventListener('glassium-backend-status', onBackendStatus);
     };
   }, [language]);
 
@@ -1089,9 +1397,15 @@ export function SettingsApp() {
       const compressedDataUrl = await compressImageFile(file, 1440, 900, 0.78);
       addCustomWallpaper(file.name.replace(/\.[^.]+$/, ''), compressedDataUrl);
       playSound('notify');
-      addNotification({ title: 'Display', message: 'カスタム壁紙を最適化して適用しました' });
+      addNotification({
+        title: isJa ? 'ディスプレイ' : 'Display',
+        message: isJa ? 'カスタム壁紙を最適化して適用しました' : 'Custom wallpaper optimized and applied',
+      });
     } catch {
-      addNotification({ title: 'Display', message: '壁紙画像の読み込みまたは保存に失敗しました' });
+      addNotification({
+        title: isJa ? 'ディスプレイ' : 'Display',
+        message: isJa ? '壁紙画像の読み込みまたは保存に失敗しました' : 'Failed to load or save wallpaper image',
+      });
     }
   };
 
@@ -1107,13 +1421,13 @@ export function SettingsApp() {
       });
       playSound('notify');
       addNotification({
-        title: 'Lock Screen',
-        message: 'ロック画面のカスタム壁紙を更新しました',
+        title: isJa ? 'ロック画面' : 'Lock Screen',
+        message: isJa ? 'ロック画面のカスタム壁紙を更新しました' : 'Lock screen custom wallpaper updated',
       });
     } catch {
       addNotification({
-        title: 'Lock Screen',
-        message: 'ロック画面用の壁紙画像の読み込みに失敗しました',
+        title: isJa ? 'ロック画面' : 'Lock Screen',
+        message: isJa ? 'ロック画面用の壁紙画像の読み込みに失敗しました' : 'Failed to load lock screen wallpaper',
       });
     }
   };
@@ -1126,29 +1440,43 @@ export function SettingsApp() {
       setCustomAvatarUrl(compressedDataUrl);
       playSound('notify');
     } catch {
-      addNotification({ title: 'Account', message: 'アバター画像の読み込みに失敗しました' });
+      addNotification({
+        title: isJa ? 'アカウント' : 'Account',
+        message: isJa ? 'アバター画像の読み込みに失敗しました' : 'Failed to load avatar image',
+      });
     }
   };
 
   const handleTestAIConnection = async () => {
     setAiTestStatus('testing');
-    setAiTestMessage('GlassiumOS 5 AI エンジンへ接続確認中...');
+    setAiTestMessage(isJa ? 'GlassiumOS 5 AI エンジンへ接続確認中...' : 'Checking GlassiumOS 5 AI engine...');
     playSound('click');
 
     try {
       const data = await requestAIChat({
-        message: 'こんにちは',
+        message: isJa ? 'こんにちは' : 'Hello',
       });
       if (data.reply) {
         setAiTestStatus('success');
-        setAiTestMessage(`AI エンジン正常稼働中 (${data.model || 'GlassiumOS 5 AI Engine'})`);
-        addNotification({ title: 'AI Assistant', message: 'GlassiumOS 5 AI エンジンは正常に稼働しています。' });
+        setAiTestMessage(
+          isJa
+            ? `AI エンジン正常稼働中 (${data.model || 'GlassiumOS 5 AI Engine'})`
+            : `AI engine online (${data.model || 'GlassiumOS 5 AI Engine'})`
+        );
+        addNotification({
+          title: isJa ? 'AI アシスタント' : 'AI Assistant',
+          message: isJa ? 'GlassiumOS 5 AI エンジンは正常に稼働しています。' : 'GlassiumOS 5 AI engine is online.',
+        });
       } else {
-        throw new Error('応答が空でした');
+        throw new Error(isJa ? '応答が空でした' : 'Empty response');
       }
     } catch (err: unknown) {
       setAiTestStatus('error');
-      setAiTestMessage(`確認エラー: ${err instanceof Error ? err.message : '再試行してください'}`);
+      setAiTestMessage(
+        isJa
+          ? `確認エラー: ${err instanceof Error ? err.message : '再試行してください'}`
+          : `Check error: ${err instanceof Error ? err.message : 'Please retry'}`
+      );
     }
   };
 
@@ -1160,8 +1488,8 @@ export function SettingsApp() {
     setKoyebDiagnostic(null);
     setKoyebTestMessage(
       isJa
-        ? `サーバー (${cleaned}/api/health) へ接続診断中...（Render スリープ中の場合は最大25秒かかります）`
-        : `Diagnosing backend (${cleaned}/api/health)...`
+        ? `サーバー (${cleaned}/health) へ接続診断中...（スリープ中の場合は最大25秒かかります）`
+        : `Diagnosing backend (${cleaned}/health)...`
     );
     playSound('click');
 
@@ -1171,7 +1499,7 @@ export function SettingsApp() {
       setKoyebTestStatus('success');
       setKoyebTestMessage(isJa ? `${diag.titleJa} — ${diag.detailJa}` : `${diag.titleEn} — ${diag.detailEn}`);
       addNotification({
-        title: 'Backend Server Connected',
+        title: isJa ? 'バックエンドサーバー接続完了' : 'Backend Server Connected',
         message: isJa ? diag.titleJa : diag.titleEn,
       });
     } else {
@@ -1192,7 +1520,10 @@ export function SettingsApp() {
     });
     playSound('notify');
     setAccountSaved(true);
-    addNotification({ title: 'Accounts', message: 'アカウントプロファイルを更新しました。' });
+    addNotification({
+      title: isJa ? 'アカウント' : 'Accounts',
+      message: isJa ? 'アカウントプロファイルを更新しました。' : 'Account profile updated.',
+    });
     setTimeout(() => setAccountSaved(false), 3000);
   };
 
@@ -1200,7 +1531,7 @@ export function SettingsApp() {
     const cleanPin = (nextPinRaw !== undefined ? nextPinRaw : securityPin).trim();
     if (cleanPin && (cleanPin.length < 4 || !/^\d{4,8}$/.test(cleanPin))) {
       addNotification({
-        title: 'Security',
+        title: isJa ? 'セキュリティ' : 'Security',
         message: isJa ? 'PINは4〜8桁の数字で入力してください。' : 'PIN must be 4–8 digits.',
       });
       return;
@@ -1221,7 +1552,7 @@ export function SettingsApp() {
     });
     playSound('notify');
     addNotification({
-      title: 'Security',
+      title: isJa ? 'セキュリティ' : 'Security',
       message: cleanPin
         ? isJa
           ? 'セキュリティPINコードを適用しました。'
@@ -1325,10 +1656,18 @@ export function SettingsApp() {
 
   const getSystemCardValueLabel = (cardId: SystemSubView): string => {
     switch (cardId) {
+      case 'update':
+        return otaStatus?.updateAvailable
+          ? isJa
+            ? '更新あり'
+            : 'Update Ready'
+          : `v${CURRENT_OS_VERSION}`;
       case 'display':
         return wallpaper === 'golden-sparkle' || auroraColor === 'golden-sparkle'
-          ? 'Golden Sparkle'
-          : WALLPAPERS[wallpaper]?.label || wallpaper;
+          ? isJa
+            ? 'ゴールデンスパークル'
+            : 'Golden Sparkle'
+          : getWallpaperLabel(wallpaper, isJa);
       case 'sound':
         return `${volume}%`;
       case 'power':
@@ -1400,27 +1739,43 @@ export function SettingsApp() {
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">
               <span className="px-2.5 py-0.5 rounded-md bg-gradient-to-r from-fuchsia-500/30 to-cyan-500/30 border border-fuchsia-400/50 text-fuchsia-200 text-[10px] font-mono font-bold">
-                【BETA】GlassiumOS 6 future
+                {isJa ? 'ベータ版 GlassiumOS 6 future' : 'BETA · GlassiumOS 6 future'}
               </span>
               <span className="px-2 py-0.5 rounded bg-white/10 text-[10px] font-mono opacity-80">
-                デフォルトOS表記: GlassiumOS 5 (u4 fix 1)
+                {isJa ? '現在のOSバージョン: GlassiumOS 5 u5' : 'Active OS: GlassiumOS 5 u5'}
               </span>
             </div>
             <h3 className="text-sm font-bold tracking-tight">
-              Glasispect UI 2: Material ＆ 次世代タスクバー / アイコンラボ
+              {isJa
+                ? 'Glasispect UI 2 マテリアル ＆ 次世代タスクバー / アイコンラボ'
+                : 'Glasispect UI 2 Material & Next-Gen Taskbar / Icon Lab'}
             </h3>
             <p className="text-[11px] opacity-65 leading-relaxed">
-              マウスが光源となり乱反射する「Glasispect UI 2: Material」（宝石6種＋鉄・革・水・氷・葉っぱ・木）、クリック＆ドラッグ時の素材別物理サウンド、3種類のアイコンスタイル（従来 / クリスタル / マテリアル）、5種類の次世代タスクバー＆Dockを試せます。
+              {isJa
+                ? 'マウスが光源となり乱反射する物理マテリアル（宝石6種＋鉄・革・水・氷・葉・木）、クリック＆ドラッグ時の素材別物理サウンド、3種類のアイコンスタイル、5種類の次世代タスクバーを試せます。'
+                : 'Try cursor-lit diffuse physical materials (6 gemstones + iron, leather, water, ice, leaf, timber), procedural material acoustics, 3 icon styles, and 5 next-gen taskbar/dock layouts.'}
             </p>
           </div>
 
           <div className="flex items-center gap-3">
             <div className="text-right">
               <div className="text-xs font-bold">
-                {betaCfg.betaEnabled ? 'BETA 有効' : 'GlassiumOS 5 標準'}
+                {betaCfg.betaEnabled
+                  ? isJa
+                    ? 'ベータ機能 有効'
+                    : 'BETA Active'
+                  : isJa
+                  ? 'GlassiumOS 5 標準'
+                  : 'GlassiumOS 5 Standard'}
               </div>
               <div className="text-[10px] opacity-55">
-                {betaCfg.betaEnabled ? 'Glasispect UI 2 稼働中' : 'クリックでBETA機能を有効化'}
+                {betaCfg.betaEnabled
+                  ? isJa
+                    ? 'Glasispect UI 2 稼働中'
+                    : 'Glasispect UI 2 Running'
+                  : isJa
+                  ? 'クリックしてベータ機能を有効化'
+                  : 'Click to enable BETA features'}
               </div>
             </div>
             <ToggleSwitch
@@ -1432,10 +1787,14 @@ export function SettingsApp() {
                 });
                 materialAcousticSynth.playClick(betaCfg.activeMaterial);
                 addNotification({
-                  title: '【BETA】GlassiumOS 6 future',
+                  title: 'GlassiumOS 6 future',
                   message: val
-                    ? 'Glasispect UI 2: Material（マウス光源乱反射＆素材別サウンド）を有効化しました。'
-                    : 'GlassiumOS 5 標準モードに戻しました。',
+                    ? isJa
+                      ? 'Glasispect UI 2（マウス光源乱反射＆素材別サウンド）を有効化しました。'
+                      : 'Enabled Glasispect UI 2 Material reflection & acoustics.'
+                    : isJa
+                    ? 'GlassiumOS 5 標準モードに戻しました。'
+                    : 'Reverted to GlassiumOS 5 standard mode.',
                 });
               }}
             />
@@ -1447,10 +1806,12 @@ export function SettingsApp() {
           <div className="flex items-center justify-between">
             <div>
               <h4 className="text-xs font-bold">
-                1. アイコンスタイル選択 (従来 / クリスタルスタイル / マテリアルスタイル)
+                {isJa ? '1. アイコンスタイル選択' : '1. Icon Style'}
               </h4>
               <p className="text-[11px] opacity-60">
-                従来アイコンは一切作り変えずそのまま維持し、クリスタルカットまたは現在の素材（{activeMat.nameJa}）を纏ったアイコンへ切り替えられます
+                {isJa
+                  ? `従来アイコンのほか、クリスタルカットまたは選択中の素材（${activeMat.nameJa}）を纏ったアイコンへ切り替えられます`
+                  : `Keep classic GlassiumOS 5 icons or switch to Crystal facet cut or ${activeMat.nameEn} material icons`}
               </p>
             </div>
           </div>
@@ -1460,18 +1821,24 @@ export function SettingsApp() {
               [
                 {
                   id: 'classic' as Glassium6IconStyle,
-                  title: '従来 (Classic)',
-                  sub: '作り変えない既存のGlassiumOS 5標準アイコン',
+                  titleJa: '従来スタイル',
+                  titleEn: 'Classic',
+                  subJa: '既存の GlassiumOS 5 標準アイコン',
+                  subEn: 'Original GlassiumOS 5 icon geometry',
                 },
                 {
                   id: 'crystal' as Glassium6IconStyle,
-                  title: 'クリスタルスタイル (Crystal)',
-                  sub: '多面体プリズムカット＆宝石屈折ハイライト',
+                  titleJa: 'クリスタルスタイル',
+                  titleEn: 'Crystal',
+                  subJa: '多面体プリズムカット＆宝石屈折ハイライト',
+                  subEn: 'Faceted prism cut with gemstone highlights',
                 },
                 {
                   id: 'material' as Glassium6IconStyle,
-                  title: 'マテリアルスタイル (Material)',
-                  sub: `選択素材「${activeMat.nameJa}」の質感・光沢・色`,
+                  titleJa: 'マテリアルスタイル',
+                  titleEn: 'Material',
+                  subJa: `選択素材「${activeMat.nameJa}」の質感・光沢・色`,
+                  subEn: `Texture, sheen, and tint of ${activeMat.nameEn}`,
                 },
               ] as const
             ).map((st) => {
@@ -1493,7 +1860,7 @@ export function SettingsApp() {
                   }`}
                 >
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold">{st.title}</span>
+                    <span className="text-xs font-bold">{isJa ? st.titleJa : st.titleEn}</span>
                     {active && <Icon name="CheckCircle2" size={15} className="text-[var(--os-accent)]" />}
                   </div>
                   {/* Live Icon Trio Preview */}
@@ -1523,7 +1890,7 @@ export function SettingsApp() {
                       forceMaterialId={betaCfg.activeMaterial}
                     />
                   </div>
-                  <div className="text-[10px] opacity-65 leading-snug">{st.sub}</div>
+                  <div className="text-[10px] opacity-65 leading-snug">{isJa ? st.subJa : st.subEn}</div>
                 </button>
               );
             })}
@@ -1535,10 +1902,14 @@ export function SettingsApp() {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h4 className="text-xs font-bold">
-                2. Glasispect UI 2: Material — 素材・宝石と乱反射＆物理サウンド (全12種)
+                {isJa
+                  ? '2. Glasispect UI 2 マテリアル — 乱反射＆物理サウンド（全12種）'
+                  : '2. Glasispect UI 2 Material — Optical Scatter & Acoustics (12 Presets)'}
               </h4>
               <p className="text-[11px] opacity-60">
-                マウスが光源となって素材ごとに異なる屈折率・粗さで乱反射し、クリックやドラッグ操作で素材特有の音が鳴ります
+                {isJa
+                  ? 'マウスが光源となって素材ごとに異なる屈折率・粗さで乱反射し、クリックやドラッグ操作で素材特有の音が鳴ります'
+                  : 'Cursor light reflects by each material’s refractive index and roughness while clicks and drags trigger realistic acoustics'}
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -1547,14 +1918,14 @@ export function SettingsApp() {
                 onClick={() => materialAcousticSynth.playClick(betaCfg.activeMaterial)}
                 className="px-2.5 py-1 rounded-lg bg-fuchsia-500/20 hover:bg-fuchsia-500/30 border border-fuchsia-400/40 text-fuchsia-200 text-[11px] font-bold cursor-pointer"
               >
-                🔊 クリック音試聴
+                {isJa ? 'クリック音試聴' : 'Test Click Sound'}
               </button>
               <button
                 type="button"
                 onClick={() => materialAcousticSynth.playDrag(betaCfg.activeMaterial, 1.4)}
                 className="px-2.5 py-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/40 text-cyan-200 text-[11px] font-bold cursor-pointer"
               >
-                ✨ ドラッグ摩擦音試聴
+                {isJa ? 'ドラッグ摩擦音試聴' : 'Test Drag Sound'}
               </button>
             </div>
           </div>
@@ -1562,7 +1933,7 @@ export function SettingsApp() {
           {/* Gemstones (6) */}
           <div className="space-y-1.5">
             <div className="text-[11px] font-bold text-fuchsia-300">
-              💎 宝石マテリアル (Gemstones — 色と光学屈折・高音クリスタル共鳴)
+              {isJa ? '宝石マテリアル（光学屈折・高音クリスタル共鳴）' : 'Gemstone Materials (Optical Refraction & Crystal Chimes)'}
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
               {gemstoneMaterials.map((mat) => {
@@ -1591,15 +1962,17 @@ export function SettingsApp() {
                   >
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-bold">
-                        {mat.badgeEmoji} {mat.nameJa}
+                        {mat.badgeEmoji} {isJa ? mat.nameJa : mat.nameEn}
                       </span>
                       <span className="text-[9px] font-mono opacity-80">
                         n={mat.refractionIndex.toFixed(2)}
                       </span>
                     </div>
-                    <div className="text-[10px] opacity-80 mt-1 line-clamp-1">{mat.subtitleJa}</div>
+                    <div className="text-[10px] opacity-80 mt-1 line-clamp-1">
+                      {isJa ? mat.subtitleJa : mat.subtitleEn}
+                    </div>
                     <div className="text-[9px] font-mono text-cyan-200/90 mt-0.5">
-                      音: {mat.soundDescriptionJa}
+                      {isJa ? mat.soundDescriptionJa : mat.soundDescriptionEn}
                     </div>
                   </button>
                 );
@@ -1610,7 +1983,9 @@ export function SettingsApp() {
           {/* Physical / Natural Materials (6: Iron, Leather, Water, Ice, Leaf, Wood) */}
           <div className="space-y-1.5 pt-1">
             <div className="text-[11px] font-bold text-emerald-300">
-              🌿 自然・物理マテリアル (鉄・革・水・氷・葉っぱ・木 — 異方性反射＆物理音響)
+              {isJa
+                ? '自然・物理マテリアル（鉄・革・水・氷・葉・木）'
+                : 'Natural & Physical Materials (Iron, Leather, Water, Ice, Leaf, Timber)'}
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
               {physicalMaterials.map((mat) => {
@@ -1639,15 +2014,17 @@ export function SettingsApp() {
                   >
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-bold">
-                        {mat.badgeEmoji} {mat.nameJa}
+                        {mat.badgeEmoji} {isJa ? mat.nameJa : mat.nameEn}
                       </span>
                       <span className="text-[9px] font-mono opacity-80">
-                        粗さ {Math.round(mat.roughness * 100)}%
+                        {isJa ? `粗さ ${Math.round(mat.roughness * 100)}%` : `Rough ${Math.round(mat.roughness * 100)}%`}
                       </span>
                     </div>
-                    <div className="text-[10px] opacity-80 mt-1 line-clamp-1">{mat.subtitleJa}</div>
+                    <div className="text-[10px] opacity-80 mt-1 line-clamp-1">
+                      {isJa ? mat.subtitleJa : mat.subtitleEn}
+                    </div>
                     <div className="text-[9px] font-mono text-emerald-200/90 mt-0.5">
-                      音: {mat.soundDescriptionJa}
+                      {isJa ? mat.soundDescriptionJa : mat.soundDescriptionEn}
                     </div>
                   </button>
                 );
@@ -1662,14 +2039,18 @@ export function SettingsApp() {
               max={100}
               value={betaCfg.diffuseLightIntensity}
               onChange={(val) => updateBetaCfg({ diffuseLightIntensity: val })}
-              label="マウス光源の乱反射強度 (Diffuse Light Reflection)"
+              label={isJa ? 'マウス光源の乱反射強度' : 'Cursor Light Diffuse Intensity'}
               valueText={`${betaCfg.diffuseLightIntensity}%`}
             />
             <div className="flex items-center justify-between p-2.5 rounded-xl bg-white/[0.04] border border-white/10">
               <div>
-                <div className="text-xs font-bold">クリック＆ドラッグ時の素材サウンド</div>
+                <div className="text-xs font-bold">
+                  {isJa ? 'クリック＆ドラッグ時の素材サウンド' : 'Material Click & Drag Sounds'}
+                </div>
                 <div className="text-[10px] opacity-60">
-                  マウスでドラッグ・クリックした際に「{activeMat.nameJa}」の音を鳴らす
+                  {isJa
+                    ? `操作時に「${activeMat.nameJa}」の物理音を鳴らす`
+                    : `Play ${activeMat.nameEn} physics audio on interaction`}
                 </div>
               </div>
               <ToggleSwitch
@@ -1684,10 +2065,14 @@ export function SettingsApp() {
         <div className="pt-3 border-t border-white/10 space-y-3.5">
           <div>
             <h4 className="text-xs font-bold">
-              3. タスクバー / Dock の種類 (GlassiumOS 6 future BETA UI)
+              {isJa
+                ? '3. タスクバー / ドックの種類（GlassiumOS 6 future ベータ）'
+                : '3. Taskbar / Dock Variant (GlassiumOS 6 future BETA)'}
             </h4>
             <p className="text-[11px] opacity-60">
-              「Cloud / Fog」「Dock」「Side Dock」「タスクバー (Taskbar)」「サイドバー (Sidebar)」または従来の「GlassiumOS 5 標準」から選択できます
+              {isJa
+                ? '「クラウド / フォグ」「ドック」「サイドドック」「タスクバー」「サイドバー」または「GlassiumOS 5 標準」から選択できます'
+                : 'Choose from Cloud / Fog, Dock, Side Dock, Taskbar, Sidebar, or GlassiumOS 5 Standard'}
             </p>
           </div>
 
@@ -1696,33 +2081,45 @@ export function SettingsApp() {
               [
                 {
                   id: 'glassium5-default' as Glassium6TaskbarVariant,
-                  label: 'GlassiumOS 5 標準',
-                  desc: 'デフォルトのGlassiumOS 5タスクバー',
+                  labelJa: 'GlassiumOS 5 標準',
+                  labelEn: 'GlassiumOS 5 Standard',
+                  descJa: 'デフォルトの GlassiumOS 5 タスクバー',
+                  descEn: 'Default GlassiumOS 5 taskbar',
                 },
                 {
                   id: 'cloud-fog' as Glassium6TaskbarVariant,
-                  label: '☁️ Cloud / Fog',
-                  desc: 'マウスを下に移動すると雲が集まりタスクバー化',
+                  labelJa: 'クラウド / フォグ',
+                  labelEn: 'Cloud / Fog',
+                  descJa: 'マウスを下に移動すると雲が集まりタスクバー化',
+                  descEn: 'Clouds condense into a bar when hovering near the bottom edge',
                 },
                 {
                   id: 'dock' as Glassium6TaskbarVariant,
-                  label: '🛸 Dock (下部ドック)',
-                  desc: '最大9アプリ・AI・News・検索UIを詳細設定可能',
+                  labelJa: 'ドック（下部）',
+                  labelEn: 'Bottom Dock',
+                  descJa: '最大9アプリ・AI・ニュース・検索UIを詳細設定可能',
+                  descEn: 'Customizable floating dock with up to 9 pinned apps, AI, News & Search',
                 },
                 {
                   id: 'side-dock' as Glassium6TaskbarVariant,
-                  label: '📐 Side Dock (左右ドック)',
-                  desc: '画面の左または右に配置できるフローティングDock',
+                  labelJa: 'サイドドック（左右）',
+                  labelEn: 'Side Dock',
+                  descJa: '画面の左または右に配置できるフローティングドック',
+                  descEn: 'Floating vertical dock anchored to the left or right edge',
                 },
                 {
                   id: 'taskbar' as Glassium6TaskbarVariant,
-                  label: '▬ タスクバー (Taskbar)',
-                  desc: 'Dockと同じ詳細カスタマイズが可能な全幅バー',
+                  labelJa: 'タスクバー（全幅）',
+                  labelEn: 'Full Taskbar',
+                  descJa: 'ドックと同じ詳細カスタマイズが可能な全幅バー',
+                  descEn: 'Full-width taskbar with full button and app customization',
                 },
                 {
                   id: 'sidebar' as Glassium6TaskbarVariant,
-                  label: '▮ サイドバー (Sidebar)',
-                  desc: 'タスクバーの縦（左右フルハイト）バージョン',
+                  labelJa: 'サイドバー（縦型）',
+                  labelEn: 'Vertical Sidebar',
+                  descJa: 'タスクバーの縦（左右フルハイト）バージョン',
+                  descEn: 'Full-height vertical sidebar along the left or right edge',
                 },
               ] as const
             ).map((tb) => {
@@ -1746,25 +2143,27 @@ export function SettingsApp() {
                       : 'bg-white/5 hover:bg-white/10 text-white border-white/10'
                   }`}
                 >
-                  <div className="text-xs font-bold">{tb.label}</div>
+                  <div className="text-xs font-bold">{isJa ? tb.labelJa : tb.labelEn}</div>
                   <div className={`text-[10px] mt-1 leading-snug ${active ? 'opacity-85' : 'opacity-60'}`}>
-                    {tb.desc}
+                    {isJa ? tb.descJa : tb.descEn}
                   </div>
                 </button>
               );
             })}
           </div>
 
-          {/* Cloud / Fog Exclusive Customization (Only Color, Opacity, Gather Speed — Detailed app customization disabled per spec) */}
+          {/* Cloud / Fog Exclusive Customization */}
           {isCloudFog && (
             <div className="p-4 rounded-2xl bg-cyan-500/10 border border-cyan-400/30 space-y-3.5">
               <div className="flex items-center justify-between">
                 <div>
                   <div className="text-xs font-bold text-cyan-200">
-                    ☁️ Cloud / Fog 専用カスタマイズ (色・薄さ・集まるスピード)
+                    {isJa ? 'クラウド / フォグ 専用カスタマイズ' : 'Cloud / Fog Customization'}
                   </div>
                   <div className="text-[11px] opacity-70">
-                    ※ Cloud / Fog モードではマウスを画面下部に移動すると雲が凝結してタスクバーになります（仕様により詳しいピン留め等のカスタマイズは不可で、色・薄さ・集まるスピードのみ変更可能です）。
+                    {isJa
+                      ? '画面下部にカーソルを移動すると雲が凝結してタスクバーになります（色・濃度・集まる速度を調整できます）。'
+                      : 'Clouds condense when hovering near the bottom edge. Customize tint, opacity, and gather speed.'}
                   </div>
                 </div>
               </div>
@@ -1772,7 +2171,7 @@ export function SettingsApp() {
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-center">
                 <div>
                   <label className="block text-[11px] font-bold mb-1.5">
-                    雲の色 (Cloud / Fog Color)
+                    {isJa ? '雲の色' : 'Cloud Tint'}
                   </label>
                   <div className="flex items-center gap-2">
                     <input
@@ -1803,7 +2202,7 @@ export function SettingsApp() {
                   max={95}
                   value={betaCfg.cloudOpacity}
                   onChange={(val) => updateBetaCfg({ cloudOpacity: val })}
-                  label="雲の薄さ・濃度 (Opacity)"
+                  label={isJa ? '雲の濃度' : 'Cloud Opacity'}
                   valueText={`${betaCfg.cloudOpacity}%`}
                 />
 
@@ -1813,7 +2212,7 @@ export function SettingsApp() {
                   step={0.1}
                   value={betaCfg.cloudGatherSpeed}
                   onChange={(val) => updateBetaCfg({ cloudGatherSpeed: val })}
-                  label="雲が集まるスピード (Speed)"
+                  label={isJa ? '雲が集まる速度' : 'Gather Speed'}
                   valueText={`${betaCfg.cloudGatherSpeed.toFixed(1)}x`}
                 />
               </div>
@@ -1826,19 +2225,24 @@ export function SettingsApp() {
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2.5">
                 <div>
                   <div className="text-xs font-bold text-fuchsia-200">
-                    🛠️ {betaCfg.taskbarVariant.toUpperCase()} 詳細カスタマイズ
+                    {isJa
+                      ? `${betaCfg.taskbarVariant.toUpperCase()} 詳細カスタマイズ`
+                      : `${betaCfg.taskbarVariant.toUpperCase()} Customization`}
                   </div>
                   <div className="text-[11px] opacity-65">
-                    サーフェスデザイン（従来 Glass UI / Glasispect UI 2: Material）、表示方法、左右位置、ピン留めアプリ（最大9個）、AI / News / 検索UI の表示・非表示を設定できます
+                    {isJa
+                      ? 'サーフェス質感、表示形式、配置場所、ピン留めアプリ（最大9個）、AI / ニュース / 検索UI の表示を設定できます'
+                      : 'Configure surface material, visibility mode, placement, up to 9 pinned apps, and AI / News / Search toggles'}
                   </div>
                 </div>
               </div>
 
               {/* Surface Design & Visibility Mode & Side Position */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-                {/* Design: Glass UI (Classic) vs Glasispect UI 2: Material */}
                 <div className="p-3 rounded-xl bg-black/25 border border-white/10 space-y-2">
-                  <div className="text-[11px] font-bold opacity-80">デザイン質感</div>
+                  <div className="text-[11px] font-bold opacity-80">
+                    {isJa ? 'デザイン質感' : 'Surface Style'}
+                  </div>
                   <div className="grid grid-cols-2 gap-1.5">
                     <button
                       type="button"
@@ -1849,7 +2253,7 @@ export function SettingsApp() {
                           : 'bg-white/10 hover:bg-white/15'
                       }`}
                     >
-                      Glass UI (従来)
+                      {isJa ? '従来ガラス' : 'Classic Glass'}
                     </button>
                     <button
                       type="button"
@@ -1867,7 +2271,9 @@ export function SettingsApp() {
 
                 {/* Display Mode: Always vs Mouse Move Reveal */}
                 <div className="p-3 rounded-xl bg-black/25 border border-white/10 space-y-2">
-                  <div className="text-[11px] font-bold opacity-80">表示形式</div>
+                  <div className="text-[11px] font-bold opacity-80">
+                    {isJa ? '表示形式' : 'Visibility'}
+                  </div>
                   <div className="grid grid-cols-2 gap-1.5">
                     <button
                       type="button"
@@ -1878,7 +2284,7 @@ export function SettingsApp() {
                           : 'bg-white/10 hover:bg-white/15'
                       }`}
                     >
-                      常に表示
+                      {isJa ? '常に表示' : 'Always Visible'}
                     </button>
                     <button
                       type="button"
@@ -1889,15 +2295,21 @@ export function SettingsApp() {
                           : 'bg-white/10 hover:bg-white/15'
                       }`}
                     >
-                      端へ移動で表示
+                      {isJa ? '端へ移動で表示' : 'Auto-Hide Edge'}
                     </button>
                   </div>
                 </div>
 
-                {/* Left / Right Side Position (for Side Dock & Sidebar) */}
+                {/* Left / Right Side Position */}
                 <div className="p-3 rounded-xl bg-black/25 border border-white/10 space-y-2">
                   <div className="text-[11px] font-bold opacity-80">
-                    配置場所 {isVerticalSide ? '(Side Dock / Sidebar)' : '(横バー時は中央/全幅)'}
+                    {isJa
+                      ? isVerticalSide
+                        ? '配置場所'
+                        : '配置場所（縦バー時のみ有効）'
+                      : isVerticalSide
+                      ? 'Edge Placement'
+                      : 'Edge Placement (Vertical Only)'}
                   </div>
                   <div className="grid grid-cols-2 gap-1.5">
                     <button
@@ -1912,7 +2324,7 @@ export function SettingsApp() {
                           : 'bg-white/10 hover:bg-white/15'
                       }`}
                     >
-                      ◀ 画面の左 (Left)
+                      {isJa ? '画面の左' : 'Left'}
                     </button>
                     <button
                       type="button"
@@ -1926,7 +2338,7 @@ export function SettingsApp() {
                           : 'bg-white/10 hover:bg-white/15'
                       }`}
                     >
-                      画面の右 (Right) ▶
+                      {isJa ? '画面の右' : 'Right'}
                     </button>
                   </div>
                 </div>
@@ -1936,8 +2348,10 @@ export function SettingsApp() {
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 <div className="flex items-center justify-between p-2.5 rounded-xl bg-black/20 border border-white/10">
                   <div>
-                    <div className="text-xs font-bold">✨ AI ボタン表示</div>
-                    <div className="text-[10px] opacity-60">AI アシスタント起動ボタン</div>
+                    <div className="text-xs font-bold">{isJa ? 'AI ボタン表示' : 'Show AI Button'}</div>
+                    <div className="text-[10px] opacity-60">
+                      {isJa ? 'AI アシスタント起動ボタン' : 'Quick AI assistant trigger'}
+                    </div>
                   </div>
                   <ToggleSwitch
                     checked={betaCfg.showAIButton}
@@ -1947,8 +2361,10 @@ export function SettingsApp() {
 
                 <div className="flex items-center justify-between p-2.5 rounded-xl bg-black/20 border border-white/10">
                   <div>
-                    <div className="text-xs font-bold">📰 News ボタン表示</div>
-                    <div className="text-[10px] opacity-60">最新ニュースフィードボタン</div>
+                    <div className="text-xs font-bold">{isJa ? 'ニュースボタン表示' : 'Show News Button'}</div>
+                    <div className="text-[10px] opacity-60">
+                      {isJa ? '最新ニュースフィードボタン' : 'Live news feed button'}
+                    </div>
                   </div>
                   <ToggleSwitch
                     checked={betaCfg.showNewsButton}
@@ -1958,8 +2374,10 @@ export function SettingsApp() {
 
                 <div className="flex items-center justify-between p-2.5 rounded-xl bg-black/20 border border-white/10">
                   <div>
-                    <div className="text-xs font-bold">🔍 検索 UI 表示</div>
-                    <div className="text-[10px] opacity-60">クイックアプリ検索ボックス</div>
+                    <div className="text-xs font-bold">{isJa ? '検索 UI 表示' : 'Show Search Box'}</div>
+                    <div className="text-[10px] opacity-60">
+                      {isJa ? 'クイックアプリ検索ボックス' : 'Quick app search bar'}
+                    </div>
                   </div>
                   <ToggleSwitch
                     checked={betaCfg.showSearchUI}
@@ -1973,10 +2391,10 @@ export function SettingsApp() {
                 <div className="flex items-center justify-between">
                   <div>
                     <span className="text-xs font-bold">
-                      📌 ピン留めするアプリの選択 (最大 9 個)
+                      {isJa ? 'ピン留めするアプリの選択（最大 9 個）' : 'Pinned Apps (Up to 9)'}
                     </span>
                     <span className="ml-2 text-[11px] opacity-65">
-                      クリックしてピン留め / 解除を切り替え
+                      {isJa ? 'クリックしてピン留めを切り替え' : 'Click to toggle pinned apps'}
                     </span>
                   </div>
                   <span
@@ -1986,7 +2404,9 @@ export function SettingsApp() {
                         : 'bg-cyan-500/20 text-cyan-300'
                     }`}
                   >
-                    選択中: {betaCfg.pinnedApps.length} / 9 個
+                    {isJa
+                      ? `選択中: ${betaCfg.pinnedApps.length} / 9 個`
+                      : `Selected: ${betaCfg.pinnedApps.length} / 9`}
                   </span>
                 </div>
 
@@ -2009,7 +2429,7 @@ export function SettingsApp() {
                         }`}
                       >
                         <Icon name={item.appId} size={18} />
-                        <span className="text-[11px] truncate">{item.labelJa}</span>
+                        <span className="text-[11px] truncate">{isJa ? item.labelJa : item.labelEn}</span>
                         {isPinned && (
                           <span className="ml-auto px-1.5 py-0.2 rounded bg-[var(--os-accent)] text-black text-[9px] font-mono font-bold">
                             {orderIdx + 1}
@@ -2051,7 +2471,15 @@ export function SettingsApp() {
             </div>
             <div className="min-w-0">
               <div className="text-[13px] font-bold tracking-tight truncate">{profileName}</div>
-              <div className="text-[11px] opacity-50 truncate">{profileRole}</div>
+              <div className="text-[11px] opacity-50 truncate">
+                {isJa
+                  ? profileRole === 'Administrator'
+                    ? '管理者'
+                    : profileRole === 'Developer'
+                    ? '開発者'
+                    : 'ゲスト'
+                  : profileRole}
+              </div>
             </div>
           </div>
 
@@ -2092,19 +2520,19 @@ export function SettingsApp() {
           </nav>
         </div>
 
-        {/* System Version Tag & u4(fix 1) Release Notes Button */}
+        {/* System Version Tag & u5 Release Notes Button */}
         <div
           className={`px-2.5 pt-3 text-[11px] border-t flex items-center justify-between font-mono ${
             isLight ? 'border-slate-200/90' : 'border-white/[0.07]'
           }`}
         >
-          <span className="opacity-65 font-bold">GlassiumOS 5 u4(fix 1)</span>
+          <span className="opacity-65 font-bold">GlassiumOS 5 u5</span>
           <button
             type="button"
-            onClick={() => window.dispatchEvent(new CustomEvent('open-glassium-u4-notes'))}
+            onClick={() => window.dispatchEvent(new CustomEvent('open-glassium-u5-notes'))}
             className="px-2 py-0.5 rounded bg-cyan-500/20 hover:bg-cyan-500/35 text-cyan-300 text-[10px] font-bold transition cursor-pointer"
           >
-            u4(fix 1)
+            u5
           </button>
         </div>
       </div>
@@ -2127,68 +2555,113 @@ export function SettingsApp() {
                   <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <h1 className="text-2xl font-bold tracking-tight">
-                        {isJa ? 'システム (GlassiumOS 5 u4(fix 1))' : 'System (GlassiumOS 5 u4(fix 1))'}
+                        {isJa ? 'システム' : 'System'}
                       </h1>
                       <p className="text-xs opacity-50 mt-1">
                         {isJa
-                          ? 'ディスプレイ、動的環境背景、サウンド、電源、マルチタスク環境を管理します'
-                          : 'Manage display, dynamic world backgrounds, audio, power, and multitasking behavior'}
+                          ? 'GlassiumOS 5 u5 のディスプレイ、動的背景、サウンド、電源、更新履歴を管理します'
+                          : 'Manage GlassiumOS 5 u5 display, dynamic backgrounds, audio, power, and update history'}
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => window.dispatchEvent(new CustomEvent('open-glassium-u4-notes'))}
-                      className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-cyan-500/25 to-fuchsia-500/25 hover:from-cyan-500/40 hover:to-fuchsia-500/40 border border-cyan-400/40 text-xs font-bold text-cyan-200 flex items-center gap-2 transition cursor-pointer shadow-md"
-                    >
-                      <Icon name="Sparkles" size={15} className="text-cyan-300" />
-                      <span>GlassiumOS 5 u4(fix 1) アップデート一覧を見る</span>
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playSound('click');
+                          setSystemSubView('update');
+                          void refreshOtaStatus();
+                        }}
+                        className="px-3.5 py-2 rounded-xl bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/40 text-xs font-bold text-sky-200 flex items-center gap-2 transition cursor-pointer shadow-md"
+                      >
+                        <Icon name="Download" size={15} className="text-sky-300" />
+                        <span>{isJa ? 'システムアップデート' : 'System Update'}</span>
+                        {otaStatus?.updateAvailable && (
+                          <span className="h-2 w-2 rounded-full bg-cyan-400 animate-pulse" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => window.dispatchEvent(new CustomEvent('open-glassium-u5-notes'))}
+                        className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-cyan-500/25 to-fuchsia-500/25 hover:from-cyan-500/40 hover:to-fuchsia-500/40 border border-cyan-400/40 text-xs font-bold text-cyan-200 flex items-center gap-2 transition cursor-pointer shadow-md"
+                      >
+                        <Icon name="Sparkles" size={15} className="text-cyan-300" />
+                        <span>{isJa ? '更新ノートを開く' : 'Open Release Notes'}</span>
+                      </button>
+                    </div>
                   </div>
 
-                  {/* u4(fix 1) Update List Card */}
+                  {/* Complete GlassiumOS 5 Update History Card (u5 -> u1) */}
                   <div className={`${cardSurfaceClass} p-4 space-y-3`}>
-                    <div className="flex items-center justify-between gap-2 border-b pb-2.5 border-white/10">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2.5 border-white/10">
                       <div className="flex items-center gap-2">
-                        <span className="px-2 py-0.5 rounded bg-fuchsia-500/20 border border-fuchsia-400/40 text-fuchsia-300 text-[10px] font-mono font-bold">
-                          u4(fix 1)
+                        <span className="px-2 py-0.5 rounded bg-cyan-500/20 border border-cyan-400/40 text-cyan-300 text-[10px] font-mono font-bold">
+                          u5
                         </span>
                         <span className="text-xs font-bold">
-                          GlassiumOS 5 u4(fix 1) アップデート一覧
+                          {isJa ? 'これまでのアップデート履歴' : 'System Update History'}
                         </span>
                       </div>
                       <button
                         type="button"
-                        onClick={() => window.dispatchEvent(new CustomEvent('open-glassium-u4-notes'))}
+                        onClick={() => window.dispatchEvent(new CustomEvent('open-glassium-u5-notes'))}
                         className="text-[11px] font-bold text-cyan-400 hover:underline cursor-pointer"
                       >
-                        詳細モーダルを開く →
+                        {isJa ? '詳細ダイアログを表示 →' : 'Open Details Modal →'}
                       </button>
                     </div>
+
                     <div className="space-y-2 text-xs">
-                      <div className="p-2.5 rounded-xl bg-white/[0.04] border border-white/10">
-                        <div className="font-bold text-fuchsia-300">
-                          【Fix 1] テーマ・アクセントカラーの24bit自由選択＆OS全体・Liquid Glass色反映
-                        </div>
-                        <div className="text-[11px] opacity-65 mt-0.5 leading-relaxed">
-                          プリセット固定を廃止し、壁紙からの連続24bit RGB自動抽出＆自由カラーピッカーに対応。OS全体のウィンドウ・タイトルバーへのテーマ色反映と、Liquid Glass領域のガラス色（ティント）変更に対応。
-                        </div>
-                      </div>
-                      <div className="p-2.5 rounded-xl bg-white/[0.04] border border-white/10">
-                        <div className="font-bold text-rose-300">
-                          【Fix 1] 音楽アプリのフル尺再生・歌詞同期ズレ修正・再生中ピル消去＆上部バー自動表示
-                        </div>
-                        <div className="text-[11px] opacity-65 mt-0.5 leading-relaxed">
-                          フル尺ストリーム解決強化とプレビュー時のPreviewバッジ表示、ミリ秒単位の歌詞同期、再生中でも消せる音楽ピル、マウス上端移動時の上部バー表示、デスクトップペット削除を反映。
-                        </div>
-                      </div>
-                      <div className="p-2.5 rounded-xl bg-white/[0.04] border border-white/10">
-                        <div className="font-bold text-indigo-300">
-                          【Fix 1] Ultraviolet XORプロキシ復号修正・ゲームカタログ・映画/アニメ検索＆Wisp通信改善
-                        </div>
-                        <div className="text-[11px] opacity-65 mt-0.5 leading-relaxed">
-                          Ultraviolet URLの%60復号バグ（F1）、/api/proxy・/api/html-runner・/api/games/catalog（F2）、Naruto等を含む映画・アニメ検索（F3）、AI状態フラグ（D1）、Wispプリセット整理（D2）、Renderコールドスタート待機延長（D3）を修正。
-                        </div>
-                      </div>
+                      {OS_UPDATE_HISTORY.map((rel) => {
+                        const isOpen = expandedReleaseVersion === rel.version;
+                        const changes = isJa ? rel.changesJa : rel.changesEn;
+                        return (
+                          <div
+                            key={rel.version}
+                            className={`rounded-xl border transition ${
+                              isLight
+                                ? 'bg-white/60 border-slate-300/70'
+                                : 'bg-white/[0.03] border-white/10'
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => {
+                                playSound('click');
+                                setExpandedReleaseVersion(isOpen ? '' : rel.version);
+                              }}
+                              className="w-full p-3 text-left flex items-center justify-between gap-2 cursor-pointer"
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <span
+                                  className={`px-2 py-0.5 rounded border text-[10px] font-mono font-bold shrink-0 ${rel.tagColor}`}
+                                >
+                                  {rel.version}
+                                </span>
+                                <span className="font-bold truncate">
+                                  {isJa ? rel.titleJa : rel.titleEn}
+                                </span>
+                              </div>
+                              <Icon
+                                name={isOpen ? 'ChevronDown' : 'ChevronRight'}
+                                size={15}
+                                className="opacity-60 shrink-0"
+                              />
+                            </button>
+                            {isOpen && (
+                              <div className="px-3 pb-3 pt-1 border-t border-white/10 space-y-2">
+                                <p className="text-[11px] opacity-75 leading-relaxed">
+                                  {isJa ? rel.summaryJa : rel.summaryEn}
+                                </p>
+                                <ul className="space-y-1 pl-3.5 list-disc text-[11px] opacity-80 leading-relaxed">
+                                  {changes.map((line, i) => (
+                                    <li key={i}>{line}</li>
+                                  ))}
+                                </ul>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
 
@@ -2244,12 +2717,12 @@ export function SettingsApp() {
                         </div>
                         <div className="min-w-0">
                           <div className="text-[13px] font-bold tracking-tight">
-                            {isJa ? 'バックエンドサーバー接続 (Render / Koyeb)' : 'Backend Server (Render / Koyeb)'}
+                            {isJa ? 'バックエンドサーバー接続' : 'Backend Server Connection'}
                           </div>
                           <div className="text-[11px] opacity-50 mt-0.5 leading-relaxed">
                             {isJa
-                              ? 'GitHub Pages / 独自ドメイン運用時にサーバーURL（Render / Koyeb 等）を設定すると、Ultraviolet・Scramjet・フル尺音楽・映画・AIがサーバー経由で動作します'
-                              : 'Connect your Render or Koyeb server URL for Ultraviolet, Scramjet, Full Music, Movie & AI APIs'}
+                              ? '独自ドメイン運用時にバックエンドサーバーURLを設定すると、プロキシ・フル尺音楽・映画・AIがサーバー経由で動作します'
+                              : 'Configure your backend server URL so Proxy, Full Music, Movies, and AI run reliably'}
                           </div>
                         </div>
                       </div>
@@ -2260,7 +2733,7 @@ export function SettingsApp() {
                         type="url"
                         value={koyebUrlInput}
                         onChange={(e) => setKoyebUrlInput(e.target.value)}
-                        placeholder="https://glassiumos-backend-2.onrender.com"
+                        placeholder={DEFAULT_BACKEND_URL}
                         className={`flex-1 px-3.5 py-2 rounded-xl text-xs font-mono border outline-none transition ${
                           isLight
                             ? 'bg-white border-slate-300 text-slate-900 focus:border-sky-500'
@@ -2277,13 +2750,13 @@ export function SettingsApp() {
                       <button
                         type="button"
                         onClick={() => {
-                          setBackendBaseUrl('https://glassiumos-backend-2.onrender.com');
-                          setKoyebUrlInput('https://glassiumos-backend-2.onrender.com');
+                          setBackendBaseUrl(DEFAULT_BACKEND_URL);
+                          setKoyebUrlInput(DEFAULT_BACKEND_URL);
                           setKoyebTestStatus('idle');
                           setKoyebTestMessage(
                             isJa
-                              ? '標準サーバー (https://glassiumos-backend-2.onrender.com) に設定しました'
-                              : 'Reset to default server (https://glassiumos-backend-2.onrender.com)'
+                              ? `標準サーバー (${DEFAULT_BACKEND_URL}) に設定しました`
+                              : `Reset to default server (${DEFAULT_BACKEND_URL})`
                           );
                         }}
                         className={`px-3 py-2 rounded-xl text-xs font-semibold shrink-0 ${
@@ -2335,6 +2808,187 @@ export function SettingsApp() {
                     )}
                   </div>
                 </>
+              ) : systemSubView === 'update' ? (
+                /* ---------------- SYSTEM UPDATE (OTA) SUB-PAGE ---------------- */
+                <div className="space-y-6">
+                  {renderBreadcrumbHeader('システムアップデート', 'System Update', () => setSystemSubView('main'))}
+
+                  <div className={`${cardSurfaceClass} p-5 space-y-4 border border-cyan-400/30`}>
+                    <div className="flex flex-wrap items-start justify-between gap-4">
+                      <div className="flex items-start gap-3.5">
+                        <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-sky-500/30 to-cyan-500/15 border border-sky-400/40 flex items-center justify-center shrink-0 text-sky-300 shadow-inner">
+                          <Icon name={otaStatus?.updateAvailable ? 'Download' : 'CheckCircle2'} size={22} />
+                        </div>
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h3 className="text-base font-bold tracking-tight">
+                              {otaStatus?.updateAvailable
+                                ? isJa
+                                  ? '新しいシステムアップデートが利用可能です'
+                                  : 'A new system update is available'
+                                : isJa
+                                ? 'お使いのシステムは最新です'
+                                : 'Your system is up to date'}
+                            </h3>
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-bold border ${
+                                otaStatus?.updateAvailable
+                                  ? 'bg-cyan-500/20 border-cyan-400/45 text-cyan-200'
+                                  : 'bg-emerald-500/20 border-emerald-400/40 text-emerald-300'
+                              }`}
+                            >
+                              {otaStatus?.remote
+                                ? `v${otaStatus.remote.version} · Build ${otaStatus.remote.build}`
+                                : `v${CURRENT_OS_VERSION} · Build ${CURRENT_OS_BUILD}`}
+                            </span>
+                          </div>
+                          <p className="text-xs opacity-70">
+                            {isJa
+                              ? `現在のクライアント: ${CURRENT_OS_CODENAME}（v${CURRENT_OS_VERSION} / Build ${CURRENT_OS_BUILD}）`
+                              : `Current client: ${CURRENT_OS_CODENAME} (v${CURRENT_OS_VERSION} / Build ${CURRENT_OS_BUILD})`}
+                          </p>
+                          <p className="text-[11px] opacity-55 font-mono">
+                            {isJa ? '保存済み履歴バージョン: ' : 'Stored client version: '}
+                            {otaStatus?.storedVersion
+                              ? `v${otaStatus.storedVersion}${otaStatus.storedBuild ? ` (Build ${otaStatus.storedBuild})` : ''}`
+                              : isJa
+                              ? '未記録（旧セッション）'
+                              : 'Unrecorded (Legacy session)'}
+                            {otaStatus?.checkedAt
+                              ? ` · ${isJa ? '最終確認: ' : 'Last checked: '}${new Date(otaStatus.checkedAt).toLocaleTimeString(isJa ? 'ja-JP' : 'en-US')}`
+                              : ''}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={checkingOta || applyingOta}
+                          onClick={async () => {
+                            playSound('click');
+                            setCheckingOta(true);
+                            try {
+                              const res = await refreshOtaStatus();
+                              if (res.updateAvailable) {
+                                addNotification({
+                                  title: isJa ? 'システムアップデート' : 'System Update',
+                                  message: isJa
+                                    ? '新しいシステムアップデートが利用可能です。'
+                                    : 'A new system update is available.',
+                                  time: isJa ? 'たった今' : 'Just now',
+                                  app: isJa ? 'システム' : 'System',
+                                  appId: 'settings',
+                                  icon: 'Download',
+                                });
+                              }
+                            } finally {
+                              setCheckingOta(false);
+                            }
+                          }}
+                          className={`px-3.5 py-2 rounded-xl text-xs font-bold transition cursor-pointer border ${
+                            isLight
+                              ? 'bg-white border-slate-300 text-slate-800 hover:bg-slate-100'
+                              : 'bg-white/10 border-white/15 text-white hover:bg-white/15'
+                          }`}
+                        >
+                          {checkingOta
+                            ? isJa
+                              ? '確認中...'
+                              : 'Checking...'
+                            : isJa
+                            ? 'アップデートを確認'
+                            : 'Check for Updates'}
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={applyingOta}
+                          onClick={async () => {
+                            playSound('click');
+                            setApplyingOta(true);
+                            await applyOtaUpdateAndReload(otaStatus?.remote);
+                          }}
+                          className="px-4 py-2 rounded-xl bg-[var(--os-accent)] text-black text-xs font-black shadow-lg hover:brightness-110 transition cursor-pointer flex items-center gap-1.5"
+                        >
+                          <Icon name="RefreshCw" size={14} className={applyingOta ? 'animate-spin' : ''} />
+                          <span>
+                            {applyingOta
+                              ? isJa
+                                ? 'キャッシュを消去して再起動中...'
+                                : 'Clearing cache & restarting...'
+                              : isJa
+                              ? '今すぐ再起動してアップデート'
+                              : 'Restart & Update Now'}
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {otaStatus?.error && (
+                      <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-400/30 text-[11px] text-amber-200">
+                        {isJa
+                          ? `バージョンマニフェストの取得中にエラーが発生しました（${otaStatus.error}）。キャッシュクリア再起動で最新版の再取得を試行できます。`
+                          : `Unable to fetch version manifest (${otaStatus.error}). You can still run a cache-clearing restart.`}
+                      </div>
+                    )}
+
+                    {otaStatus?.remote && (
+                      <div className="pt-3 border-t border-white/10 space-y-2">
+                        <div className="text-xs font-bold">
+                          {isJa
+                            ? `${otaStatus.remote.codename || 'GlassiumOS'} (v${otaStatus.remote.version}) の主な更新内容`
+                            : `What's new in ${otaStatus.remote.codename || 'GlassiumOS'} (v${otaStatus.remote.version})`}
+                        </div>
+                        <ul className="space-y-1 pl-4 list-disc text-xs opacity-80 leading-relaxed">
+                          {(isJa
+                            ? otaStatus.remote.releaseNotes || []
+                            : otaStatus.remote.releaseNotesEn || otaStatus.remote.releaseNotes || []
+                          ).map((note, idx) => (
+                            <li key={idx}>{note}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Full Release History inside System Update */}
+                  <div className={`${cardSurfaceClass} p-4 space-y-3`}>
+                    <div className="text-xs font-bold border-b border-white/10 pb-2">
+                      {isJa ? '過去のアップデート履歴' : 'Previous Update History'}
+                    </div>
+                    <div className="space-y-2 text-xs">
+                      {OS_UPDATE_HISTORY.map((rel) => {
+                        const changes = isJa ? rel.changesJa : rel.changesEn;
+                        return (
+                          <div
+                            key={rel.version}
+                            className={`rounded-xl border p-3 space-y-1.5 ${
+                              isLight
+                                ? 'bg-white/60 border-slate-300/70'
+                                : 'bg-white/[0.03] border-white/10'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2">
+                              <span className={`px-2 py-0.5 rounded border text-[10px] font-mono font-bold shrink-0 ${rel.tagColor}`}>
+                                {rel.version}
+                              </span>
+                              <span className="font-bold">{isJa ? rel.titleJa : rel.titleEn}</span>
+                            </div>
+                            <p className="text-[11px] opacity-75 leading-relaxed">
+                              {isJa ? rel.summaryJa : rel.summaryEn}
+                            </p>
+                            <ul className="space-y-0.5 pl-4 list-disc text-[11px] opacity-80 leading-relaxed">
+                              {changes.map((line, i) => (
+                                <li key={i}>{line}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
               ) : systemSubView === 'display' ? (
                 /* ---------------- DISPLAY & WALLPAPERS SUB-PAGE ---------------- */
                 <div className="space-y-6">
@@ -2346,11 +3000,13 @@ export function SettingsApp() {
                       <div>
                         <div className="flex items-center gap-2">
                           <h3 className="text-[13px] font-bold tracking-tight">
-                            季節・場所・天候・積雪ライブ壁紙 (Dynamic World Wallpaper)
+                            {isJa ? '季節・場所・天候・積雪ライブ壁紙' : 'Dynamic World Live Wallpaper'}
                           </h3>
                         </div>
                         <p className="text-[11px] opacity-65 mt-0.5">
-                          場所設定に応じて都市部（高層ビル・密集住宅）、埼玉・郊外平原（遠い山と広い原っぱ）、山岳部（連なる山々）に地形が変化し、全12種の天候や積雪量の増加がリアルタイムに反映されます
+                          {isJa
+                            ? '場所設定に応じて都市部・郊外平原・山岳部に地形が変化し、全12種の天候や積雪量の増加がリアルタイムに反映されます'
+                            : 'Terrain adapts to city, plains, or mountain locations while 12 weather states and snow depth update in real time'}
                         </p>
                       </div>
                       <button
@@ -2366,14 +3022,20 @@ export function SettingsApp() {
                             : 'bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-200 border border-cyan-400/30'
                         }`}
                       >
-                        {wallpaper === 'dynamic-world' && !selectedCustomId ? '✓ 適用中 (Dynamic World)' : 'この動的背景を適用'}
+                        {wallpaper === 'dynamic-world' && !selectedCustomId
+                          ? isJa
+                            ? '✓ 適用中'
+                            : '✓ Active'
+                          : isJa
+                          ? 'この動的背景を適用'
+                          : 'Apply Wallpaper'}
                       </button>
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1 text-xs">
                       <div>
                         <label className="block text-[10px] opacity-65 mb-1 font-semibold">
-                          📍 場所設定 (Location)
+                          {isJa ? '📍 場所設定' : '📍 Location'}
                         </label>
                         <select
                           value={dynWorldCfg.locationId}
@@ -2388,7 +3050,7 @@ export function SettingsApp() {
                         >
                           {DYNAMIC_LOCATION_PRESETS.map((p) => (
                             <option key={p.id} value={p.id}>
-                              {p.labelJa}
+                              {isJa ? p.labelJa : p.labelEn}
                             </option>
                           ))}
                         </select>
@@ -2401,7 +3063,7 @@ export function SettingsApp() {
                               setWallpaper('dynamic-world');
                               updateDynWorld({ customLocationName: e.target.value });
                             }}
-                            placeholder="例: さいたま / 渋谷 / 軽井沢..."
+                            placeholder={isJa ? '例: さいたま / 渋谷 / 軽井沢...' : 'e.g. Tokyo, Seattle, Zurich...'}
                             className={`mt-1.5 w-full p-1.5 rounded-lg text-xs border outline-none ${
                               isLight ? 'bg-white border-slate-300 text-slate-900' : 'bg-black/40 border-white/15 text-white'
                             }`}
@@ -2411,7 +3073,7 @@ export function SettingsApp() {
 
                       <div>
                         <label className="block text-[10px] opacity-65 mb-1 font-semibold">
-                          🏞️ 地形・街並みスタイル (Terrain)
+                          {isJa ? '🏞️ 地形・街並みスタイル' : '🏞️ Terrain Style'}
                         </label>
                         <select
                           value={dynWorldCfg.terrainType}
@@ -2426,16 +3088,16 @@ export function SettingsApp() {
                             isLight ? 'bg-white border-slate-300 text-slate-900' : 'bg-black/40 border-white/15 text-white'
                           }`}
                         >
-                          <option value="auto">🔄 場所から自動判定</option>
-                          <option value="suburban-plains">🌾 埼玉・郊外平原 (遠い山と広い原)</option>
-                          <option value="urban">🏙️ 都市部 (高層ビル・密集住宅)</option>
-                          <option value="mountain">⛰️ 山岳部 (連なる山々・森林)</option>
+                          <option value="auto">{isJa ? '🔄 場所から自動判定' : '🔄 Auto by Location'}</option>
+                          <option value="suburban-plains">{isJa ? '🌾 埼玉・郊外平原' : '🌾 Suburban Plains'}</option>
+                          <option value="urban">{isJa ? '🏙️ 都市部（高層ビル・街並み）' : '🏙️ Urban Skyline'}</option>
+                          <option value="mountain">{isJa ? '⛰️ 山岳部（連なる山々）' : '⛰️ Mountainous Peaks'}</option>
                         </select>
                       </div>
 
                       <div>
                         <label className="block text-[10px] opacity-65 mb-1 font-semibold">
-                          🌦️ 天候 (Weather — 全12種 + 自動連動)
+                          {isJa ? '🌦️ 天候（全12種・自動連動）' : '🌦️ Weather (12 Modes & Auto Sync)'}
                         </label>
                         <select
                           value={dynWorldCfg.weather}
@@ -2456,19 +3118,19 @@ export function SettingsApp() {
                             isLight ? 'bg-white border-slate-300 text-slate-900' : 'bg-black/40 border-white/15 text-white'
                           }`}
                         >
-                          <option value="auto">🔄 現地の天気に自動連動</option>
-                          <option value="Sunny">☀️ 快晴 (Sunny)</option>
-                          <option value="PartlyCloudy">🌤️ 晴れ時々曇り (Partly Cloudy)</option>
-                          <option value="Cloudy">☁️ 曇天 (Cloudy)</option>
-                          <option value="LightRain">🌦️ 小雨・霧雨 (Light Rain)</option>
-                          <option value="Rainy">🌧️ 雨 (Rainy)</option>
-                          <option value="HeavyRain">⛈️ 豪雨・暴風雨 (Heavy Rain)</option>
-                          <option value="Thunderstorm">⚡ 雷雨・稲妻 (Thunderstorm)</option>
-                          <option value="Fog">🌫️ 霧・濃霧 (Fog)</option>
-                          <option value="Snow">❄️ 雪 (Snow)</option>
-                          <option value="HeavySnow">🌨️ 大雪・吹雪 (Heavy Snow)</option>
-                          <option value="Sunshower">🌈 天気雨・虹 (Sunshower)</option>
-                          <option value="Aurora">🌌 オーロラ (Aurora)</option>
+                          <option value="auto">{isJa ? '🔄 現地の天気に自動連動' : '🔄 Auto Live Weather'}</option>
+                          <option value="Sunny">{isJa ? '☀️ 快晴' : '☀️ Sunny'}</option>
+                          <option value="PartlyCloudy">{isJa ? '🌤️ 晴れ時々曇り' : '🌤️ Partly Cloudy'}</option>
+                          <option value="Cloudy">{isJa ? '☁️ 曇天' : '☁️ Cloudy'}</option>
+                          <option value="LightRain">{isJa ? '🌦️ 小雨・霧雨' : '🌦️ Light Rain'}</option>
+                          <option value="Rainy">{isJa ? '🌧️ 雨' : '🌧️ Rainy'}</option>
+                          <option value="HeavyRain">{isJa ? '⛈️ 豪雨・暴風雨' : '⛈️ Heavy Rain'}</option>
+                          <option value="Thunderstorm">{isJa ? '⚡ 雷雨・稲妻' : '⚡ Thunderstorm'}</option>
+                          <option value="Fog">{isJa ? '🌫️ 霧・濃霧' : '🌫️ Fog'}</option>
+                          <option value="Snow">{isJa ? '❄️ 雪' : '❄️ Snow'}</option>
+                          <option value="HeavySnow">{isJa ? '🌨️ 大雪・吹雪' : '🌨️ Heavy Snow'}</option>
+                          <option value="Sunshower">{isJa ? '🌈 天気雨・虹' : '🌈 Sunshower & Rainbow'}</option>
+                          <option value="Aurora">{isJa ? '🌌 オーロラ' : '🌌 Aurora'}</option>
                         </select>
                       </div>
                     </div>
@@ -2476,7 +3138,7 @@ export function SettingsApp() {
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1 text-xs">
                       <div>
                         <label className="block text-[10px] opacity-65 mb-1 font-semibold">
-                          ❄️ 積雪量 ({Math.round(dynWorldCfg.snowAccumulation)}%)
+                          {isJa ? `❄️ 積雪量 (${Math.round(dynWorldCfg.snowAccumulation)}%)` : `❄️ Snow Depth (${Math.round(dynWorldCfg.snowAccumulation)}%)`}
                         </label>
                         <div className="flex items-center gap-2">
                           <input
@@ -2503,13 +3165,21 @@ export function SettingsApp() {
                             }}
                             className="px-2 py-1 rounded bg-white/10 hover:bg-white/20 text-[10px] font-mono font-bold"
                           >
-                            {dynWorldCfg.snowAccumulation >= 80 ? '除雪' : '豪雪'}
+                            {dynWorldCfg.snowAccumulation >= 80
+                              ? isJa
+                                ? '除雪'
+                                : 'Clear'
+                              : isJa
+                              ? '豪雪'
+                              : 'Deep'}
                           </button>
                         </div>
                       </div>
 
                       <div>
-                        <label className="block text-[10px] opacity-65 mb-1 font-semibold">季節 (Season)</label>
+                        <label className="block text-[10px] opacity-65 mb-1 font-semibold">
+                          {isJa ? '季節' : 'Season'}
+                        </label>
                         <select
                           value={dynWorldCfg.season}
                           onChange={(e) => {
@@ -2521,17 +3191,19 @@ export function SettingsApp() {
                             isLight ? 'bg-white border-slate-300 text-slate-900' : 'bg-black/40 border-white/15 text-white'
                           }`}
                         >
-                          <option value="auto">自動 (現在の月)</option>
-                          <option value="spring">春 (桜吹雪)</option>
-                          <option value="summer">夏 (新緑・蛍)</option>
-                          <option value="autumn">秋 (紅葉・落ち葉)</option>
-                          <option value="winter">冬 (銀世界・雪)</option>
+                          <option value="auto">{isJa ? '自動（現在の月）' : 'Auto (Current Month)'}</option>
+                          <option value="spring">{isJa ? '春（桜吹雪）' : 'Spring (Sakura)'}</option>
+                          <option value="summer">{isJa ? '夏（新緑・蛍）' : 'Summer (Lush)'}</option>
+                          <option value="autumn">{isJa ? '秋（紅葉・落ち葉）' : 'Autumn (Foliage)'}</option>
+                          <option value="winter">{isJa ? '冬（銀世界・雪）' : 'Winter (Snow)'}</option>
                         </select>
                       </div>
 
                       <div>
                         <label className="block text-[10px] opacity-65 mb-1 font-semibold">
-                          風速 ({dynWorldCfg.windSpeedMs.toFixed(1)} m/s) / 風向 ({dynWorldCfg.windDirection})
+                          {isJa
+                            ? `風速 (${dynWorldCfg.windSpeedMs.toFixed(1)} m/s) / 風向 (${dynWorldCfg.windDirection})`
+                            : `Wind (${dynWorldCfg.windSpeedMs.toFixed(1)} m/s · ${dynWorldCfg.windDirection})`}
                         </label>
                         <div className="flex items-center gap-1.5">
                           <input
@@ -2563,7 +3235,7 @@ export function SettingsApp() {
 
                       <div>
                         <label className="block text-[10px] opacity-65 mb-1 font-semibold">
-                          時間帯 (Time of Day)
+                          {isJa ? '時間帯' : 'Time of Day'}
                         </label>
                         <select
                           value={dynWorldCfg.timeOfDay}
@@ -2576,30 +3248,34 @@ export function SettingsApp() {
                             isLight ? 'bg-white border-slate-300 text-slate-900' : 'bg-black/40 border-white/15 text-white'
                           }`}
                         >
-                          <option value="auto">自動 (現在時刻連動)</option>
-                          <option value="dawn">🌅 夜明け・朝焼け</option>
-                          <option value="day">☀️ 昼 (青空)</option>
-                          <option value="dusk">🌇 夕暮れ (サンセット)</option>
-                          <option value="night">🌙 夜・星空</option>
+                          <option value="auto">{isJa ? '自動（現在時刻連動）' : 'Auto (Live Clock)'}</option>
+                          <option value="dawn">{isJa ? '🌅 夜明け・朝焼け' : '🌅 Dawn'}</option>
+                          <option value="day">{isJa ? '☀️ 昼（青空）' : '☀️ Daytime'}</option>
+                          <option value="dusk">{isJa ? '🌇 夕暮れ' : '🌇 Sunset'}</option>
+                          <option value="night">{isJa ? '🌙 夜・星空' : '🌙 Night'}</option>
                         </select>
                       </div>
                     </div>
                   </div>
 
-                  {/* 0B. Bing Daily Nature Wallpaper Studio (Desktop Background & Lock Screen) */}
+                  {/* 0B. Bing Daily Nature Wallpaper Studio */}
                   <div className={`${cardSurfaceClass} p-4 space-y-3.5 border border-emerald-400/30`}>
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <div className="flex items-center gap-2">
                           <span className="px-2 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[10px] font-mono font-bold">
-                            BING DAILY
+                            {isJa ? '日替わり自然' : 'BING DAILY'}
                           </span>
                           <h3 className="text-[13px] font-bold tracking-tight">
-                            Bing 日替わり自然壁紙 (デスクトップ背景 & ロック画面対応)
+                            {isJa
+                              ? 'Bing 日替わり自然壁紙（デスクトップ背景・ロック画面対応）'
+                              : 'Bing Daily Nature Wallpapers (Desktop & Lock Screen)'}
                           </h3>
                         </div>
                         <p className="text-[11px] opacity-65 mt-0.5">
-                          GitHub Pages や script.google.com でも直接表示できるマルチCDN構成。デスクトップ背景にもロック画面にもワンクリックで設定できます。
+                          {isJa
+                            ? 'マルチCDN構成で安定表示でき、デスクトップ背景にもロック画面にもワンクリックで設定できます。'
+                            : 'Reliable multi-CDN gallery ready to apply to your desktop or lock screen in one click.'}
                         </p>
                       </div>
                       <div className="flex items-center gap-2">
@@ -2610,8 +3286,10 @@ export function SettingsApp() {
                             setSelectedCustomId(null);
                             setWallpaper('bing');
                             addNotification({
-                              title: 'Desktop Wallpaper',
-                              message: 'デスクトップ背景を「Bing 日替わり自然壁紙」に設定しました。',
+                              title: isJa ? 'デスクトップ壁紙' : 'Desktop Wallpaper',
+                              message: isJa
+                                ? 'デスクトップ背景を「Bing 日替わり自然壁紙」に設定しました。'
+                                : 'Set desktop background to Bing Daily Nature.',
                             });
                           }}
                           className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
@@ -2621,8 +3299,12 @@ export function SettingsApp() {
                           }`}
                         >
                           {wallpaper === 'bing' && !selectedCustomId
-                            ? '✓ デスクトップ適用中'
-                            : 'デスクトップ背景に適用'}
+                            ? isJa
+                              ? '✓ デスクトップ適用中'
+                              : '✓ Desktop Active'
+                            : isJa
+                            ? 'デスクトップ背景に適用'
+                            : 'Set as Desktop'}
                         </button>
                         <button
                           type="button"
@@ -2630,8 +3312,10 @@ export function SettingsApp() {
                             playSound('click');
                             updateLockWallpaper({ mode: 'bing', bingIndex: desktopBingIdx });
                             addNotification({
-                              title: 'Lock Screen',
-                              message: 'ロック画面の壁紙を「Bing 日替わり自然壁紙」に設定しました。',
+                              title: isJa ? 'ロック画面' : 'Lock Screen',
+                              message: isJa
+                                ? 'ロック画面の壁紙を「Bing 日替わり自然壁紙」に設定しました。'
+                                : 'Set lock screen wallpaper to Bing Daily Nature.',
                             });
                           }}
                           className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
@@ -2640,7 +3324,13 @@ export function SettingsApp() {
                               : 'bg-white/10 hover:bg-white/15 text-white/85 border border-white/15'
                           }`}
                         >
-                          {lockWallCfg.mode === 'bing' ? '✓ ロック画面適用中' : 'ロック画面にも適用'}
+                          {lockWallCfg.mode === 'bing'
+                            ? isJa
+                              ? '✓ ロック画面適用中'
+                              : '✓ Lock Screen Active'
+                            : isJa
+                            ? 'ロック画面にも適用'
+                            : 'Set as Lock Screen'}
                         </button>
                       </div>
                     </div>
@@ -2662,7 +3352,7 @@ export function SettingsApp() {
                           >
                             <img
                               src={item.rawUrl || item.url}
-                              alt={item.title}
+                              alt={isJa ? item.title : item.titleEn || item.title}
                               referrerPolicy="no-referrer"
                               onError={(e) => {
                                 const imgEl = e.currentTarget;
@@ -2683,12 +3373,12 @@ export function SettingsApp() {
                               <div className="flex items-center gap-1">
                                 {isDesktopActive && (
                                   <span className="px-1.5 py-0.5 rounded bg-[var(--os-accent)] text-black text-[9px] font-bold">
-                                    Desktop
+                                    {isJa ? 'デスクトップ' : 'Desktop'}
                                   </span>
                                 )}
                                 {isLockActive && (
                                   <span className="px-1.5 py-0.5 rounded bg-cyan-400 text-slate-950 text-[9px] font-bold">
-                                    Lock
+                                    {isJa ? 'ロック' : 'Lock'}
                                   </span>
                                 )}
                               </div>
@@ -2696,7 +3386,7 @@ export function SettingsApp() {
 
                             <div className="relative z-10 space-y-1.5">
                               <div className="text-[11px] font-bold text-white truncate drop-shadow">
-                                {item.title}
+                                {isJa ? item.title : item.titleEn || item.title}
                               </div>
                               <div className="flex items-center gap-1">
                                 <button
@@ -2710,7 +3400,7 @@ export function SettingsApp() {
                                   }}
                                   className="flex-1 py-1 px-1.5 rounded bg-white/20 hover:bg-[var(--os-accent)] hover:text-black text-white text-[10px] font-bold transition cursor-pointer"
                                 >
-                                  デスクトップに設定
+                                  {isJa ? 'デスクトップに設定' : 'Desktop'}
                                 </button>
                                 <button
                                   type="button"
@@ -2719,9 +3409,9 @@ export function SettingsApp() {
                                     updateLockWallpaper({ mode: 'bing', bingIndex: idx });
                                   }}
                                   className="py-1 px-2 rounded bg-black/60 hover:bg-cyan-400 hover:text-slate-950 text-cyan-200 text-[10px] font-bold transition cursor-pointer"
-                                  title="ロック画面に設定"
+                                  title={isJa ? 'ロック画面に設定' : 'Set as Lock Screen'}
                                 >
-                                  ロック画面
+                                  {isJa ? 'ロック画面' : 'Lock'}
                                 </button>
                               </div>
                             </div>
@@ -2737,14 +3427,16 @@ export function SettingsApp() {
                       <div>
                         <div className="flex items-center gap-2">
                           <span className="px-2 py-0.5 rounded-md bg-sky-500/20 border border-sky-400/40 text-sky-300 text-[10px] font-mono font-bold">
-                            LOCK SCREEN
+                            {isJa ? 'ロック画面' : 'LOCK SCREEN'}
                           </span>
                           <h3 className="text-[13px] font-bold tracking-tight">
-                            ロック画面の壁紙設定 (Lock Screen Wallpaper)
+                            {isJa ? 'ロック画面の壁紙設定' : 'Lock Screen Wallpaper'}
                           </h3>
                         </div>
                         <p className="text-[11px] opacity-65 mt-0.5">
-                          ロック画面の背景を「Bing 日替わり自然壁紙」「デスクトップ背景と同期」「システム壁紙プリセット」「3D 深度テーマ」「カスタム画像」から自由に変更できます
+                          {isJa
+                            ? 'ロック画面の背景を「Bing 日替わり」「デスクトップ同期」「プリセット」「3D 深度テーマ」「カスタム画像」から設定できます'
+                            : 'Choose Bing Daily, Desktop Sync, System Presets, 3D Depth Mountain, or a Custom Image for your lock screen'}
                         </p>
                       </div>
                       <button
@@ -2753,18 +3445,18 @@ export function SettingsApp() {
                         className="px-3 py-1.5 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/30 text-sky-200 text-xs font-bold transition cursor-pointer flex items-center gap-1.5"
                       >
                         <Icon name="Lock" size={13} />
-                        <span>ロック画面をプレビュー</span>
+                        <span>{isJa ? 'ロック画面をプレビュー' : 'Preview Lock Screen'}</span>
                       </button>
                     </div>
 
                     <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
                       {(
                         [
-                          { id: 'bing' as LockWallpaperMode, label: '🏞️ Bing 日替わり', sub: '自然風景 (6枚)' },
-                          { id: 'sync-desktop' as LockWallpaperMode, label: '🖥️ デスクトップ同期', sub: '同じ壁紙を使用' },
-                          { id: 'preset' as LockWallpaperMode, label: '🎨 プリセット壁紙', sub: 'システム壁紙' },
-                          { id: 'depth' as LockWallpaperMode, label: '🏔️ 3D 深度山岳', sub: 'グラデーション' },
-                          { id: 'custom' as LockWallpaperMode, label: '🖼️ カスタム画像', sub: '好きな画像を設定' },
+                          { id: 'bing' as LockWallpaperMode, labelJa: '🏞️ Bing 日替わり', labelEn: '🏞️ Bing Daily', subJa: '自然風景 (6枚)', subEn: '6 Nature Photos' },
+                          { id: 'sync-desktop' as LockWallpaperMode, labelJa: '🖥️ デスクトップ同期', labelEn: '🖥️ Sync Desktop', subJa: '同じ壁紙を使用', subEn: 'Mirror Desktop' },
+                          { id: 'preset' as LockWallpaperMode, labelJa: '🎨 プリセット壁紙', labelEn: '🎨 System Preset', subJa: 'システム壁紙', subEn: 'Built-in Gradients' },
+                          { id: 'depth' as LockWallpaperMode, labelJa: '🏔️ 3D 深度山岳', labelEn: '🏔️ 3D Depth', subJa: 'グラデーション', subEn: 'Layered Ridge' },
+                          { id: 'custom' as LockWallpaperMode, labelJa: '🖼️ カスタム画像', labelEn: '🖼️ Custom Image', subJa: '好きな画像を設定', subEn: 'Upload Photo' },
                         ] as const
                       ).map((m) => {
                         const active = lockWallCfg.mode === m.id;
@@ -2784,9 +3476,9 @@ export function SettingsApp() {
                                 : 'bg-white/5 hover:bg-white/10 text-white border-white/10'
                             }`}
                           >
-                            <div className="text-xs font-bold">{m.label}</div>
+                            <div className="text-xs font-bold">{isJa ? m.labelJa : m.labelEn}</div>
                             <div className={`text-[10px] mt-0.5 ${active ? 'opacity-85' : 'opacity-55'}`}>
-                              {m.sub}
+                              {isJa ? m.subJa : m.subEn}
                             </div>
                           </button>
                         );
@@ -2796,7 +3488,9 @@ export function SettingsApp() {
                     {lockWallCfg.mode === 'preset' && (
                       <div className="pt-2 border-t border-white/10">
                         <label className="block text-[11px] font-bold mb-2 opacity-80">
-                          ロック画面に表示するシステム壁紙プリセットを選択:
+                          {isJa
+                            ? 'ロック画面に表示するシステム壁紙プリセットを選択:'
+                            : 'Select a System Wallpaper preset for the Lock Screen:'}
                         </label>
                         <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
                           {WALLPAPER_KEYS.map((k) => {
@@ -2821,7 +3515,7 @@ export function SettingsApp() {
                                   style={{ color: '#ffffff', textShadow: '0 1px 3px rgba(0,0,0,0.9)' }}
                                   className="text-[10px] font-bold truncate"
                                 >
-                                  {wp?.label || k}
+                                  {getWallpaperLabel(k, isJa)}
                                 </span>
                               </button>
                             );
@@ -2833,15 +3527,17 @@ export function SettingsApp() {
                     {lockWallCfg.mode === 'depth' && (
                       <div className="pt-2 border-t border-white/10">
                         <label className="block text-[11px] font-bold mb-2 opacity-80">
-                          ロック画面の 3D 深度マウンテン背景テーマを選択:
+                          {isJa
+                            ? 'ロック画面の 3D 深度マウンテン背景テーマを選択:'
+                            : 'Select Lock Screen 3D Depth Mountain theme:'}
                         </label>
                         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
                           {(
                             [
-                              { id: 'alpine', label: '🏔️ Alpine Ridge (蒼氷)' },
-                              { id: 'aurora', label: '🌌 Aurora Crest (極光)' },
-                              { id: 'cyber-arch', label: '🔮 Cyber Arch (紫電)' },
-                              { id: 'golden-dusk', label: '🌇 Golden Dusk (黄金)' },
+                              { id: 'alpine', labelJa: '🏔️ アルパイン・蒼氷', labelEn: '🏔️ Alpine Ridge' },
+                              { id: 'aurora', labelJa: '🌌 オーロラ・極光', labelEn: '🌌 Aurora Crest' },
+                              { id: 'cyber-arch', labelJa: '🔮 サイバーアーク・紫電', labelEn: '🔮 Cyber Arch' },
+                              { id: 'golden-dusk', labelJa: '🌇 ゴールデン・夕凪', labelEn: '🌇 Golden Dusk' },
                             ] as const
                           ).map((sc) => (
                             <button
@@ -2857,7 +3553,7 @@ export function SettingsApp() {
                                   : 'bg-white/5 hover:bg-white/10 border-white/10'
                               }`}
                             >
-                              {sc.label}
+                              {isJa ? sc.labelJa : sc.labelEn}
                             </button>
                           ))}
                         </div>
@@ -2869,15 +3565,19 @@ export function SettingsApp() {
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="text-[11px] opacity-80">
                             {lockWallCfg.customImageUrl
-                              ? `現在のロック画面画像: ${lockWallCfg.customImageName || 'カスタム画像'}`
-                              : 'ロック画面用の画像をアップロードするか、下のカスタム壁紙から選択してください'}
+                              ? isJa
+                                ? `現在のロック画面画像: ${lockWallCfg.customImageName || 'カスタム画像'}`
+                                : `Current lock screen photo: ${lockWallCfg.customImageName || 'Custom Photo'}`
+                              : isJa
+                              ? 'ロック画面用の画像をアップロードするか、下のカスタム壁紙から選択してください'
+                              : 'Upload an image for the lock screen or choose from your custom wallpapers below'}
                           </span>
                           <button
                             type="button"
                             onClick={() => lockWallpaperInputRef.current?.click()}
                             className="px-3 py-1.5 rounded-xl bg-[var(--os-accent)] text-black text-xs font-bold shadow hover:brightness-110 cursor-pointer"
                           >
-                            ロック画面用の画像をアップロード
+                            {isJa ? 'ロック画面用の画像をアップロード' : 'Upload Lock Screen Image'}
                           </button>
                           <input
                             ref={lockWallpaperInputRef}
@@ -2928,7 +3628,7 @@ export function SettingsApp() {
                     <div className="flex items-center justify-between mb-3">
                       <div>
                         <h3 className="text-[13px] font-bold tracking-tight">
-                          {isJa ? 'システム壁紙・Golden Sparkle' : 'System Wallpapers & Golden Sparkle'}
+                          {isJa ? 'システム壁紙コレクション' : 'System Wallpapers'}
                         </h3>
                         <p className="text-[11px] opacity-50 mt-0.5">
                           {isJa
@@ -2990,7 +3690,7 @@ export function SettingsApp() {
                               style={{ color: '#ffffff', textShadow: '0 1px 4px rgba(0,0,0,0.85)' }}
                               className="relative z-10 text-xs font-bold truncate"
                             >
-                              {wp?.label || k}
+                              {getWallpaperLabel(k, isJa)}
                             </div>
                           </button>
                         );
@@ -3002,15 +3702,21 @@ export function SettingsApp() {
                   <div className={`pt-5 border-t space-y-3 ${isLight ? 'border-slate-300' : 'border-white/10'}`}>
                     <div className="flex items-center justify-between">
                       <div>
-                        <h3 className="text-xs font-bold">カスタム壁紙のアップロード (Custom Image Wallpaper)</h3>
-                        <p className="text-[11px] opacity-60">お好みの画像ファイルをデスクトップ壁紙として追加・選択します</p>
+                        <h3 className="text-xs font-bold">
+                          {isJa ? 'カスタム壁紙のアップロード' : 'Upload Custom Wallpaper'}
+                        </h3>
+                        <p className="text-[11px] opacity-60">
+                          {isJa
+                            ? 'お好みの画像ファイルをデスクトップ壁紙として追加・選択します'
+                            : 'Add and select your own image files as desktop backgrounds'}
+                        </p>
                       </div>
                       <button
                         type="button"
                         onClick={() => fileInputRef.current?.click()}
                         className="px-3.5 py-1.5 bg-[var(--os-accent)] text-black text-xs font-bold shadow hover:brightness-110"
                       >
-                        画像をアップロード
+                        {isJa ? '画像をアップロード' : 'Upload Image'}
                       </button>
                       <input
                         ref={fileInputRef}
@@ -3047,7 +3753,7 @@ export function SettingsApp() {
                                   style={{ backgroundColor: 'rgba(0,0,0,0.65)', color: '#ffffff' }}
                                   className="text-[10px] font-bold px-2 py-0.5"
                                 >
-                                  CUSTOM
+                                  {isJa ? 'カスタム' : 'CUSTOM'}
                                 </span>
                                 {isSelected && (
                                   <span
@@ -3076,10 +3782,12 @@ export function SettingsApp() {
                     <div className="flex items-center justify-between">
                       <div>
                         <h3 className="text-xs font-bold">
-                          復刻デフォルト Live2D 壁紙 (Restored Default Live2D — 5 Signature Colors)
+                          {isJa ? '復刻デフォルト Live2D 壁紙（全5色）' : 'Restored Default Live2D Wallpapers (5 Colors)'}
                         </h3>
                         <p className="text-[11px] opacity-60">
-                          2つ前のバージョンのデフォルトだった Live2D シルクオーロラ壁紙（全5色）
+                          {isJa
+                            ? '過去の標準だった Live2D シルクオーロラ壁紙コレクション'
+                            : 'Classic signature Live2D silk aurora wallpaper presets'}
                         </p>
                       </div>
                       <ToggleSwitch checked={auroraParticles} onChange={setAuroraParticles} />
@@ -3123,7 +3831,7 @@ export function SettingsApp() {
                                 style={{ color: '#ffffff', textShadow: '0 1px 3px rgba(0,0,0,0.85)' }}
                                 className="text-xs font-bold"
                               >
-                                {p.label}
+                                {isJa ? p.labelJa : p.labelEn}
                               </span>
                               {selected && (
                                 <span
@@ -3138,7 +3846,7 @@ export function SettingsApp() {
                               style={{ color: 'rgba(255,255,255,0.88)', textShadow: '0 1px 3px rgba(0,0,0,0.85)' }}
                               className="relative z-10 text-[10px] line-clamp-1"
                             >
-                              {p.desc}
+                              {isJa ? p.descJa : p.descEn}
                             </span>
                           </button>
                         );
@@ -3146,9 +3854,13 @@ export function SettingsApp() {
                     </div>
 
                     <div className={`pt-4 border-t ${isLight ? 'border-slate-300/70' : 'border-white/[0.08]'}`}>
-                      <h3 className="text-xs font-bold">現行 2D ライブ壁紙コレクション (Current 10 Live Wallpapers)</h3>
+                      <h3 className="text-xs font-bold">
+                        {isJa ? '現行 2D ライブ壁紙コレクション' : 'Current 2D Live Wallpapers'}
+                      </h3>
                       <p className="text-[11px] opacity-60 mb-3">
-                        既存の 2D ライブ壁紙コレクションもすべてそのまま利用可能です
+                        {isJa
+                          ? '既存の 2D ライブ壁紙コレクションもすべてそのまま利用可能です'
+                          : 'Interactive 2D silk aurora and atmospheric live wallpapers'}
                       </p>
                     </div>
 
@@ -3190,7 +3902,7 @@ export function SettingsApp() {
                                 style={{ color: '#ffffff', textShadow: '0 1px 3px rgba(0,0,0,0.85)' }}
                                 className="text-xs font-bold"
                               >
-                                {p.label}
+                                {isJa ? p.labelJa : p.labelEn}
                               </span>
                               {selected && (
                                 <span
@@ -3205,21 +3917,23 @@ export function SettingsApp() {
                               style={{ color: 'rgba(255,255,255,0.88)', textShadow: '0 1px 3px rgba(0,0,0,0.85)' }}
                               className="relative z-10 text-[10px] line-clamp-1"
                             >
-                              {p.desc}
+                              {isJa ? p.descJa : p.descEn}
                             </span>
                           </button>
                         );
                       })}
                     </div>
 
-                    {/* 3B. Restored Classic 2D Live Wallpapers (8 Previous-Version Live Wallpapers) */}
+                    {/* 3B. Restored Classic 2D Live Wallpapers */}
                     <div className={`pt-4 border-t space-y-3 ${isLight ? 'border-slate-300/70' : 'border-white/[0.08]'}`}>
                       <div>
                         <h3 className="text-xs font-bold">
-                          旧バージョン復刻 2D ライブ壁紙 (Restored Classic 2D Live Wallpapers)
+                          {isJa ? 'クラシック 2D ライブ壁紙コレクション' : 'Restored Classic 2D Live Wallpapers'}
                         </h3>
                         <p className="text-[11px] opacity-60">
-                          前のバージョンまで搭載されていたボケ玉＆流れ星、レトロ太陽、深海、マトリックス、銀河渦、蛍の森などの2Dライブ壁紙
+                          {isJa
+                            ? '流れ星、レトロ太陽、深海、マトリックス、銀河渦、蛍の森などの復刻 2D ライブ壁紙'
+                            : 'Bokeh stars, retro synthwave sunset, deep sea, matrix, galaxy vortex, and firefly forest'}
                         </p>
                       </div>
 
@@ -3263,7 +3977,7 @@ export function SettingsApp() {
                                   style={{ color: '#ffffff', textShadow: '0 1px 3px rgba(0,0,0,0.85)' }}
                                   className="text-xs font-bold"
                                 >
-                                  {p.label}
+                                  {isJa ? p.labelJa : p.labelEn}
                                 </span>
                                 {selected && (
                                   <span
@@ -3278,7 +3992,7 @@ export function SettingsApp() {
                                 style={{ color: 'rgba(255,255,255,0.88)', textShadow: '0 1px 3px rgba(0,0,0,0.85)' }}
                                 className="relative z-10 text-[10px] line-clamp-1"
                               >
-                                {p.desc}
+                                {isJa ? p.descJa : p.descEn}
                               </span>
                             </button>
                           );
@@ -3290,10 +4004,12 @@ export function SettingsApp() {
                     <div className={`pt-4 border-t space-y-3 ${isLight ? 'border-slate-300/70' : 'border-white/[0.08]'}`}>
                       <div>
                         <h3 className="text-xs font-bold">
-                          旧バージョン復刻 3D 宇宙ブラックホール ＆ WebGL シェーダーライブ壁紙
+                          {isJa ? '3D 宇宙ブラックホール ＆ 3D シェーダー壁紙' : '3D Space Black Hole & WebGL Shaders'}
                         </h3>
                         <p className="text-[11px] opacity-60">
-                          Three.js レイマーチングによる 3D ブラックホール（全5プリセット）および Liquid Silk 3D シェーダー
+                          {isJa
+                            ? 'Three.js レイマーチングによる 3D ブラックホール（全5プリセット）と 3D シェーダー'
+                            : 'Ray-marched 3D black hole presets and WebGL plasma shader wallpapers'}
                         </p>
                       </div>
 
@@ -3342,7 +4058,7 @@ export function SettingsApp() {
                                   style={{ color: '#ffffff', textShadow: '0 1px 3px rgba(0,0,0,0.85)' }}
                                   className="text-xs font-bold"
                                 >
-                                  {sp.label}
+                                  {isJa ? sp.labelJa : sp.labelEn}
                                 </span>
                                 {selected && (
                                   <span
@@ -3357,7 +4073,7 @@ export function SettingsApp() {
                                 style={{ color: 'rgba(255,255,255,0.88)', textShadow: '0 1px 3px rgba(0,0,0,0.85)' }}
                                 className="relative z-10 text-[10px] line-clamp-1"
                               >
-                                {sp.desc}
+                                {isJa ? sp.descJa : sp.descEn}
                               </span>
                             </button>
                           );
@@ -3405,7 +4121,7 @@ export function SettingsApp() {
                                   style={{ color: '#ffffff', textShadow: '0 1px 3px rgba(0,0,0,0.85)' }}
                                   className="text-xs font-bold"
                                 >
-                                  3D Liquid Silk Shader
+                                  {isJa ? '3D 液体シルクシェーダー' : '3D Liquid Silk Shader'}
                                 </span>
                                 {selected && (
                                   <span
@@ -3420,7 +4136,9 @@ export function SettingsApp() {
                                 style={{ color: 'rgba(255,255,255,0.88)', textShadow: '0 1px 3px rgba(0,0,0,0.85)' }}
                                 className="relative z-10 text-[10px] line-clamp-1"
                               >
-                                WebGL 相対論的プラズマ＆フォトンリングシェーダー
+                                {isJa
+                                  ? 'WebGL 相対論的プラズマ＆フォトンリングシェーダー'
+                                  : 'Relativistic plasma & photon ring WebGL shader'}
                               </span>
                             </button>
                           );
@@ -3435,7 +4153,7 @@ export function SettingsApp() {
                         step={0.1}
                         value={auroraSpeed}
                         onChange={setAuroraSpeed}
-                        label="アニメーション流速 (Speed)"
+                        label={isJa ? 'アニメーション流速' : 'Animation Speed'}
                         valueText={`${auroraSpeed.toFixed(1)}x`}
                       />
                       <CustomSlider
@@ -3443,7 +4161,7 @@ export function SettingsApp() {
                         max={100}
                         value={auroraIntensity}
                         onChange={setAuroraIntensity}
-                        label="エフェクト輝度 (Intensity)"
+                        label={isJa ? 'エフェクト輝度' : 'Effect Intensity'}
                         valueText={`${auroraIntensity}%`}
                       />
                     </div>
@@ -3453,8 +4171,14 @@ export function SettingsApp() {
                   <div className={`pt-5 border-t space-y-4 ${isLight ? 'border-slate-300' : 'border-white/10'}`}>
                     <div className="flex items-center justify-between">
                       <div>
-                        <h3 className="text-xs font-bold">デスクトップグリッドスナップ</h3>
-                        <p className="text-[11px] opacity-60">アイコンをグリッドに沿って自動整列します</p>
+                        <h3 className="text-xs font-bold">
+                          {isJa ? 'デスクトップグリッドスナップ' : 'Desktop Grid Snap'}
+                        </h3>
+                        <p className="text-[11px] opacity-60">
+                          {isJa
+                            ? 'アイコンをグリッドに沿って自動整列します'
+                            : 'Snap desktop icons neatly to an invisible grid'}
+                        </p>
                       </div>
                       <div className="flex items-center gap-3">
                         <button
@@ -3464,7 +4188,7 @@ export function SettingsApp() {
                             isLight ? 'bg-slate-200 hover:bg-slate-300 text-slate-800' : 'bg-white/10 hover:bg-white/15 text-white'
                           }`}
                         >
-                          アイコン整列リセット
+                          {isJa ? 'アイコン整列リセット' : 'Reset Icon Layout'}
                         </button>
                         <ToggleSwitch checked={gridSnapEnabled} onChange={setGridSnapEnabled} />
                       </div>
@@ -3487,7 +4211,7 @@ export function SettingsApp() {
                               : 'bg-white/5 hover:bg-white/10 text-white'
                           }`}
                         >
-                          {DESKTOP_ICON_SIZE_PRESETS[sz].labelJa}
+                          {isJa ? DESKTOP_ICON_SIZE_PRESETS[sz].labelJa : DESKTOP_ICON_SIZE_PRESETS[sz].label}
                         </button>
                       ))}
                     </div>
@@ -3563,20 +4287,26 @@ export function SettingsApp() {
                           </p>
                         </div>
                         <span className="px-2.5 py-1 rounded-lg bg-cyan-500/20 text-cyan-400 font-mono text-xs font-bold">
-                          {autoLockMinutes === 0 ? 'オフ (無効)' : `${autoLockMinutes}分`}
+                          {autoLockMinutes === 0
+                            ? isJa
+                              ? 'オフ（無効）'
+                              : 'Off'
+                            : isJa
+                            ? `${autoLockMinutes}分`
+                            : `${autoLockMinutes} min`}
                         </span>
                       </div>
 
                       <div className="grid grid-cols-4 sm:grid-cols-8 gap-2 text-xs">
                         {[
-                          { m: 0, label: 'オフ' },
-                          { m: 1, label: '1分' },
-                          { m: 3, label: '3分' },
-                          { m: 5, label: '5分' },
-                          { m: 10, label: '10分' },
-                          { m: 15, label: '15分' },
-                          { m: 30, label: '30分' },
-                          { m: 60, label: '60分' },
+                          { m: 0, labelJa: 'オフ', labelEn: 'Off' },
+                          { m: 1, labelJa: '1分', labelEn: '1m' },
+                          { m: 3, labelJa: '3分', labelEn: '3m' },
+                          { m: 5, labelJa: '5分', labelEn: '5m' },
+                          { m: 10, labelJa: '10分', labelEn: '10m' },
+                          { m: 15, labelJa: '15分', labelEn: '15m' },
+                          { m: 30, labelJa: '30分', labelEn: '30m' },
+                          { m: 60, labelJa: '60分', labelEn: '60m' },
                         ].map((item) => (
                           <button
                             key={item.m}
@@ -3585,11 +4315,14 @@ export function SettingsApp() {
                               playSound('click');
                               setAutoLockMinutes(item.m);
                               addNotification({
-                                title: '自動ロック設定',
-                                message:
-                                  item.m === 0
+                                title: isJa ? '自動ロック設定' : 'Auto-Lock Timeout',
+                                message: isJa
+                                  ? item.m === 0
                                     ? '画面の自動ロックを「オフ」にしました。'
-                                    : `自動ロックまでの時間を「${item.m}分」に設定しました。`,
+                                    : `自動ロックまでの時間を「${item.m}分」に設定しました。`
+                                  : item.m === 0
+                                  ? 'Screen auto-lock disabled.'
+                                  : `Screen auto-lock set to ${item.m} min.`,
                               });
                             }}
                             className={`py-2.5 px-2 rounded-xl font-bold text-center transition cursor-pointer ${
@@ -3600,7 +4333,7 @@ export function SettingsApp() {
                                 : 'bg-white/5 hover:bg-white/10 text-white/80'
                             }`}
                           >
-                            {item.label}
+                            {isJa ? item.labelJa : item.labelEn}
                           </button>
                         ))}
                       </div>
@@ -3618,10 +4351,10 @@ export function SettingsApp() {
                             isLight ? 'bg-white border-slate-300 text-slate-900' : 'bg-black/40 border-white/15 text-white'
                           }`}
                         >
-                          <option value="hyperos3">GlassiumOS 5 Depth</option>
+                          <option value="hyperos3">{isJa ? 'Glassium 深度時計' : 'GlassiumOS 5 Depth'}</option>
                           <option value="windows-hello">Windows Hello</option>
-                          <option value="miuix">Minimal Clean</option>
-                          <option value="cosmic-liquid">Ambient Glass</option>
+                          <option value="miuix">{isJa ? 'ミニマルクリーン' : 'Minimal Clean'}</option>
+                          <option value="cosmic-liquid">{isJa ? 'アンビエントガラス' : 'Ambient Glass'}</option>
                         </select>
                       </div>
 
@@ -3636,11 +4369,11 @@ export function SettingsApp() {
                             isLight ? 'bg-white border-slate-300 text-slate-900' : 'bg-black/40 border-white/15 text-white'
                           }`}
                         >
-                          <option value="depth">3D Depth Clock</option>
-                          <option value="analog">Analog Clock</option>
-                          <option value="minimal">Minimal Line</option>
-                          <option value="vertical">Vertical Clock</option>
-                          <option value="cyber">Cyber HUD</option>
+                          <option value="depth">{isJa ? '3D 深度時計' : '3D Depth Clock'}</option>
+                          <option value="analog">{isJa ? 'アナログ時計' : 'Analog Clock'}</option>
+                          <option value="minimal">{isJa ? 'ミニマルライン' : 'Minimal Line'}</option>
+                          <option value="vertical">{isJa ? '縦型時計' : 'Vertical Clock'}</option>
+                          <option value="cyber">{isJa ? 'サイバーHUD' : 'Cyber HUD'}</option>
                         </select>
                       </div>
                     </div>
@@ -3649,7 +4382,7 @@ export function SettingsApp() {
                       <div className="flex items-center justify-between">
                         <div>
                           <label className="block text-xs font-semibold">
-                            {isJa ? 'ロック画面の壁紙モード (Lock Screen Wallpaper)' : 'Lock Screen Wallpaper Mode'}
+                            {isJa ? 'ロック画面の壁紙モード' : 'Lock Screen Wallpaper Mode'}
                           </label>
                           <p className="text-[11px] opacity-55">
                             {isJa
@@ -3662,17 +4395,17 @@ export function SettingsApp() {
                           onClick={() => setSystemSubView('display')}
                           className="text-[11px] font-bold text-cyan-400 hover:underline cursor-pointer"
                         >
-                          詳細なロック画面壁紙設定を開く →
+                          {isJa ? '詳細なロック画面壁紙設定を開く →' : 'Open Lock Screen Wallpaper Settings →'}
                         </button>
                       </div>
                       <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
                         {(
                           [
-                            { id: 'bing' as LockWallpaperMode, label: '🏞️ Bing自然' },
-                            { id: 'sync-desktop' as LockWallpaperMode, label: '🖥️ デスクトップ同期' },
-                            { id: 'preset' as LockWallpaperMode, label: '🎨 プリセット' },
-                            { id: 'depth' as LockWallpaperMode, label: '🏔️ 3D深度山岳' },
-                            { id: 'custom' as LockWallpaperMode, label: '🖼️ カスタム画像' },
+                            { id: 'bing' as LockWallpaperMode, labelJa: '🏞️ Bing 自然', labelEn: '🏞️ Bing Nature' },
+                            { id: 'sync-desktop' as LockWallpaperMode, labelJa: '🖥️ デスクトップ同期', labelEn: '🖥️ Sync Desktop' },
+                            { id: 'preset' as LockWallpaperMode, labelJa: '🎨 プリセット', labelEn: '🎨 Preset' },
+                            { id: 'depth' as LockWallpaperMode, labelJa: '🏔️ 3D 深度山岳', labelEn: '🏔️ 3D Depth' },
+                            { id: 'custom' as LockWallpaperMode, labelJa: '🖼️ カスタム画像', labelEn: '🖼️ Custom' },
                           ] as const
                         ).map((m) => (
                           <button
@@ -3690,7 +4423,7 @@ export function SettingsApp() {
                                 : 'bg-white/5 hover:bg-white/10'
                             }`}
                           >
-                            {m.label}
+                            {isJa ? m.labelJa : m.labelEn}
                           </button>
                         ))}
                       </div>
@@ -3701,20 +4434,29 @@ export function SettingsApp() {
                         {isJa ? 'スリープ背景テーマ' : 'Sleep Background'}
                       </label>
                       <div className="grid grid-cols-3 gap-2 text-xs">
-                        {(['aurora', 'void', 'matrix', 'galaxy', 'retro', 'wallpaper'] as SleepBackground[]).map((bg) => (
+                        {(
+                          [
+                            { id: 'aurora' as SleepBackground, labelJa: 'オーロラ', labelEn: 'Aurora' },
+                            { id: 'void' as SleepBackground, labelJa: 'ヴォイド', labelEn: 'Void' },
+                            { id: 'matrix' as SleepBackground, labelJa: 'マトリックス', labelEn: 'Matrix' },
+                            { id: 'galaxy' as SleepBackground, labelJa: 'ギャラクシー', labelEn: 'Galaxy' },
+                            { id: 'retro' as SleepBackground, labelJa: 'レトロ', labelEn: 'Retro' },
+                            { id: 'wallpaper' as SleepBackground, labelJa: '壁紙連動', labelEn: 'Wallpaper' },
+                          ] as const
+                        ).map((bg) => (
                           <button
-                            key={bg}
+                            key={bg.id}
                             type="button"
-                            onClick={() => setSleepBackground(bg)}
-                            className={`p-2.5 rounded-xl text-center capitalize transition ${
-                              sleepBackground === bg
+                            onClick={() => setSleepBackground(bg.id)}
+                            className={`p-2.5 rounded-xl text-center transition ${
+                              sleepBackground === bg.id
                                 ? 'bg-[var(--os-accent)] text-black font-bold'
                                 : isLight
                                 ? 'bg-slate-200/70 hover:bg-slate-300/70'
                                 : 'bg-white/5 hover:bg-white/10'
                             }`}
                           >
-                            {bg}
+                            {isJa ? bg.labelJa : bg.labelEn}
                           </button>
                         ))}
                       </div>
@@ -3725,20 +4467,26 @@ export function SettingsApp() {
                         {isJa ? '時計の配置場所' : 'Clock Position'}
                       </label>
                       <div className="grid grid-cols-3 gap-2 text-xs">
-                        {(['top', 'center', 'bottom'] as ClockPosition[]).map((pos) => (
+                        {(
+                          [
+                            { id: 'top' as ClockPosition, labelJa: '上', labelEn: 'Top' },
+                            { id: 'center' as ClockPosition, labelJa: '中央', labelEn: 'Center' },
+                            { id: 'bottom' as ClockPosition, labelJa: '下', labelEn: 'Bottom' },
+                          ] as const
+                        ).map((pos) => (
                           <button
-                            key={pos}
+                            key={pos.id}
                             type="button"
-                            onClick={() => setClockPosition(pos)}
-                            className={`p-2.5 rounded-xl text-center uppercase font-mono transition ${
-                              clockPosition === pos
+                            onClick={() => setClockPosition(pos.id)}
+                            className={`p-2.5 rounded-xl text-center font-mono transition ${
+                              clockPosition === pos.id
                                 ? 'bg-[var(--os-accent)] text-black font-bold'
                                 : isLight
                                 ? 'bg-slate-200/70 hover:bg-slate-300/70'
                                 : 'bg-white/5 hover:bg-white/10'
                             }`}
                           >
-                            {pos}
+                            {isJa ? pos.labelJa : pos.labelEn}
                           </button>
                         ))}
                       </div>
@@ -4027,31 +4775,43 @@ export function SettingsApp() {
                           <div>
                             <div className="flex items-center gap-2">
                               <span className="text-[13px] font-bold tracking-tight">
-                                {isJa
-                                  ? '外観モード (ダーク / ライト / 動的 / OS連動 / 時間連動)'
-                                  : 'Appearance Mode (Dark / Light / Dynamic / OS Sync / Time Sync)'}
+                                {isJa ? '外観モード' : 'Appearance Mode'}
                               </span>
                               <span className="px-2 py-0.5 rounded-full bg-white/10 text-[10px] font-mono opacity-85">
-                                現在:{' '}
+                                {isJa ? '現在: ' : 'Current: '}
                                 {themeMode === 'dynamic'
-                                  ? `動的・自動 (${isWallpaperBright ? '白ベース＋背景色' : '黒ベース＋背景色'})`
+                                  ? isJa
+                                    ? `動的・自動（${isWallpaperBright ? '白ベース＋背景色' : '黒ベース＋背景色'}）`
+                                    : `Dynamic Auto (${isWallpaperBright ? 'Light Tint' : 'Dark Tint'})`
                                   : themeMode === 'dynamic-dark'
-                                  ? '動的 (黒ベース固定)'
+                                  ? isJa
+                                    ? '動的（黒ベース固定）'
+                                    : 'Dynamic (Dark Base)'
                                   : themeMode === 'dynamic-light'
-                                  ? '動的 (白ベース固定)'
+                                  ? isJa
+                                    ? '動的（白ベース固定）'
+                                    : 'Dynamic (Light Base)'
                                   : themeMode === 'system'
-                                  ? `OS連動 (${theme === 'dark' ? 'ダーク' : 'ライト'})`
+                                  ? isJa
+                                    ? `OS連動（${theme === 'dark' ? 'ダーク' : 'ライト'}）`
+                                    : `OS Sync (${theme === 'dark' ? 'Dark' : 'Light'})`
                                   : themeMode === 'sunset-sunrise'
-                                  ? `時間連動 (${theme === 'dark' ? '夜:ダーク' : '昼:ライト'})`
+                                  ? isJa
+                                    ? `時間連動（${theme === 'dark' ? '夜: ダーク' : '昼: ライト'}）`
+                                    : `Time Sync (${theme === 'dark' ? 'Night: Dark' : 'Day: Light'})`
                                   : theme === 'dark'
-                                  ? 'ダーク'
-                                  : 'ライト'}
+                                  ? isJa
+                                    ? 'ダーク'
+                                    : 'Dark'
+                                  : isJa
+                                  ? 'ライト'
+                                  : 'Light'}
                               </span>
                             </div>
                             <div className="text-[11px] opacity-60 mt-0.5">
                               {isJa
-                                ? 'ダーク・ライトはアクセントカラーに関係なく指定色を維持します。「動的」は背景が黒に近ければ黒、白に近ければ白をベースにブレンドします。'
-                                : 'Dark & Light keep their specified colors regardless of Accent Color. Dynamic blends with black or white based on background luminance.'}
+                                ? 'ダーク・ライトはアクセントカラーに関係なく指定色を維持します。「動的」は背景の明るさに応じてベースを自動調整します。'
+                                : 'Dark & Light keep their specified colors regardless of Accent Color. Dynamic adapts base luminance to your wallpaper.'}
                             </div>
                           </div>
                         </div>
@@ -4065,35 +4825,40 @@ export function SettingsApp() {
                               id: 'dark' as ThemeMode,
                               labelJa: 'ダーク',
                               labelEn: 'Dark',
-                              subJa: 'アクセント非連動の指定ダーク色',
+                              subJa: '指定ダーク色を維持',
+                              subEn: 'Dedicated dark surface',
                               icon: 'Moon',
                             },
                             {
                               id: 'light' as ThemeMode,
                               labelJa: 'ライト',
                               labelEn: 'Light',
-                              subJa: 'アクセント非連動の指定ライト色',
+                              subJa: '指定ライト色を維持',
+                              subEn: 'Dedicated light surface',
                               icon: 'Sun',
                             },
                             {
                               id: 'dynamic' as ThemeMode,
-                              labelJa: '動的 (Dynamic)',
+                              labelJa: '動的',
                               labelEn: 'Dynamic',
-                              subJa: '背景に応じ黒/白ベース自動判定＋選択可',
+                              subJa: '背景に応じ黒/白ベース自動判定',
+                              subEn: 'Matches wallpaper luminance',
                               icon: 'Sparkles',
                             },
                             {
                               id: 'system' as ThemeMode,
                               labelJa: 'OS連動',
                               labelEn: 'OS Sync',
-                              subJa: 'デバイスのOS設定に合わせて切替',
+                              subJa: '端末のOS設定に合わせて切替',
+                              subEn: 'Follows host OS theme',
                               icon: 'Monitor',
                             },
                             {
                               id: 'sunset-sunrise' as ThemeMode,
                               labelJa: '時間連動',
                               labelEn: 'Time Sync',
-                              subJa: '昼(6〜18時)はライト / 夜はダーク',
+                              subJa: '昼(6〜18時)ライト / 夜ダーク',
+                              subEn: 'Light by day, Dark at night',
                               icon: 'Clock',
                             },
                           ] as const
@@ -4123,7 +4888,7 @@ export function SettingsApp() {
                                 <Icon name={opt.icon} size={14} />
                               </div>
                               <span className={`text-[10px] mt-1 leading-tight ${active ? 'opacity-85' : 'opacity-55'}`}>
-                                {opt.subJa}
+                                {isJa ? opt.subJa : opt.subEn}
                               </span>
                             </button>
                           );
@@ -4142,10 +4907,12 @@ export function SettingsApp() {
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div>
                               <div className="text-xs font-bold">
-                                🎨 ダークモード・ライトモードのベース色指定 (アクセントカラー非連動)
+                                {isJa ? '🎨 ダーク・ライトモードのベース色指定' : '🎨 Dark & Light Mode Base Colors'}
                               </div>
                               <div className="text-[10px] opacity-65">
-                                アクセントカラーを変更してもテーマの色が勝手に変わらない独立設計です。ダーク時・ライト時のLiquid Glassベース色を自由に指定できます。
+                                {isJa
+                                  ? 'アクセントカラーを変更してもテーマ色が連動して変わらない独立設計です。お好みのベース色を指定できます。'
+                                  : 'Independent from Accent Color. Customize the base glass tint for dark and light modes.'}
                               </div>
                             </div>
                             {(darkModeColorHex !== '#0b0f19' || lightModeColorHex !== '#f8fafc') && (
@@ -4158,7 +4925,7 @@ export function SettingsApp() {
                                 }}
                                 className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[10px] font-bold cursor-pointer"
                               >
-                                標準色 (#0b0f19 / #f8fafc) に戻す
+                                {isJa ? '標準色 (#0b0f19 / #f8fafc) に戻す' : 'Reset Default (#0b0f19 / #f8fafc)'}
                               </button>
                             )}
                           </div>
@@ -4167,7 +4934,9 @@ export function SettingsApp() {
                             {/* Dark Mode Color Specifier */}
                             <div className="p-2.5 rounded-xl bg-black/25 border border-white/10 space-y-2">
                               <div className="flex items-center justify-between">
-                                <span className="text-[11px] font-bold">🌙 ダークモード時のベース色</span>
+                                <span className="text-[11px] font-bold">
+                                  {isJa ? '🌙 ダークモード時のベース色' : '🌙 Dark Mode Base'}
+                                </span>
                                 <span className="text-[10px] font-mono opacity-75">{darkModeColorHex}</span>
                               </div>
                               <div className="flex items-center gap-2">
@@ -4179,11 +4948,11 @@ export function SettingsApp() {
                                 />
                                 <div className="flex flex-wrap gap-1.5">
                                   {[
-                                    { hex: '#0b0f19', label: '標準ダーク' },
-                                    { hex: '#09090b', label: 'ピュアブラック' },
-                                    { hex: '#071120', label: 'ディープネイビー' },
-                                    { hex: '#141418', label: 'チャコール' },
-                                    { hex: '#0b1614', label: 'フォレストダーク' },
+                                    { hex: '#0b0f19', labelJa: '標準ダーク', labelEn: 'Standard Dark' },
+                                    { hex: '#09090b', labelJa: 'ピュアブラック', labelEn: 'Pure Black' },
+                                    { hex: '#071120', labelJa: 'ディープネイビー', labelEn: 'Deep Navy' },
+                                    { hex: '#141418', labelJa: 'チャコール', labelEn: 'Charcoal' },
+                                    { hex: '#0b1614', labelJa: 'フォレストダーク', labelEn: 'Forest Dark' },
                                   ].map((p) => (
                                     <button
                                       key={p.hex}
@@ -4199,7 +4968,7 @@ export function SettingsApp() {
                                           : 'border-white/20 opacity-80 hover:opacity-100'
                                       }`}
                                     >
-                                      {p.label}
+                                      {isJa ? p.labelJa : p.labelEn}
                                     </button>
                                   ))}
                                 </div>
@@ -4209,7 +4978,9 @@ export function SettingsApp() {
                             {/* Light Mode Color Specifier */}
                             <div className="p-2.5 rounded-xl bg-white/10 border border-white/15 space-y-2">
                               <div className="flex items-center justify-between">
-                                <span className="text-[11px] font-bold">☀️ ライトモード時のベース色</span>
+                                <span className="text-[11px] font-bold">
+                                  {isJa ? '☀️ ライトモード時のベース色' : '☀️ Light Mode Base'}
+                                </span>
                                 <span className="text-[10px] font-mono opacity-75">{lightModeColorHex}</span>
                               </div>
                               <div className="flex items-center gap-2">
@@ -4221,11 +4992,11 @@ export function SettingsApp() {
                                 />
                                 <div className="flex flex-wrap gap-1.5">
                                   {[
-                                    { hex: '#f8fafc', label: '標準ライト' },
-                                    { hex: '#ffffff', label: 'ピュアホワイト' },
-                                    { hex: '#f1f5f9', label: 'クールシルバー' },
-                                    { hex: '#f0f7ff', label: 'アイスホワイト' },
-                                    { hex: '#faf7f2', label: 'ウォームアイボリー' },
+                                    { hex: '#f8fafc', labelJa: '標準ライト', labelEn: 'Standard Light' },
+                                    { hex: '#ffffff', labelJa: 'ピュアホワイト', labelEn: 'Pure White' },
+                                    { hex: '#f1f5f9', labelJa: 'クールシルバー', labelEn: 'Cool Silver' },
+                                    { hex: '#f0f7ff', labelJa: 'アイスホワイト', labelEn: 'Ice White' },
+                                    { hex: '#faf7f2', labelJa: 'ウォームアイボリー', labelEn: 'Warm Ivory' },
                                   ].map((p) => (
                                     <button
                                       key={p.hex}
@@ -4241,7 +5012,7 @@ export function SettingsApp() {
                                           : 'border-slate-400/50 opacity-85 hover:opacity-100'
                                       }`}
                                     >
-                                      {p.label}
+                                      {isJa ? p.labelJa : p.labelEn}
                                     </button>
                                   ))}
                                 </div>
@@ -4251,7 +5022,7 @@ export function SettingsApp() {
                         </div>
                       )}
 
-                      {/* B. When in Dynamic Mode: Unified Dynamic Base Selector (Auto by Background Luminance / Black Base / White Base) + Theme Tint */}
+                      {/* B. When in Dynamic Mode: Unified Dynamic Base Selector */}
                       {isDynamicSurfaceMode && (
                         <div
                           className={`mt-2 p-3.5 rounded-xl border space-y-3 ${
@@ -4265,13 +5036,13 @@ export function SettingsApp() {
                               <span
                                 className="w-7 h-7 rounded-lg border border-white/30 shadow-inner shrink-0"
                                 style={{ background: 'var(--os-glass-window-bg)' }}
-                                title="Liquid Glass 透過ティントプレビュー"
+                                title={isJa ? 'Liquid Glass 透過ティントプレビュー' : 'Liquid Glass Tint Preview'}
                               />
                               <div>
                                 <div className="text-xs font-bold flex items-center gap-1.5">
                                   <span>
                                     {isJa
-                                      ? '動的 (Dynamic) ベース選択 ＆ Liquid Glass 背景色ブレンド'
+                                      ? '動的ベース選択 ＆ Liquid Glass 背景色ブレンド'
                                       : 'Dynamic Base Selection & Liquid Glass Wallpaper Blend'}
                                   </span>
                                   <span
@@ -4282,17 +5053,23 @@ export function SettingsApp() {
                                   />
                                 </div>
                                 <div className="text-[10px] opacity-70">
-                                  {themeMode === 'dynamic'
-                                    ? `自動判定中: 現在の背景は「${isWallpaperBright ? '白（明色）に近い → 白ベース' : '黒（暗色）に近い → 黒ベース'}」で背景色 RGB(${activeThemeRgb.join(', ')}) をブレンド中`
+                                  {isJa
+                                    ? themeMode === 'dynamic'
+                                      ? `自動判定中: 現在の背景は「${isWallpaperBright ? '明色 → 白ベース' : '暗色 → 黒ベース'}」で背景色 RGB(${activeThemeRgb.join(', ')}) をブレンド中`
+                                      : themeMode === 'dynamic-dark'
+                                      ? `黒ベース固定中: 黒＋背景色 RGB(${activeThemeRgb.join(', ')}) をLiquid Glassにブレンド中`
+                                      : `白ベース固定中: 白＋背景色 RGB(${activeThemeRgb.join(', ')}) をLiquid Glassにブレンド中`
+                                    : themeMode === 'dynamic'
+                                    ? `Auto mode: Blending ${isWallpaperBright ? 'Light' : 'Dark'} base with wallpaper RGB(${activeThemeRgb.join(', ')})`
                                     : themeMode === 'dynamic-dark'
-                                    ? `黒ベース固定中: 黒＋背景色 RGB(${activeThemeRgb.join(', ')}) をLiquid Glassにブレンド中`
-                                    : `白ベース固定中: 白＋背景色 RGB(${activeThemeRgb.join(', ')}) をLiquid Glassにブレンド中`}
+                                    ? `Dark base locked: Blending black + wallpaper RGB(${activeThemeRgb.join(', ')})`
+                                    : `Light base locked: Blending white + wallpaper RGB(${activeThemeRgb.join(', ')})`}
                                 </div>
                               </div>
                             </div>
                           </div>
 
-                          {/* 3-Way Dynamic Base Selector: Auto (Black/White by Wallpaper) / Black Base / White Base */}
+                          {/* 3-Way Dynamic Base Selector */}
                           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                             <button
                               type="button"
@@ -4306,9 +5083,11 @@ export function SettingsApp() {
                                   : 'bg-white/10 hover:bg-white/15 border-white/10 opacity-80'
                               }`}
                             >
-                              <div>🔄 自動 (黒/白ベース自動判定)</div>
+                              <div>{isJa ? '🔄 自動（黒/白ベース自動判定）' : '🔄 Auto (Adaptive Base)'}</div>
                               <div className="text-[9px] font-normal opacity-80 mt-0.5">
-                                背景が黒に近ければ黒、白に近ければ白をベースにする
+                                {isJa
+                                  ? '背景が暗ければ黒、明るければ白をベースにします'
+                                  : 'Uses dark or light base automatically from wallpaper luminance'}
                               </div>
                             </button>
 
@@ -4324,9 +5103,11 @@ export function SettingsApp() {
                                   : 'bg-white/10 hover:bg-white/15 border-white/10 opacity-80'
                               }`}
                             >
-                              <div>🌑 黒ベースを指定 (黒＋背景色)</div>
+                              <div>{isJa ? '🌑 黒ベースを指定（黒＋背景色）' : '🌑 Dark Base (Black + Tint)'}</div>
                               <div className="text-[9px] font-normal opacity-80 mt-0.5">
-                                常に黒をベースにして壁紙の色をブレンド
+                                {isJa
+                                  ? '常に黒をベースにして壁紙の色をブレンド'
+                                  : 'Always blend wallpaper hue over a dark surface'}
                               </div>
                             </button>
 
@@ -4342,14 +5123,16 @@ export function SettingsApp() {
                                   : 'bg-white/10 hover:bg-white/15 border-white/10 opacity-80'
                               }`}
                             >
-                              <div>🌕 白ベースを指定 (白＋背景色)</div>
+                              <div>{isJa ? '🌕 白ベースを指定（白＋背景色）' : '🌕 Light Base (White + Tint)'}</div>
                               <div className="text-[9px] font-normal opacity-80 mt-0.5">
-                                常に白をベースにして壁紙の色をブレンド
+                                {isJa
+                                  ? '常に白をベースにして壁紙の色をブレンド'
+                                  : 'Always blend wallpaper hue over a light surface'}
                               </div>
                             </button>
                           </div>
 
-                          {/* Optional Manual Dynamic Tint Override (Does NOT change Accent Color) */}
+                          {/* Optional Manual Dynamic Tint Override */}
                           <div className="pt-2 border-t border-current/10 flex flex-wrap items-center justify-between gap-2.5">
                             <div className="flex items-center gap-2">
                               <label className="relative flex items-center gap-2 cursor-pointer px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 border border-white/20 text-xs font-bold">
@@ -4366,7 +5149,7 @@ export function SettingsApp() {
                                   }}
                                   className="w-5 h-5 rounded cursor-pointer border-0 bg-transparent p-0"
                                 />
-                                <span>{isJa ? '動的ブレンド色を手動指定 (任意)' : 'Custom Dynamic Tint'}</span>
+                                <span>{isJa ? '動的ブレンド色を手動指定' : 'Custom Dynamic Tint'}</span>
                               </label>
                             </div>
 
@@ -4447,8 +5230,10 @@ export function SettingsApp() {
                       <div className="flex items-center gap-2.5 shrink-0">
                         <span className="text-[11px] font-medium opacity-45">
                           {wallpaper === 'golden-sparkle' || auroraColor === 'golden-sparkle'
-                            ? 'Golden Sparkle'
-                            : WALLPAPERS[wallpaper]?.label || wallpaper}
+                            ? isJa
+                              ? 'ゴールデンスパークル'
+                              : 'Golden Sparkle'
+                            : getWallpaperLabel(wallpaper, isJa)}
                         </span>
                         <Icon
                           name="ChevronRight"
@@ -4505,12 +5290,12 @@ export function SettingsApp() {
                         </div>
                         <div>
                           <div className="text-[13px] font-bold tracking-tight group-hover:text-[var(--os-accent)] transition-colors">
-                            {isJa ? 'アクセントカラー (動的・プリセット)' : 'Accent Color (Dynamic & Presets)'}
+                            {isJa ? 'アクセントカラー' : 'Accent Color'}
                           </div>
                           <div className="text-[11px] opacity-50 mt-0.5">
                             {isJa
-                              ? '背景の色やアップロードした画像にあわせてアクセントカラー、ダーク、ライトかで変動する「動的」モード対応'
-                              : 'Supports Dynamic mode that adapts to background color, uploaded image, and dark/light mode'}
+                              ? '背景の色や画像にあわせて自動変化する動的モードや24ビット自由色に対応'
+                              : 'Supports Dynamic wallpaper color matching and 24-bit custom hues'}
                           </div>
                         </div>
                       </div>
@@ -4520,7 +5305,7 @@ export function SettingsApp() {
                           style={{ backgroundColor: resolvedAccentHex }}
                         />
                         <span className="text-[11px] font-medium opacity-65">
-                          {accentColor === 'dynamic' ? '動的 (Dynamic)' : accentColor}
+                          {accentColor === 'dynamic' ? (isJa ? '動的' : 'Dynamic') : accentColor}
                         </span>
                         <Icon
                           name="ChevronRight"
@@ -4589,9 +5374,9 @@ export function SettingsApp() {
                           </div>
                           <div className="flex-1 min-w-0">
                             <div className={`text-[13px] font-bold tracking-tight ${selected ? 'text-[var(--os-accent)]' : ''}`}>
-                              {sm.label}
+                              {isJa ? sm.labelJa : sm.labelEn}
                             </div>
-                            <div className="text-[11px] opacity-50 mt-0.5">{sm.desc}</div>
+                            <div className="text-[11px] opacity-50 mt-0.5">{isJa ? sm.descJa : sm.descEn}</div>
                           </div>
                           {selected && <Icon name="CheckCircle2" size={18} className="text-[var(--os-accent)] shrink-0" />}
                         </button>
@@ -4623,9 +5408,9 @@ export function SettingsApp() {
                             <div className="w-14 h-9 rounded-lg border border-white/15 shrink-0" style={{ background: de.cssBg }} />
                             <div>
                               <div className={`text-[13px] font-bold tracking-tight ${selected ? 'text-[var(--os-accent)]' : ''}`}>
-                                {de.label}
+                                {isJa ? de.labelJa : de.labelEn}
                               </div>
-                              <div className="text-[11px] opacity-50 mt-0.5">{de.desc}</div>
+                              <div className="text-[11px] opacity-50 mt-0.5">{isJa ? de.descJa : de.descEn}</div>
                             </div>
                           </div>
                           {selected && <Icon name="CheckCircle2" size={18} className="text-[var(--os-accent)] shrink-0" />}
@@ -4654,7 +5439,7 @@ export function SettingsApp() {
                         </span>
                         <div>
                           <div className="text-sm font-bold flex items-center gap-2">
-                            <span>{isJa ? '自由カラーピッカー (24-bit フルカラー)' : 'Free 24-Bit Color Picker'}</span>
+                            <span>{isJa ? '自由カラーピッカー' : 'Free 24-Bit Color Picker'}</span>
                             <span className="px-2 py-0.5 rounded-full bg-[var(--os-accent)]/20 text-[var(--os-accent)] font-mono text-[11px]">
                               {resolvedAccentHex}
                             </span>
@@ -4686,7 +5471,7 @@ export function SettingsApp() {
                     {/* Interactive Continuous Hue Strip */}
                     <div className="space-y-1.5">
                       <div className="flex items-center justify-between text-[11px] opacity-75">
-                        <span>{isJa ? '連続スペクトラムバー (アクセントカラーのみ変更・テーマ色は不変)' : 'Continuous Spectrum'}</span>
+                        <span>{isJa ? '連続スペクトラムバー（テーマベース色は不変）' : 'Continuous Hue Spectrum'}</span>
                         <span className="font-mono">RGB({resolvedAccentRgb})</span>
                       </div>
                       <input
@@ -4759,17 +5544,25 @@ export function SettingsApp() {
                             <div className="min-w-0">
                               <div className="flex items-center gap-2">
                                 <span className={`text-[13px] font-bold tracking-tight ${selected ? 'text-[var(--os-accent)]' : ''}`}>
-                                  {isDynamic ? '動的 (壁紙から連続抽出)' : p.labelJa}
+                                  {isDynamic
+                                    ? isJa
+                                      ? '動的（壁紙から連続抽出）'
+                                      : 'Dynamic (Continuous Wallpaper Extract)'
+                                    : isJa
+                                    ? p.labelJa
+                                    : p.label}
                                 </span>
                                 {isDynamic && (
                                   <span className="px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 text-[10px] font-mono">
-                                    現在色: {resolvedAccentHex} ({theme === 'dark' ? 'ダーク最適化' : 'ライト最適化'})
+                                    {isJa
+                                      ? `現在色: ${resolvedAccentHex}（${theme === 'dark' ? 'ダーク最適化' : 'ライト最適化'}）`
+                                      : `Active: ${resolvedAccentHex} (${theme === 'dark' ? 'Dark Tuned' : 'Light Tuned'})`}
                                   </span>
                                 )}
                               </div>
-                              {p.descJa && (
+                              {(isJa ? p.descJa : p.descEn || p.descJa) && (
                                 <div className="text-[11px] opacity-60 mt-0.5 leading-relaxed">
-                                  {p.descJa}
+                                  {isJa ? p.descJa : p.descEn || p.descJa}
                                 </div>
                               )}
                             </div>
@@ -5005,7 +5798,9 @@ export function SettingsApp() {
 
                   <form onSubmit={handleSaveAccount} className="space-y-5">
                     <div>
-                      <label className="block text-xs font-bold mb-2">アバターアイコン選択</label>
+                      <label className="block text-xs font-bold mb-2">
+                        {isJa ? 'アバターアイコン選択' : 'Select Avatar Icon'}
+                      </label>
                       <div className="grid grid-cols-4 sm:grid-cols-8 gap-2">
                         {PRESET_AVATARS.map((av) => {
                           const selected = selectedAvatarIcon === av.icon && !customAvatarUrl;
@@ -5034,13 +5829,15 @@ export function SettingsApp() {
                       </div>
 
                       <div className="pt-3 flex items-center justify-between">
-                        <span className="text-xs opacity-60">カスタムプロフィール画像をアップロード</span>
+                        <span className="text-xs opacity-60">
+                          {isJa ? 'カスタムプロフィール画像をアップロード' : 'Upload a custom profile photo'}
+                        </span>
                         <button
                           type="button"
                           onClick={() => avatarInputRef.current?.click()}
                           className="px-3.5 py-1.5 bg-[var(--os-accent)] text-black text-xs font-bold"
                         >
-                          写真を選択
+                          {isJa ? '写真を選択' : 'Choose Photo'}
                         </button>
                         <input
                           ref={avatarInputRef}
@@ -5054,7 +5851,9 @@ export function SettingsApp() {
 
                     <div className="grid grid-cols-2 gap-4">
                       <div>
-                        <label className="block text-xs font-semibold mb-1">表示名 (User Name)</label>
+                        <label className="block text-xs font-semibold mb-1">
+                          {isJa ? '表示名' : 'Display Name'}
+                        </label>
                         <input
                           type="text"
                           value={profileName}
@@ -5066,7 +5865,9 @@ export function SettingsApp() {
                       </div>
 
                       <div>
-                        <label className="block text-xs font-semibold mb-1">メールアドレス (Email)</label>
+                        <label className="block text-xs font-semibold mb-1">
+                          {isJa ? 'メールアドレス' : 'Email Address'}
+                        </label>
                         <input
                           type="email"
                           value={profileEmail}
@@ -5079,7 +5880,9 @@ export function SettingsApp() {
                     </div>
 
                     <div>
-                      <label className="block text-xs font-semibold mb-1">アカウント権限グループ (Role)</label>
+                      <label className="block text-xs font-semibold mb-1">
+                        {isJa ? 'アカウント権限グループ' : 'Account Role'}
+                      </label>
                       <select
                         value={profileRole}
                         onChange={(e) => setProfileRole(e.target.value as 'Administrator' | 'Developer' | 'Guest')}
@@ -5087,9 +5890,9 @@ export function SettingsApp() {
                           isLight ? 'bg-white border-slate-300 text-slate-900' : 'bg-black/40 border-white/15 text-white'
                         }`}
                       >
-                        <option value="Administrator">Administrator (管理者権限)</option>
-                        <option value="Developer">Developer (開発者アカウント)</option>
-                        <option value="Guest">Guest (ゲストアカウント)</option>
+                        <option value="Administrator">{isJa ? '管理者' : 'Administrator'}</option>
+                        <option value="Developer">{isJa ? '開発者' : 'Developer'}</option>
+                        <option value="Guest">{isJa ? 'ゲスト' : 'Guest'}</option>
                       </select>
                     </div>
 
@@ -5098,10 +5901,12 @@ export function SettingsApp() {
                         type="submit"
                         className="px-4 py-2 bg-[var(--os-accent)] text-black text-xs font-bold shadow hover:brightness-110"
                       >
-                        設定を保存
+                        {isJa ? '設定を保存' : 'Save Changes'}
                       </button>
                       {accountSaved && (
-                        <span className="text-xs text-emerald-500 font-bold">プロファイル情報を更新しました</span>
+                        <span className="text-xs text-emerald-500 font-bold">
+                          {isJa ? 'プロファイル情報を更新しました' : 'Profile information updated'}
+                        </span>
                       )}
                     </div>
                   </form>

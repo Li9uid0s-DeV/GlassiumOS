@@ -14,9 +14,9 @@ import {
 
 export const PINNABLE_APPS_CATALOG: { appId: AppId; labelJa: string; labelEn: string; icon: string }[] = [
   { appId: 'browser', labelJa: 'ブラウザ', labelEn: 'Browser', icon: 'browser' },
-  { appId: 'entertainment', labelJa: 'エンタメ (動画・映画)', labelEn: 'Entertainment', icon: 'entertainment' },
+  { appId: 'entertainment', labelJa: 'エンターテインメント', labelEn: 'Entertainment', icon: 'entertainment' },
   { appId: 'synth', labelJa: 'ミュージック', labelEn: 'Music', icon: 'synth' },
-  { appId: 'notepad', labelJa: 'エディタ・メモ', labelEn: 'Editor', icon: 'notepad' },
+  { appId: 'notepad', labelJa: 'エディタ', labelEn: 'Editor', icon: 'notepad' },
   { appId: 'terminal', labelJa: 'ターミナル', labelEn: 'Terminal', icon: 'terminal' },
   { appId: 'explorer', labelJa: 'ファイル', labelEn: 'Files', icon: 'explorer' },
   { appId: 'calculator', labelJa: '電卓', labelEn: 'Calculator', icon: 'calculator' },
@@ -24,8 +24,8 @@ export const PINNABLE_APPS_CATALOG: { appId: AppId; labelJa: string; labelEn: st
   { appId: 'calendar', labelJa: 'カレンダー', labelEn: 'Calendar', icon: 'calendar' },
   { appId: 'clock', labelJa: '時計・タイマー', labelEn: 'Clock', icon: 'clock' },
   { appId: 'game', labelJa: 'ゲーム', labelEn: 'Games', icon: 'game' },
-  { appId: 'paint', labelJa: 'ペイントスタジオ', labelEn: 'Paint Studio', icon: 'paint' },
-  { appId: 'studio', labelJa: 'Glassium Studio', labelEn: 'Studio', icon: 'studio' },
+  { appId: 'paint', labelJa: 'お絵かきスタジオ', labelEn: 'Spect Studio', icon: 'paint' },
+  { appId: 'studio', labelJa: 'Glassium スタジオ', labelEn: 'Glassium Studio', icon: 'studio' },
   { appId: 'taskmanager', labelJa: 'タスクマネージャー', labelEn: 'Task Manager', icon: 'taskmanager' },
   { appId: 'appstore', labelJa: 'アプリストア', labelEn: 'App Store', icon: 'appstore' },
   { appId: 'ai', labelJa: 'AI アシスタント', labelEn: 'AI Assistant', icon: 'ai' },
@@ -35,31 +35,47 @@ export const PINNABLE_APPS_CATALOG: { appId: AppId; labelJa: string; labelEn: st
 const CURATED_NEWS_ITEMS = [
   {
     id: 'n1',
-    category: 'Technology',
-    title: 'GlassiumOS 6 future (BETA) — Glasispect UI 2: Material 光学・音響エンジン公開',
-    summary: 'マウスカーソルを光源としたリアルタイム乱反射と、12種の宝石・自然マテリアルによるプロシージャル音響合成を搭載。',
-    time: '10分前',
+    categoryJa: 'テクノロジー',
+    categoryEn: 'Technology',
+    titleJa: 'GlassiumOS 6 future（ベータ）— Glasispect UI 2: Material 光学・音響エンジン公開',
+    titleEn: 'GlassiumOS 6 future (BETA) — Glasispect UI 2: Material Optical & Acoustic Engine',
+    summaryJa: 'マウスカーソルを光源としたリアルタイム乱反射と、12種の宝石・自然マテリアルによるプロシージャル音響合成を搭載。',
+    summaryEn: 'Real-time cursor-based diffuse reflection paired with procedural acoustic synthesis across 12 gemstone and natural materials.',
+    timeJa: '10分前',
+    timeEn: '10m ago',
   },
   {
     id: 'n2',
-    category: 'Design',
-    title: 'Cloud / Fog タスクバーと Side Dock カスタマイズ機能がベータ提供開始',
-    summary: 'マウスを下部に移動すると雲が凝結して現れる Cloud/Fog モードや、最大9個のアプリ固定・AI/News/検索表示切替に対応。',
-    time: '32分前',
+    categoryJa: 'デザイン',
+    categoryEn: 'Design',
+    titleJa: 'Cloud / Fog タスクバーと Side Dock カスタマイズ機能がベータ提供開始',
+    titleEn: 'Cloud / Fog Taskbar & Side Dock Customization Now in Beta',
+    summaryJa: 'マウスを下部に移動すると雲が凝結して現れる Cloud/Fog モードや、最大9個のアプリ固定・AI/ニュース/検索表示切替に対応。',
+    summaryEn: 'Includes Cloud/Fog condensation on bottom hover, up to 9 pinned apps, and toggles for AI, News, and Search.',
+    timeJa: '32分前',
+    timeEn: '32m ago',
   },
   {
     id: 'n3',
-    category: 'Science',
-    title: '次世代メタマテリアル光学シミュレーションとブラウザ Web Audio 物理音源の融合',
-    summary: 'ルビー・サファイア・ダイヤモンドなどの屈折率と、鉄・革・水・氷・葉・木の摩擦音響特性をリアルタイム再現。',
-    time: '1時間前',
+    categoryJa: 'サイエンス',
+    categoryEn: 'Science',
+    titleJa: '次世代メタマテリアル光学シミュレーションとブラウザ Web Audio 物理音源の融合',
+    titleEn: 'Metamaterial Optics Meets Real-Time Web Audio Physical Synthesis',
+    summaryJa: 'ルビー・サファイア・ダイヤモンドなどの屈折率と、鉄・革・水・氷・葉・木の摩擦音響特性をリアルタイム再現。',
+    summaryEn: 'Simulates gemstone refractive optics alongside physical friction acoustics for iron, leather, water, ice, leaves, and wood.',
+    timeJa: '1時間前',
+    timeEn: '1h ago',
   },
   {
     id: 'n4',
-    category: 'Entertainment',
-    title: 'Bing 日替わり自然壁紙がマルチCDN対応でデスクトップ＆ロック画面に完全対応',
-    summary: 'GitHub Pages や Google Apps Script 環境でも途切れない高精細ネイチャーフォト配信を実現。',
-    time: '2時間前',
+    categoryJa: 'エンターテインメント',
+    categoryEn: 'Entertainment',
+    titleJa: 'Bing 日替わり自然壁紙がマルチCDN対応でデスクトップ＆ロック画面に完全対応',
+    titleEn: 'Bing Daily Nature Wallpapers Now Powered by Multi-CDN Across Desktop & Lock Screen',
+    summaryJa: '高精細な自然フォトを安定配信し、デスクトップ背景とロック画面の双方にシームレス適用します。',
+    summaryEn: 'Delivers high-resolution daily nature photography seamlessly to both desktop and lock screen.',
+    timeJa: '2時間前',
+    timeEn: '2h ago',
   },
 ];
 
@@ -230,8 +246,10 @@ export const Glassium6TaskbarRenderer: React.FC<Glassium6TaskbarRendererProps> =
     volume,
     soundEnabled,
     quickSettings,
+    language,
   } = useOS();
 
+  const isJa = language === 'ja';
   const isLight = theme === 'light';
   const currentDesktopWindows = windows.filter(
     (w) => !w.desktopId || w.desktopId === activeDesktopId
@@ -415,7 +433,7 @@ export const Glassium6TaskbarRenderer: React.FC<Glassium6TaskbarRendererProps> =
               type="button"
               onClick={() => onStartClick(startBtnRef.current)}
               className="relative z-10 w-10 h-10 rounded-full flex items-center justify-center hover:scale-110 active:scale-95 transition cursor-pointer"
-              title="Start"
+              title={isJa ? 'スタート' : 'Start'}
             >
               <AppLogo size={22} glow={startOpen} />
             </button>
@@ -543,7 +561,7 @@ export const Glassium6TaskbarRenderer: React.FC<Glassium6TaskbarRendererProps> =
                 type="text"
                 value={searchText}
                 onChange={(e) => setSearchText(e.target.value)}
-                placeholder="アプリを検索して起動..."
+                placeholder={isJa ? 'アプリを検索して起動...' : 'Search apps to launch...'}
                 autoFocus
                 className="flex-1 bg-transparent text-xs outline-none"
               />
@@ -568,8 +586,7 @@ export const Glassium6TaskbarRenderer: React.FC<Glassium6TaskbarRendererProps> =
                   className="w-full flex items-center gap-3 px-2.5 py-2 rounded-xl hover:bg-white/10 text-left text-xs font-bold transition cursor-pointer"
                 >
                   <Icon name={item.appId} size={20} />
-                  <span>{item.labelJa}</span>
-                  <span className="text-[10px] opacity-50 ml-auto font-mono">{item.labelEn}</span>
+                  <span>{isJa ? item.labelJa : item.labelEn}</span>
                 </button>
               ))}
             </div>
@@ -593,8 +610,12 @@ export const Glassium6TaskbarRenderer: React.FC<Glassium6TaskbarRendererProps> =
               <div className="flex items-center gap-2">
                 <Icon name="Globe" size={16} className="text-cyan-400" />
                 <div>
-                  <div className="text-xs font-black">Glassium News & Future Feed</div>
-                  <div className="text-[10px] opacity-60">最新ニュース・アップデート速報</div>
+                  <div className="text-xs font-black">
+                    {isJa ? 'Glassium ニュースフィード' : 'Glassium News Feed'}
+                  </div>
+                  <div className="text-[10px] opacity-60">
+                    {isJa ? '最新ニュース・アップデート速報' : 'Latest updates & release highlights'}
+                  </div>
                 </div>
               </div>
               <button
@@ -612,11 +633,15 @@ export const Glassium6TaskbarRenderer: React.FC<Glassium6TaskbarRendererProps> =
                   className="p-3 rounded-2xl bg-white/[0.06] border border-white/10 space-y-1"
                 >
                   <div className="flex items-center justify-between text-[10px] opacity-70">
-                    <span className="font-mono font-bold text-cyan-300">{n.category}</span>
-                    <span>{n.time}</span>
+                    <span className="font-mono font-bold text-cyan-300">
+                      {isJa ? n.categoryJa : n.categoryEn}
+                    </span>
+                    <span>{isJa ? n.timeJa : n.timeEn}</span>
                   </div>
-                  <div className="text-xs font-bold leading-snug">{n.title}</div>
-                  <div className="text-[11px] opacity-75 leading-relaxed">{n.summary}</div>
+                  <div className="text-xs font-bold leading-snug">{isJa ? n.titleJa : n.titleEn}</div>
+                  <div className="text-[11px] opacity-75 leading-relaxed">
+                    {isJa ? n.summaryJa : n.summaryEn}
+                  </div>
                 </div>
               ))}
             </div>
@@ -646,7 +671,7 @@ export const Glassium6TaskbarRenderer: React.FC<Glassium6TaskbarRendererProps> =
             type="button"
             onClick={() => onStartClick(startBtnRef.current)}
             className="w-10 h-10 rounded-2xl flex items-center justify-center hover:bg-white/15 active:scale-95 transition cursor-pointer"
-            title="GlassiumOS Start"
+            title={isJa ? 'スタートメニュー' : 'Start Menu'}
           >
             <AppLogo size={21} glow={startOpen} />
           </button>
@@ -664,7 +689,7 @@ export const Glassium6TaskbarRenderer: React.FC<Glassium6TaskbarRendererProps> =
                       setSearchText(e.target.value);
                       setSearchOpen(true);
                     }}
-                    placeholder="検索..."
+                    placeholder={isJa ? '検索...' : 'Search...'}
                     className="w-full bg-transparent text-xs outline-none"
                   />
                 </div>
@@ -675,7 +700,7 @@ export const Glassium6TaskbarRenderer: React.FC<Glassium6TaskbarRendererProps> =
                   className={`w-10 h-10 rounded-2xl flex items-center justify-center transition cursor-pointer ${
                     searchOpen ? 'bg-cyan-400/25 text-cyan-300' : 'hover:bg-white/15'
                   }`}
-                  title="アプリ検索 (Search UI)"
+                  title={isJa ? 'アプリ検索' : 'Search Apps'}
                 >
                   <Icon name="Search" size={18} fluent={false} />
                 </button>
@@ -688,7 +713,7 @@ export const Glassium6TaskbarRenderer: React.FC<Glassium6TaskbarRendererProps> =
               type="button"
               onClick={() => handleAppLaunchOrToggle('ai')}
               className="w-10 h-10 rounded-2xl flex items-center justify-center hover:bg-white/15 active:scale-95 transition cursor-pointer"
-              title="AI Assistant"
+              title={isJa ? 'AI アシスタント' : 'AI Assistant'}
             >
               <Icon name="ai" size={22} />
             </button>
@@ -701,7 +726,7 @@ export const Glassium6TaskbarRenderer: React.FC<Glassium6TaskbarRendererProps> =
               className={`w-10 h-10 rounded-2xl flex items-center justify-center transition cursor-pointer ${
                 newsOpen ? 'bg-cyan-400/25 text-cyan-300 ring-1 ring-cyan-400/50' : 'hover:bg-white/15'
               }`}
-              title="Glassium News フィード"
+              title={isJa ? 'ニュースフィード' : 'News Feed'}
             >
               <Icon name="FileText" size={18} fluent={false} />
             </button>
@@ -767,13 +792,13 @@ export const Glassium6TaskbarRenderer: React.FC<Glassium6TaskbarRendererProps> =
                 borderColor: `rgba(${mat.secondaryRgb.join(',')}, 0.5)`,
               }}
               className="hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border text-[10px] font-bold tracking-tight"
-              title={mat.propertiesJa}
+              title={isJa ? mat.propertiesJa : mat.subtitleEn}
             >
               <span
                 className="w-2 h-2 rounded-full"
                 style={{ backgroundColor: mat.colorHex }}
               />
-              <span>{mat.nameJa}</span>
+              <span>{isJa ? mat.nameJa : mat.nameEn}</span>
             </span>
           )}
 
@@ -783,7 +808,7 @@ export const Glassium6TaskbarRenderer: React.FC<Glassium6TaskbarRendererProps> =
             className={`rounded-2xl hover:bg-white/15 transition cursor-pointer flex ${
               isVertical ? 'flex-col px-1.5 py-2 gap-1' : 'flex-row px-2.5 py-1.5 gap-2'
             } items-center`}
-            title="クイックコントロール・時計"
+            title={isJa ? 'クイックコントロール・時計' : 'Quick Controls & Clock'}
           >
             <div className="flex items-center gap-1">
               <Icon

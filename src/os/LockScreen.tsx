@@ -86,7 +86,8 @@ export const LockScreen: React.FC<LockScreenProps> = ({
   userName = 'Glassium User',
   userAvatar,
 }) => {
-  const { wallpaper: desktopWallpaper, customWallpapers, selectedCustomId } = useOS();
+  const { wallpaper: desktopWallpaper, customWallpapers, selectedCustomId, language } = useOS();
+  const isJa = language === 'ja';
   const [passwordMode, setPasswordMode] = useState(false);
   const [pinInput, setPinInput] = useState('');
   const [passError, setPassError] = useState(false);
@@ -185,34 +186,42 @@ export const LockScreen: React.FC<LockScreenProps> = ({
 
   // Right-Side Notifications + Pure Chat-Only AI
   const [rightTab, setRightTab] = useState<'both' | 'notifications' | 'ai'>('both');
-  const [notifications, setNotifications] = useState<LockNotification[]>([
+  const [notifications, setNotifications] = useState<LockNotification[]>(() => [
     {
       id: 'n-1',
       app: 'Glassium System',
-      title: '上にスライドしてロック解除',
+      title: isJa ? '上にスライドしてロック解除' : 'Slide up to unlock',
       body: expectedPassword
-        ? '画面を上にスライドすると背景がボケてパスワード入力欄が表示されます'
-        : 'パスワード未設定のため、上にスライドするとそのままデスクトップへ移動します',
-      time: '今',
+        ? isJa
+          ? '画面を上にスライドすると背景がボケてパスワード入力欄が表示されます'
+          : 'Slide up to reveal the password prompt'
+        : isJa
+        ? 'パスワード未設定のため、上にスライドするとそのままデスクトップへ移動します'
+        : 'No password set; slide up to go directly to the desktop',
+      time: isJa ? '今' : 'Now',
       accent: 'from-cyan-400 to-sky-500',
     },
     {
       id: 'n-2',
       app: 'Bing Daily Nature',
-      title: 'Bing 日替わり自然壁紙が有効',
-      body: '世界中の美しい自然風景が毎日自動でロック画面の背景に切り替わります',
-      time: '今',
+      title: isJa ? 'Bing 日替わり自然壁紙が有効' : 'Bing Daily Nature Wallpaper Active',
+      body: isJa
+        ? '世界中の美しい自然風景が毎日自動でロック画面の背景に切り替わります'
+        : 'Fresh nature photography from around the world updates automatically every day',
+      time: isJa ? '今' : 'Now',
       accent: 'from-emerald-400 to-teal-500',
     },
   ]);
 
   const [aiMessages, setAiMessages] = useState<
     Array<{ id: string; role: 'user' | 'assistant'; text: string }>
-  >([
+  >(() => [
     {
       id: 'welcome',
       role: 'assistant',
-      text: 'こんにちは！ロック画面のAIチャットです。質問や雑談・アイデア出しなど何でも話しかけてください。',
+      text: isJa
+        ? 'こんにちは！ロック画面のAIチャットです。質問や雑談・アイデア出しなど何でも話しかけてください。'
+        : 'Hello! Welcome to Lock Screen AI Chat. Ask any question or brainstorm ideas here.',
     },
   ]);
   const [aiInput, setAiInput] = useState('');
@@ -272,7 +281,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({
       const res = await requestAIChat(historyPayload);
       setAiMessages((prev) => [
         ...prev,
-        { id: `a-${Date.now()}`, role: 'assistant', text: res.reply || '応答を受信しました。' },
+        { id: `a-${Date.now()}`, role: 'assistant', text: res.reply || (isJa ? '応答を受信しました。' : 'Response received.') },
       ]);
     } catch {
       setAiMessages((prev) => [
@@ -280,7 +289,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({
         {
           id: `e-${Date.now()}`,
           role: 'assistant',
-          text: '通信エラーが発生しました。もう一度お試しください。',
+          text: isJa ? '通信エラーが発生しました。もう一度お試しください。' : 'Connection error. Please try again.',
         },
       ]);
     } finally {
@@ -469,7 +478,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({
             <img
               key={`${activeBing.url}-${imgFallbackTier}`}
               src={resolvedBingSrc}
-              alt={activeBing.title}
+              alt={isJa ? activeBing.title : activeBing.titleEn || activeBing.title}
               referrerPolicy="no-referrer"
               onError={() => {
                 setImgFallbackTier((prev) => (prev < 3 ? prev + 1 : prev));
@@ -519,7 +528,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({
                 <div>
                   <div className="text-base font-black text-white">{userName}</div>
                   <div className="text-[11px] text-cyan-200 mt-0.5">
-                    パスワードを入力してロック解除
+                    {isJa ? 'パスワードを入力してロック解除' : 'Enter your password to unlock'}
                   </div>
                 </div>
 
@@ -536,7 +545,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({
                       setPinInput(e.target.value);
                       setPassError(false);
                     }}
-                    placeholder="パスワードを入力..."
+                    placeholder={isJa ? 'パスワードを入力...' : 'Enter password...'}
                     className="flex-1 bg-transparent text-xs text-white outline-none placeholder:text-white/45"
                     autoFocus
                   />
@@ -544,13 +553,15 @@ export const LockScreen: React.FC<LockScreenProps> = ({
                     type="submit"
                     className="px-3.5 py-1.5 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-black text-xs transition cursor-pointer"
                   >
-                    解除
+                    {isJa ? '解除' : 'Unlock'}
                   </button>
                 </div>
 
                 {passError && (
                   <div className="text-xs text-rose-300 font-bold">
-                    パスワードが正しくありません。もう一度お試しください。
+                    {isJa
+                      ? 'パスワードが正しくありません。もう一度お試しください。'
+                      : 'Incorrect password. Please try again.'}
                   </div>
                 )}
 
@@ -562,16 +573,14 @@ export const LockScreen: React.FC<LockScreenProps> = ({
                   }}
                   className="text-xs text-white/65 hover:text-white mt-1 cursor-pointer"
                 >
-                  キャンセルしてロック画面に戻る
+                  {isJa ? 'キャンセルしてロック画面に戻る' : 'Cancel'}
                 </button>
               </form>
             </motion.div>
           )}
         </AnimatePresence>
 
-        {/* =====================================================================
-            BOTTOM-CENTER SLIDE-UP HANDLE & BING WALLPAPER CAPTION
-        ===================================================================== */}
+        {/* BOTTOM-CENTER SLIDE-UP HANDLE & BING WALLPAPER CAPTION */}
         <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-2 pointer-events-auto">
           <button
             type="button"
@@ -582,8 +591,12 @@ export const LockScreen: React.FC<LockScreenProps> = ({
               <Icon name="ChevronUp" size={14} />
               <span>
                 {expectedPassword
-                  ? '上にスライドしてパスワード入力'
-                  : '上にスライドしてデスクトップへ進む'}
+                  ? isJa
+                    ? '上にスライドしてパスワード入力'
+                    : 'Slide up to enter password'
+                  : isJa
+                  ? '上にスライドしてデスクトップへ進む'
+                  : 'Slide up to go to desktop'}
               </span>
             </div>
             <div className="w-12 h-1 rounded-full bg-white/40 group-hover:bg-cyan-300 transition-colors" />
@@ -593,7 +606,9 @@ export const LockScreen: React.FC<LockScreenProps> = ({
             <div className="flex items-center gap-2 px-3 py-1 rounded-full bg-black/40 backdrop-blur-xl border border-white/10 text-[10px] text-white/75 max-w-[90vw]">
               <Icon name="Globe" size={11} className="text-cyan-300 shrink-0" />
               <span className="truncate max-w-[260px] sm:max-w-[380px]">
-                Bing 日替わり自然壁紙: {activeBing.title}
+                {isJa
+                  ? `Bing 日替わり自然壁紙: ${activeBing.title}`
+                  : `Bing Daily Wallpaper: ${activeBing.titleEn || activeBing.title}`}
               </span>
               {bingImages.length > 1 && (
                 <button
@@ -605,18 +620,16 @@ export const LockScreen: React.FC<LockScreenProps> = ({
                     })
                   }
                   className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-cyan-200 font-bold shrink-0 cursor-pointer"
-                  title="別の日のBing自然壁紙に切替"
+                  title={isJa ? '別の日のBing自然壁紙に切替' : 'Switch Bing wallpaper'}
                 >
-                  切替
+                  {isJa ? '切替' : 'Next'}
                 </button>
               )}
             </div>
           )}
         </div>
 
-        {/* =====================================================================
-            TOP-LEFT (左上): GENUINE SYSTEM STATUS & WEATHER FORECAST + CUSTOM INFO
-        ===================================================================== */}
+        {/* TOP-LEFT SYSTEM STATUS & WEATHER FORECAST */}
         <div
           className="absolute top-6 left-6 z-30 flex flex-col gap-3 max-w-md w-[calc(100vw-3rem)] sm:w-[390px] transition-transform duration-200"
           style={{ transform: slideOffsetY > 0 ? `translateY(-${Math.round(slideOffsetY * 0.45)}px)` : undefined }}
@@ -630,7 +643,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({
               <div>
                 <div className="text-[10px] font-mono uppercase tracking-wider text-white/60 flex items-center gap-1.5">
                   <span className="ios27-liquid-circle-dot scale-75" />
-                  <span>GlassiumOS 5 u4 · BING DAILY LOCK</span>
+                  <span>GlassiumOS 5 u5 · BING DAILY LOCK</span>
                 </div>
                 <div className="text-xs font-bold text-white truncate max-w-[150px]">
                   {userName}
@@ -647,17 +660,27 @@ export const LockScreen: React.FC<LockScreenProps> = ({
                   })
                 }
                 className="px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white/90 text-[11px] font-bold cursor-pointer"
-                title="Bing自然壁紙 / デスクトップ同期背景 切替"
+                title={isJa ? 'Bing自然壁紙 / デスクトップ同期背景 切替' : 'Toggle Bing / Desktop wallpaper'}
               >
                 {lockWallCfg.mode === 'bing'
-                  ? '🏞️ Bing自然'
+                  ? isJa
+                    ? '🏞️ Bing自然'
+                    : '🏞️ Bing Daily'
                   : lockWallCfg.mode === 'sync-desktop'
-                  ? '🖥️ デスクトップ同期'
+                  ? isJa
+                    ? '🖥️ デスクトップ同期'
+                    : '🖥️ Desktop Sync'
                   : lockWallCfg.mode === 'custom'
-                  ? '🖼️ カスタム壁紙'
+                  ? isJa
+                    ? '🖼️ カスタム壁紙'
+                    : '🖼️ Custom'
                   : lockWallCfg.mode === 'preset'
-                  ? '🎨 プリセット'
-                  : '🌌 オーロラ深度'}
+                  ? isJa
+                    ? '🎨 プリセット'
+                    : '🎨 Preset'
+                  : isJa
+                  ? '🌌 オーロラ深度'
+                  : '🌌 Aurora Depth'}
               </button>
               <button
                 type="button"
@@ -665,7 +688,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({
                 className="px-3.5 py-1.5 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-black text-xs shadow-md hover:scale-105 active:scale-95 transition flex items-center gap-1.5 cursor-pointer"
               >
                 <Icon name="Unlock" size={13} />
-                <span>ロック解除</span>
+                <span>{isJa ? 'ロック解除' : 'Unlock'}</span>
               </button>
             </div>
           </div>
@@ -681,7 +704,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({
                   <div className="flex items-center gap-2">
                     <span className="text-xs font-bold text-cyan-200">{customInfo.city}</span>
                     <span className="px-2 py-0.5 rounded-md bg-white/10 text-[10px] text-white/80">
-                      降水 {customInfo.rainChance}%
+                      {isJa ? `降水 ${customInfo.rainChance}%` : `Precip ${customInfo.rainChance}%`}
                     </span>
                   </div>
                   <div className="flex items-baseline gap-2 mt-0.5">
@@ -689,7 +712,9 @@ export const LockScreen: React.FC<LockScreenProps> = ({
                     <span className="text-xs text-white/80 font-medium">{customInfo.condition}</span>
                   </div>
                   <div className="text-[10px] text-white/60">
-                    最高 {customInfo.highC}°C / 最低 {customInfo.lowC}°C
+                    {isJa
+                      ? `最高 ${customInfo.highC}°C / 最低 ${customInfo.lowC}°C`
+                      : `H ${customInfo.highC}°C / L ${customInfo.lowC}°C`}
                   </div>
                 </div>
               </div>
@@ -700,7 +725,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({
                 className="px-2.5 py-1 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-[11px] font-bold text-white/85 flex items-center gap-1 cursor-pointer"
               >
                 <Icon name="Settings" size={12} />
-                <span>{isEditingTopLeft ? '完了' : '情報設定'}</span>
+                <span>{isEditingTopLeft ? (isJa ? '完了' : 'Done') : isJa ? '情報設定' : 'Edit'}</span>
               </button>
             </div>
 
@@ -724,7 +749,9 @@ export const LockScreen: React.FC<LockScreenProps> = ({
                 >
                   <div className="grid grid-cols-2 gap-2">
                     <div>
-                      <label className="block text-[10px] text-white/60 mb-0.5">地域・都市</label>
+                      <label className="block text-[10px] text-white/60 mb-0.5">
+                        {isJa ? '地域・都市' : 'City'}
+                      </label>
                       <input
                         type="text"
                         value={customInfo.city}
@@ -735,7 +762,9 @@ export const LockScreen: React.FC<LockScreenProps> = ({
                       />
                     </div>
                     <div>
-                      <label className="block text-[10px] text-white/60 mb-0.5">天気ステータス</label>
+                      <label className="block text-[10px] text-white/60 mb-0.5">
+                        {isJa ? '天気ステータス' : 'Condition'}
+                      </label>
                       <input
                         type="text"
                         value={customInfo.condition}
@@ -749,7 +778,9 @@ export const LockScreen: React.FC<LockScreenProps> = ({
 
                   <div className="grid grid-cols-3 gap-2">
                     <div>
-                      <label className="block text-[10px] text-white/60 mb-0.5">現在気温(°C)</label>
+                      <label className="block text-[10px] text-white/60 mb-0.5">
+                        {isJa ? '現在気温 (°C)' : 'Temp (°C)'}
+                      </label>
                       <input
                         type="number"
                         value={customInfo.tempC}
@@ -763,7 +794,9 @@ export const LockScreen: React.FC<LockScreenProps> = ({
                       />
                     </div>
                     <div>
-                      <label className="block text-[10px] text-white/60 mb-0.5">降水確率(%)</label>
+                      <label className="block text-[10px] text-white/60 mb-0.5">
+                        {isJa ? '降水確率 (%)' : 'Precip (%)'}
+                      </label>
                       <input
                         type="number"
                         value={customInfo.rainChance}
@@ -777,7 +810,9 @@ export const LockScreen: React.FC<LockScreenProps> = ({
                       />
                     </div>
                     <div>
-                      <label className="block text-[10px] text-white/60 mb-0.5">深度背景テーマ</label>
+                      <label className="block text-[10px] text-white/60 mb-0.5">
+                        {isJa ? '深度背景テーマ' : 'Depth Theme'}
+                      </label>
                       <select
                         value={customInfo.depthScene}
                         onChange={(e) =>
@@ -798,7 +833,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({
 
                   <div>
                     <label className="block text-[10px] text-white/60 mb-0.5">
-                      マイヘッドライン（目標・予定など）
+                      {isJa ? 'マイヘッドライン（目標・予定など）' : 'Headline / Goal'}
                     </label>
                     <input
                       type="text"
@@ -811,7 +846,9 @@ export const LockScreen: React.FC<LockScreenProps> = ({
                   </div>
 
                   <div>
-                    <label className="block text-[10px] text-white/60 mb-0.5">サブメモ</label>
+                    <label className="block text-[10px] text-white/60 mb-0.5">
+                      {isJa ? 'サブメモ' : 'Sub Note'}
+                    </label>
                     <input
                       type="text"
                       value={customInfo.customSubNote}
@@ -824,7 +861,9 @@ export const LockScreen: React.FC<LockScreenProps> = ({
 
                   <label className="flex items-center justify-between pt-1 cursor-pointer">
                     <span className="text-[11px] text-cyan-200 font-bold">
-                      🏔️ 深度効果（文字の一部が前景シルエットの後ろに隠れる）
+                      {isJa
+                        ? '🏔️ 深度効果（前景シルエットとの重なり）'
+                        : '🏔️ Depth Effect (Foreground Layering)'}
                     </span>
                     <input
                       type="checkbox"
@@ -844,13 +883,8 @@ export const LockScreen: React.FC<LockScreenProps> = ({
           </div>
         </div>
 
-        {/* =====================================================================
-            BOTTOM-LEFT (左下):
-            1) MODULAR LIQUID GLASS CLOCK (Loaded from src/os/LiquidGlassClock.tsx)
-            2) VOLUME SLIDER & QUICK AUDIO CONTROLS
-        ===================================================================== */}
+        {/* BOTTOM-LEFT: MODULAR LIQUID GLASS CLOCK + VOLUME SLIDER */}
         <div className="absolute bottom-6 left-6 z-10 flex flex-col items-start max-w-[92vw]">
-          {/* Dedicated LiquidGlassClock Component */}
           <LiquidGlassClock
             depthEffectEnabled={customInfo.depthEffectEnabled}
             ridgeColor1={sceneTheme.ridgeColor1}
@@ -859,13 +893,12 @@ export const LockScreen: React.FC<LockScreenProps> = ({
             showFontSelector={true}
           />
 
-          {/* BOTTOM-LEFT VOLUME & QUICK AUDIO CONTROL BAR */}
           <div className="relative z-30 mt-2 flex items-center gap-3 px-4 py-2.5 rounded-2xl bg-black/45 backdrop-blur-2xl border border-white/20 shadow-xl w-full sm:w-[360px]">
             <button
               type="button"
               onClick={toggleMute}
               className="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center text-cyan-200 transition shrink-0 cursor-pointer"
-              title={isMuted ? 'ミュート解除' : 'ミュート'}
+              title={isMuted ? (isJa ? 'ミュート解除' : 'Unmute') : isJa ? 'ミュート' : 'Mute'}
             >
               <Icon
                 name={isMuted || systemVolume === 0 ? 'VolumeX' : systemVolume < 50 ? 'Volume1' : 'Volume2'}
@@ -875,9 +908,11 @@ export const LockScreen: React.FC<LockScreenProps> = ({
 
             <div className="flex-1 flex flex-col gap-1">
               <div className="flex items-center justify-between text-[11px]">
-                <span className="font-bold text-white/85">システム音量</span>
+                <span className="font-bold text-white/85">
+                  {isJa ? 'システム音量' : 'System Volume'}
+                </span>
                 <span className="font-mono font-bold text-cyan-300">
-                  {isMuted ? 'MUTE (0%)' : `${systemVolume}%`}
+                  {isMuted ? (isJa ? '消音 (0%)' : 'MUTE (0%)') : `${systemVolume}%`}
                 </span>
               </div>
               <input
@@ -895,7 +930,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({
                 type="button"
                 onClick={() => handleVolumeChange(Math.max(0, systemVolume - 10))}
                 className="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-bold cursor-pointer"
-                title="音量を10%下げる"
+                title={isJa ? '音量を10%下げる' : 'Volume -10%'}
               >
                 -10
               </button>
@@ -903,7 +938,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({
                 type="button"
                 onClick={() => handleVolumeChange(Math.min(100, systemVolume + 10))}
                 className="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-bold cursor-pointer"
-                title="音量を10%上げる"
+                title={isJa ? '音量を10%上げる' : 'Volume +10%'}
               >
                 +10
               </button>
@@ -911,10 +946,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({
           </div>
         </div>
 
-        {/* =====================================================================
-            BOTTOM-CENTER (一番下の中央):
-            MEDIA PLAYER — SHOWN ONLY WHEN MEDIA IS ACTIVELY PLAYING!
-        ===================================================================== */}
+        {/* BOTTOM-CENTER: MEDIA PLAYER */}
         <AnimatePresence>
           {isMediaPlaying && (
             <motion.div
@@ -928,19 +960,15 @@ export const LockScreen: React.FC<LockScreenProps> = ({
           )}
         </AnimatePresence>
 
-        {/* =====================================================================
-            RIGHT SIDE (右側):
-            NOTIFICATIONS + PURE CHAT-ONLY AI (WITH ZERO OS OPERATIONS)
-        ===================================================================== */}
+        {/* RIGHT SIDE: NOTIFICATIONS + PURE CHAT-ONLY AI */}
         <div className="absolute top-6 right-6 bottom-6 z-30 hidden lg:flex flex-col gap-3 w-[380px]">
-          {/* Mode Switcher Header */}
           <div className="flex items-center justify-between px-3.5 py-2 rounded-2xl bg-black/45 backdrop-blur-2xl border border-white/15">
             <div className="flex items-center gap-1">
               {(
                 [
-                  { id: 'both', label: '通知 & AIチャット' },
-                  { id: 'notifications', label: `通知 (${notifications.length})` },
-                  { id: 'ai', label: '💬 純粋AIチャット' },
+                  { id: 'both', label: isJa ? '通知・AIチャット' : 'Notifications & AI' },
+                  { id: 'notifications', label: isJa ? `通知 (${notifications.length})` : `Alerts (${notifications.length})` },
+                  { id: 'ai', label: isJa ? '💬 純粋AIチャット' : '💬 AI Chat' },
                 ] as const
               ).map((t) => (
                 <button
@@ -964,12 +992,11 @@ export const LockScreen: React.FC<LockScreenProps> = ({
                 onClick={() => setNotifications([])}
                 className="text-[10px] text-white/60 hover:text-white cursor-pointer"
               >
-                クリア
+                {isJa ? 'クリア' : 'Clear'}
               </button>
             )}
           </div>
 
-          {/* Notifications Stack */}
           {(rightTab === 'both' || rightTab === 'notifications') && (
             <div
               className={`flex flex-col gap-2 overflow-y-auto pr-1 ${
@@ -978,7 +1005,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({
             >
               {notifications.length === 0 ? (
                 <div className="p-4 rounded-2xl bg-white/[0.06] backdrop-blur-2xl border border-white/15 text-xs text-white/60 text-center">
-                  新しい通知はありません
+                  {isJa ? '新しい通知はありません' : 'No new notifications'}
                 </div>
               ) : (
                 notifications.map((item) => (
@@ -1001,7 +1028,6 @@ export const LockScreen: React.FC<LockScreenProps> = ({
             </div>
           )}
 
-          {/* Pure Chat-Only AI Panel (Zero OS Control Actions) */}
           {(rightTab === 'both' || rightTab === 'ai') && (
             <div className="flex-1 min-h-0 flex flex-col rounded-3xl bg-white/[0.08] backdrop-blur-3xl border border-white/20 shadow-2xl overflow-hidden">
               <div className="px-4 py-2.5 bg-black/35 border-b border-white/15 flex items-center justify-between">
@@ -1010,7 +1036,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({
                   <div>
                     <div className="text-xs font-black text-white">Glassium Pure Chat AI</div>
                     <div className="text-[10px] text-cyan-200/80">
-                      会話専用モード（OS操作・設定変更なし）
+                      {isJa ? '会話専用モード（OS操作なし）' : 'Chat-only mode (No OS actions)'}
                     </div>
                   </div>
                 </div>
@@ -1038,7 +1064,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({
                 ))}
                 {isAiLoading && (
                   <div className="text-[11px] text-cyan-200 font-mono animate-pulse">
-                    AIが返信を作成中...
+                    {isJa ? 'AIが返信を作成中...' : 'AI is thinking...'}
                   </div>
                 )}
               </div>
@@ -1051,7 +1077,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({
                   type="text"
                   value={aiInput}
                   onChange={(e) => setAiInput(e.target.value)}
-                  placeholder="AIとチャット（質問・雑談・相談）..."
+                  placeholder={isJa ? 'AIとチャット（質問・雑談・相談）...' : 'Chat with AI...'}
                   className="flex-1 px-3 py-1.5 rounded-xl bg-white/10 border border-white/15 text-xs text-white outline-none focus:border-cyan-300"
                 />
                 <button
@@ -1059,7 +1085,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({
                   disabled={isAiLoading}
                   className="px-3 py-1.5 rounded-xl bg-cyan-400 text-slate-950 font-black text-xs hover:brightness-110 transition cursor-pointer"
                 >
-                  送信
+                  {isJa ? '送信' : 'Send'}
                 </button>
               </form>
             </div>

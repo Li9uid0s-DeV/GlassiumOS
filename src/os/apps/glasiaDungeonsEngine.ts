@@ -7,37 +7,62 @@ export type ShaderMode = 'FULL_PT' | 'PTGI' | 'STANDARD' | 'CEL' | 'CRT' | 'OFF'
 
 export const SHADER_MODE_META: Record<
   ShaderMode,
-  { label: string; shortLabel: string; desc: string }
+  {
+    label: string;
+    labelEn: string;
+    shortLabel: string;
+    shortLabelEn: string;
+    desc: string;
+    descEn: string;
+  }
 > = {
   FULL_PT: {
-    label: 'フルパストレーシング (Full Path Tracing)',
+    label: 'フルパストレーシング',
+    labelEn: 'Full Path Tracing',
     shortLabel: 'フルPT',
+    shortLabelEn: 'Full PT',
     desc: 'GLSL多重バウンス完全パストレーシング・鏡面レイマーチング反射・ボリューメトリック松明ゴッドレイ',
+    descEn: 'GLSL multi-bounce full path tracing, specular ray-marched reflections, and volumetric torch god-rays',
   },
   PTGI: {
-    label: 'PTGI (スクリーンパストレーシングGI)',
+    label: 'スクリーンパストレーシングGI',
+    labelEn: 'Screen-Space PTGI',
     shortLabel: 'PTGI',
+    shortLabelEn: 'PTGI',
     desc: 'GLSL多重バウンス間接光・アンビエントオクルージョン・湿潤石材スペキュラ反射',
+    descEn: 'GLSL multi-bounce indirect lighting, ambient occlusion, and wet-stone specular reflections',
   },
   STANDARD: {
-    label: '標準シェーダー (Normal PBR Shader)',
+    label: '標準PBRシェーダー',
+    labelEn: 'Standard PBR Shader',
     shortLabel: '標準Shader',
+    shortLabelEn: 'Standard',
     desc: '通常GLSLシェーダー：法線レリーフ陰影・松明ブルーム・ACESトーンマッピング',
+    descEn: 'Standard GLSL shader with normal relief shading, torch bloom, and ACES tone mapping',
   },
   CEL: {
-    label: 'トゥーン・セルシェーダー (Cel Shader)',
-    shortLabel: 'Cel/Toon',
+    label: 'トゥーン・セルシェーダー',
+    labelEn: 'Cel / Toon Shader',
+    shortLabel: 'セル/トゥーン',
+    shortLabelEn: 'Cel/Toon',
     desc: 'GLSL輪郭線抽出＋階調化シェーディングによるアニメ調ダークファンタジー表現',
+    descEn: 'Stylized dark-fantasy shading with GLSL edge outlines and quantized lighting bands',
   },
   CRT: {
-    label: 'レトロ陰影シェーダー (Retro CRT)',
-    shortLabel: 'Retro CRT',
+    label: 'レトロ陰影シェーダー',
+    labelEn: 'Retro CRT Shader',
+    shortLabel: 'レトロCRT',
+    shortLabelEn: 'Retro CRT',
     desc: '走査線・色収差・ディザリングを備えたクラシック迷宮シェーダー',
+    descEn: 'Classic dungeon shader featuring scanlines, chromatic shift, and ordered dithering',
   },
   OFF: {
-    label: 'シェーダーOFF (ダイレクト描画)',
+    label: 'シェーダーOFF',
+    labelEn: 'Shader OFF',
     shortLabel: 'OFF',
+    shortLabelEn: 'OFF',
     desc: 'ポストプロセスシェーダーを無効化し、Three.js標準パイプラインで直接描画',
+    descEn: 'Disables post-processing shaders and renders directly via standard Three.js pipeline',
   },
 };
 
@@ -75,6 +100,7 @@ export const QUALITY_PRESET_CONFIG: Record<
   QualityPreset,
   {
     label: string;
+    labelEn: string;
     pixelRatio: number;
     renderScale: number;
     ptSamples: number;
@@ -82,10 +108,12 @@ export const QUALITY_PRESET_CONFIG: Record<
     maxActiveTorchLights: number;
     particleMult: number;
     desc: string;
+    descEn: string;
   }
 > = {
   LOW: {
-    label: 'LOW (軽量)',
+    label: 'LOW（軽量）',
+    labelEn: 'LOW (Fast)',
     pixelRatio: 0.75,
     renderScale: 0.75,
     ptSamples: 4,
@@ -93,9 +121,11 @@ export const QUALITY_PRESET_CONFIG: Record<
     maxActiveTorchLights: 4,
     particleMult: 0.5,
     desc: '低負荷モード・解像度75%・高速描画',
+    descEn: 'Lightweight mode, 75% resolution, fast rendering',
   },
   MEDIUM: {
-    label: 'MEDIUM (標準)',
+    label: 'MEDIUM（標準）',
+    labelEn: 'MEDIUM (Balanced)',
     pixelRatio: 1.0,
     renderScale: 1.0,
     ptSamples: 8,
@@ -103,9 +133,11 @@ export const QUALITY_PRESET_CONFIG: Record<
     maxActiveTorchLights: 5,
     particleMult: 0.85,
     desc: '標準バランス・64x64高精細テクスチャ・標準シェーダー',
+    descEn: 'Balanced quality with crisp 64x64 procedural PBR textures',
   },
   HIGH: {
-    label: 'HIGH (高画質)',
+    label: 'HIGH（高画質）',
+    labelEn: 'HIGH (Quality)',
     pixelRatio: 1.25,
     renderScale: 1.25,
     ptSamples: 14,
@@ -113,16 +145,19 @@ export const QUALITY_PRESET_CONFIG: Record<
     maxActiveTorchLights: 6,
     particleMult: 1.2,
     desc: '高精度ライティング・フルGLSLエフェクト・高密度パーティクル',
+    descEn: 'High-precision lighting, full GLSL effects, and dense particles',
   },
   ULTRA: {
-    label: 'ULTRA (AAA Path Traced)',
+    label: 'ULTRA（最高品質）',
+    labelEn: 'ULTRA (Path Traced)',
     pixelRatio: 1.5,
     renderScale: 1.5,
     ptSamples: 20,
     bloomStrength: 0.9,
     maxActiveTorchLights: 6,
     particleMult: 1.6,
-    desc: 'AAA最高品質・20サンプルGLSLスクリーンパストレーシングGI・PBR反射',
+    desc: '最高品質・20サンプルGLSLスクリーンパストレーシングGI・PBR反射',
+    descEn: 'Maximum quality with 20-sample GLSL screen-space PTGI & PBR reflections',
   },
 };
 

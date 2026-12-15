@@ -14,12 +14,20 @@ interface ChatMessage {
   timestamp: number;
 }
 
-const QUICK_PROMPTS = [
+const QUICK_PROMPTS_JA = [
   { label: '🎬 映画・アニメを開く', query: '映画を開いて' },
   { label: '🎵 音楽プレイヤー起動', query: '音楽を開いて' },
   { label: '🌙 ダーク/ライト切替', query: 'ライトモードにして' },
   { label: '🍎 macOSモードにする', query: 'macOSモードにして' },
   { label: '📐 ウィンドウ左右整列', query: 'ウィンドウを左右に整列して' },
+];
+
+const QUICK_PROMPTS_EN = [
+  { label: '🎬 Open Entertainment', query: 'Open Entertainment' },
+  { label: '🎵 Open Music', query: 'Open Music' },
+  { label: '🌙 Switch Light/Dark', query: 'Switch to light mode' },
+  { label: '🍎 Switch to macOS', query: 'Switch to macOS mode' },
+  { label: '📐 Snap Windows 50/50', query: 'Snap windows side by side' },
 ];
 
 export function AIAssistant() {
@@ -34,17 +42,21 @@ export function AIAssistant() {
     lockSystem,
     snapAllWindows5050,
     closeAllWindows,
+    language,
   } = useOS();
 
+  const isJa = language === 'ja';
   const [expanded, setExpanded] = useState(false);
   const [chatInput, setChatInput] = useState('');
   const [searchFilter, setSearchFilter] = useState('');
   const [isThinking, setIsThinking] = useState(false);
-  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>(() => [
     {
       id: 'welcome-1',
       sender: 'ai',
-      text: 'こんにちは！Glassium AI アシスタントです。「映画を開いて」「macOSモードにして」「壁紙を桜にして」「音量を50にして」などのOS操作や質問に何でも対応します。',
+      text: isJa
+        ? 'こんにちは！Glassium AI アシスタントです。「映画を開いて」「macOSモードにして」「壁紙を桜にして」「音量を50にして」などのOS操作や質問に何でも対応します。'
+        : 'Hello! I am the Glassium AI Assistant. Ask me anything or control your OS with commands like opening apps, changing themes, or adjusting volume.',
       timestamp: Date.now(),
     },
   ]);
@@ -81,7 +93,7 @@ export function AIAssistant() {
 
     try {
       const data = await requestAIChat({ message: trimmed });
-      const aiReply = data.reply || '応答を受信しました。';
+      const aiReply = data.reply || (isJa ? '応答を受信しました。' : 'Response received.');
       const act = data.action || data.osAction;
 
       if (act && act.type) {
@@ -126,7 +138,9 @@ export function AIAssistant() {
         {
           id: `ai-${Date.now()}`,
           sender: 'ai',
-          text: '回答を生成しました。続けてご質問があれば入力してください。',
+          text: isJa
+            ? '回答を生成しました。続けてご質問があれば入力してください。'
+            : 'Response generated. Feel free to ask another question.',
           timestamp: Date.now(),
         },
       ]);
@@ -146,11 +160,15 @@ export function AIAssistant() {
       {
         id: `welcome-${Date.now()}`,
         sender: 'ai',
-        text: 'チャット履歴をクリアしました。OSの操作や質問などお気軽にお尋ねください。',
+        text: isJa
+          ? 'チャット履歴をクリアしました。OSの操作や質問などお気軽にお尋ねください。'
+          : 'Chat history cleared. Ask me anything or control your OS.',
         timestamp: Date.now(),
       },
     ]);
   };
+
+  const quickPrompts = isJa ? QUICK_PROMPTS_JA : QUICK_PROMPTS_EN;
 
   return (
     <>
@@ -159,7 +177,7 @@ export function AIAssistant() {
         className={`relative h-8 w-8 rounded-lg flex items-center justify-center transition shrink-0 ${
           expanded ? 'glass-jelly text-sky-300' : 'hover:bg-white/10 text-white/80'
         }`}
-        title="AI アシスタント"
+        title={isJa ? 'AI アシスタント' : 'AI Assistant'}
       >
         <Icon name="Sparkles" size={16} className="text-sky-300" />
       </button>
@@ -183,7 +201,9 @@ export function AIAssistant() {
                   <div className="h-8 w-8 rounded-xl glass-jelly flex items-center justify-center text-sky-300">
                     <Icon name="Bot" size={16} />
                   </div>
-                  <div className="text-sm font-semibold text-white">AI アシスタント</div>
+                  <div className="text-sm font-semibold text-white">
+                    {isJa ? 'AI アシスタント' : 'AI Assistant'}
+                  </div>
                 </div>
 
                 <div className="flex items-center gap-1">
@@ -193,14 +213,14 @@ export function AIAssistant() {
                       openApp('ai');
                     }}
                     className="p-1.5 rounded-lg text-white/60 hover:bg-white/10 hover:text-white transition"
-                    title="ウィンドウで開く"
+                    title={isJa ? 'ウィンドウで開く' : 'Open in Window'}
                   >
                     <Icon name="ExternalLink" size={14} />
                   </button>
                   <button
                     onClick={clearChat}
                     className="p-1.5 rounded-lg text-white/50 hover:bg-white/10 hover:text-white transition"
-                    title="履歴を消去"
+                    title={isJa ? '履歴を消去' : 'Clear History'}
                   >
                     <Icon name="RotateCcw" size={14} />
                   </button>
@@ -221,7 +241,7 @@ export function AIAssistant() {
                     type="text"
                     value={searchFilter}
                     onChange={(e) => setSearchFilter(e.target.value)}
-                    placeholder="会話メッセージを検索..."
+                    placeholder={isJa ? '会話メッセージを検索...' : 'Search messages...'}
                     className="flex-1 bg-transparent text-[11px] text-white placeholder:text-white/40 outline-none"
                   />
                   {searchFilter && (
@@ -238,7 +258,7 @@ export function AIAssistant() {
 
               {/* Quick Prompt Chips */}
               <div className="py-2 border-b border-white/5 shrink-0 overflow-x-auto no-scrollbar flex items-center gap-1.5">
-                {QUICK_PROMPTS.map((qp, idx) => (
+                {quickPrompts.map((qp, idx) => (
                   <button
                     key={idx}
                     onClick={() => sendMessage(qp.query)}
@@ -253,7 +273,9 @@ export function AIAssistant() {
               <div className="flex-1 min-h-0 overflow-y-auto py-3 space-y-3">
                 {visibleMessages.length === 0 ? (
                   <div className="text-center py-8 text-xs text-white/50">
-                    「{searchFilter}」に一致するメッセージはありません
+                    {isJa
+                      ? `「${searchFilter}」に一致するメッセージはありません`
+                      : `No messages matching "${searchFilter}"`}
                   </div>
                 ) : (
                   visibleMessages.map((msg) => (
@@ -276,7 +298,7 @@ export function AIAssistant() {
                             className="px-3 py-1.5 rounded-xl glass-jelly text-sky-300 font-semibold text-[11px] flex items-center gap-1.5"
                           >
                             <Icon name="Sparkles" size={12} />
-                            <span>{msg.actionLabel || '実行する'}</span>
+                            <span>{msg.actionLabel || (isJa ? '実行する' : 'Execute')}</span>
                           </button>
                         </div>
                       )}
@@ -288,7 +310,7 @@ export function AIAssistant() {
                 {isThinking && (
                   <div className="flex items-center gap-2 px-3 py-2 rounded-xl glass-panel w-fit text-xs text-white/80">
                     <span className="h-2 w-2 rounded-full bg-sky-400 animate-ping" />
-                    <span>考え中...</span>
+                    <span>{isJa ? '考え中...' : 'Thinking...'}</span>
                   </div>
                 )}
                 <div ref={chatEndRef} />
@@ -300,7 +322,7 @@ export function AIAssistant() {
                   <input
                     value={chatInput}
                     onChange={(e) => setChatInput(e.target.value)}
-                    placeholder="質問やOSの操作を入力..."
+                    placeholder={isJa ? '質問やOSの操作を入力...' : 'Ask a question or OS command...'}
                     className="flex-1 bg-transparent text-xs text-white outline-none placeholder:text-white/40"
                     disabled={isThinking}
                   />

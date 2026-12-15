@@ -38,7 +38,9 @@ export function GlasiusCard({ onClose }: { onClose?: () => void }) {
     lockSystem,
     snapAllWindows5050,
     closeAllWindows,
+    language,
   } = useOS();
+  const isJa = language === 'ja';
   const [time, setTime] = useState(new Date());
 
   // Synced Clock Font
@@ -72,27 +74,33 @@ export function GlasiusCard({ onClose }: { onClose?: () => void }) {
 
   // Right-Side Notifications + Desktop OS Control AI
   const [rightCollapsed, setRightCollapsed] = useState(false);
-  const [notifications, setNotifications] = useState([
+  const [notifications, setNotifications] = useState(() => [
     {
       id: 'dn-1',
-      title: 'iOS 27 Liquid Glass & 深度効果有効',
-      body: '左下の時計が背景を屈折透過し、前景シルエットの後ろに重なります',
-      time: '今',
+      title: isJa ? 'Liquid Glass & 深度効果有効' : 'Liquid Glass & Depth Effect Active',
+      body: isJa
+        ? '左下の時計が背景を屈折透過し、前景シルエットの後ろに重なります'
+        : 'Bottom-left clock refracts the backdrop behind the foreground ridge',
+      time: isJa ? '今' : 'Now',
     },
     {
       id: 'dn-2',
-      title: 'デスクトップ AI OS コントロール有効',
-      body: '「映画を開いて」「ダークモードにして」「macOSにして」などOSを直接操作できます',
-      time: '今',
+      title: isJa ? 'デスクトップ AI OS コントロール有効' : 'Desktop AI OS Control Active',
+      body: isJa
+        ? '「映画を開いて」「ダークモードにして」「macOSにして」などOSを直接操作できます'
+        : 'Control OS actions directly by typing commands like "Open Browser" or "Dark Mode"',
+      time: isJa ? '今' : 'Now',
     },
   ]);
   const [chatHistory, setChatHistory] = useState<
     Array<{ id: string; role: 'user' | 'assistant'; text: string; actionLabel?: string }>
-  >([
+  >(() => [
     {
       id: 'init',
       role: 'assistant',
-      text: 'こんにちは！デスクトップAIコパイロットです。「映画を開いて」「音楽を開いて」「ダークモードにして」「macOSモードに切替」「音量を60にして」などOS操作を直接実行できます！',
+      text: isJa
+        ? 'こんにちは！デスクトップAIコパイロットです。「映画を開いて」「音楽を開いて」「ダークモードにして」「macOSモードに切替」「音量を60にして」などOS操作を直接実行できます！'
+        : 'Hello! I am your Desktop AI Copilot. Ask me to open apps, switch themes, change shell styles, or adjust system volume.',
     },
   ]);
   const [chatInput, setChatInput] = useState('');
@@ -234,7 +242,7 @@ export function GlasiusCard({ onClose }: { onClose?: () => void }) {
         {
           id: `a-${Date.now()}`,
           role: 'assistant',
-          text: res.reply || '操作を実行しました。',
+          text: res.reply || (isJa ? '操作を実行しました。' : 'Action completed.'),
           actionLabel: act?.label,
         },
       ]);
@@ -244,7 +252,7 @@ export function GlasiusCard({ onClose }: { onClose?: () => void }) {
         {
           id: `e-${Date.now()}`,
           role: 'assistant',
-          text: 'サーバー通信エラーが発生しました。',
+          text: isJa ? 'サーバー通信エラーが発生しました。' : 'Server communication error.',
         },
       ]);
     } finally {
@@ -254,7 +262,7 @@ export function GlasiusCard({ onClose }: { onClose?: () => void }) {
 
   const hoursStr = time.getHours().toString().padStart(2, '0');
   const minutesStr = time.getMinutes().toString().padStart(2, '0');
-  const dateStr = time.toLocaleDateString('ja-JP', {
+  const dateStr = time.toLocaleDateString(isJa ? 'ja-JP' : 'en-US', {
     month: 'short',
     day: 'numeric',
     weekday: 'short',
@@ -276,7 +284,7 @@ export function GlasiusCard({ onClose }: { onClose?: () => void }) {
                 <div className="flex items-center gap-1.5 text-[11px] font-bold text-cyan-200">
                   <span>{customInfo.city}</span>
                   <span className="px-1.5 py-0.5 rounded bg-white/10 text-[10px] text-white/80">
-                    降水 {customInfo.rainChance}%
+                    {isJa ? `降水 ${customInfo.rainChance}%` : `Precip ${customInfo.rainChance}%`}
                   </span>
                 </div>
                 <div className="flex items-baseline gap-1.5">
@@ -291,16 +299,16 @@ export function GlasiusCard({ onClose }: { onClose?: () => void }) {
                 type="button"
                 onClick={() => setEditingInfo(!editingInfo)}
                 className="px-2 py-1 rounded-xl bg-white/10 hover:bg-white/20 text-[10px] font-bold text-white/85"
-                title="天気とマイ情報をカスタマイズ"
+                title={isJa ? '天気とマイ情報をカスタマイズ' : 'Customize weather & note'}
               >
-                {editingInfo ? '完了' : '設定'}
+                {editingInfo ? (isJa ? '完了' : 'Done') : isJa ? '設定' : 'Edit'}
               </button>
               {onClose && (
                 <button
                   type="button"
                   onClick={onClose}
                   className="p-1 rounded-xl bg-white/10 hover:bg-rose-500/80 text-white/70 hover:text-white"
-                  title="HUDを非表示"
+                  title={isJa ? 'HUDを非表示' : 'Hide HUD'}
                 >
                   <Icon name="X" size={12} />
                 </button>
@@ -325,7 +333,7 @@ export function GlasiusCard({ onClose }: { onClose?: () => void }) {
                   type="text"
                   value={customInfo.city}
                   onChange={(e) => handleSaveCustomInfo({ ...customInfo, city: e.target.value })}
-                  placeholder="都市名"
+                  placeholder={isJa ? '都市名' : 'City'}
                   className="px-2 py-1 rounded-lg bg-black/50 border border-white/15 text-white outline-none"
                 />
                 <input
@@ -334,7 +342,7 @@ export function GlasiusCard({ onClose }: { onClose?: () => void }) {
                   onChange={(e) =>
                     handleSaveCustomInfo({ ...customInfo, condition: e.target.value })
                   }
-                  placeholder="天気"
+                  placeholder={isJa ? '天気' : 'Condition'}
                   className="px-2 py-1 rounded-lg bg-black/50 border border-white/15 text-white outline-none"
                 />
               </div>
@@ -344,7 +352,7 @@ export function GlasiusCard({ onClose }: { onClose?: () => void }) {
                 onChange={(e) =>
                   handleSaveCustomInfo({ ...customInfo, customHeadline: e.target.value })
                 }
-                placeholder="自分の設定した情報・目標"
+                placeholder={isJa ? '自分の設定した情報・目標' : 'Headline or goal'}
                 className="w-full px-2 py-1 rounded-lg bg-black/50 border border-white/15 text-white outline-none"
               />
             </div>
@@ -353,9 +361,7 @@ export function GlasiusCard({ onClose }: { onClose?: () => void }) {
       </div>
 
       {/* =================================================================
-          2. BOTTOM-LEFT (左下):
-             iOS 27 LIQUID GLASS CLOCK (Uniform width/height digits + small equal circles + Depth Effect)
-             + QUICK VOLUME SLIDER UI
+          2. BOTTOM-LEFT: LIQUID GLASS CLOCK + QUICK VOLUME SLIDER
       ================================================================= */}
       <div className="fixed bottom-16 left-5 z-20 pointer-events-auto flex flex-col items-start select-none">
         {/* Date & Font Switcher Pill */}
@@ -368,14 +374,14 @@ export function GlasiusCard({ onClose }: { onClose?: () => void }) {
             onClick={() => setShowFontPicker(!showFontPicker)}
             className="px-2.5 py-0.5 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 backdrop-blur-xl border border-cyan-300/40 text-[11px] font-bold text-cyan-200 transition cursor-pointer"
           >
-            フォント切替
+            {isJa ? 'フォント切替' : 'Change Font'}
           </button>
           {onClose && (
             <button
               type="button"
               onClick={onClose}
               className="p-1 rounded-xl bg-white/10 hover:bg-rose-500/80 text-white/70 hover:text-white transition cursor-pointer"
-              title="時計ウィジェットを閉じる"
+              title={isJa ? '時計ウィジェットを閉じる' : 'Close clock widget'}
             >
               <Icon name="X" size={12} />
             </button>
@@ -445,7 +451,7 @@ export function GlasiusCard({ onClose }: { onClose?: () => void }) {
               setMusicVolume(nextMute ? 0 : volume / 100);
             }}
             className="w-7 h-7 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center text-cyan-200 shrink-0"
-            title="ミュート切替"
+            title={isJa ? 'ミュート切替' : 'Toggle mute'}
           >
             <Icon
               name={muted || volume === 0 ? 'VolumeX' : volume < 50 ? 'Volume1' : 'Volume2'}
@@ -467,21 +473,20 @@ export function GlasiusCard({ onClose }: { onClose?: () => void }) {
       </div>
 
       {/* =================================================================
-          3. RIGHT SIDE (右側):
-             NOTIFICATIONS + DESKTOP AI COPILOT (WITH FULL OS CONTROL)
+          3. RIGHT SIDE: NOTIFICATIONS + DESKTOP AI COPILOT
       ================================================================= */}
       <div className="fixed top-4 right-5 z-20 pointer-events-auto hidden xl:flex flex-col gap-2.5 w-80">
         <div className="flex items-center justify-between px-3.5 py-2 rounded-2xl bg-black/45 backdrop-blur-2xl border border-white/20 text-white text-xs">
           <div className="flex items-center gap-2 font-bold">
             <span className="ios27-liquid-circle-dot scale-75" />
-            <span>通知 & AI OS コパイロット</span>
+            <span>{isJa ? '通知・AI OS コパイロット' : 'Notifications & AI Copilot'}</span>
           </div>
           <button
             type="button"
             onClick={() => setRightCollapsed(!rightCollapsed)}
             className="text-[11px] text-cyan-300 hover:underline"
           >
-            {rightCollapsed ? '展開' : '最小化'}
+            {rightCollapsed ? (isJa ? '展開' : 'Expand') : isJa ? '最小化' : 'Minimize'}
           </button>
         </div>
 
@@ -507,7 +512,7 @@ export function GlasiusCard({ onClose }: { onClose?: () => void }) {
                   onClick={() => setNotifications([])}
                   className="text-[10px] text-white/50 hover:text-white pl-1"
                 >
-                  通知をすべてクリア
+                  {isJa ? '通知をすべてクリア' : 'Clear all notifications'}
                 </button>
               )}
             </div>
@@ -515,7 +520,9 @@ export function GlasiusCard({ onClose }: { onClose?: () => void }) {
             {/* Desktop OS Control AI Box */}
             <div className="rounded-3xl bg-white/[0.08] backdrop-blur-3xl border border-white/20 shadow-2xl overflow-hidden flex flex-col h-80 text-white">
               <div className="px-3.5 py-2 bg-black/35 border-b border-white/15 flex items-center justify-between text-[11px]">
-                <span className="font-black text-cyan-200">🤖 Desktop AI (OS操作対応)</span>
+                <span className="font-black text-cyan-200">
+                  {isJa ? '🤖 デスクトップ AI' : '🤖 Desktop AI'}
+                </span>
                 <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-200 border border-cyan-400/30">
                   OS CONTROL
                 </span>
@@ -523,13 +530,22 @@ export function GlasiusCard({ onClose }: { onClose?: () => void }) {
 
               {/* Quick OS Action Chips */}
               <div className="px-2.5 py-1.5 bg-black/25 border-b border-white/10 flex items-center gap-1 overflow-x-auto no-scrollbar text-[10px]">
-                {[
-                  { label: '🎬 映画を開く', cmd: '映画を開いて' },
-                  { label: '🎵 音楽を開く', cmd: '音楽を開いて' },
-                  { label: '🎮 ゲーム起動', cmd: 'ゲームを開いて' },
-                  { label: '🌙 ダーク/ライト', cmd: 'ライトモードにして' },
-                  { label: '🍎 macOS化', cmd: 'macOSモードにして' },
-                ].map((chip) => (
+                {(isJa
+                  ? [
+                      { label: '🎬 映画を開く', cmd: '映画を開いて' },
+                      { label: '🎵 音楽を開く', cmd: '音楽を開いて' },
+                      { label: '🎮 ゲーム起動', cmd: 'ゲームを開いて' },
+                      { label: '🌙 ダーク/ライト', cmd: 'ライトモードにして' },
+                      { label: '🍎 macOS化', cmd: 'macOSモードにして' },
+                    ]
+                  : [
+                      { label: '🎬 Movies', cmd: 'Open Entertainment' },
+                      { label: '🎵 Music', cmd: 'Open Music' },
+                      { label: '🎮 Games', cmd: 'Open Games' },
+                      { label: '🌙 Light Mode', cmd: 'Switch to light mode' },
+                      { label: '🍎 macOS', cmd: 'Switch to macOS mode' },
+                    ]
+                ).map((chip) => (
                   <button
                     key={chip.label}
                     type="button"
@@ -560,14 +576,14 @@ export function GlasiusCard({ onClose }: { onClose?: () => void }) {
                     </div>
                     {m.actionLabel && (
                       <span className="mt-1 px-2 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[10px] font-mono">
-                        ⚡ 実行済: {m.actionLabel}
+                        {isJa ? `⚡ 実行済: ${m.actionLabel}` : `⚡ Executed: ${m.actionLabel}`}
                       </span>
                     )}
                   </div>
                 ))}
                 {isSending && (
                   <div className="text-[10px] text-cyan-200 font-mono animate-pulse">
-                    OS操作・返信を生成中...
+                    {isJa ? 'OS操作・返信を生成中...' : 'Processing OS command...'}
                   </div>
                 )}
               </div>
@@ -580,7 +596,7 @@ export function GlasiusCard({ onClose }: { onClose?: () => void }) {
                   type="text"
                   value={chatInput}
                   onChange={(e) => setChatInput(e.target.value)}
-                  placeholder="例: 映画を開いて / macOSにして..."
+                  placeholder={isJa ? '例: 映画を開いて / macOSにして...' : 'e.g. Open Music / Dark mode...'}
                   className="flex-1 px-2.5 py-1.5 rounded-xl bg-white/10 border border-white/15 text-xs text-white outline-none"
                 />
                 <button
@@ -588,7 +604,7 @@ export function GlasiusCard({ onClose }: { onClose?: () => void }) {
                   disabled={isSending}
                   className="px-3 py-1.5 rounded-xl bg-cyan-400 text-slate-950 font-black text-xs"
                 >
-                  実行
+                  {isJa ? '実行' : 'Run'}
                 </button>
               </form>
             </div>

@@ -18,7 +18,8 @@ interface TaggedFileEntry {
 }
 
 const ROOT_PATH = ['This PC'];
-const DEFAULT_TAGS = ['OS5開発', 'デザイン', '重要', '家計'];
+const DEFAULT_TAGS_JA = ['OS5開発', 'デザイン', '重要', '家計'];
+const DEFAULT_TAGS_EN = ['OS5 Dev', 'Design', 'Important', 'Finance'];
 
 export function FileExplorerApp({ payload }: Props) {
   const {
@@ -31,7 +32,9 @@ export function FileExplorerApp({ payload }: Props) {
     recycleFile,
     triggerDynamicIsland,
     playSound,
+    language,
   } = useOS();
+  const isJa = language === 'ja';
 
   const startPath = payload?.folderPath?.length
     ? [...ROOT_PATH, ...payload.folderPath]
@@ -41,22 +44,22 @@ export function FileExplorerApp({ payload }: Props) {
   const [selectedNode, setSelectedNode] = useState<VirtualNode | null>(null);
   const [quickLookNode, setQuickLookNode] = useState<VirtualNode | null>(null);
 
-  // 1. Spatial Layer Preview ("空間レイヤー表示 / スペクト・プレビュー")
+  // 1. Spatial Layer Preview
   const [spectPreviewEnabled, setSpectPreviewEnabled] = useState(true);
   const [hoveredNode, setHoveredNode] = useState<VirtualNode | null>(null);
   const [audioPlayingId, setAudioPlayingId] = useState<string | null>(null);
 
-  // 2. Fluid Smart Drop Zone ("流動的なスマート・ドロップ・ゾーン")
+  // 2. Fluid Smart Drop Zone
   const [dropZoneItems, setDropZoneItems] = useState<DropZoneItem[]>([]);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [dropZoneOpen, setDropZoneOpen] = useState(false);
 
-  // 3. Project-Oriented Smart Tag Binder ("スマート・タグ・バインダー")
+  // 3. Project-Oriented Smart Tag Binder
   const [activeTagBinder, setActiveTagBinder] = useState<string | null>(null);
-  const [customTags, setCustomTags] = useState<string[]>(DEFAULT_TAGS);
+  const [customTags, setCustomTags] = useState<string[]>(() => (isJa ? DEFAULT_TAGS_JA : DEFAULT_TAGS_EN));
   const [newTagInput, setNewTagInput] = useState('');
 
-  // 4. AI Semantic Search & Batch Action ("セマンティック・サーチ & アクション")
+  // 4. AI Semantic Search & Batch Action
   const [aiQuery, setAiQuery] = useState('');
   const [aiResults, setAiResults] = useState<TaggedFileEntry[] | null>(null);
   const [aiStatusMessage, setAiStatusMessage] = useState<string | null>(null);
@@ -64,7 +67,7 @@ export function FileExplorerApp({ payload }: Props) {
 
   // Inline New Folder input (avoids window.prompt)
   const [showNewFolderInput, setShowNewFolderInput] = useState(false);
-  const [newFolderName, setNewFolderName] = useState('New Folder');
+  const [newFolderName, setNewFolderName] = useState(() => (isJa ? '新しいフォルダ' : 'New Folder'));
 
   // Resolve current physical folder
   let current: VirtualFolder = fileSystem;
@@ -148,7 +151,11 @@ export function FileExplorerApp({ payload }: Props) {
       return [...prev, { node, sourcePath }];
     });
     setDropZoneOpen(true);
-    triggerDynamicIsland(node.name, 'Staged in Smart Drop Zone', 'Layers');
+    triggerDynamicIsland(
+      node.name,
+      isJa ? 'ドロップゾーンに一時保管' : 'Staged in Smart Drop Zone',
+      'Layers'
+    );
   };
 
   // Move all or single item from Smart Drop Zone into current folder
@@ -184,7 +191,11 @@ export function FileExplorerApp({ payload }: Props) {
 
     setDropZoneItems((prev) => prev.filter((i) => i.node.id !== item.node.id));
     playSound('notify');
-    triggerDynamicIsland(item.node.name, `Moved to ${path[path.length - 1]}`, 'Check');
+    triggerDynamicIsland(
+      item.node.name,
+      isJa ? `${path[path.length - 1]} へ移動` : `Moved to ${path[path.length - 1]}`,
+      'Check'
+    );
   };
 
   // Execute AI Semantic Search or Batch Action
@@ -199,11 +210,11 @@ export function FileExplorerApp({ payload }: Props) {
 
     // Check if it's a Batch Action command (e.g., bundling images in Downloads and adding prefix)
     const isBatchOrganize =
-      (q.includes('まとめて') || q.includes('フォルダ') || q.includes('頭に') || lower.includes('prefix') || lower.includes('move')) &&
-      (q.includes('画像') || lower.includes('image') || q.includes('【'));
+      (q.includes('まとめて') || q.includes('フォルダ') || q.includes('頭に') || lower.includes('prefix') || lower.includes('move') || lower.includes('bundle')) &&
+      (q.includes('画像') || lower.includes('image') || q.includes('【') || lower.includes('[os5]'));
 
     if (isBatchOrganize) {
-      const prefixMatch = q.match(/【([^】]+)】/) || q.match(/「([^」]+)」/);
+      const prefixMatch = q.match(/【([^】]+)】/) || q.match(/「([^」]+)」/) || q.match(/\[([^\]]+)\]/);
       const prefix = prefixMatch ? `【${prefixMatch[1].replace(/^【|】$/g, '')}】` : '【OS5】';
       const targetSubfolderName = 'OS5_Images';
 
@@ -241,7 +252,7 @@ export function FileExplorerApp({ payload }: Props) {
             const updatedFile: VirtualFile = {
               ...child,
               name: newName,
-              tags: Array.from(new Set([...(child.tags || []), 'OS5開発'])),
+              tags: Array.from(new Set([...(child.tags || []), isJa ? 'OS5開発' : 'OS5 Dev'])),
             };
             bundleFolder.children.push(updatedFile);
             movedCount++;
@@ -257,9 +268,15 @@ export function FileExplorerApp({ payload }: Props) {
       setAiResults(null);
       setPath([...ROOT_PATH, 'Downloads', targetSubfolderName]);
       setAiStatusMessage(
-        `AI一括処理完了: Downloads内の画像ファイルを新規フォルダ「${targetSubfolderName}」にまとめ、ファイル名の先頭に「${prefix}」を付与しました（計 ${movedCount || 3} 件）。`
+        isJa
+          ? `AI一括処理完了: Downloads内の画像ファイルを新規フォルダ「${targetSubfolderName}」にまとめ、ファイル名の先頭に「${prefix}」を付与しました（計 ${movedCount || 3} 件）。`
+          : `AI batch complete: Grouped Downloads images into "${targetSubfolderName}" and prepended "${prefix}" (${movedCount || 3} files).`
       );
-      triggerDynamicIsland('AI Batch Action', `Organized files into ${targetSubfolderName}`, 'Sparkles');
+      triggerDynamicIsland(
+        isJa ? 'AI一括整理' : 'AI Batch Action',
+        isJa ? `${targetSubfolderName} へ整理しました` : `Organized files into ${targetSubfolderName}`,
+        'Sparkles'
+      );
       setAiRunning(false);
       return;
     }
@@ -271,17 +288,25 @@ export function FileExplorerApp({ payload }: Props) {
         const f = entry.node;
         const haystack = `${f.name} ${f.description || ''} ${f.content} ${(f.tags || []).join(' ')}`.toLowerCase();
 
-        if (q.includes('赤') || q.includes('お絵描き') || lower.includes('crimson') || lower.includes('spect') || q.includes('先週')) {
+        if (
+          q.includes('赤') ||
+          q.includes('お絵描き') ||
+          lower.includes('crimson') ||
+          lower.includes('red') ||
+          lower.includes('drawing') ||
+          lower.includes('spect') ||
+          q.includes('先週')
+        ) {
           if (f.id === 'pic-spect-crimson' || f.name.toLowerCase().includes('crimson')) score += 100;
           if (f.type === 'image') score += 20;
         }
-        if (q.includes('画像') || q.includes('写真') || lower.includes('image')) {
+        if (q.includes('画像') || q.includes('写真') || lower.includes('image') || lower.includes('photo')) {
           if (f.type === 'image') score += 40;
         }
-        if (q.includes('音楽') || q.includes('曲') || lower.includes('audio') || lower.includes('synth')) {
+        if (q.includes('音楽') || q.includes('曲') || lower.includes('audio') || lower.includes('music') || lower.includes('synth')) {
           if (f.type === 'audio') score += 60;
         }
-        if (q.includes('仕様') || lower.includes('pdf') || q.includes('設計')) {
+        if (q.includes('仕様') || lower.includes('pdf') || lower.includes('spec') || q.includes('設計')) {
           if (f.type === 'pdf') score += 60;
         }
 
@@ -302,8 +327,12 @@ export function FileExplorerApp({ payload }: Props) {
     setAiResults(scored);
     setAiStatusMessage(
       scored.length > 0
-        ? `AIセマンティック検索: 「${q}」に一致するファイルを ${scored.length} 件発見しました。`
-        : `AIセマンティック検索: 「${q}」に一致するファイルは見つかりませんでした。`
+        ? isJa
+          ? `AIセマンティック検索: 「${q}」に一致するファイルを ${scored.length} 件発見しました。`
+          : `AI Semantic Search: Found ${scored.length} file(s) matching "${q}".`
+        : isJa
+        ? `AIセマンティック検索: 「${q}」に一致するファイルは見つかりませんでした。`
+        : `AI Semantic Search: No files matched "${q}".`
     );
     setAiRunning(false);
   };
@@ -323,11 +352,11 @@ export function FileExplorerApp({ payload }: Props) {
   }, [selectedNode]);
 
   const sidebar: { label: string; path: string[]; icon: string }[] = [
-    { label: 'This PC', path: ROOT_PATH, icon: 'Monitor' },
-    { label: 'Documents', path: [...ROOT_PATH, 'Documents'], icon: 'FileText' },
-    { label: 'Pictures', path: [...ROOT_PATH, 'Pictures'], icon: 'ImageIcon' },
-    { label: 'Downloads', path: [...ROOT_PATH, 'Downloads'], icon: 'Download' },
-    { label: 'Recycle Bin', path: [...ROOT_PATH, 'Recycle Bin'], icon: 'Trash2' },
+    { label: isJa ? 'PC' : 'This PC', path: ROOT_PATH, icon: 'Monitor' },
+    { label: isJa ? 'ドキュメント' : 'Documents', path: [...ROOT_PATH, 'Documents'], icon: 'FileText' },
+    { label: isJa ? 'ピクチャ' : 'Pictures', path: [...ROOT_PATH, 'Pictures'], icon: 'ImageIcon' },
+    { label: isJa ? 'ダウンロード' : 'Downloads', path: [...ROOT_PATH, 'Downloads'], icon: 'Download' },
+    { label: isJa ? 'ゴミ箱' : 'Recycle Bin', path: [...ROOT_PATH, 'Recycle Bin'], icon: 'Trash2' },
   ];
 
   // Determine displayed items (Physical Folder vs Smart Tag Binder vs AI Search Results)
@@ -355,13 +384,13 @@ export function FileExplorerApp({ payload }: Props) {
           {/* Standard Folders */}
           <div>
             <div className="text-[10px] text-white/40 px-2 py-1 uppercase tracking-wider font-semibold">
-              Quick Access
+              {isJa ? 'クイックアクセス' : 'Quick Access'}
             </div>
             {sidebar.map((item) => {
               const active = !activeTagBinder && aiResults === null && path.join('/') === item.path.join('/');
               return (
                 <button
-                  key={item.label}
+                  key={item.path.join('/')}
                   onClick={() => navigateTo(item.path)}
                   className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs transition mb-1 font-medium ${
                     active
@@ -376,13 +405,13 @@ export function FileExplorerApp({ payload }: Props) {
             })}
           </div>
 
-          {/* 3. Smart Tag Binder ("スマート・タグ・バインダー") */}
+          {/* 3. Smart Tag Binder */}
           <div className="pt-2 border-t border-white/10">
             <div className="flex items-center justify-between px-2 py-1">
               <span className="text-[10px] text-cyan-300/80 uppercase tracking-wider font-semibold">
-                Smart Tag Binder
+                {isJa ? 'スマートタグ' : 'Smart Tag Binder'}
               </span>
-              <span className="text-[9px] text-white/40">仮想バインダー</span>
+              <span className="text-[9px] text-white/40">{isJa ? '仮想バインダー' : 'Virtual'}</span>
             </div>
             <div className="space-y-1 mt-1">
               {customTags.map((tag) => {
@@ -432,7 +461,7 @@ export function FileExplorerApp({ payload }: Props) {
                 type="text"
                 value={newTagInput}
                 onChange={(e) => setNewTagInput(e.target.value)}
-                placeholder="+ 新規タグ作成..."
+                placeholder={isJa ? '+ 新規タグ作成...' : '+ New tag...'}
                 className="w-full bg-white/5 border border-white/10 rounded-lg px-2 py-1 text-[11px] text-white placeholder-white/30 focus:outline-none focus:border-cyan-400/50"
               />
             </form>
@@ -451,7 +480,7 @@ export function FileExplorerApp({ payload }: Props) {
           >
             <span className="flex items-center gap-1.5">
               <Icon name="Layers" size={14} className="text-cyan-400" />
-              <span>Smart Drop Zone</span>
+              <span>{isJa ? 'ドロップゾーン' : 'Smart Drop Zone'}</span>
             </span>
             <span className="px-1.5 py-0.5 rounded-md bg-cyan-500/30 text-cyan-200 font-mono text-[10px]">
               {dropZoneItems.length}
@@ -487,14 +516,14 @@ export function FileExplorerApp({ payload }: Props) {
               }}
               disabled={path.length <= 1 && !activeTagBinder && aiResults === null}
               className="p-1.5 rounded-lg text-white/70 hover:bg-white/10 disabled:opacity-30 transition"
-              title="Back"
+              title={isJa ? '戻る' : 'Back'}
             >
               <Icon name="ArrowLeft" size={15} />
             </button>
             <button
               onClick={() => navigateTo(startPath)}
               className="p-1.5 rounded-lg text-white/70 hover:bg-white/10 transition"
-              title="Reset View"
+              title={isJa ? '更新' : 'Reset View'}
             >
               <Icon name="RefreshCw" size={13} />
             </button>
@@ -505,12 +534,20 @@ export function FileExplorerApp({ payload }: Props) {
             {activeTagBinder ? (
               <span className="flex items-center gap-2 text-purple-300 font-medium">
                 <Icon name="Sparkles" size={13} />
-                <span>Smart Tag Binder: #{activeTagBinder} (全フォルダ横断仮想ビュー)</span>
+                <span>
+                  {isJa
+                    ? `スマートタグ: #${activeTagBinder} (全フォルダ横断)`
+                    : `Smart Tag Binder: #${activeTagBinder} (All Folders)`}
+                </span>
               </span>
             ) : aiResults !== null ? (
               <span className="flex items-center gap-2 text-cyan-300 font-medium">
                 <Icon name="Sparkles" size={13} />
-                <span>AI セマンティック検索結果 ({aiResults.length} 件)</span>
+                <span>
+                  {isJa
+                    ? `AI セマンティック検索結果 (${aiResults.length} 件)`
+                    : `AI Semantic Search Results (${aiResults.length})`}
+                </span>
               </span>
             ) : (
               path.map((seg, i) => (
@@ -536,10 +573,10 @@ export function FileExplorerApp({ payload }: Props) {
                   ? 'bg-cyan-500/20 text-cyan-200 border-cyan-400/40'
                   : 'bg-white/5 text-white/50 border-white/10 hover:text-white'
               }`}
-              title="空間レイヤー表示（スペクト・プレビュー）のON/OFF"
+              title={isJa ? '空間プレビューの表示切替' : 'Toggle Spatial Preview'}
             >
               <Icon name="Eye" size={13} />
-              <span>Spect Preview</span>
+              <span>{isJa ? '空間プレビュー' : 'Spect Preview'}</span>
             </button>
 
             {isRecycleBin ? (
@@ -548,7 +585,7 @@ export function FileExplorerApp({ payload }: Props) {
                 className="px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 text-xs flex items-center gap-1.5 transition border border-rose-500/30"
               >
                 <Icon name="Trash2" size={13} />
-                <span>Empty Bin</span>
+                <span>{isJa ? 'ゴミ箱を空にする' : 'Empty Bin'}</span>
               </button>
             ) : (
               <button
@@ -556,7 +593,7 @@ export function FileExplorerApp({ payload }: Props) {
                 className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs flex items-center gap-1.5 transition"
               >
                 <Icon name="FolderPlus" size={13} />
-                <span>New Folder</span>
+                <span>{isJa ? '新規フォルダ' : 'New Folder'}</span>
               </button>
             )}
           </div>
@@ -570,13 +607,13 @@ export function FileExplorerApp({ payload }: Props) {
               if (newFolderName.trim()) {
                 createFolder(path.slice(1), newFolderName.trim());
                 setShowNewFolderInput(false);
-                setNewFolderName('New Folder');
+                setNewFolderName(isJa ? '新しいフォルダ' : 'New Folder');
               }
             }}
             className="flex items-center gap-2 px-4 py-2 bg-cyan-950/40 border-b border-cyan-500/30 text-xs"
           >
             <Icon name="FolderPlus" size={14} className="text-cyan-400" />
-            <span className="text-white/70">新規フォルダ名:</span>
+            <span className="text-white/70">{isJa ? '新規フォルダ名:' : 'Folder name:'}</span>
             <input
               type="text"
               value={newFolderName}
@@ -588,19 +625,19 @@ export function FileExplorerApp({ payload }: Props) {
               type="submit"
               className="px-3 py-1 rounded bg-cyan-500 text-black font-semibold hover:brightness-110 transition"
             >
-              作成
+              {isJa ? '作成' : 'Create'}
             </button>
             <button
               type="button"
               onClick={() => setShowNewFolderInput(false)}
               className="px-2 py-1 rounded bg-white/10 text-white/60 hover:text-white"
             >
-              キャンセル
+              {isJa ? 'キャンセル' : 'Cancel'}
             </button>
           </form>
         )}
 
-        {/* 4. AI Semantic Search & Batch Action Bar ("セマンティック・サーチ & アクション") */}
+        {/* 4. AI Semantic Search & Batch Action Bar */}
         <div className="px-3 py-2 border-b border-white/10 bg-gradient-to-r from-cyan-950/30 via-purple-950/20 to-transparent flex flex-col gap-1.5">
           <form
             onSubmit={(e) => {
@@ -615,7 +652,11 @@ export function FileExplorerApp({ payload }: Props) {
                 type="text"
                 value={aiQuery}
                 onChange={(e) => setAiQuery(e.target.value)}
-                placeholder="AI セマンティック検索 & アクション (例: 「先週作った、赤っぽい背景のお絵描きファイル」)"
+                placeholder={
+                  isJa
+                    ? 'AI セマンティック検索 & アクション (例: 先週作った赤っぽい背景のお絵描きファイル)'
+                    : 'AI Semantic Search & Action (e.g. crimson drawing file or bundle Downloads images)'
+                }
                 className="w-full bg-transparent text-xs text-white placeholder-white/35 focus:outline-none"
               />
               {aiQuery && (
@@ -637,30 +678,42 @@ export function FileExplorerApp({ payload }: Props) {
               disabled={aiRunning}
               className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-cyan-500 to-purple-500 text-black font-semibold text-xs hover:brightness-110 transition shrink-0"
             >
-              {aiRunning ? 'AI処理中...' : 'AI実行'}
+              {aiRunning ? (isJa ? 'AI処理中...' : 'Running...') : isJa ? 'AI実行' : 'Run AI'}
             </button>
           </form>
 
           {/* Preset Quick Action Chips */}
           <div className="flex items-center gap-1.5 flex-wrap text-[10px]">
-            <span className="text-white/40">AIクイック指示:</span>
+            <span className="text-white/40">{isJa ? 'AIクイック指示:' : 'Quick Prompts:'}</span>
             <button
               type="button"
-              onClick={() => handleRunAiCommand('先週作った、赤っぽい背景のお絵描きファイル')}
+              onClick={() =>
+                handleRunAiCommand(
+                  isJa
+                    ? '先週作った、赤っぽい背景のお絵描きファイル'
+                    : 'Crimson red Spect drawing from last week'
+                )
+              }
               className="px-2 py-0.5 rounded-md bg-white/5 hover:bg-cyan-500/20 text-cyan-300 border border-white/10 transition"
             >
-              🔍 先週作った、赤っぽい背景のお絵描きファイル
+              {isJa
+                ? '🔍 先週作った、赤っぽい背景のお絵描きファイル'
+                : '🔍 Crimson red drawing from last week'}
             </button>
             <button
               type="button"
               onClick={() =>
                 handleRunAiCommand(
-                  'ダウンロードフォルダにある画像ファイルを全部1つのフォルダにまとめて、名前の頭に【OS5】って付けて'
+                  isJa
+                    ? 'ダウンロードフォルダにある画像ファイルを全部1つのフォルダにまとめて、名前の頭に【OS5】って付けて'
+                    : 'Bundle all image files in Downloads into one folder with prefix [OS5]'
                 )
               }
               className="px-2 py-0.5 rounded-md bg-white/5 hover:bg-purple-500/20 text-purple-300 border border-white/10 transition"
             >
-              ⚡ ダウンロード画像を1つのフォルダにまとめて頭に【OS5】を付与
+              {isJa
+                ? '⚡ ダウンロード画像を1つのフォルダにまとめて頭に【OS5】を付与'
+                : '⚡ Bundle Downloads images & add [OS5] prefix'}
             </button>
           </div>
 
@@ -674,7 +727,7 @@ export function FileExplorerApp({ payload }: Props) {
                 }}
                 className="text-[10px] underline ml-2 text-white/70 hover:text-white"
               >
-                クリア
+                {isJa ? 'クリア' : 'Clear'}
               </button>
             </div>
           )}
@@ -768,9 +821,9 @@ export function FileExplorerApp({ payload }: Props) {
                             stageToDropZone(node, folderPath);
                           }}
                           className="px-1.5 py-0.5 rounded bg-cyan-500/20 hover:bg-cyan-500/40 text-cyan-200 text-[9px] transition"
-                          title="Smart Drop Zoneへ一時ストック"
+                          title={isJa ? 'ドロップゾーンへ一時ストック' : 'Stage in Smart Drop Zone'}
                         >
-                          +DropZone
+                          {isJa ? '+一時保管' : '+DropZone'}
                         </button>
                       )}
 
@@ -782,7 +835,7 @@ export function FileExplorerApp({ payload }: Props) {
                           }}
                           className="px-2 py-0.5 rounded bg-cyan-500/20 hover:bg-cyan-500/40 text-cyan-300 text-[10px] font-medium transition"
                         >
-                          Restore
+                          {isJa ? '復元' : 'Restore'}
                         </button>
                       ) : (
                         <button
@@ -791,7 +844,7 @@ export function FileExplorerApp({ payload }: Props) {
                             recycleFile(folderPath, node.name);
                           }}
                           className="p-1 rounded hover:bg-rose-500/20 text-white/40 hover:text-rose-400 text-[10px] transition"
-                          title="Move to Recycle Bin"
+                          title={isJa ? 'ゴミ箱へ移動' : 'Move to Recycle Bin'}
                         >
                           <Icon name="Trash2" size={12} />
                         </button>
@@ -806,9 +859,13 @@ export function FileExplorerApp({ payload }: Props) {
                   <Icon name={isRecycleBin ? 'Trash2' : 'Folder'} size={36} className="text-white/20 mb-2" />
                   <span>
                     {isRecycleBin
-                      ? 'Recycle Bin is empty'
+                      ? isJa ? 'ゴミ箱は空です' : 'Recycle Bin is empty'
                       : activeTagBinder
-                      ? `タグ #${activeTagBinder} が付いたファイルはありません`
+                      ? isJa
+                        ? `タグ #${activeTagBinder} が付いたファイルはありません`
+                        : `No files tagged with #${activeTagBinder}`
+                      : isJa
+                      ? 'このフォルダは空です'
                       : 'This folder is empty'}
                   </span>
                 </div>
@@ -816,14 +873,14 @@ export function FileExplorerApp({ payload }: Props) {
             </div>
           </div>
 
-          {/* 1. Spatial Layer Preview Panel ("空間レイヤー表示 / スペクト・プレビュー") */}
+          {/* 1. Spatial Layer Preview Panel */}
           {previewTargetNode && (
             <div className="w-72 shrink-0 border-l border-white/15 bg-zinc-900/75 backdrop-blur-2xl p-4 flex flex-col justify-between transition-all duration-200 shadow-[-12px_0_30px_rgba(0,0,0,0.45)]">
               <div className="space-y-3 overflow-y-auto">
                 <div className="flex items-center justify-between border-b border-white/10 pb-2">
                   <div className="flex items-center gap-1.5 text-[11px] font-semibold text-cyan-300 uppercase tracking-wider">
                     <Icon name="Sparkles" size={13} />
-                    <span>Spect Spatial Layer</span>
+                    <span>{isJa ? '空間プレビュー' : 'Spect Spatial Layer'}</span>
                   </div>
                   <button
                     onClick={() => {
@@ -840,7 +897,11 @@ export function FileExplorerApp({ payload }: Props) {
                   <div className="text-sm font-bold text-white break-all">{previewTargetNode.name}</div>
                   <div className="text-[10px] text-white/40 mt-0.5 uppercase font-mono">
                     {previewTargetNode.kind === 'folder'
-                      ? `Folder · ${previewTargetNode.children.length} items`
+                      ? isJa
+                        ? `フォルダ · ${previewTargetNode.children.length} 項目`
+                        : `Folder · ${previewTargetNode.children.length} items`
+                      : isJa
+                      ? `${previewTargetNode.type.toUpperCase()} ファイル`
                       : `${previewTargetNode.type.toUpperCase()} File`}
                   </div>
                 </div>
@@ -849,7 +910,9 @@ export function FileExplorerApp({ payload }: Props) {
                 <div className="rounded-xl bg-black/50 border border-white/10 p-3 overflow-hidden">
                   {previewTargetNode.kind === 'folder' ? (
                     <div className="space-y-1.5 text-xs text-white/70">
-                      <div className="text-[11px] text-white/40 mb-1">フォルダ内コンテンツ:</div>
+                      <div className="text-[11px] text-white/40 mb-1">
+                        {isJa ? 'フォルダ内コンテンツ:' : 'Folder contents:'}
+                      </div>
                       {previewTargetNode.children.slice(0, 6).map((c) => (
                         <div key={c.id} className="flex items-center gap-2 truncate py-0.5">
                           <Icon
@@ -861,7 +924,9 @@ export function FileExplorerApp({ payload }: Props) {
                         </div>
                       ))}
                       {previewTargetNode.children.length === 0 && (
-                        <div className="text-white/30 text-[11px]">空のフォルダ</div>
+                        <div className="text-white/30 text-[11px]">
+                          {isJa ? '空のフォルダ' : 'Empty folder'}
+                        </div>
                       )}
                     </div>
                   ) : previewTargetNode.type === 'image' ? (
@@ -891,7 +956,9 @@ export function FileExplorerApp({ payload }: Props) {
                           }
                           className="px-2.5 py-1 rounded-lg bg-purple-500/30 hover:bg-purple-500/50 text-purple-200 text-[11px] font-medium transition"
                         >
-                          {audioPlayingId === previewTargetNode.id ? '⏸ 停止' : '▶ 試聴再生'}
+                          {audioPlayingId === previewTargetNode.id
+                            ? isJa ? '⏸ 停止' : '⏸ Stop'
+                            : isJa ? '▶ 試聴再生' : '▶ Preview'}
                         </button>
                       </div>
                       {/* Animated equalizer bars */}
@@ -914,7 +981,7 @@ export function FileExplorerApp({ payload }: Props) {
                     <div className="space-y-2">
                       {previewTargetNode.type === 'pdf' && (
                         <div className="px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 text-[10px] inline-block font-semibold">
-                          PDF 空間ドキュメントレイヤー
+                          {isJa ? 'PDF ドキュメントレイヤー' : 'PDF Document Layer'}
                         </div>
                       )}
                       <pre className="text-[11px] text-cyan-100/90 whitespace-pre-wrap font-mono max-h-44 overflow-y-auto leading-relaxed">
@@ -928,7 +995,7 @@ export function FileExplorerApp({ payload }: Props) {
                 {previewTargetNode.kind === 'file' && (
                   <div className="pt-2 border-t border-white/10">
                     <div className="text-[10px] text-white/50 mb-1.5">
-                      スマート・タグ割り当て (クリックで切替):
+                      {isJa ? 'スマートタグ割り当て (クリックで切替):' : 'Smart Tags (Click to toggle):'}
                     </div>
                     <div className="flex flex-wrap gap-1">
                       {customTags.map((tag) => {
@@ -957,20 +1024,22 @@ export function FileExplorerApp({ payload }: Props) {
                   onClick={() => enterNode(previewTargetNode)}
                   className="flex-1 py-1.5 rounded-lg bg-cyan-500 text-black font-semibold text-xs hover:brightness-110 transition"
                 >
-                  {previewTargetNode.kind === 'folder' ? 'フォルダを開く' : '専用アプリで開く'}
+                  {previewTargetNode.kind === 'folder'
+                    ? isJa ? 'フォルダを開く' : 'Open Folder'
+                    : isJa ? '専用アプリで開く' : 'Open in App'}
                 </button>
                 <button
                   onClick={() => setQuickLookNode(previewTargetNode)}
                   className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs transition"
-                  title="拡大プレビュー (Space)"
+                  title={isJa ? '拡大プレビュー (Space)' : 'Quick Look (Space)'}
                 >
-                  拡大
+                  {isJa ? '拡大' : 'Zoom'}
                 </button>
               </div>
             </div>
           )}
 
-          {/* 2. Fluid Smart Drop Zone ("流動的なスマート・ドロップ・ゾーン") */}
+          {/* 2. Fluid Smart Drop Zone */}
           {(dropZoneOpen || isDraggingFile) && (
             <div
               onDragOver={(e) => e.preventDefault()}
@@ -989,7 +1058,7 @@ export function FileExplorerApp({ payload }: Props) {
                 <div className="flex items-center justify-between pb-2 border-b border-cyan-400/30">
                   <div className="flex items-center gap-1.5 text-xs font-bold text-cyan-300">
                     <Icon name="Layers" size={14} />
-                    <span>Smart Drop Zone</span>
+                    <span>{isJa ? 'ドロップゾーン' : 'Smart Drop Zone'}</span>
                   </div>
                   <button
                     onClick={() => setDropZoneOpen(false)}
@@ -999,7 +1068,9 @@ export function FileExplorerApp({ payload }: Props) {
                   </button>
                 </div>
                 <p className="text-[10px] text-cyan-100/70 mt-1.5 leading-relaxed">
-                  ファイルをここにドラッグまたは「+DropZone」で一時ストックし、別フォルダへ移動できます。
+                  {isJa
+                    ? 'ファイルをドラッグまたは「+一時保管」でストックし、別のフォルダへ移動できます。'
+                    : 'Drag files here or click +DropZone to stage and move them to another folder.'}
                 </p>
 
                 <div className="mt-3 space-y-2 max-h-64 overflow-y-auto">
@@ -1025,14 +1096,14 @@ export function FileExplorerApp({ payload }: Props) {
                       </div>
                       <div className="flex items-center justify-between">
                         <span className="text-[9px] text-white/40 font-mono truncate">
-                          元: /{item.sourcePath.join('/')}
+                          {isJa ? `元: /${item.sourcePath.join('/')}` : `From: /${item.sourcePath.join('/')}`}
                         </span>
                         {!isRecycleBin && !activeTagBinder && (
                           <button
                             onClick={() => dropItemHere(item)}
                             className="px-2 py-0.5 rounded bg-cyan-500 text-black font-semibold text-[10px] hover:brightness-110 transition"
                           >
-                            ここに移動
+                            {isJa ? 'ここに移動' : 'Move Here'}
                           </button>
                         )}
                       </div>
@@ -1041,7 +1112,7 @@ export function FileExplorerApp({ payload }: Props) {
 
                   {dropZoneItems.length === 0 && (
                     <div className="py-10 px-3 rounded-xl border border-dashed border-cyan-400/40 text-center text-[11px] text-cyan-200/60">
-                      ファイルをここへドロップして一時ストック
+                      {isJa ? 'ファイルをここへドロップして一時ストック' : 'Drop files here to stage'}
                     </div>
                   )}
                 </div>
@@ -1052,7 +1123,9 @@ export function FileExplorerApp({ payload }: Props) {
                   onClick={() => dropZoneItems.forEach((item) => dropItemHere(item))}
                   className="w-full py-1.5 rounded-xl bg-gradient-to-r from-cyan-400 to-purple-400 text-black font-bold text-xs hover:brightness-110 transition"
                 >
-                  すべて現在のフォルダへ移動 ({dropZoneItems.length})
+                  {isJa
+                    ? `すべて現在のフォルダへ移動 (${dropZoneItems.length})`
+                    : `Move All Here (${dropZoneItems.length})`}
                 </button>
               )}
             </div>
@@ -1062,11 +1135,15 @@ export function FileExplorerApp({ payload }: Props) {
         {/* Status bar */}
         <div className="px-3 py-1.5 border-t border-white/10 text-[11px] text-white/50 bg-black/30 flex items-center justify-between select-none">
           <span>
-            {displayedEntries.length} item(s)
-            {selectedNode ? ` · Selected: ${selectedNode.name} (Spaceキーで拡大プレビュー)` : ''}
+            {isJa ? `${displayedEntries.length} 件` : `${displayedEntries.length} item(s)`}
+            {selectedNode
+              ? isJa
+                ? ` · 選択中: ${selectedNode.name} (Spaceキーで拡大プレビュー)`
+                : ` · Selected: ${selectedNode.name} (Press Space for Quick Look)`
+              : ''}
           </span>
           <span className="font-mono text-[10px] text-cyan-300/70">
-            GlasispectUI Spatial VFS · Smart Drop Zone Ready
+            {isJa ? 'GlasispectUI 空間VFS' : 'GlasispectUI Spatial VFS'}
           </span>
         </div>
       </div>
@@ -1094,7 +1171,11 @@ export function FileExplorerApp({ payload }: Props) {
                   size={18}
                   className="text-cyan-400"
                 />
-                <span>Spect Layer Quick Look — {quickLookNode.name}</span>
+                <span>
+                  {isJa
+                    ? `クイックプレビュー — ${quickLookNode.name}`
+                    : `Quick Look — ${quickLookNode.name}`}
+                </span>
               </div>
               <button
                 onClick={() => setQuickLookNode(null)}
@@ -1107,7 +1188,9 @@ export function FileExplorerApp({ payload }: Props) {
             <div className="flex-1 overflow-auto p-4 bg-black/50 rounded-xl border border-white/10 font-mono text-xs text-white/90">
               {quickLookNode.kind === 'folder' ? (
                 <div className="text-center py-8 text-white/60 font-sans">
-                  フォルダーアイテム ({quickLookNode.children?.length || 0} 件のコンテンツ)
+                  {isJa
+                    ? `フォルダー (${quickLookNode.children?.length || 0} 件のアイテム)`
+                    : `Folder (${quickLookNode.children?.length || 0} items)`}
                 </div>
               ) : quickLookNode.type === 'image' ? (
                 <div className="flex flex-col items-center gap-3">
@@ -1122,18 +1205,20 @@ export function FileExplorerApp({ payload }: Props) {
                 </div>
               ) : (
                 <pre className="whitespace-pre-wrap leading-relaxed text-xs text-cyan-100">
-                  {quickLookNode.content || 'ファイルが空です。'}
+                  {quickLookNode.content || (isJa ? 'ファイルが空です。' : 'File is empty.')}
                 </pre>
               )}
             </div>
 
             <div className="flex items-center justify-between text-xs text-white/60 pt-1">
-              <span>[Space] または [Esc] キーで閉じる</span>
+              <span>
+                {isJa ? '[Space] または [Esc] キーで閉じる' : 'Press [Space] or [Esc] to close'}
+              </span>
               <button
                 onClick={() => enterNode(quickLookNode)}
                 className="px-4 py-1.5 rounded-lg bg-cyan-500 text-black font-semibold text-xs hover:brightness-110 transition"
               >
-                アプリで開く
+                {isJa ? 'アプリで開く' : 'Open App'}
               </button>
             </div>
           </div>

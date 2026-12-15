@@ -6,6 +6,7 @@ import {
   GlobalAudioState,
 } from '../globalAudioManager';
 import { backendFetch } from '../backendConfig';
+import { useOS } from '../OSContext';
 import {
   computeEqFrequencyResponseCurveRust,
   isRustWasmActive,
@@ -15,9 +16,11 @@ export interface SpeakerHardwarePreset {
   label: string;
   brandGroup: 'jbl-speaker' | 'jbl-quantum' | 'echo-smart' | 'zealot' | 'headphone-studio';
   category: string;
+  categoryEn: string;
   preampDb: number;
   bands: number[];
   analysis: string;
+  analysisEn: string;
 }
 
 export const SPEAKER_HARDWARE_PRESETS: SpeakerHardwarePreset[] = [
@@ -25,118 +28,157 @@ export const SPEAKER_HARDWARE_PRESETS: SpeakerHardwarePreset[] = [
     label: 'JBL Charge 5',
     brandGroup: 'jbl-speaker',
     category: 'JBL 2ウェイ・デュアルパッシブラジエーター (Bluetooth)',
+    categoryEn: 'JBL 2-Way Dual Passive Radiator (Bluetooth)',
     preampDb: -2.2,
     bands: [6.4, 4.6, -1.8, -2.8, 0.5, 2.0, 3.4, 3.8, 4.5, 4.0],
     analysis:
       'JBL Charge 5 (独立20mmツイーター＋52×90mmレーストラックウーファー) の125Hz〜250Hzパッシブラジエーター箱鳴りを-2.8dB引き締め、32Hz〜64Hzの重低音パンチとボーカル定位を最適化しました。',
+    analysisEn:
+      'Tightened the 125Hz–250Hz passive radiator box resonance by -2.8dB while boosting 32Hz–64Hz sub-bass punch and vocal imaging for JBL Charge 5.',
   },
   {
     label: 'JBL Charge 5 Wi-Fi',
     brandGroup: 'jbl-speaker',
     category: 'JBL Charge 5 Wi-Fi (Wi-Fi Lossless / Dolby Atmos 対応)',
+    categoryEn: 'JBL Charge 5 Wi-Fi (Wi-Fi Lossless / Dolby Atmos)',
     preampDb: -2.0,
     bands: [5.8, 4.2, -1.2, -2.2, 0.4, 1.8, 3.0, 3.6, 4.2, 4.5],
     analysis:
       'JBL Charge 5 Wi-Fi の広帯域24bit/96kHz Wi-Fi伝送特性に合わせ、中低域のバスレフ膨張を-2.2dB整えつつ32Hzの超低域沈み込みと8kHz〜16kHzのハイレゾ空気感を最大化しました。',
+    analysisEn:
+      'Tamed mid-bass port bloom by -2.2dB while maximizing 32Hz sub-bass depth and 8kHz–16kHz hi-res air for JBL Charge 5 Wi-Fi.',
   },
   {
     label: 'Echo Studio (Gen 1)',
     brandGroup: 'echo-smart',
     category: 'Amazon Echo Studio 第1世代 (5ドライバー 3D Dolby Atmos)',
+    categoryEn: 'Amazon Echo Studio Gen 1 (5-Driver 3D Dolby Atmos)',
     preampDb: -1.8,
     bands: [3.5, 1.8, -2.8, -3.2, -0.5, 1.8, 3.5, 4.2, 4.6, 4.0],
     analysis:
       'Echo Studio (Gen 1) の下向き5.25インチウーファーによる卓上・壁面反射（125Hz〜250Hz）のブーミーな膨らみを-3.2dB精密カットし、3基の2インチミッドレンジ＋1インチツイーターの3D空間分離を解放しました。',
+    analysisEn:
+      'Precision-cut desk/wall reflection boominess at 125Hz–250Hz by -3.2dB to unlock clean 3D spatial separation across Echo Studio mid/tweeter drivers.',
   },
   {
     label: 'JBL Quantum 910 Wireless',
     brandGroup: 'jbl-quantum',
     category: 'JBL Quantum 910 (50mm Hi-Res + QuantumSPHERE 360)',
+    categoryEn: 'JBL Quantum 910 (50mm Hi-Res + QuantumSPHERE 360)',
     preampDb: -1.8,
     bands: [4.2, 3.5, 0.8, -2.4, -1.2, 1.6, 3.6, 4.4, 3.8, 3.5],
     analysis:
       'JBL Quantum 910 Wireless の50mmハイレゾネオジムドライバーに最適化。250Hz〜500Hzの密閉ハウジングこもりを除去し、32Hz〜64Hzのサブベース迫力と2kHz〜8kHzの3D空間定位・楽器分離を引き上げました。',
+    analysisEn:
+      'Cleared closed-cup 250Hz–500Hz muddiness and enhanced 32Hz–64Hz sub-bass impact plus 2kHz–8kHz 3D spatial imaging on JBL Quantum 910.',
   },
   {
     label: 'JBL Quantum 810 Wireless',
     brandGroup: 'jbl-quantum',
     category: 'JBL Quantum 810 (50mm Dual Surround + ANC)',
+    categoryEn: 'JBL Quantum 810 (50mm Dual Surround + ANC)',
     preampDb: -1.8,
     bands: [4.0, 3.4, 0.6, -2.6, -1.4, 1.5, 3.4, 4.2, 3.6, 3.2],
     analysis:
       'JBL Quantum 810 Wireless のANCオン時の低域ブースト過多（250Hz付近）をスマートに補正し、タイトな重低音とクリアな中高域定位を実現しました。',
+    analysisEn:
+      'Compensated for ANC low-mid boost around 250Hz, delivering tight sub-bass and crisp upper-mid imaging on JBL Quantum 810.',
   },
   {
     label: 'JBL Quantum 400 / 610',
     brandGroup: 'jbl-quantum',
     category: 'JBL Quantum シリーズ (QuantumSURROUND 50mm)',
+    categoryEn: 'JBL Quantum Series (QuantumSURROUND 50mm)',
     preampDb: -1.6,
     bands: [3.8, 3.2, 0.5, -2.6, -1.5, 1.5, 3.2, 4.2, 3.5, 3.0],
     analysis:
       'JBL Quantum 400 / 610 の軽量50mmドライバーの低域ロールオフを32Hz〜64Hzで補強し、ボーカルとギター・シンセの分離感を高めました。',
+    analysisEn:
+      'Reinforced 32Hz–64Hz sub-bass roll-off on lightweight 50mm drivers and sharpened vocal/instrument separation.',
   },
   {
     label: 'JBL Quantum TWS',
     brandGroup: 'jbl-quantum',
     category: 'JBL Quantum TWS (10mm ゲーミング＆音楽完全ワイヤレス)',
+    categoryEn: 'JBL Quantum TWS (10mm True Wireless)',
     preampDb: -1.8,
     bands: [5.2, 4.0, 1.2, -1.8, -0.8, 1.8, 3.4, 4.0, 3.6, 3.2],
     analysis:
       'JBL Quantum TWS の10mmダイナミックドライバーのサブベース量感を強化し、2kHz〜4kHzのプレゼンス帯域を鮮明にチューニングしました。',
+    analysisEn:
+      'Boosted 10mm driver sub-bass weight and tuned 2kHz–4kHz presence clarity for JBL Quantum TWS.',
   },
   {
     label: 'ZEALOT ZE-41',
     brandGroup: 'zealot',
     category: 'ZEALOT ZE-41 (ハイパワー・デュアルドライバー・スピーカー)',
+    categoryEn: 'ZEALOT ZE-41 (High-Power Dual Driver Speaker)',
     preampDb: -2.5,
     bands: [7.0, 5.2, -2.2, -3.5, -1.5, 2.2, 3.8, 4.8, 5.2, 4.6],
     analysis:
       'ZEALOT ZE-41 特有の樹脂エンクロージャーによる250Hz〜500Hzの中低域ピーク（箱鳴り・こもり感）を-3.5dB強力にカットし、32Hz〜64Hzの重低音深みと4kHz〜16kHzのクリアな高域の伸びを劇的に改善しました。',
+    analysisEn:
+      'Cut 250Hz–500Hz enclosure resonance by -3.5dB while boosting 32Hz–64Hz deep bass and 4kHz–16kHz treble extension for ZEALOT ZE-41.',
   },
   {
     label: 'ZEALOT S51 / S67 Pro',
     brandGroup: 'zealot',
     category: 'ZEALOT Sシリーズ (アウトドア大口径ポータブルスピーカー)',
+    categoryEn: 'ZEALOT S-Series (Outdoor Portable Speaker)',
     preampDb: -2.4,
     bands: [6.8, 5.0, -1.8, -3.2, -1.2, 2.0, 3.6, 4.5, 4.8, 4.2],
     analysis:
       'ZEALOT S51 / S67 の大出力ウーファーの250Hz共振を抑え、屋外でも輪郭がぼやけない引き締まった重低音と抜けの良いボーカル帯域を実現しました。',
+    analysisEn:
+      'Suppressed 250Hz woofer resonance for tight outdoor bass definition and clear vocals on ZEALOT S51 / S67.',
   },
   {
     label: 'JBL Flip 6',
     brandGroup: 'jbl-speaker',
     category: 'JBL Flip 6 (2ウェイ・ポータブルスピーカー)',
+    categoryEn: 'JBL Flip 6 (2-Way Portable Speaker)',
     preampDb: -2.2,
     bands: [6.5, 4.8, -1.5, -2.8, 0.5, 2.2, 3.5, 4.2, 4.8, 4.0],
     analysis:
       'JBL Flip 6 のサイズによる64Hz以下の低域ロールオフを補強しつつ、250Hz付近の箱鳴りを抑えてクリアな2ウェイサウンドへ補正しました。',
+    analysisEn:
+      'Extended sub-64Hz bass response while reducing 250Hz cabinet resonance for clean 2-way clarity on JBL Flip 6.',
   },
   {
     label: 'Sony WH-1000XM5',
     brandGroup: 'headphone-studio',
     category: 'Sony ノイズキャンセリング・ワイヤレスヘッドホン',
+    categoryEn: 'Sony Noise Canceling Wireless Headphones',
     preampDb: -1.5,
     bands: [1.5, 0.5, -2.5, -3.0, 0.5, 2.0, 3.8, 4.5, 3.2, 2.8],
     analysis:
       'Sony WH-1000XM5 の濃厚な125Hz〜250Hz中低域マスキングを-3.0dB引き締め、30mmカーボンファイバードライバー本来の透明感ある高域を引き出しました。',
+    analysisEn:
+      'Tightened thick 125Hz–250Hz mid-bass masking by -3.0dB to reveal transparent treble detail on Sony WH-1000XM5.',
   },
   {
     label: 'AirPods Pro 2',
     brandGroup: 'headphone-studio',
     category: 'Apple H2 アダプティブTWSイヤホン',
+    categoryEn: 'Apple H2 Adaptive TWS Earbuds',
     preampDb: -1.8,
     bands: [4.8, 3.8, 1.5, -0.5, 0.0, 1.2, 2.5, 3.2, 3.8, 4.2],
     analysis:
       'AirPods Pro 2 の優れた中域バランスを活かしつつ、32Hzサブベースの沈み込みと16kHzのハイレゾ相当の空気感（Air帯域）を増強しました。',
+    analysisEn:
+      'Preserved natural midrange balance while deepening 32Hz sub-bass and extending 16kHz high-frequency air for AirPods Pro 2.',
   },
   {
     label: 'Yamaha HS5 / Studio Monitor',
     brandGroup: 'headphone-studio',
     category: 'ニアフィールド・スタジオモニター',
+    categoryEn: 'Nearfield Studio Monitor',
     preampDb: -1.0,
     bands: [3.2, 2.2, 0.5, -0.5, 0.0, 0.5, 1.2, 1.8, 1.5, 1.2],
     analysis:
       'スタジオモニターの高精度なフラット特性を尊重しながら、5インチウーファーで不足しやすい32Hz〜64Hzのローエンドを自然に補正しました。',
+    analysisEn:
+      'Respected reference flat monitor response while naturally extending the 32Hz–64Hz low end on 5-inch woofers.',
   },
 ];
 
@@ -153,6 +195,8 @@ export function MusicEqualizerPanel({
   onStatusMessage,
   compactMode = false,
 }: Props) {
+  const { language } = useOS();
+  const isJa = language === 'ja';
   const [audioState, setAudioState] = useState<GlobalAudioState>(() => globalAudio.getState());
   const [speakerInput, setSpeakerInput] = useState<string>(
     () => globalAudio.getState().eqSpeakerModel || 'JBL Charge 5'
@@ -165,7 +209,7 @@ export function MusicEqualizerPanel({
   >('harman-auto');
   const [isGeneratingAiEq, setIsGeneratingAiEq] = useState(false);
   const [speakerCategory, setSpeakerCategory] = useState<string>(
-    'アコースティック自動補正エンジン Ready'
+    isJa ? 'アコースティック自動補正エンジン待機中' : 'Acoustic Auto-Calibration Ready'
   );
   const [activeDragBand, setActiveDragBand] = useState<number | 'preamp' | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
@@ -194,8 +238,12 @@ export function MusicEqualizerPanel({
     globalAudio.setEqualizer({ enabled: next });
     onStatusMessage?.(
       next
-        ? `10バンドEQ (${eqPresetName}) を有効化しました`
-        : '10バンドEQ をバイパス（原音出力）にしました'
+        ? isJa
+          ? `10バンドEQ (${eqPresetName}) を有効化しました`
+          : `Enabled 10-Band EQ (${eqPresetName})`
+        : isJa
+        ? '10バンドEQ をバイパスにしました'
+        : '10-Band EQ set to bypass'
     );
   };
 
@@ -218,14 +266,18 @@ export function MusicEqualizerPanel({
   };
 
   const handleApplyPreset = (preset: (typeof BUILTIN_EQ_PRESETS)[number]) => {
+    const presetLabel = isJa ? preset.nameJa || preset.name : preset.name;
+    const presetDesc = isJa ? preset.desc : preset.descEn;
     globalAudio.setEqualizer({
       enabled: true,
       bands: [...preset.bands],
       preampDb: preset.preampDb,
       presetName: preset.name,
-      aiAnalysis: `${preset.name} プリセット: ${preset.desc}`,
+      aiAnalysis: `${presetLabel}: ${presetDesc}`,
     });
-    onStatusMessage?.(`EQプリセット「${preset.name}」を適用しました`);
+    onStatusMessage?.(
+      isJa ? `EQプリセット「${presetLabel}」を適用しました` : `Applied EQ preset "${presetLabel}"`
+    );
   };
 
   const applyLocalHardwarePresetModifier = (
@@ -252,7 +304,7 @@ export function MusicEqualizerPanel({
 
   const handleSelectHardwarePreset = (hw: SpeakerHardwarePreset) => {
     setSpeakerInput(hw.label);
-    setSpeakerCategory(hw.category);
+    setSpeakerCategory(isJa ? hw.category : hw.categoryEn);
     const tuned = applyLocalHardwarePresetModifier(hw.bands, hw.preampDb, targetPreference);
     globalAudio.setEqualizer({
       enabled: true,
@@ -260,9 +312,11 @@ export function MusicEqualizerPanel({
       preampDb: tuned.preampDb,
       presetName: `AI AutoEQ: ${hw.label}`,
       speakerModel: hw.label,
-      aiAnalysis: hw.analysis,
+      aiAnalysis: isJa ? hw.analysis : hw.analysisEn,
     });
-    onStatusMessage?.(`AIEQ 機種プリセット「${hw.label}」を即座に適用しました`);
+    onStatusMessage?.(
+      isJa ? `AIEQ 機種プリセット「${hw.label}」を即座に適用しました` : `Applied AI EQ preset for ${hw.label}`
+    );
   };
 
   const handleGenerateSpeakerAiEq = async (customModel?: string) => {
@@ -293,7 +347,7 @@ export function MusicEqualizerPanel({
       if (res.ok) {
         const data = await res.json();
         if (Array.isArray(data.bands) && data.bands.length === 10) {
-          setSpeakerCategory(data.speakerCategory || 'AI 自動解析スピーカープロファイル');
+          setSpeakerCategory(data.speakerCategory || (isJa ? 'AI 自動解析スピーカープロファイル' : 'AI Acoustic Speaker Profile'));
           globalAudio.setEqualizer({
             enabled: true,
             bands: data.bands,
@@ -302,10 +356,14 @@ export function MusicEqualizerPanel({
             speakerModel: modelToUse,
             aiAnalysis:
               data.acousticAnalysis ||
-              `${modelToUse} の音響特性に合わせて10バンドEQを最適化しました。`,
+              (isJa
+                ? `${modelToUse} の音響特性に合わせて10バンドEQを最適化しました。`
+                : `Optimized 10-band EQ profile for ${modelToUse}.`),
           });
           onStatusMessage?.(
-            `AI Auto-EQ完了: 「${modelToUse}」専用の音響カーブを適用しました`
+            isJa
+              ? `AI Auto-EQ完了: 「${modelToUse}」専用の音響カーブを適用しました`
+              : `AI Auto-EQ applied acoustic curve for ${modelToUse}`
           );
         }
       }
@@ -318,9 +376,13 @@ export function MusicEqualizerPanel({
           preampDb: -1.8,
           presetName: `AI AutoEQ: ${modelToUse}`,
           speakerModel: modelToUse,
-          aiAnalysis: `${modelToUse} のエンクロージャー特性とドライバー帯域バランスを解析し、低域の補強と中高域の明瞭化カーブを適用しました。`,
+          aiAnalysis: isJa
+            ? `${modelToUse} のエンクロージャー特性とドライバー帯域バランスを解析し、低域の補強と中高域の明瞭化カーブを適用しました。`
+            : `Analyzed enclosure characteristics for ${modelToUse} and applied low-end reinforcement with midrange clarity.`,
         });
-        onStatusMessage?.(`AI Auto-EQ: 「${modelToUse}」の補正カーブを適用しました`);
+        onStatusMessage?.(
+          isJa ? `AI Auto-EQ: 「${modelToUse}」の補正カーブを適用しました` : `AI Auto-EQ applied curve for ${modelToUse}`
+        );
       }
     } finally {
       setIsGeneratingAiEq(false);
@@ -445,7 +507,7 @@ export function MusicEqualizerPanel({
             <div className="flex flex-wrap items-center gap-2.5">
               <span className="material-symbols-rounded text-[#fa243c] text-xl">equalizer</span>
               <h3 className="text-base font-black text-white tracking-tight">
-                イコライザー (10-Band Parametric Equalizer)
+                {isJa ? '10バンド パラメトリック・イコライザー' : '10-Band Parametric Equalizer'}
               </h3>
               <span
                 className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold ${
@@ -458,7 +520,9 @@ export function MusicEqualizerPanel({
               </span>
             </div>
             <p className="text-xs text-white/60 mt-0.5">
-              プリセット（Rock / Pop / Jazz / Classical）のワンクリック適用、または縦フェーダーと周波数グラフのドラッグで各帯域（32Hz〜16kHz）を微調整できます。
+              {isJa
+                ? 'プリセット（Rock / Pop / Jazz / Classical）のワンクリック適用、または縦フェーダーと周波数グラフのドラッグで各帯域（32Hz〜16kHz）を微調整できます。'
+                : 'Apply genre presets (Rock / Pop / Jazz / Classical) or drag vertical faders and the curve to tune each band (32Hz–16kHz).'}
             </p>
           </div>
 
@@ -468,7 +532,7 @@ export function MusicEqualizerPanel({
               onClick={() => handleApplyPreset(BUILTIN_EQ_PRESETS[0])}
               className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs text-white/85 hover:text-white font-semibold transition cursor-pointer whitespace-nowrap"
             >
-              リセット (0dB)
+              {isJa ? 'リセット (0dB)' : 'Reset (0dB)'}
             </button>
             <button
               type="button"
@@ -489,7 +553,7 @@ export function MusicEqualizerPanel({
           <div className="flex items-center gap-1.5 px-2">
             <span className="material-symbols-rounded text-amber-300 text-base">tune</span>
             <span className="text-xs font-bold text-white/85 whitespace-nowrap">
-              ジャンル別 EQ プリセット:
+              {isJa ? 'ジャンル別 EQ プリセット:' : 'Genre EQ Presets:'}
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-1.5 flex-1 justify-end">
@@ -527,7 +591,11 @@ export function MusicEqualizerPanel({
         {/* Real-time Interactive Frequency Response Spline Graph (Draggable) */}
         <div className="rounded-xl bg-black/65 border border-white/10 p-3 relative overflow-hidden">
           <div className="flex items-center justify-between text-[10px] font-mono text-white/50 mb-1 px-1">
-            <span>INTERACTIVE FREQUENCY RESPONSE (グラフ上をドラッグして直接カーブを描画可能)</span>
+            <span>
+              {isJa
+                ? '周波数特性カーブ — グラフ上をドラッグして直接調整可能'
+                : 'INTERACTIVE FREQUENCY RESPONSE — Drag on graph to draw EQ curve'}
+            </span>
             <span className="text-cyan-300 font-bold">
               PREAMP: {eqPreampDb > 0 ? `+${eqPreampDb}` : eqPreampDb} dB
             </span>
@@ -642,7 +710,7 @@ export function MusicEqualizerPanel({
                   onDoubleClick={() => handlePreampChange(0)}
                   style={{ touchAction: 'none' }}
                   className="relative w-7 h-36 rounded-lg bg-black/60 border border-white/15 flex items-center justify-center cursor-ns-resize group"
-                  title="上下にドラッグしてプリアンプゲインを調整 (ダブルクリックで0dB)"
+                  title={isJa ? '上下にドラッグしてプリアンプゲインを調整 (ダブルクリックで0dB)' : 'Drag vertically to adjust preamp gain (double-click to reset to 0dB)'}
                 >
                   {/* Center 0dB reference tick */}
                   <div className="absolute inset-x-1 top-1/2 h-[1px] bg-white/30" />
@@ -671,7 +739,7 @@ export function MusicEqualizerPanel({
                   type="button"
                   onClick={() => handlePreampChange(0)}
                   className="text-[9px] font-mono font-bold text-amber-200/90 hover:text-amber-300 uppercase cursor-pointer"
-                  title="クリックで0dBにリセット"
+                  title={isJa ? 'クリックで0dBにリセット' : 'Click to reset to 0dB'}
                 >
                   Preamp
                 </button>
@@ -718,7 +786,7 @@ export function MusicEqualizerPanel({
                   onDoubleClick={() => handleBandChange(idx, 0)}
                   style={{ touchAction: 'none' }}
                   className="relative w-7 h-36 rounded-lg bg-black/60 border border-white/15 flex items-center justify-center cursor-ns-resize group"
-                  title={`${label}: 上下にドラッグして微調整 (-12dB〜+12dB) / ダブルクリックで0dBリセット`}
+                  title={isJa ? `${label}: 上下にドラッグして微調整 (-12dB〜+12dB) / ダブルクリックで0dBリセット` : `${label}: Drag vertically (-12dB to +12dB) / double-click to reset to 0dB`}
                 >
                   {/* dB scale ticks */}
                   <div className="absolute inset-x-1.5 top-1/4 h-[1px] bg-white/10" />
@@ -761,7 +829,7 @@ export function MusicEqualizerPanel({
                   type="button"
                   onClick={() => handleBandChange(idx, 0)}
                   className="text-[10px] font-mono font-semibold text-white/80 hover:text-cyan-300 transition cursor-pointer"
-                  title="クリックで0dBにリセット"
+                  title={isJa ? 'クリックで0dBにリセット' : 'Click to reset to 0dB'}
                 >
                   {label}
                 </button>
@@ -774,11 +842,12 @@ export function MusicEqualizerPanel({
         {!compactMode && (
           <div className="space-y-2 pt-2 border-t border-white/10">
             <div className="text-xs font-bold text-white/80">
-              すべてのEQプリセット (Rock / Pop / Jazz / Classical / Studio Mastering)
+              {isJa ? 'すべてのEQプリセット' : 'All EQ Presets'}
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-5 gap-2">
               {BUILTIN_EQ_PRESETS.map((preset) => {
                 const active = eqPresetName.toLowerCase() === preset.name.toLowerCase();
+                const displayName = isJa ? preset.nameJa || preset.name : preset.name;
                 return (
                   <button
                     key={preset.id}
@@ -791,7 +860,7 @@ export function MusicEqualizerPanel({
                     }`}
                   >
                     <div className="text-xs font-bold flex items-center justify-between">
-                      <span className="truncate">{preset.name}</span>
+                      <span className="truncate">{displayName}</span>
                       {active && (
                         <span className="text-[9px] font-mono text-cyan-300 shrink-0 ml-1">
                           ACTIVE
@@ -799,7 +868,7 @@ export function MusicEqualizerPanel({
                       )}
                     </div>
                     <div className="text-[10px] text-white/50 mt-0.5 line-clamp-2">
-                      {preset.desc}
+                      {isJa ? preset.desc : preset.descEn}
                     </div>
                   </button>
                 );
@@ -818,14 +887,18 @@ export function MusicEqualizerPanel({
             <div className="flex flex-wrap items-center gap-2">
               <span className="material-symbols-rounded text-cyan-300 text-xl">auto_awesome</span>
               <h2 className="text-base font-black text-white tracking-tight">
-                AI Speaker Auto-EQ (JBL Charge 5 / Echo Studio / JBL Quantum 910 / ZEALOT ZE-41 対応)
+                {isJa
+                  ? 'AI Speaker Auto-EQ (JBL Charge 5 / Echo Studio / JBL Quantum 910 / ZEALOT ZE-41 対応)'
+                  : 'AI Speaker Auto-EQ (JBL Charge 5 / Echo Studio / JBL Quantum 910 / ZEALOT ZE-41)'}
               </h2>
               <span className="text-xs text-cyan-200/80 font-mono">
                 · 🦀 Rust/Wasm {wasmReady ? 'Active' : 'Ready'}
               </span>
             </div>
             <p className="text-xs text-white/65">
-              JBL Charge 5 (Bluetooth & Wi-Fi)、Amazon Echo Studio (Gen 1)、JBL Quantum 910 等のゲーミングシリーズ、ZEALOT ZE-41 などの機種専用プロファイルを収録。任意の機種名を入力してAI自動チューニングも可能です。
+              {isJa
+                ? 'JBL Charge 5 (Bluetooth & Wi-Fi)、Amazon Echo Studio (Gen 1)、JBL Quantum 910 等のゲーミングシリーズ、ZEALOT ZE-41 などの機種専用プロファイルを収録。任意の機種名を入力してAI自動チューニングも可能です。'
+                : 'Includes dedicated acoustic profiles for JBL Charge 5 (Bluetooth & Wi-Fi), Amazon Echo Studio (Gen 1), JBL Quantum 910, and ZEALOT ZE-41, or enter any device model for AI tuning.'}
             </p>
           </div>
         </div>
@@ -844,7 +917,11 @@ export function MusicEqualizerPanel({
               type="text"
               value={speakerInput}
               onChange={(e) => setSpeakerInput(e.target.value)}
-              placeholder="機種名を入力 (例: JBL Charge 5 Wi-Fi, Echo Studio, JBL Quantum 910, ZEALOT ZE-41)..."
+              placeholder={
+                isJa
+                  ? '機種名を入力 (例: JBL Charge 5 Wi-Fi, Echo Studio, JBL Quantum 910, ZEALOT ZE-41)...'
+                  : 'Enter device model (e.g. JBL Charge 5 Wi-Fi, Echo Studio, JBL Quantum 910, ZEALOT ZE-41)...'
+              }
               className="flex-1 bg-transparent text-xs text-white placeholder-white/40 outline-none font-medium"
             />
           </div>
@@ -852,10 +929,10 @@ export function MusicEqualizerPanel({
           <div className="lg:col-span-4 flex items-center gap-1 bg-black/45 border border-white/15 rounded-xl p-1">
             {(
               [
-                { id: 'harman-auto', label: '自動最適' },
-                { id: 'bass', label: '重低音' },
-                { id: 'vocal', label: 'ボーカル' },
-                { id: 'flat-monitor', label: '原音フラット' },
+                { id: 'harman-auto', label: isJa ? '自動最適' : 'Auto Curve' },
+                { id: 'bass', label: isJa ? '重低音' : 'Deep Bass' },
+                { id: 'vocal', label: isJa ? 'ボーカル' : 'Vocal' },
+                { id: 'flat-monitor', label: isJa ? '原音フラット' : 'Flat' },
               ] as const
             ).map((pref) => (
               <button
@@ -881,7 +958,11 @@ export function MusicEqualizerPanel({
             <span className="material-symbols-rounded text-[16px]">
               {isGeneratingAiEq ? 'sync' : 'magic_button'}
             </span>
-            <span>{isGeneratingAiEq ? 'AI音響解析中...' : 'AI EQで自動調整'}</span>
+            <span>
+              {isGeneratingAiEq
+                ? (isJa ? 'AI音響解析中...' : 'Analyzing...')
+                : (isJa ? 'AI EQで自動調整' : 'Apply AI Auto-EQ')}
+            </span>
           </button>
         </form>
 
@@ -889,16 +970,18 @@ export function MusicEqualizerPanel({
         <div className="space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-[11px] font-bold text-white/75">
-              収録スピーカー＆ヘッドセット専用 AIEQ プリセット:
+              {isJa
+                ? '収録スピーカー＆ヘッドセット専用 AIEQ プリセット:'
+                : 'Curated Speaker & Headset AI EQ Presets:'}
             </span>
             <div className="flex flex-wrap items-center gap-1 bg-black/40 p-1 rounded-lg border border-white/10">
               {(
                 [
-                  { id: 'all', label: 'すべて' },
+                  { id: 'all', label: isJa ? 'すべて' : 'All' },
                   { id: 'jbl-speaker', label: 'JBL Charge 5 / Flip' },
-                  { id: 'jbl-quantum', label: 'JBL Quantum (910等)' },
+                  { id: 'jbl-quantum', label: isJa ? 'JBL Quantum (910等)' : 'JBL Quantum' },
                   { id: 'echo-smart', label: 'Echo Studio (Gen 1)' },
-                  { id: 'zealot', label: 'ZEALOT (ZE-41等)' },
+                  { id: 'zealot', label: isJa ? 'ZEALOT (ZE-41等)' : 'ZEALOT' },
                   { id: 'headphone-studio', label: 'Sony / Apple / Monitor' },
                 ] as const
               ).map((tab) => (
@@ -943,10 +1026,10 @@ export function MusicEqualizerPanel({
                       <span className="text-xs font-bold truncate">{hw.label}</span>
                     </div>
                     <span className="text-[9px] font-mono text-cyan-300/90 shrink-0">
-                      {active ? '適用中' : 'AIEQ適用'}
+                      {active ? (isJa ? '適用中' : 'Active') : (isJa ? 'AIEQ適用' : 'Apply')}
                     </span>
                   </div>
-                  <div className="text-[10px] text-white/55 truncate">{hw.category}</div>
+                  <div className="text-[10px] text-white/55 truncate">{isJa ? hw.category : hw.categoryEn}</div>
                 </button>
               );
             })}
@@ -964,7 +1047,7 @@ export function MusicEqualizerPanel({
                 <span className="text-xs font-bold text-cyan-200">{eqPresetName}</span>
                 {audioState.eqSpeakerModel && (
                   <span className="text-[10px] font-mono text-white/70">
-                    · 対象機種: {audioState.eqSpeakerModel} ({speakerCategory})
+                    · {isJa ? '対象機種' : 'Device'}: {audioState.eqSpeakerModel} ({speakerCategory})
                   </span>
                 )}
               </div>

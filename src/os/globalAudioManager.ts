@@ -26,10 +26,26 @@ export const EQ_BAND_LABELS = [
   '16kHz',
 ] as const;
 
+function isStoredJa(): boolean {
+  if (typeof window === 'undefined') return true;
+  try {
+    const raw = localStorage.getItem('glassium-os-lang-v2');
+    if (raw) {
+      const parsed = raw.startsWith('"') ? JSON.parse(raw) : raw;
+      return parsed !== 'en';
+    }
+  } catch {
+    // ignore
+  }
+  return true;
+}
+
 export interface EqPresetDefinition {
   id: string;
   name: string;
+  nameJa?: string;
   desc: string;
+  descEn: string;
   preampDb: number;
   bands: number[]; // 10 bands (-12 to +12 dB)
 }
@@ -39,6 +55,7 @@ export const BUILTIN_EQ_PRESETS: EqPresetDefinition[] = [
     id: 'flat',
     name: 'Flat',
     desc: '色付けなしのフラットなスタジオ原音モニター特性 (0dB)',
+    descEn: 'Uncolored flat studio reference monitor curve (0dB)',
     preampDb: 0,
     bands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
   },
@@ -46,6 +63,7 @@ export const BUILTIN_EQ_PRESETS: EqPresetDefinition[] = [
     id: 'rock',
     name: 'Rock',
     desc: 'バスドラムの重厚なアタックとエレキギターのエッジ感・シンバルの抜けを強調',
+    descEn: 'Punchy kick attack, crisp electric guitar edge, and shimmering cymbals',
     preampDb: -1.5,
     bands: [5.0, 4.2, 3.0, -1.5, -0.5, 2.5, 4.0, 4.5, 3.8, 3.2],
   },
@@ -53,6 +71,7 @@ export const BUILTIN_EQ_PRESETS: EqPresetDefinition[] = [
     id: 'pop',
     name: 'Pop',
     desc: 'ボーカルの艶やかな存在感とタイトなリズム隊を前面に引き出すポップス最適設定',
+    descEn: 'Forward vocal presence with tight rhythm foundation for pop tracks',
     preampDb: -1.0,
     bands: [-1.0, 2.0, 3.8, 4.2, 2.5, 0.5, 1.8, 3.2, 2.8, 2.2],
   },
@@ -60,6 +79,7 @@ export const BUILTIN_EQ_PRESETS: EqPresetDefinition[] = [
     id: 'jazz',
     name: 'Jazz',
     desc: 'ウッドベースの豊かな胴鳴りとサックス・ピアノの温かいアコースティック倍音',
+    descEn: 'Warm upright bass resonance with rich brass and piano harmonics',
     preampDb: -1.0,
     bands: [3.8, 3.2, 1.8, 2.2, -1.2, -1.2, 0.5, 1.8, 3.0, 3.5],
   },
@@ -67,6 +87,7 @@ export const BUILTIN_EQ_PRESETS: EqPresetDefinition[] = [
     id: 'classical',
     name: 'Classical',
     desc: 'オーケストラの広大なダイナミックレンジと弦楽器・ホール残響の繊細な空気感',
+    descEn: 'Expansive orchestral dynamic range with delicate strings and hall air',
     preampDb: -0.5,
     bands: [4.2, 3.5, 2.5, 0.5, -1.0, -1.0, 0.0, 2.2, 3.5, 4.2],
   },
@@ -74,6 +95,7 @@ export const BUILTIN_EQ_PRESETS: EqPresetDefinition[] = [
     id: 'harman',
     name: 'Harman Target 2024',
     desc: '人間の聴覚特性に最も心地よいサブベース＋高域の伸び',
+    descEn: 'Listener-preferred sub-bass shelf with smooth treble extension',
     preampDb: -1.5,
     bands: [5.5, 4.5, 2.0, -0.5, -1.0, 0.5, 2.5, 3.8, 3.0, 2.5],
   },
@@ -81,6 +103,7 @@ export const BUILTIN_EQ_PRESETS: EqPresetDefinition[] = [
     id: 'bass-boost',
     name: 'Deep Sub-Bass Boost',
     desc: '32Hz〜125Hzの重低音とキックのアタックを力強く増強',
+    descEn: 'Reinforces 32Hz–125Hz deep sub-bass and kick drum impact',
     preampDb: -2.5,
     bands: [7.5, 6.5, 4.5, 1.5, 0, -0.5, 0.5, 1.5, 2.0, 1.5],
   },
@@ -88,13 +111,16 @@ export const BUILTIN_EQ_PRESETS: EqPresetDefinition[] = [
     id: 'edm-club',
     name: 'Electronic / Arena EDM',
     desc: 'ドンシャリ傾向のクラブサウンドと煌びやかなシンセ高域',
+    descEn: 'V-shaped club low-end weight with bright synth highs',
     preampDb: -2.0,
     bands: [6.5, 5.5, 2.5, -1.5, -2.0, 0, 2.5, 4.5, 5.5, 5.0],
   },
   {
     id: 'small-speaker-rescue',
-    name: '小型・内蔵スピーカー補正',
+    name: 'Small / Built-in Speaker Rescue',
+    nameJa: '小型・内蔵スピーカー補正',
     desc: 'ノートPCやスマホ・小型Bluetoothスピーカーの低域不足と箱鳴りを解消',
+    descEn: 'Compensates for bass roll-off and boxiness on laptops and compact speakers',
     preampDb: -2.0,
     bands: [6.0, 7.0, 4.5, -2.0, -2.5, 1.5, 3.2, 3.8, 4.0, 3.5],
   },
@@ -950,7 +976,9 @@ class GlobalAudioManager {
           isPlaying: false,
           isBuffering: false,
           error: `Audio playback error (code ${a.error.code})`,
-          statusMessage: '別ソースのフル尺ストリームに自動切替中...',
+          statusMessage: isStoredJa()
+            ? '別ソースのフル尺ストリームに自動切替中...'
+            : 'Switching to alternate full-length stream...',
         });
       }
     });
@@ -1118,7 +1146,9 @@ class GlobalAudioManager {
         if (this.pendingTrack && this.pendingTrack.id !== track.id) return false;
         try {
           this.updateState({
-            statusMessage: `フル尺ストリーム検索中 (${source.label}): ${track.title}`,
+            statusMessage: isStoredJa()
+              ? `フル尺ストリーム検索中 (${source.label}): ${track.title}`
+              : `Searching full-length stream (${source.label}): ${track.title}`,
           });
           const res = await backendFetch(source.endpoint, {
             signal: AbortSignal.timeout(9500),
@@ -1178,7 +1208,9 @@ class GlobalAudioManager {
                 error: null,
                 duration: currentDur,
                 track: upgradedTrack,
-                statusMessage: `フル尺再生中 (${source.label}): ${track.title} — ${cleanArtist}`,
+                statusMessage: isStoredJa()
+                  ? `フル尺再生中 (${source.label}): ${track.title} — ${cleanArtist}`
+                  : `Playing Full Track (${source.label}): ${track.title} — ${cleanArtist}`,
               });
               this.syncMediaSessionMetadata(upgradedTrack);
               return true;
@@ -1195,7 +1227,9 @@ class GlobalAudioManager {
       }
       if (!keepCurrentOnFailure && this.pendingTrack?.id === track.id) {
         this.updateState({
-          statusMessage: `${track.title} — フル尺ソース取得待機中`,
+          statusMessage: isStoredJa()
+            ? `${track.title} — フル尺ソース取得待機中`
+            : `${track.title} — Waiting for full-length stream`,
         });
       }
       return false;
@@ -1272,7 +1306,7 @@ class GlobalAudioManager {
       duration: track.duration,
       isBuffering: true,
       error: null,
-      statusMessage: `フル尺再生中 (${
+      statusMessage: `${isStoredJa() ? 'フル尺再生中' : 'Playing Full Track'} (${
         settings.streamingQuality === 'lossless' ? '320kbps Master' : `${settings.streamingQuality}kbps`
       }${this.state.dolbyAtmosEnabled ? ' · Dolby Atmos' : ''}): ${track.title} — ${cleanArtist}`,
     });
@@ -1298,7 +1332,9 @@ class GlobalAudioManager {
             isPlaying: true,
             isBuffering: false,
             error: null,
-            statusMessage: `GarageBand スタジオ書き出し音源を再生中: ${track.title}`,
+            statusMessage: isStoredJa()
+              ? `GarageBand スタジオ書き出し音源を再生中: ${track.title}`
+              : `Playing GarageBand Studio export: ${track.title}`,
           });
         }
         return;
@@ -1327,7 +1363,7 @@ class GlobalAudioManager {
             isPlaying: true,
             isBuffering: false,
             error: null,
-            statusMessage: `フル尺再生中 (${
+            statusMessage: `${isStoredJa() ? 'フル尺再生中' : 'Playing Full Track'} (${
               settings.streamingQuality === 'lossless' ? '320kbps Master' : `${settings.streamingQuality}kbps`
             }): ${track.title} — ${cleanArtist}`,
           });
@@ -1363,7 +1399,7 @@ class GlobalAudioManager {
           error: null,
           statusMessage: isOnlyPreview
             ? `Preview (256kbps AAC 30s): ${track.title} — ${cleanArtist}`
-            : `フル尺再生中 (Hi-Fi 320kbps): ${track.title} — ${cleanArtist}`,
+            : `${isStoredJa() ? 'フル尺再生中' : 'Playing Full Track'} (Hi-Fi 320kbps): ${track.title} — ${cleanArtist}`,
         });
       }
       return;
@@ -1406,7 +1442,7 @@ class GlobalAudioManager {
                     bitrate: directStream?.bitrate || this.state.track.bitrate,
                   }
                 : null,
-              statusMessage: `フル尺再生中 (Direct Hi-Fi): ${track.title} — ${cleanArtist}`,
+              statusMessage: `${isStoredJa() ? 'フル尺再生中' : 'Playing Full Track'} (Direct Hi-Fi): ${track.title} — ${cleanArtist}`,
             });
             return;
           } else {
@@ -1459,7 +1495,9 @@ class GlobalAudioManager {
         isPlaying: false,
         isBuffering: false,
         error: null,
-        statusMessage: `${track.title} — ストリームを取得できませんでした`,
+        statusMessage: isStoredJa()
+          ? `${track.title} — ストリームを取得できませんでした`
+          : `${track.title} — Stream unavailable`,
       });
     }
   }

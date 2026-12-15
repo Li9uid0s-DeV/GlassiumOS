@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { backendFetch, resolveBackendUrl } from '../backendConfig';
+import { useOS } from '../OSContext';
 
 export type EntertainmentTab = 'movies' | 'anime' | 'youtube' | 'shorts';
 export type StreamingProvider = 'toustream' | 'mapple-fun' | 'vidlink' | 'streamex' | 'flixhd' | 'mapletv' | 'youtube';
@@ -29,6 +30,7 @@ interface YouTubeVideoItem {
   channelTitle: string;
   thumbnailUrl: string;
   views: string;
+  viewsEn: string;
   category: 'music' | 'anime' | 'gaming' | 'lofi' | 'tech';
   directVideoUrl?: string;
 }
@@ -38,55 +40,78 @@ interface YouTubeShortItem {
   title: string;
   creator: string;
   views: string;
+  viewsEn: string;
   likes: string;
+  likesEn: string;
   category: string;
 }
 
 const PROVIDER_METADATA: Record<
   StreamingProvider,
-  { name: string; badge: string; color: string; desc: string }
+  { name: string; nameEn: string; badge: string; badgeEn: string; color: string; desc: string; descEn: string }
 > = {
   toustream: {
-    name: 'toustream.xyz (Proxy)',
-    badge: '最推奨 (toustream.xyz Proxy)',
+    name: 'toustream.xyz プロキシ',
+    nameEn: 'toustream.xyz Proxy',
+    badge: '最推奨プロキシ',
+    badgeEn: 'Recommended Proxy',
     color: 'bg-rose-500/20 text-rose-300 border-rose-500/30',
-    desc: 'toustream.xyz ソース（12種マルチミラー内蔵）をサーバープロキシ経由でストリーム再生',
+    desc: '12種マルチミラー内蔵ソースをサーバープロキシ経由でストリーム再生',
+    descEn: 'Streams 12-mirror source through server proxy',
   },
   'mapple-fun': {
-    name: 'mapple.fun (Proxy Main)',
-    badge: '推奨 (mapple.fun Proxy)',
+    name: 'mapple.fun メインプロキシ',
+    nameEn: 'mapple.fun Main Proxy',
+    badge: '推奨プロキシ',
+    badgeEn: 'Main Proxy',
     color: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/30',
     desc: 'mapple.fun ソースをサーバープロキシ経由でストリーム再生',
+    descEn: 'Streams mapple.fun source through server proxy',
   },
   vidlink: {
-    name: 'VidCore 1080p (Proxy)',
-    badge: '高速ミラー 1 (Proxy)',
+    name: 'VidCore 1080p ミラー1',
+    nameEn: 'VidCore 1080p Mirror 1',
+    badge: '高速ミラー 1',
+    badgeEn: 'Fast Mirror 1',
     color: 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30',
     desc: 'プロキシ経由・高速1080pダイレクトシネマサーバー',
+    descEn: 'High-speed 1080p direct cinema server via proxy',
   },
   streamex: {
-    name: 'AutoEmbed.me (Proxy)',
-    badge: 'ミラー 2 (Proxy)',
+    name: 'AutoEmbed ミラー2',
+    nameEn: 'AutoEmbed Mirror 2',
+    badge: 'ミラー 2',
+    badgeEn: 'Mirror 2',
     color: 'bg-sky-500/20 text-sky-400 border-sky-500/30',
-    desc: 'サーバー側Sandbox無害化プロキシ経由プレイヤー',
+    desc: 'サーバー側無害化プロキシ経由プレイヤー',
+    descEn: 'Player routed via sanitized server proxy',
   },
   flixhd: {
-    name: '2Embed Cinema (Proxy)',
-    badge: 'ミラー 3 (Proxy)',
+    name: '2Embed シネマ ミラー3',
+    nameEn: '2Embed Cinema Mirror 3',
+    badge: 'ミラー 3',
+    badgeEn: 'Mirror 3',
     color: 'bg-purple-500/20 text-purple-400 border-purple-500/30',
-    desc: 'document.domainブロック解除済 2Embed プロキシサーバー',
+    desc: 'ブロック回避済み 2Embed プロキシサーバー',
+    descEn: 'Unblocked 2Embed proxy server',
   },
   mapletv: {
-    name: 'VidFast / NontonGo (Proxy)',
-    badge: 'ミラー 4 (Proxy)',
+    name: 'VidFast ミラー4',
+    nameEn: 'VidFast Mirror 4',
+    badge: 'ミラー 4',
+    badgeEn: 'Mirror 4',
     color: 'bg-amber-500/20 text-amber-400 border-amber-500/30',
     desc: '分散エッジ中継プロキシシネマ＆アニメサーバー',
+    descEn: 'Distributed edge relay cinema & anime server',
   },
   youtube: {
-    name: 'YouTube / Direct HD (Proxy)',
-    badge: '公式PV・Direct Proxy',
+    name: 'YouTube / ダイレクトHD',
+    nameEn: 'YouTube / Direct HD',
+    badge: '公式PV・ダイレクト',
+    badgeEn: 'Official Trailer / Direct',
     color: 'bg-rose-500/20 text-rose-400 border-rose-500/30',
-    desc: 'TMDB公式YouTube本予告＆Apple iTunes Direct Proxyストリーム',
+    desc: 'TMDB公式本予告＆ダイレクトストリーム',
+    descEn: 'Official TMDB trailers & direct proxy stream',
   },
 };
 
@@ -95,12 +120,14 @@ function MediaPoster({
   alt,
   title,
   year,
+  isJa = true,
   className = 'w-full h-full object-cover',
 }: {
   src: string;
   alt: string;
   title: string;
   year?: number;
+  isJa?: boolean;
   className?: string;
 }) {
   const [hasError, setHasError] = useState(false);
@@ -115,7 +142,7 @@ function MediaPoster({
         <span className="text-xs font-bold text-white line-clamp-2 leading-tight relative z-10">
           {title}
         </span>
-        {year && <span className="text-[10px] text-white/50 mt-1 relative z-10">{year}年</span>}
+        {year && <span className="text-[10px] text-white/50 mt-1 relative z-10">{isJa ? `${year}年` : year}</span>}
       </div>
     );
   }
@@ -262,7 +289,7 @@ const CURATED_MEDIA_CATALOG: MediaItem[] = [
   },
   {
     id: 'spy-x-family',
-    title: 'SPY×FAMILY (スパイファミリー)',
+    title: 'SPY×FAMILY',
     originalTitle: 'SPY x FAMILY',
     type: 'anime',
     year: 2023,
@@ -485,6 +512,7 @@ const CURATED_YOUTUBE_VIDEOS: YouTubeVideoItem[] = [
     channelTitle: 'アニプレックス チャンネル',
     thumbnailUrl: 'https://img.youtube.com/vi/W3_n7wE4vY4/hqdefault.jpg',
     views: '450万回視聴',
+    viewsEn: '4.5M views',
     category: 'anime',
   },
   {
@@ -493,6 +521,7 @@ const CURATED_YOUTUBE_VIDEOS: YouTubeVideoItem[] = [
     channelTitle: 'TOHO animation チャンネル',
     thumbnailUrl: 'https://img.youtube.com/vi/qgQunxD0qMo/hqdefault.jpg',
     views: '890万回視聴',
+    viewsEn: '8.9M views',
     category: 'anime',
   },
   {
@@ -501,6 +530,7 @@ const CURATED_YOUTUBE_VIDEOS: YouTubeVideoItem[] = [
     channelTitle: 'Ayase / YOASOBI',
     thumbnailUrl: 'https://img.youtube.com/vi/mNEUkkoUoIA/hqdefault.jpg',
     views: '2.8億回視聴',
+    viewsEn: '280M views',
     category: 'music',
   },
   {
@@ -509,6 +539,7 @@ const CURATED_YOUTUBE_VIDEOS: YouTubeVideoItem[] = [
     channelTitle: 'Lofi Girl',
     thumbnailUrl: 'https://img.youtube.com/vi/jfKfPfyJRdk/hqdefault.jpg',
     views: 'LIVE · 4.8万人視聴中',
+    viewsEn: 'LIVE · 48K watching',
     category: 'lofi',
   },
   {
@@ -517,6 +548,7 @@ const CURATED_YOUTUBE_VIDEOS: YouTubeVideoItem[] = [
     channelTitle: 'ワーナー ブラザース 公式',
     thumbnailUrl: 'https://img.youtube.com/vi/Way9Dexny3w/hqdefault.jpg',
     views: '320万回視聴',
+    viewsEn: '3.2M views',
     category: 'tech',
   },
   {
@@ -525,6 +557,7 @@ const CURATED_YOUTUBE_VIDEOS: YouTubeVideoItem[] = [
     channelTitle: 'KADOKAWAanime',
     thumbnailUrl: 'https://img.youtube.com/vi/c1uY1b-7Vjg/hqdefault.jpg',
     views: '610万回視聴',
+    viewsEn: '6.1M views',
     category: 'anime',
   },
   {
@@ -533,6 +566,7 @@ const CURATED_YOUTUBE_VIDEOS: YouTubeVideoItem[] = [
     channelTitle: 'Unreal Engine',
     thumbnailUrl: 'https://img.youtube.com/vi/8yvGCAvOAfM/hqdefault.jpg',
     views: '230万回視聴',
+    viewsEn: '2.3M views',
     category: 'gaming',
   },
   {
@@ -541,6 +575,7 @@ const CURATED_YOUTUBE_VIDEOS: YouTubeVideoItem[] = [
     channelTitle: 'ディズニープラス公式',
     thumbnailUrl: 'https://img.youtube.com/vi/yBLHX-pE_V4/hqdefault.jpg',
     views: '1,200万回視聴',
+    viewsEn: '12M views',
     category: 'tech',
   },
 ];
@@ -551,7 +586,9 @@ const CURATED_YOUTUBE_SHORTS: YouTubeShortItem[] = [
     title: 'Never Gonna Give You Up (4K 60FPS Remastered)',
     creator: 'Rick Astley Official',
     views: '15億回',
+    viewsEn: '1.5B',
     likes: '1,600万',
+    likesEn: '16M',
     category: 'Legend',
   },
   {
@@ -559,7 +596,9 @@ const CURATED_YOUTUBE_SHORTS: YouTubeShortItem[] = [
     title: 'Bohemian Rhapsody - Queen (Official 4K Video)',
     creator: 'Queen Official',
     views: '17億回',
+    viewsEn: '1.7B',
     likes: '1,200万',
+    likesEn: '12M',
     category: 'Rock Masterpiece',
   },
   {
@@ -567,15 +606,19 @@ const CURATED_YOUTUBE_SHORTS: YouTubeShortItem[] = [
     title: 'Despacito - Luis Fonsi ft. Daddy Yankee',
     creator: 'Luis Fonsi',
     views: '84億回',
+    viewsEn: '8.4B',
     likes: '5,300万',
+    likesEn: '53M',
     category: 'Global Hit',
   },
   {
     id: '9bZkp7q19f0',
-    title: 'GANGNAM STYLE (강남スタイル) M/V',
+    title: 'GANGNAM STYLE M/V',
     creator: 'Official PSY',
     views: '51億回',
+    viewsEn: '5.1B',
     likes: '2,900万',
+    likesEn: '29M',
     category: 'K-Pop Milestone',
   },
   {
@@ -583,7 +626,9 @@ const CURATED_YOUTUBE_SHORTS: YouTubeShortItem[] = [
     title: 'Shape of You - Ed Sheeran',
     creator: 'Ed Sheeran',
     views: '62億回',
+    viewsEn: '6.2B',
     likes: '3,200万',
+    likesEn: '32M',
     category: 'Pop Classic',
   },
   {
@@ -591,7 +636,9 @@ const CURATED_YOUTUBE_SHORTS: YouTubeShortItem[] = [
     title: 'Mark Ronson - Uptown Funk ft. Bruno Mars',
     creator: 'Mark Ronson',
     views: '52億回',
+    viewsEn: '5.2B',
     likes: '2,200万',
+    likesEn: '22M',
     category: 'Funk Anthem',
   },
 ];
@@ -609,6 +656,8 @@ function optimizePosterUrl(url?: string): string {
 const ENT_STATE_KEY = 'glassium_entertainment_saved_state_v3';
 
 export function EntertainmentApp({ initialTab, payload }: { initialTab?: string; payload?: { videoId?: string; mode?: string } }) {
+  const { language } = useOS();
+  const isJa = language === 'ja';
   const savedState = useMemo(() => {
     try {
       const raw = localStorage.getItem(ENT_STATE_KEY);
@@ -926,8 +975,10 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
         id: parsed,
         title: `YouTube Short #${parsed.slice(0, 5)}`,
         creator: 'YouTube Creator',
-        views: 'ユーザー追加',
+        views: isJa ? 'ユーザー追加' : 'Custom',
+        viewsEn: 'Custom',
         likes: '—',
+        likesEn: '—',
         category: 'Custom',
       };
       setShortsList([newShort, ...shortsList]);
@@ -980,7 +1031,7 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
             }`}
           >
             <span className="material-symbols-rounded text-[16px]">movie</span>
-            <span>映画・ドラマ</span>
+            <span>{isJa ? '映画・ドラマ' : 'Movies & TV'}</span>
           </button>
           <button
             onClick={() => {
@@ -994,7 +1045,7 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
             }`}
           >
             <span className="material-symbols-rounded text-[16px]">auto_awesome</span>
-            <span>アニメ</span>
+            <span>{isJa ? 'アニメ' : 'Anime'}</span>
           </button>
           <button
             onClick={() => setActiveTab('youtube')}
@@ -1005,7 +1056,7 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
             }`}
           >
             <span className="material-symbols-rounded text-[16px]">play_circle</span>
-            <span>YouTube動画</span>
+            <span>{isJa ? 'YouTube動画' : 'YouTube'}</span>
           </button>
           <button
             onClick={() => setActiveTab('shorts')}
@@ -1022,19 +1073,17 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
 
         {/* Right: Provider Switcher Pill */}
         <div className="flex items-center gap-2">
-          <label className="text-[11px] text-white/50 hidden sm:inline">サーバー:</label>
+          <label className="text-[11px] text-white/50 hidden sm:inline">{isJa ? 'サーバー:' : 'Server:'}</label>
           <select
             value={provider}
             onChange={(e) => setProvider(e.target.value as StreamingProvider)}
             className="bg-black/60 border border-white/15 text-white text-xs font-semibold rounded-lg px-2.5 py-1.5 outline-none hover:border-white/30 transition cursor-pointer"
           >
-            <option value="toustream">toustream.xyz (Proxy 12ミラー内蔵)</option>
-            <option value="mapple-fun">mapple.fun (Proxy メインソース)</option>
-            <option value="vidlink">VidCore 1080p (Proxy ミラー1)</option>
-            <option value="streamex">AutoEmbed HD (Proxy ミラー2)</option>
-            <option value="flixhd">2Embed Cinema (Proxy ミラー3)</option>
-            <option value="mapletv">VidFast / NontonGo (Proxy ミラー4)</option>
-            <option value="youtube">YouTube / Direct HD (Proxy)</option>
+            {(Object.keys(PROVIDER_METADATA) as StreamingProvider[]).map((provKey) => (
+              <option key={provKey} value={provKey}>
+                {isJa ? PROVIDER_METADATA[provKey].name : PROVIDER_METADATA[provKey].nameEn}
+              </option>
+            ))}
           </select>
         </div>
       </header>
@@ -1080,17 +1129,7 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
                     {/* Floating Controls & 1-Click Server Switcher over video */}
                     <div className="absolute top-3 left-3 right-3 flex flex-wrap items-center justify-between gap-2 z-10 pointer-events-none">
                       <div className="flex items-center gap-1 bg-black/80 backdrop-blur-md p-1 rounded-full border border-white/20 pointer-events-auto overflow-x-auto max-w-full">
-                        {(
-                          [
-                            ['toustream', 'toustream.xyz (Proxy)'],
-                            ['mapple-fun', 'mapple.fun (Proxy)'],
-                            ['vidlink', 'VidCore 1080p (Proxy)'],
-                            ['flixhd', '2Embed (Proxy)'],
-                            ['streamex', 'AutoEmbed (Proxy)'],
-                            ['mapletv', 'VidFast (Proxy)'],
-                            ['youtube', 'Direct HD (Proxy)'],
-                          ] as Array<[StreamingProvider, string]>
-                        ).map(([provKey, label]) => (
+                        {(Object.keys(PROVIDER_METADATA) as StreamingProvider[]).map((provKey) => (
                           <button
                             key={provKey}
                             type="button"
@@ -1101,7 +1140,7 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
                                 : 'text-white/70 hover:text-white hover:bg-white/15'
                             }`}
                           >
-                            {label}
+                            {isJa ? PROVIDER_METADATA[provKey].name : PROVIDER_METADATA[provKey].nameEn}
                           </button>
                         ))}
                       </div>
@@ -1110,7 +1149,7 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
                         <button
                           onClick={() => setTheaterMode(!theaterMode)}
                           className="w-8 h-8 rounded-full bg-black/80 backdrop-blur-md hover:bg-white/20 flex items-center justify-center text-white border border-white/20 transition"
-                          title={theaterMode ? '通常サイズ' : 'シアターモード'}
+                          title={theaterMode ? (isJa ? '通常サイズ' : 'Standard Size') : (isJa ? 'シアターモード' : 'Theater Mode')}
                         >
                           <span className="material-symbols-rounded text-base">
                             {theaterMode ? 'close_fullscreen' : 'fit_screen'}
@@ -1122,7 +1161,7 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
                             setTheaterMode(false);
                           }}
                           className="w-8 h-8 rounded-full bg-black/80 backdrop-blur-md hover:bg-rose-500/80 flex items-center justify-center text-white border border-white/20 transition"
-                          title="閉じる"
+                          title={isJa ? '閉じる' : 'Close'}
                         >
                           <span className="material-symbols-rounded text-base">close</span>
                         </button>
@@ -1145,23 +1184,23 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
                         <span
                           className={`px-2 py-0.5 rounded-full border ${PROVIDER_METADATA[provider].color}`}
                         >
-                          {PROVIDER_METADATA[provider].name}
+                          {isJa ? PROVIDER_METADATA[provider].name : PROVIDER_METADATA[provider].nameEn}
                         </span>
-                        <span className="text-white/70">· {selectedMedia.year}年</span>
+                        <span className="text-white/70">· {isJa ? `${selectedMedia.year}年` : selectedMedia.year}</span>
                         <span className="flex items-center gap-0.5 text-amber-400 font-bold">
                           ★ {selectedMedia.rating}
                         </span>
                         {selectedMedia.episodesCount && (
                           <span className="text-white/60">
-                            · 全{selectedMedia.episodesCount}話
+                            · {isJa ? `全${selectedMedia.episodesCount}話` : `${selectedMedia.episodesCount} eps`}
                           </span>
                         )}
                       </div>
 
                       <h2 className="text-2xl sm:text-3xl font-extrabold text-white mb-2 leading-tight">
-                        {selectedMedia.title}
+                        {!isJa && selectedMedia.originalTitle ? selectedMedia.originalTitle : selectedMedia.title}
                       </h2>
-                      {selectedMedia.originalTitle && (
+                      {selectedMedia.originalTitle && isJa && (
                         <p className="text-xs text-white/50 -mt-1 mb-2 font-mono">
                           {selectedMedia.originalTitle}
                         </p>
@@ -1174,7 +1213,7 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
                       {/* Episode selector for Series & Anime */}
                       {Boolean(selectedMedia.episodesCount) && (
                         <div className="flex items-center gap-1.5 overflow-x-auto py-1 mb-3 max-w-xl">
-                          <span className="text-[11px] text-white/60 font-semibold shrink-0">エピソード:</span>
+                          <span className="text-[11px] text-white/60 font-semibold shrink-0">{isJa ? 'エピソード:' : 'Episodes:'}</span>
                           {Array.from({ length: Math.min(12, selectedMedia.episodesCount || 1) }, (_, i) => i + 1).map((ep) => (
                             <button
                               key={ep}
@@ -1188,7 +1227,7 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
                                   : 'bg-white/10 text-white/70 hover:bg-white/20 hover:text-white'
                               }`}
                             >
-                              第{ep}話
+                              {isJa ? `第${ep}話` : `Ep ${ep}`}
                             </button>
                           ))}
                         </div>
@@ -1200,7 +1239,7 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
                           className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-rose-600 to-purple-600 hover:from-rose-500 hover:to-purple-500 text-white font-bold text-xs sm:text-sm flex items-center gap-2 shadow-lg shadow-rose-900/40 transition active:scale-95"
                         >
                           <span className="material-symbols-rounded text-lg">play_arrow</span>
-                          <span>今すぐ再生 ({PROVIDER_METADATA[provider].name})</span>
+                          <span>{isJa ? `今すぐ再生 (${PROVIDER_METADATA[provider].name})` : `Play Now (${PROVIDER_METADATA[provider].nameEn})`}</span>
                         </button>
                         <button
                           onClick={(e) => toggleWatchlist(selectedMedia.id, e)}
@@ -1213,7 +1252,7 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
                           <span className="material-symbols-rounded text-base">
                             {isWatchlisted(selectedMedia.id) ? 'check' : 'bookmark_add'}
                           </span>
-                          <span>{isWatchlisted(selectedMedia.id) ? '保存済み' : 'マイリスト'}</span>
+                          <span>{isWatchlisted(selectedMedia.id) ? (isJa ? '保存済み' : 'Saved') : (isJa ? 'マイリスト' : 'Watchlist')}</span>
                         </button>
                       </div>
                     </div>
@@ -1233,7 +1272,7 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="映画・ドラマ・アニメ名 (TMDB / toustream.xyz / mapple.fun リアルタイム検索)..."
+                  placeholder={isJa ? '映画・ドラマ・アニメ名で検索 (TMDB / toustream / mapple)...' : 'Search movies, TV shows & anime (TMDB / toustream / mapple)...'}
                   className="w-full bg-white/5 border border-white/10 rounded-xl pl-9 pr-8 py-2 text-xs text-white placeholder-white/40 focus:outline-none focus:border-rose-500/60 focus:bg-white/10 transition"
                 />
                 {isSearchingOnline && (
@@ -1253,18 +1292,25 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
 
               {/* Genre Pills */}
               <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 scrollbar-none">
-                {['All', 'ファンタジー', 'アクション', 'SF', 'ダークファンタジー', 'ドラマ'].map(
+                {[
+                  { key: 'All', ja: 'すべて', en: 'All' },
+                  { key: 'ファンタジー', ja: 'ファンタジー', en: 'Fantasy' },
+                  { key: 'アクション', ja: 'アクション', en: 'Action' },
+                  { key: 'SF', ja: 'SF', en: 'Sci-Fi' },
+                  { key: 'ダークファンタジー', ja: 'ダークファンタジー', en: 'Dark Fantasy' },
+                  { key: 'ドラマ', ja: 'ドラマ', en: 'Drama' },
+                ].map(
                   (genre) => (
                     <button
-                      key={genre}
-                      onClick={() => setSelectedGenre(genre)}
+                      key={genre.key}
+                      onClick={() => setSelectedGenre(genre.key)}
                       className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap transition ${
-                        selectedGenre === genre
+                        selectedGenre === genre.key
                           ? 'bg-white text-black shadow'
                           : 'bg-white/5 text-white/60 hover:text-white hover:bg-white/10'
                       }`}
                     >
-                      {genre}
+                      {isJa ? genre.ja : genre.en}
                     </button>
                   )
                 )}
@@ -1276,15 +1322,17 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
               <div className="flex items-center justify-between mb-4">
                 <h3 className="text-sm font-bold text-white flex items-center gap-2">
                   <span className="w-1.5 h-4 rounded-full bg-rose-500" />
-                  {activeTab === 'anime' ? '人気アニメ一覧' : '話題の映画・ドラマ'}
+                  {activeTab === 'anime' ? (isJa ? '人気アニメ一覧' : 'Popular Anime') : (isJa ? '話題の映画・ドラマ' : 'Trending Movies & Series')}
                   <span className="text-xs font-normal text-white/50">
-                    ({filteredCatalog.length}作品)
+                    ({isJa ? `${filteredCatalog.length}作品` : `${filteredCatalog.length} titles`})
                   </span>
                 </h3>
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
-                {displayedCatalog.map((item) => (
+                {displayedCatalog.map((item) => {
+                  const displayTitle = !isJa && item.originalTitle ? item.originalTitle : item.title;
+                  return (
                   <div
                     key={item.id}
                     onClick={() => {
@@ -1300,9 +1348,10 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
                     <div className="aspect-[2/3] w-full relative overflow-hidden bg-zinc-800">
                       <MediaPoster
                         src={optimizePosterUrl(item.posterUrl)}
-                        alt={item.title}
-                        title={item.title}
+                        alt={displayTitle}
+                        title={displayTitle}
                         year={item.year}
+                        isJa={isJa}
                       />
                       <div className="absolute inset-0 bg-black/55 opacity-0 group-hover:opacity-100 transition-opacity duration-150 flex items-center justify-center">
                         <div className="w-11 h-11 rounded-full bg-rose-600 text-white flex items-center justify-center shadow-md">
@@ -1325,7 +1374,7 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
                     <div className="p-2.5 flex-1 flex flex-col justify-between">
                       <div>
                         <h4 className="text-xs font-bold text-white truncate group-hover:text-rose-400 transition-colors">
-                          {item.title}
+                          {displayTitle}
                         </h4>
                         <p className="text-[10px] text-white/50 truncate mt-0.5">
                           {item.year} · {(item.genre || []).slice(0, 2).join(' / ')}
@@ -1333,7 +1382,8 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
                       </div>
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
 
               {filteredCatalog.length > visibleCardCount && (
@@ -1343,7 +1393,7 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
                     onClick={() => setVisibleCardCount((c) => c + 18)}
                     className="px-5 py-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-semibold text-white transition"
                   >
-                    さらに表示 ({filteredCatalog.length - visibleCardCount}作品)
+                    {isJa ? `さらに表示 (${filteredCatalog.length - visibleCardCount}作品)` : `Load more (${filteredCatalog.length - visibleCardCount})`}
                   </button>
                 </div>
               )}
@@ -1365,7 +1415,7 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
                   value={customYoutubeUrl}
                   onChange={(e) => setCustomYoutubeUrl(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && handlePlayCustomYoutube()}
-                  placeholder="YouTube動画URLまたは動画IDを貼り付けて再生 (例: https://www.youtube.com/watch?v=...)"
+                  placeholder={isJa ? 'YouTube動画URLまたは動画IDを貼り付けて再生...' : 'Paste YouTube URL or Video ID to play...'}
                   className="w-full bg-white/5 border border-white/10 rounded-xl pl-9 pr-4 py-2.5 text-xs text-white placeholder-white/40 focus:outline-none focus:border-red-500/60 focus:bg-white/10 transition"
                 />
               </div>
@@ -1374,7 +1424,7 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
                 className="px-5 py-2.5 bg-red-600 hover:bg-red-500 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition active:scale-95 shadow"
               >
                 <span className="material-symbols-rounded text-base">play_arrow</span>
-                <span>動画を再生</span>
+                <span>{isJa ? '動画を再生' : 'Play Video'}</span>
               </button>
             </div>
 
@@ -1393,7 +1443,7 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
             <div className="mb-4 flex items-center justify-between">
               <h3 className="text-sm font-bold text-white flex items-center gap-2">
                 <span className="w-1.5 h-4 rounded-full bg-red-500" />
-                おすすめ・急上昇 YouTube動画
+                {isJa ? 'おすすめ・急上昇 YouTube動画' : 'Recommended & Trending YouTube'}
               </h3>
             </div>
 
@@ -1413,6 +1463,7 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
                       src={vid.thumbnailUrl}
                       alt={vid.title}
                       title={vid.title}
+                      isJa={isJa}
                       className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
                     />
                     <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition flex items-center justify-center">
@@ -1426,7 +1477,7 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
                       {vid.title}
                     </h4>
                     <p className="text-[11px] text-white/50 mt-1">{vid.channelTitle}</p>
-                    <p className="text-[10px] text-white/40 mt-0.5">{vid.views}</p>
+                    <p className="text-[10px] text-white/40 mt-0.5">{isJa ? vid.views : vid.viewsEn}</p>
                   </div>
                 </div>
               ))}
@@ -1444,13 +1495,13 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
                 value={customShortInput}
                 onChange={(e) => setCustomShortInput(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && handleAddCustomShort()}
-                placeholder="Shorts URL / IDを貼る..."
+                placeholder={isJa ? 'Shorts URL または IDを貼る...' : 'Paste Shorts URL or ID...'}
                 className="flex-1 bg-black/70 backdrop-blur-xl border border-white/20 rounded-full px-3 py-1.5 text-xs text-white placeholder-white/40 focus:outline-none focus:border-pink-500"
               />
               <button
                 onClick={handleAddCustomShort}
                 className="w-8 h-8 rounded-full bg-pink-600 hover:bg-pink-500 text-white flex items-center justify-center shrink-0 shadow"
-                title="Shortsを追加"
+                title={isJa ? 'Shortsを追加' : 'Add Short'}
               >
                 <span className="material-symbols-rounded text-base">add</span>
               </button>
@@ -1487,8 +1538,8 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
                 </h4>
                 <p className="text-xs text-white/70 mt-0.5">@{activeShort.creator}</p>
                 <div className="flex items-center gap-3 text-[11px] text-white/60 mt-1">
-                  <span>再生: {activeShort.views}</span>
-                  <span>高評価: {activeShort.likes}</span>
+                  <span>{isJa ? `再生: ${activeShort.views}` : `Views: ${activeShort.viewsEn}`}</span>
+                  <span>{isJa ? `高評価: ${activeShort.likes}` : `Likes: ${activeShort.likesEn}`}</span>
                 </div>
               </div>
             </div>
@@ -1498,14 +1549,14 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
               <button
                 onClick={prevShort}
                 className="w-11 h-11 rounded-full bg-white/10 hover:bg-white/25 backdrop-blur-xl border border-white/20 text-white flex items-center justify-center transition active:scale-90"
-                title="前のShorts (上)"
+                title={isJa ? '前のShorts' : 'Previous Short'}
               >
                 <span className="material-symbols-rounded text-xl">expand_less</span>
               </button>
               <button
                 onClick={nextShort}
                 className="w-11 h-11 rounded-full bg-pink-600 hover:bg-pink-500 text-white flex items-center justify-center transition active:scale-90 shadow-lg shadow-pink-900/40"
-                title="次のShorts (下)"
+                title={isJa ? '次のShorts' : 'Next Short'}
               >
                 <span className="material-symbols-rounded text-xl">expand_more</span>
               </button>

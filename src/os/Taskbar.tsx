@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ClipboardCopy } from 'lucide-react';
 import { useOS } from './OSContext';
-import { TASKBAR_APPS, AppId } from './types';
+import { TASKBAR_APPS, AppId, getLocalizedAppTitle } from './types';
 import { Icon } from './Icon';
 import { StartMenu } from './StartMenu';
 import { AIAssistant } from './AIAssistant';
@@ -24,54 +24,54 @@ interface TaskbarProps {
   onLock?: () => void;
 }
 
-const SEARCHABLE_APPS: { appId: AppId; label: string; keywords: string; icon: string }[] = [
-  { appId: 'browser', label: 'Browser', keywords: 'web internet search ブラウザ', icon: 'Globe' },
-  { appId: 'notepad', label: 'Editor', keywords: 'text code note メモ エディタ', icon: 'FileText' },
-  { appId: 'terminal', label: 'Terminal', keywords: 'shell console bash 端末 ターミナル', icon: 'SquareTerminal' },
-  { appId: 'explorer', label: 'Files', keywords: 'folder directory explorer ファイル', icon: 'FolderOpen' },
-  { appId: 'calculator', label: 'Calculator', keywords: 'math calc 電卓 計算', icon: 'Calculator' },
-  { appId: 'settings', label: 'Settings', keywords: 'config preferences theme 設定', icon: 'Settings' },
-  { appId: 'game', label: 'Games', keywords: 'play arcade 2048 snake tetris ゲーム', icon: 'Gamepad2' },
-  { appId: 'synth', label: 'Music', keywords: 'audio synth player 音楽 曲 歌', icon: 'Music' },
-  { appId: 'entertainment', label: 'Entertainment (動画・アニメ・映画)', keywords: 'video movie anime tv youtube shorts prime shows streamex flixhd maple 動画 映画 アニメ ショーツ', icon: 'Tv' },
-  { appId: 'chat', label: 'Glassium Chat', keywords: 'chat voice video webrtc discord message チャット 通話', icon: 'MessageSquare' },
-  { appId: 'glassblox', label: 'Glassblox', keywords: 'roblox wasm game ゲーム ロブロックス', icon: 'glassblox' },
-  { appId: 'calendar', label: 'Calendar', keywords: 'date schedule tasks カレンダー', icon: 'Calendar' },
-  { appId: 'weather', label: 'Weather', keywords: 'forecast temperature 天気', icon: 'CloudSun' },
-  { appId: 'clock', label: 'Clock', keywords: 'time alarm timer 時計', icon: 'Clock' },
-  { appId: 'ai', label: 'AI Assistant', keywords: 'gemini chat copilot アシスタント', icon: 'Sparkles' },
-  { appId: 'taskmanager', label: 'Task Manager', keywords: 'processes windows cpu memory タスク', icon: 'Cpu' },
-  { appId: 'appstore', label: 'App Store', keywords: 'install store ストア', icon: 'Store' },
-  { appId: 'paint', label: 'Paint Studio', keywords: 'draw canvas art ペイント お絵かき', icon: 'Palette' },
-  { appId: 'pomodoro', label: 'Pomodoro Timer', keywords: 'focus study timer ポモドーロ 集中', icon: 'Clock' },
-  { appId: 'unitconverter', label: 'Unit Converter', keywords: 'length weight temp 単位変換', icon: 'SlidersHorizontal' },
-  { appId: 'colorpicker', label: 'Color Studio', keywords: 'rgb hex palette カラー 色', icon: 'Palette' },
-  { appId: 'passgen', label: 'Password Generator', keywords: 'security key パスワード', icon: 'Key' },
-  { appId: 'qrcode', label: 'QR Matrix Studio', keywords: 'qr barcode QRコード', icon: 'Grid3x3' },
-  { appId: 'jsonformat', label: 'JSON Formatter', keywords: 'json format validate 整形', icon: 'Code2' },
-  { appId: 'regex', label: 'Regex Tester', keywords: 'regexp pattern 正規表現', icon: 'Search' },
-  { appId: 'markdown', label: 'Markdown Reader', keywords: 'md preview マークダウン', icon: 'FileText' },
-  { appId: 'kanban', label: 'Kanban Board', keywords: 'todo project task カンバン', icon: 'LayoutGrid' },
-  { appId: 'habit', label: 'Habit Tracker', keywords: 'routine streak 習慣', icon: 'CheckCircle2' },
-  { appId: 'expense', label: 'Expense Ledger', keywords: 'budget money 家計簿 収支', icon: 'Calculator' },
-  { appId: 'bmi', label: 'Health & BMI', keywords: 'weight health 健康 BMI', icon: 'Activity' },
-  { appId: 'worldclock', label: 'World Clock Hub', keywords: 'timezone global 世界時計', icon: 'Globe' },
-  { appId: 'morse', label: 'Morse & Cipher', keywords: 'morse code モールス 暗号', icon: 'Zap' },
-  { appId: 'base64', label: 'Base64 & URL Tool', keywords: 'encode decode エンコード', icon: 'Code2' },
-  { appId: 'diff', label: 'Text Diff Viewer', keywords: 'compare difference 差分', icon: 'Layers' },
-  { appId: 'wordcount', label: 'Word Analyzer', keywords: 'character count 文字数', icon: 'FileText' },
-  { appId: 'flashcards', label: 'Flashcards Deck', keywords: 'study quiz 暗記 カード', icon: 'BookOpen' },
-  { appId: 'whiteboard', label: 'Idea Board', keywords: 'sticky brainstorm アイデア 付箋', icon: 'PenTool' },
-  { appId: 'drumpad', label: '808 Drum Pad', keywords: 'beat drum music ドラム', icon: 'Music' },
-  { appId: 'tuner', label: 'Frequency Synth', keywords: 'hz pitch audio 周波数', icon: 'Volume2' },
-  { appId: 'minesweeper', label: 'Minesweeper', keywords: 'mine puzzle マインスイーパー', icon: 'Gamepad2' },
-  { appId: 'tictactoe', label: 'Tic-Tac-Toe AI', keywords: 'ox game マルバツ 〇×', icon: 'Grid3x3' },
-  { appId: 'memory', label: 'Memory Match', keywords: 'cards match 神経衰弱', icon: 'Sparkles' },
-  { appId: 'typing', label: 'Typing Trainer', keywords: 'wpm keyboard タイピング', icon: 'SquareTerminal' },
-  { appId: 'sudoku', label: 'Mini Sudoku', keywords: 'number puzzle ナンプレ 数独', icon: 'Grid3x3' },
-  { appId: 'periodic', label: 'Periodic Table', keywords: 'chemistry elements 元素周期表', icon: 'Sparkles' },
-  { appId: 'dictionary', label: 'Tech Lexicon', keywords: 'words lexicon 辞典 辞書', icon: 'BookOpen' },
-  { appId: 'sysinfo', label: 'System Diagnostics', keywords: 'hardware specs システム診断', icon: 'Cpu' },
+const SEARCHABLE_APPS: { appId: AppId; keywords: string; icon: string }[] = [
+  { appId: 'browser', keywords: 'web internet search browser ブラウザ', icon: 'Globe' },
+  { appId: 'notepad', keywords: 'text code note editor メモ エディタ', icon: 'FileText' },
+  { appId: 'terminal', keywords: 'shell console bash terminal 端末 ターミナル', icon: 'SquareTerminal' },
+  { appId: 'explorer', keywords: 'folder directory explorer files ファイル', icon: 'FolderOpen' },
+  { appId: 'calculator', keywords: 'math calc calculator 電卓 計算', icon: 'Calculator' },
+  { appId: 'settings', keywords: 'config preferences theme settings 設定', icon: 'Settings' },
+  { appId: 'game', keywords: 'play arcade 2048 snake tetris games ゲーム', icon: 'Gamepad2' },
+  { appId: 'synth', keywords: 'audio synth player music 音楽 曲 歌', icon: 'Music' },
+  { appId: 'entertainment', keywords: 'video movie anime tv youtube shorts prime shows streamex flixhd maple entertainment 動画 映画 アニメ ショーツ', icon: 'Tv' },
+  { appId: 'chat', keywords: 'chat voice video webrtc discord message チャット 通話', icon: 'MessageSquare' },
+  { appId: 'glassblox', keywords: 'roblox wasm game glassblox ゲーム ロブロックス', icon: 'glassblox' },
+  { appId: 'calendar', keywords: 'date schedule tasks calendar カレンダー', icon: 'Calendar' },
+  { appId: 'weather', keywords: 'forecast temperature weather 天気', icon: 'CloudSun' },
+  { appId: 'clock', keywords: 'time alarm timer clock 時計', icon: 'Clock' },
+  { appId: 'ai', keywords: 'gemini chat copilot assistant ai アシスタント', icon: 'Sparkles' },
+  { appId: 'taskmanager', keywords: 'processes windows cpu memory task manager タスク', icon: 'Cpu' },
+  { appId: 'appstore', keywords: 'install store app store ストア', icon: 'Store' },
+  { appId: 'paint', keywords: 'draw canvas art paint studio ペイント お絵かき', icon: 'Palette' },
+  { appId: 'pomodoro', keywords: 'focus study timer pomodoro ポモドーロ 集中', icon: 'Clock' },
+  { appId: 'unitconverter', keywords: 'length weight temp unit converter 単位変換', icon: 'SlidersHorizontal' },
+  { appId: 'colorpicker', keywords: 'rgb hex palette color studio カラー 色', icon: 'Palette' },
+  { appId: 'passgen', keywords: 'security key password generator パスワード', icon: 'Key' },
+  { appId: 'qrcode', keywords: 'qr barcode matrix QRコード', icon: 'Grid3x3' },
+  { appId: 'jsonformat', keywords: 'json format validate formatter 整形', icon: 'Code2' },
+  { appId: 'regex', keywords: 'regexp pattern regex tester 正規表現', icon: 'Search' },
+  { appId: 'markdown', keywords: 'md preview markdown reader マークダウン', icon: 'FileText' },
+  { appId: 'kanban', keywords: 'todo project task kanban board カンバン', icon: 'LayoutGrid' },
+  { appId: 'habit', keywords: 'routine streak habit tracker 習慣', icon: 'CheckCircle2' },
+  { appId: 'expense', keywords: 'budget money expense ledger 家計簿 収支', icon: 'Calculator' },
+  { appId: 'bmi', keywords: 'weight health bmi 健康', icon: 'Activity' },
+  { appId: 'worldclock', keywords: 'timezone global world clock 世界時計', icon: 'Globe' },
+  { appId: 'morse', keywords: 'morse code cipher モールス 暗号', icon: 'Zap' },
+  { appId: 'base64', keywords: 'encode decode base64 エンコード', icon: 'Code2' },
+  { appId: 'diff', keywords: 'compare difference diff viewer 差分', icon: 'Layers' },
+  { appId: 'wordcount', keywords: 'character count word analyzer 文字数', icon: 'FileText' },
+  { appId: 'flashcards', keywords: 'study quiz flashcards 暗記 カード', icon: 'BookOpen' },
+  { appId: 'whiteboard', keywords: 'sticky brainstorm idea board アイデア 付箋', icon: 'PenTool' },
+  { appId: 'drumpad', keywords: 'beat drum music 808 drum pad ドラム', icon: 'Music' },
+  { appId: 'tuner', keywords: 'hz pitch audio frequency synth 周波数', icon: 'Volume2' },
+  { appId: 'minesweeper', keywords: 'mine puzzle minesweeper マインスイーパー', icon: 'Gamepad2' },
+  { appId: 'tictactoe', keywords: 'ox game tic tac toe マルバツ 〇×', icon: 'Grid3x3' },
+  { appId: 'memory', keywords: 'cards match memory 神経衰弱', icon: 'Sparkles' },
+  { appId: 'typing', keywords: 'wpm keyboard typing trainer タイピング', icon: 'SquareTerminal' },
+  { appId: 'sudoku', keywords: 'number puzzle sudoku ナンプレ 数独', icon: 'Grid3x3' },
+  { appId: 'periodic', keywords: 'chemistry elements periodic table 元素周期表', icon: 'Sparkles' },
+  { appId: 'dictionary', keywords: 'words lexicon tech dictionary 辞典 辞書', icon: 'BookOpen' },
+  { appId: 'sysinfo', keywords: 'hardware specs system diagnostics システム診断', icon: 'Cpu' },
 ];
 
 export function Taskbar(_props?: TaskbarProps) {
@@ -107,6 +107,7 @@ export function Taskbar(_props?: TaskbarProps) {
     setTaskViewOpen,
     toggleTaskView,
     theme,
+    language,
     lockSystem,
     snapAllWindows5050,
     closeAllWindows,
@@ -114,6 +115,7 @@ export function Taskbar(_props?: TaskbarProps) {
     setAutoLockMinutes,
   } = useOS();
   const isLight = theme === 'light';
+  const isJa = language === 'ja';
 
   const currentDesktopWindows = windows.filter(
     (w) => !w.desktopId || w.desktopId === activeDesktopId
@@ -182,7 +184,7 @@ export function Taskbar(_props?: TaskbarProps) {
       setAiOmniReply(res.reply);
       setAiOmniInput('');
     } catch {
-      setAiOmniReply('応答を取得できませんでした。');
+      setAiOmniReply(isJa ? '応答を取得できませんでした。' : 'Failed to get a response.');
     } finally {
       setAiOmniLoading(false);
     }
@@ -248,11 +250,15 @@ export function Taskbar(_props?: TaskbarProps) {
 
   const filteredSearchApps = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return SEARCHABLE_APPS.slice(0, 6);
-    return SEARCHABLE_APPS.filter(
+    const mapped = SEARCHABLE_APPS.map((a) => ({
+      ...a,
+      label: getLocalizedAppTitle(a.appId, language),
+    }));
+    if (!q) return mapped.slice(0, 6);
+    return mapped.filter(
       (a) => a.label.toLowerCase().includes(q) || a.keywords.toLowerCase().includes(q)
     ).slice(0, 6);
-  }, [searchQuery]);
+  }, [searchQuery, language]);
 
   const handleStartClick = (btnEl?: HTMLButtonElement | React.MouseEvent<HTMLButtonElement> | null) => {
     const el = btnEl instanceof HTMLButtonElement ? btnEl : undefined;
@@ -366,17 +372,18 @@ export function Taskbar(_props?: TaskbarProps) {
                 boxShadow: 'inset 0 1px 2px rgba(255,255,255,0.6), 2px 0 4px rgba(0,0,0,0.4)',
                 borderRight: '1px solid #1a4d00',
               }}
-              title="Start"
+              title={isJa ? 'スタート' : 'Start'}
             >
               <AppLogo size={18} />
               <span className="text-white text-base tracking-wide font-black drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]">
-                start
+                {isJa ? 'スタート' : 'start'}
               </span>
             </button>
 
             <div className="flex items-center gap-1 px-2 overflow-x-auto max-w-xl">
               {windows.map((win) => {
                 const isActive = !win.minimized;
+                const displayWinTitle = getLocalizedAppTitle(win.appId, language, win.title);
                 return (
                   <button
                     key={win.id}
@@ -389,10 +396,10 @@ export function Taskbar(_props?: TaskbarProps) {
                         ? 'bg-[#1545ad] border-[#0e307c] shadow-inner font-bold'
                         : 'bg-[#2f71cd] hover:bg-[#3d83e6] border-[#4b8ff5]'
                     }`}
-                    title={win.title}
+                    title={displayWinTitle}
                   >
                     <Icon name={win.icon} size={13} className="text-amber-200 shrink-0" />
-                    <span className="truncate">{win.title}</span>
+                    <span className="truncate">{displayWinTitle}</span>
                   </button>
                 );
               })}
@@ -426,7 +433,7 @@ export function Taskbar(_props?: TaskbarProps) {
               ref={startBtnRef}
               onClick={handleStartClick}
               className="relative -top-1 w-10 h-10 rounded-full flex items-center justify-center transition active:scale-95 shadow-xl bg-slate-900/80 border border-white/40"
-              title="Start"
+              title={isJa ? 'スタート' : 'Start'}
             >
               <AppLogo size={20} glow={startOpen} />
             </button>
@@ -434,6 +441,7 @@ export function Taskbar(_props?: TaskbarProps) {
             <div className="flex items-center gap-1.5 px-3 overflow-x-auto max-w-xl">
               {windows.map((win) => {
                 const isActive = !win.minimized;
+                const displayWinTitle = getLocalizedAppTitle(win.appId, language, win.title);
                 return (
                   <button
                     key={win.id}
@@ -446,10 +454,10 @@ export function Taskbar(_props?: TaskbarProps) {
                         ? 'bg-sky-500/25 border-sky-400/60 shadow-lg shadow-sky-500/20 font-semibold'
                         : 'bg-white/5 hover:bg-white/10 border-white/10'
                     }`}
-                    title={win.title}
+                    title={displayWinTitle}
                   >
                     <Icon name={win.icon} size={14} className="text-sky-300 shrink-0" />
-                    <span className="truncate">{win.title}</span>
+                    <span className="truncate">{displayWinTitle}</span>
                   </button>
                 );
               })}
@@ -467,7 +475,7 @@ export function Taskbar(_props?: TaskbarProps) {
               className={`p-1.5 rounded-lg transition cursor-pointer ${
                 liveClipOpen ? 'bg-cyan-500/30 text-cyan-200' : 'text-white/80 hover:bg-white/10'
               }`}
-              title="LiveClip マルチデバイス同期"
+              title={isJa ? 'LiveClip マルチデバイス同期' : 'LiveClip Cross-Device Sync'}
             >
               <ClipboardCopy size={14} />
             </button>
@@ -497,7 +505,7 @@ export function Taskbar(_props?: TaskbarProps) {
               className={`h-10 w-12 flex items-center justify-center hover:bg-white/10 transition ${
                 startOpen ? 'bg-white/20' : ''
               }`}
-              title="GlassiumOS Start"
+              title={isJa ? 'スタート' : 'GlassiumOS Start'}
             >
               <AppLogo size={18} glow={startOpen} />
             </button>
@@ -514,7 +522,7 @@ export function Taskbar(_props?: TaskbarProps) {
                     className={`relative h-10 w-11 flex items-center justify-center hover:bg-white/10 transition ${
                       anyVisible ? 'bg-white/15' : ''
                     }`}
-                    title={app.label}
+                    title={getLocalizedAppTitle(app.appId, language, app.label)}
                   >
                     <Icon name={app.icon} size={16} className="text-white" />
                     {active && (
@@ -537,7 +545,7 @@ export function Taskbar(_props?: TaskbarProps) {
               className={`px-2 h-full flex items-center justify-center transition cursor-pointer ${
                 liveClipOpen ? 'bg-cyan-500/25 text-cyan-300' : 'hover:bg-white/10'
               }`}
-              title="LiveClip マルチデバイス同期"
+              title={isJa ? 'LiveClip マルチデバイス同期' : 'LiveClip Cross-Device Sync'}
             >
               <ClipboardCopy size={13} />
             </button>
@@ -565,7 +573,7 @@ export function Taskbar(_props?: TaskbarProps) {
               ref={startBtnRef}
               onClick={handleStartClick}
               className="h-8 w-8 rounded-xl flex items-center justify-center bg-white/10 hover:bg-white/15 transition"
-              title="GlassiumOS Menu"
+              title={isJa ? 'GlassiumOS メニュー' : 'GlassiumOS Menu'}
             >
               <AppLogo size={18} glow={startOpen} />
             </button>
@@ -582,7 +590,7 @@ export function Taskbar(_props?: TaskbarProps) {
                   className={`relative h-8 w-8 rounded-xl flex items-center justify-center transition ${
                     active ? 'bg-white/20' : 'hover:bg-white/10'
                   }`}
-                  title={app.label}
+                  title={getLocalizedAppTitle(app.appId, language, app.label)}
                 >
                   <Icon name={app.icon} size={16} className="text-white" />
                   {active && <span className="absolute bottom-0.5 w-1.5 h-0.5 rounded-full bg-cyan-400" />}
@@ -602,7 +610,7 @@ export function Taskbar(_props?: TaskbarProps) {
               className={`p-1.5 rounded-xl transition cursor-pointer ${
                 liveClipOpen ? 'bg-cyan-500/30 text-cyan-200' : 'bg-white/10 hover:bg-white/15 text-white/85'
               }`}
-              title="LiveClip マルチデバイス同期"
+              title={isJa ? 'LiveClip マルチデバイス同期' : 'LiveClip Cross-Device Sync'}
             >
               <ClipboardCopy size={13} />
             </button>
@@ -645,7 +653,7 @@ export function Taskbar(_props?: TaskbarProps) {
                 <div className={`flex items-center justify-between pb-2 mb-2 border-b ${isLight ? 'border-slate-200' : 'border-white/10'}`}>
                   <div className="flex items-center gap-2 text-xs font-bold">
                     <Icon name="Sparkles" size={14} className="text-[var(--os-accent)]" />
-                    <span>GlassiumOS 5 AI コア応答</span>
+                    <span>{isJa ? 'GlassiumOS 5 AI コア応答' : 'GlassiumOS 5 AI Core'}</span>
                   </div>
                   <div className="flex items-center gap-2">
                     <button
@@ -656,7 +664,7 @@ export function Taskbar(_props?: TaskbarProps) {
                       }}
                       className="text-[11px] text-[var(--os-accent)] hover:underline"
                     >
-                      AI アプリを開く
+                      {isJa ? 'AI アプリを開く' : 'Open AI App'}
                     </button>
                     <button
                       type="button"
@@ -668,7 +676,7 @@ export function Taskbar(_props?: TaskbarProps) {
                   </div>
                 </div>
                 <div className="text-xs leading-relaxed whitespace-pre-wrap max-h-48 overflow-y-auto">
-                  {aiOmniLoading ? '処理中...' : aiOmniReply}
+                  {aiOmniLoading ? (isJa ? '処理中...' : 'Thinking...') : aiOmniReply}
                 </div>
               </motion.div>
             )}
@@ -691,11 +699,11 @@ export function Taskbar(_props?: TaskbarProps) {
                 type="button"
                 onClick={handleStartClick}
                 className="h-11 px-2 flex items-center gap-2 transition-opacity hover:opacity-100 relative"
-                title="GlassiumOS 5 u4 スタート"
+                title={isJa ? 'GlassiumOS 5 u5 スタート' : 'GlassiumOS 5 u5 Start'}
               >
                 {startOpen && <span className="absolute top-0 left-0 right-0 h-0.5 bg-[var(--os-accent)]" />}
                 <AppLogo size={20} />
-                <span className="text-xs font-bold tracking-tight hidden md:inline">GlassiumOS 5 u4</span>
+                <span className="text-xs font-bold tracking-tight hidden md:inline">GlassiumOS 5 u5</span>
               </button>
 
               <div className={`h-4 w-px ${isLight ? 'bg-slate-300' : 'bg-white/10'}`} />
@@ -732,7 +740,7 @@ export function Taskbar(_props?: TaskbarProps) {
                         setSearchFocused(false);
                       }
                     }}
-                    placeholder="アプリ検索"
+                    placeholder={isJa ? 'アプリ検索' : 'Search apps'}
                     className="w-full bg-transparent outline-none text-xs"
                   />
                 </div>
@@ -749,7 +757,7 @@ export function Taskbar(_props?: TaskbarProps) {
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') handleRunOmniAI();
                     }}
-                    placeholder="AI操作・質問 (例: ライトモード / 計算)"
+                    placeholder={isJa ? 'AI操作・質問 例: ライトモード' : 'Ask AI or run OS command...'}
                     className="w-full bg-transparent outline-none text-xs"
                   />
                   {aiOmniInput && (
@@ -758,7 +766,7 @@ export function Taskbar(_props?: TaskbarProps) {
                       onClick={handleRunOmniAI}
                       className="text-[10px] font-bold text-[var(--os-accent)] shrink-0"
                     >
-                      実行
+                      {isJa ? '実行' : 'Run'}
                     </button>
                   )}
                 </div>
@@ -770,7 +778,7 @@ export function Taskbar(_props?: TaskbarProps) {
                 className={`h-11 px-2 flex items-center justify-center relative transition-opacity ${
                   taskViewOpen ? 'text-[var(--os-accent)]' : 'opacity-65 hover:opacity-100'
                 }`}
-                title="仮想デスクトップ"
+                title={isJa ? '仮想デスクトップ' : 'Virtual Desktops'}
               >
                 {taskViewOpen && <span className="absolute top-0 left-0 right-0 h-0.5 bg-[var(--os-accent)]" />}
                 <Icon name="Layers" size={16} />
@@ -799,7 +807,7 @@ export function Taskbar(_props?: TaskbarProps) {
                       className={`relative h-full px-2.5 flex items-center justify-center transition-opacity ${
                         anyVisible ? 'opacity-100' : active ? 'opacity-85' : 'opacity-70 hover:opacity-100'
                       }`}
-                      title={app.label}
+                      title={getLocalizedAppTitle(app.appId, language, app.label)}
                     >
                       {active && (
                         <span
@@ -829,7 +837,7 @@ export function Taskbar(_props?: TaskbarProps) {
                       key={win.id}
                       onClick={() => handleAppClick(win.appId as AppId)}
                       className="relative h-full px-2.5 flex items-center justify-center shrink-0"
-                      title={win.title}
+                      title={getLocalizedAppTitle(win.appId, language, win.title)}
                     >
                       <span
                         className={`absolute top-0 left-1 right-1 h-0.5 bg-[var(--os-accent)] ${
@@ -859,7 +867,7 @@ export function Taskbar(_props?: TaskbarProps) {
                     ? 'hover:bg-slate-900/5 text-slate-700'
                     : 'hover:bg-white/10 text-white/80 hover:text-white'
                 }`}
-                title="LiveClip マルチデバイス同期"
+                title={isJa ? 'LiveClip マルチデバイス同期' : 'LiveClip Cross-Device Sync'}
               >
                 <ClipboardCopy size={14} />
                 <span className="text-[10px] font-semibold hidden xl:inline">LiveClip</span>
@@ -868,7 +876,7 @@ export function Taskbar(_props?: TaskbarProps) {
               <button
                 onClick={() => setTrayOpen((v) => !v)}
                 className="flex items-center gap-2.5 h-full px-2 transition-opacity opacity-85 hover:opacity-100"
-                title="システムコントロール"
+                title={isJa ? 'システムコントロール' : 'System Controls'}
               >
                 <div className="flex items-center gap-1.5">
                   <Icon name="Wifi" size={13} className={quickSettings.wifi ? 'text-[var(--os-accent)]' : 'opacity-40'} />
@@ -923,7 +931,7 @@ export function Taskbar(_props?: TaskbarProps) {
                   ? 'bg-slate-900/5 hover:bg-slate-900/10 active:scale-95'
                   : 'bg-white/[0.06] hover:bg-white/[0.12] active:scale-95'
               }`}
-              title="Windows 11 Start"
+              title={isJa ? 'Windows 11 スタート' : 'Windows 11 Start'}
             >
               <AppLogo size={20} />
             </button>
@@ -968,7 +976,7 @@ export function Taskbar(_props?: TaskbarProps) {
                       setSearchFocused(false);
                     }
                   }}
-                  placeholder="検索"
+                  placeholder={isJa ? '検索' : 'Search'}
                   className={`w-full bg-transparent border-0 outline-none text-xs ${
                     isLight ? 'text-slate-900 placeholder:text-slate-400' : 'text-white/95 placeholder:text-white/45'
                   }`}
@@ -996,7 +1004,7 @@ export function Taskbar(_props?: TaskbarProps) {
                   ? 'bg-slate-900/5 hover:bg-slate-900/10 text-slate-700 hover:text-slate-900 active:scale-95'
                   : 'bg-white/[0.06] hover:bg-white/[0.12] text-white/80 hover:text-white active:scale-95'
               }`}
-              title="タスクビュー ＆ 仮想デスクトップ (Desk View)"
+              title={isJa ? 'タスクビューと仮想デスクトップ' : 'Task View & Virtual Desktops'}
             >
               <svg width="17" height="17" viewBox="0 0 24 24" fill="none">
                 <rect x="2.5" y="4.5" width="13" height="11" rx="2" stroke="currentColor" strokeWidth="1.8" fill="currentColor" fillOpacity="0.15" />
@@ -1033,7 +1041,7 @@ export function Taskbar(_props?: TaskbarProps) {
                         ? 'hover:bg-slate-900/6 active:scale-95'
                         : 'hover:bg-white/10 active:scale-95'
                     }`}
-                    title={app.label}
+                    title={getLocalizedAppTitle(app.appId, language, app.label)}
                   >
                     <Icon
                       name={app.appId}
@@ -1062,60 +1070,69 @@ export function Taskbar(_props?: TaskbarProps) {
                         onMouseLeave={() => { setHoveredApp(null); setHoverPos(null); }}
                         className="fixed bottom-14 z-[5500] flex items-center gap-2 p-2 rounded-xl bg-slate-900/95 backdrop-blur-2xl border border-white/15 shadow-2xl pointer-events-auto text-white font-sans max-w-[90vw] overflow-x-auto"
                       >
-                        {wins.map((win) => (
-                          <div
-                            key={win.id}
-                            className="w-48 flex flex-col gap-1.5 p-1.5 rounded-lg bg-white/[0.03] hover:bg-white/[0.07] border border-white/10 hover:border-cyan-400/40 transition group shrink-0"
-                          >
-                            <div className="flex items-center justify-between gap-1 px-1">
-                              <div className="flex items-center gap-1.5 min-w-0">
-                                <Icon name={app.appId} size={13} className="text-cyan-400 shrink-0" />
-                                <span className="text-[11px] font-medium text-white/90 truncate">{win.title}</span>
+                        {wins.map((win) => {
+                          const displayWinTitle = getLocalizedAppTitle(win.appId, language, win.title);
+                          return (
+                            <div
+                              key={win.id}
+                              className="w-48 flex flex-col gap-1.5 p-1.5 rounded-lg bg-white/[0.03] hover:bg-white/[0.07] border border-white/10 hover:border-cyan-400/40 transition group shrink-0"
+                            >
+                              <div className="flex items-center justify-between gap-1 px-1">
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <Icon name={app.appId} size={13} className="text-cyan-400 shrink-0" />
+                                  <span className="text-[11px] font-medium text-white/90 truncate">{displayWinTitle}</span>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    closeWindow(win.id);
+                                    if (wins.length <= 1) {
+                                      setHoveredApp(null);
+                                      setHoverPos(null);
+                                    }
+                                  }}
+                                  className="w-5 h-5 rounded flex items-center justify-center text-white/50 hover:text-white hover:bg-rose-600 transition shrink-0"
+                                  title={isJa ? '閉じる' : 'Close'}
+                                >
+                                  <Icon name="X" size={12} />
+                                </button>
                               </div>
+
                               <button
                                 type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  closeWindow(win.id);
-                                  if (wins.length <= 1) {
-                                    setHoveredApp(null);
-                                    setHoverPos(null);
-                                  }
+                                onClick={() => {
+                                  if (win.minimized) restoreWindow(win.id);
+                                  else focusWindow(win.id);
+                                  setHoveredApp(null);
+                                  setHoverPos(null);
                                 }}
-                                className="w-5 h-5 rounded flex items-center justify-center text-white/50 hover:text-white hover:bg-rose-600 transition shrink-0"
-                                title="閉じる"
+                                className="h-28 w-full bg-black/60 rounded border border-white/10 group-hover:border-cyan-400/30 overflow-hidden relative flex flex-col justify-between p-2 text-left transition cursor-pointer"
                               >
-                                <Icon name="X" size={12} />
+                                <div className="w-full h-4 bg-white/10 rounded-sm flex items-center px-1.5 gap-1 shrink-0">
+                                  <div className="w-1.5 h-1.5 rounded-full bg-white/30" />
+                                  <div className="w-1.5 h-1.5 rounded-full bg-white/30" />
+                                  <div className="w-1.5 h-1.5 rounded-full bg-white/30" />
+                                  <span className="text-[9px] text-white/50 truncate ml-1 font-mono">{displayWinTitle}</span>
+                                </div>
+
+                                <div className="flex-1 my-1 flex items-center justify-center">
+                                  <Icon name={app.appId} size={28} className="text-white/30 group-hover:scale-110 group-hover:text-cyan-400/70 transition-all" />
+                                </div>
+
+                                <div className="text-[9px] text-white/40 font-mono truncate text-center">
+                                  {win.minimized
+                                    ? isJa
+                                      ? '最小化中 · クリックで再開'
+                                      : 'Minimized · Click to restore'
+                                    : isJa
+                                    ? 'クリックでアクティブ化'
+                                    : 'Click to focus'}
+                                </div>
                               </button>
                             </div>
-
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (win.minimized) restoreWindow(win.id);
-                                else focusWindow(win.id);
-                                setHoveredApp(null);
-                                setHoverPos(null);
-                              }}
-                              className="h-28 w-full bg-black/60 rounded border border-white/10 group-hover:border-cyan-400/30 overflow-hidden relative flex flex-col justify-between p-2 text-left transition cursor-pointer"
-                            >
-                              <div className="w-full h-4 bg-white/10 rounded-sm flex items-center px-1.5 gap-1 shrink-0">
-                                <div className="w-1.5 h-1.5 rounded-full bg-white/30" />
-                                <div className="w-1.5 h-1.5 rounded-full bg-white/30" />
-                                <div className="w-1.5 h-1.5 rounded-full bg-white/30" />
-                                <span className="text-[9px] text-white/50 truncate ml-1 font-mono">{win.title}</span>
-                              </div>
-
-                              <div className="flex-1 my-1 flex items-center justify-center">
-                                <Icon name={app.appId} size={28} className="text-white/30 group-hover:scale-110 group-hover:text-cyan-400/70 transition-all" />
-                              </div>
-
-                              <div className="text-[9px] text-white/40 font-mono truncate text-center">
-                                {win.minimized ? '最小化中 (クリックで再開)' : 'クリックでアクティブ化'}
-                              </div>
-                            </button>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </motion.div>
                     )}
                   </AnimatePresence>
@@ -1134,6 +1151,7 @@ export function Taskbar(_props?: TaskbarProps) {
               .map((win) => {
                 const anyVisible = !win.minimized;
                 const wins = currentDesktopWindows.filter((w) => w.appId === win.appId);
+                const displayWinTitle = getLocalizedAppTitle(win.appId, language, win.title);
                 return (
                   <div
                     key={win.id}
@@ -1152,7 +1170,7 @@ export function Taskbar(_props?: TaskbarProps) {
                           ? 'hover:bg-slate-900/6 active:scale-95'
                           : 'hover:bg-white/10 active:scale-95'
                       }`}
-                      title={win.title}
+                      title={displayWinTitle}
                     >
                       <Icon name={win.appId} size={22} className="transition-transform duration-150 group-hover:scale-105" />
                       <span
@@ -1175,60 +1193,69 @@ export function Taskbar(_props?: TaskbarProps) {
                           onMouseLeave={() => { setHoveredApp(null); setHoverPos(null); }}
                           className="fixed bottom-14 z-[5500] flex items-center gap-2 p-2 rounded-xl bg-slate-900/95 backdrop-blur-2xl border border-white/15 shadow-2xl pointer-events-auto text-white font-sans max-w-[90vw] overflow-x-auto"
                         >
-                          {wins.map((w) => (
-                            <div
-                              key={w.id}
-                              className="w-48 flex flex-col gap-1.5 p-1.5 rounded-lg bg-white/[0.03] hover:bg-white/[0.07] border border-white/10 hover:border-cyan-400/40 transition group shrink-0"
-                            >
-                              <div className="flex items-center justify-between gap-1 px-1">
-                                <div className="flex items-center gap-1.5 min-w-0">
-                                  <Icon name={w.appId} size={13} className="text-cyan-400 shrink-0" />
-                                  <span className="text-[11px] font-medium text-white/90 truncate">{w.title}</span>
+                          {wins.map((w) => {
+                            const wTitle = getLocalizedAppTitle(w.appId, language, w.title);
+                            return (
+                              <div
+                                key={w.id}
+                                className="w-48 flex flex-col gap-1.5 p-1.5 rounded-lg bg-white/[0.03] hover:bg-white/[0.07] border border-white/10 hover:border-cyan-400/40 transition group shrink-0"
+                              >
+                                <div className="flex items-center justify-between gap-1 px-1">
+                                  <div className="flex items-center gap-1.5 min-w-0">
+                                    <Icon name={w.appId} size={13} className="text-cyan-400 shrink-0" />
+                                    <span className="text-[11px] font-medium text-white/90 truncate">{wTitle}</span>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      closeWindow(w.id);
+                                      if (wins.length <= 1) {
+                                        setHoveredApp(null);
+                                        setHoverPos(null);
+                                      }
+                                    }}
+                                    className="w-5 h-5 rounded flex items-center justify-center text-white/50 hover:text-white hover:bg-rose-600 transition shrink-0"
+                                    title={isJa ? '閉じる' : 'Close'}
+                                  >
+                                    <Icon name="X" size={12} />
+                                  </button>
                                 </div>
+
                                 <button
                                   type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    closeWindow(w.id);
-                                    if (wins.length <= 1) {
-                                      setHoveredApp(null);
-                                      setHoverPos(null);
-                                    }
+                                  onClick={() => {
+                                    if (w.minimized) restoreWindow(w.id);
+                                    else focusWindow(w.id);
+                                    setHoveredApp(null);
+                                    setHoverPos(null);
                                   }}
-                                  className="w-5 h-5 rounded flex items-center justify-center text-white/50 hover:text-white hover:bg-rose-600 transition shrink-0"
-                                  title="閉じる"
+                                  className="h-28 w-full bg-black/60 rounded border border-white/10 group-hover:border-cyan-400/30 overflow-hidden relative flex flex-col justify-between p-2 text-left transition cursor-pointer"
                                 >
-                                  <Icon name="X" size={12} />
+                                  <div className="w-full h-4 bg-white/10 rounded-sm flex items-center px-1.5 gap-1 shrink-0">
+                                    <div className="w-1.5 h-1.5 rounded-full bg-white/30" />
+                                    <div className="w-1.5 h-1.5 rounded-full bg-white/30" />
+                                    <div className="w-1.5 h-1.5 rounded-full bg-white/30" />
+                                    <span className="text-[9px] text-white/50 truncate ml-1 font-mono">{wTitle}</span>
+                                  </div>
+
+                                  <div className="flex-1 my-1 flex items-center justify-center">
+                                    <Icon name={w.appId} size={28} className="text-white/30 group-hover:scale-110 group-hover:text-cyan-400/70 transition-all" />
+                                  </div>
+
+                                  <div className="text-[9px] text-white/40 font-mono truncate text-center">
+                                    {w.minimized
+                                      ? isJa
+                                        ? '最小化中 · クリックで再開'
+                                        : 'Minimized · Click to restore'
+                                      : isJa
+                                      ? 'クリックでアクティブ化'
+                                      : 'Click to focus'}
+                                  </div>
                                 </button>
                               </div>
-
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  if (w.minimized) restoreWindow(w.id);
-                                  else focusWindow(w.id);
-                                  setHoveredApp(null);
-                                  setHoverPos(null);
-                                }}
-                                className="h-28 w-full bg-black/60 rounded border border-white/10 group-hover:border-cyan-400/30 overflow-hidden relative flex flex-col justify-between p-2 text-left transition cursor-pointer"
-                              >
-                                <div className="w-full h-4 bg-white/10 rounded-sm flex items-center px-1.5 gap-1 shrink-0">
-                                  <div className="w-1.5 h-1.5 rounded-full bg-white/30" />
-                                  <div className="w-1.5 h-1.5 rounded-full bg-white/30" />
-                                  <div className="w-1.5 h-1.5 rounded-full bg-white/30" />
-                                  <span className="text-[9px] text-white/50 truncate ml-1 font-mono">{w.title}</span>
-                                </div>
-
-                                <div className="flex-1 my-1 flex items-center justify-center">
-                                  <Icon name={w.appId} size={28} className="text-white/30 group-hover:scale-110 group-hover:text-cyan-400/70 transition-all" />
-                                </div>
-
-                                <div className="text-[9px] text-white/40 font-mono truncate text-center">
-                                  {w.minimized ? '最小化中 (クリックで再開)' : 'クリックでアクティブ化'}
-                                </div>
-                              </button>
-                            </div>
-                          ))}
+                            );
+                          })}
                         </motion.div>
                       )}
                     </AnimatePresence>
@@ -1294,60 +1321,69 @@ export function Taskbar(_props?: TaskbarProps) {
                           onMouseLeave={() => { setHoveredApp(null); setHoverPos(null); }}
                           className="fixed bottom-14 z-[5500] flex items-center gap-2 p-2 rounded-xl bg-slate-900/95 backdrop-blur-2xl border border-white/15 shadow-2xl pointer-events-auto text-white font-sans max-w-[90vw] overflow-x-auto"
                         >
-                          {wins.map((w) => (
-                            <div
-                              key={w.id}
-                              className="w-48 flex flex-col gap-1.5 p-1.5 rounded-lg bg-white/[0.03] hover:bg-white/[0.07] border border-white/10 hover:border-cyan-400/40 transition group shrink-0"
-                            >
-                              <div className="flex items-center justify-between gap-1 px-1">
-                                <div className="flex items-center gap-1.5 min-w-0">
-                                  <Icon name={app.icon} size={13} className="text-cyan-400 shrink-0" />
-                                  <span className="text-[11px] font-medium text-white/90 truncate">{w.title}</span>
+                          {wins.map((w) => {
+                            const wTitle = getLocalizedAppTitle(w.appId, language, w.title);
+                            return (
+                              <div
+                                key={w.id}
+                                className="w-48 flex flex-col gap-1.5 p-1.5 rounded-lg bg-white/[0.03] hover:bg-white/[0.07] border border-white/10 hover:border-cyan-400/40 transition group shrink-0"
+                              >
+                                <div className="flex items-center justify-between gap-1 px-1">
+                                  <div className="flex items-center gap-1.5 min-w-0">
+                                    <Icon name={app.icon} size={13} className="text-cyan-400 shrink-0" />
+                                    <span className="text-[11px] font-medium text-white/90 truncate">{wTitle}</span>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      closeWindow(w.id);
+                                      if (wins.length <= 1) {
+                                        setHoveredApp(null);
+                                        setHoverPos(null);
+                                      }
+                                    }}
+                                    className="w-5 h-5 rounded flex items-center justify-center text-white/50 hover:text-white hover:bg-rose-600 transition shrink-0"
+                                    title={isJa ? '閉じる' : 'Close'}
+                                  >
+                                    <Icon name="X" size={12} />
+                                  </button>
                                 </div>
+
                                 <button
                                   type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    closeWindow(w.id);
-                                    if (wins.length <= 1) {
-                                      setHoveredApp(null);
-                                      setHoverPos(null);
-                                    }
+                                  onClick={() => {
+                                    if (w.minimized) restoreWindow(w.id);
+                                    else focusWindow(w.id);
+                                    setHoveredApp(null);
+                                    setHoverPos(null);
                                   }}
-                                  className="w-5 h-5 rounded flex items-center justify-center text-white/50 hover:text-white hover:bg-rose-600 transition shrink-0"
-                                  title="閉じる"
+                                  className="h-28 w-full bg-black/60 rounded border border-white/10 group-hover:border-cyan-400/30 overflow-hidden relative flex flex-col justify-between p-2 text-left transition cursor-pointer"
                                 >
-                                  <Icon name="X" size={12} />
+                                  <div className="w-full h-4 bg-white/10 rounded-sm flex items-center px-1.5 gap-1 shrink-0">
+                                    <div className="w-1.5 h-1.5 rounded-full bg-white/30" />
+                                    <div className="w-1.5 h-1.5 rounded-full bg-white/30" />
+                                    <div className="w-1.5 h-1.5 rounded-full bg-white/30" />
+                                    <span className="text-[9px] text-white/50 truncate ml-1 font-mono">{wTitle}</span>
+                                  </div>
+
+                                  <div className="flex-1 my-1 flex items-center justify-center">
+                                    <Icon name={app.icon} size={28} className="text-white/30 group-hover:scale-110 group-hover:text-cyan-400/70 transition-all" />
+                                  </div>
+
+                                  <div className="text-[9px] text-white/40 font-mono truncate text-center">
+                                    {w.minimized
+                                      ? isJa
+                                        ? '最小化中 · クリックで再開'
+                                        : 'Minimized · Click to restore'
+                                      : isJa
+                                      ? 'クリックでアクティブ化'
+                                      : 'Click to focus'}
+                                  </div>
                                 </button>
                               </div>
-
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  if (w.minimized) restoreWindow(w.id);
-                                  else focusWindow(w.id);
-                                  setHoveredApp(null);
-                                  setHoverPos(null);
-                                }}
-                                className="h-28 w-full bg-black/60 rounded border border-white/10 group-hover:border-cyan-400/30 overflow-hidden relative flex flex-col justify-between p-2 text-left transition cursor-pointer"
-                              >
-                                <div className="w-full h-4 bg-white/10 rounded-sm flex items-center px-1.5 gap-1 shrink-0">
-                                  <div className="w-1.5 h-1.5 rounded-full bg-white/30" />
-                                  <div className="w-1.5 h-1.5 rounded-full bg-white/30" />
-                                  <div className="w-1.5 h-1.5 rounded-full bg-white/30" />
-                                  <span className="text-[9px] text-white/50 truncate ml-1 font-mono">{w.title}</span>
-                                </div>
-
-                                <div className="flex-1 my-1 flex items-center justify-center">
-                                  <Icon name={app.icon} size={28} className="text-white/30 group-hover:scale-110 group-hover:text-cyan-400/70 transition-all" />
-                                </div>
-
-                                <div className="text-[9px] text-white/40 font-mono truncate text-center">
-                                  {w.minimized ? '最小化中 (クリックで再開)' : 'クリックでアクティブ化'}
-                                </div>
-                              </button>
-                            </div>
-                          ))}
+                            );
+                          })}
                         </motion.div>
                       )}
                     </AnimatePresence>
@@ -1373,7 +1409,7 @@ export function Taskbar(_props?: TaskbarProps) {
                   ? 'hover:bg-slate-900/10 text-slate-700'
                   : 'hover:bg-white/10 text-white/80'
               }`}
-              title="LiveClip マルチデバイス同期"
+              title={isJa ? 'LiveClip マルチデバイス同期' : 'LiveClip Cross-Device Sync'}
             >
               <ClipboardCopy size={14} />
             </button>
@@ -1385,7 +1421,7 @@ export function Taskbar(_props?: TaskbarProps) {
                   ? 'bg-slate-900/5 hover:bg-slate-900/10 text-slate-900'
                   : 'bg-white/[0.05] hover:bg-white/[0.12] text-white'
               }`}
-              title="System Controls"
+              title={isJa ? 'システムコントロール' : 'System Controls'}
             >
               <div className="flex items-center gap-1.5">
                 <Icon name="Wifi" size={13} className={quickSettings.wifi ? 'os-accent-text' : 'opacity-40'} />
@@ -1421,7 +1457,7 @@ export function Taskbar(_props?: TaskbarProps) {
             }`}
           >
             <div className="px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider opacity-45">
-              Applications
+              {isJa ? 'アプリケーション' : 'Applications'}
             </div>
             <div className="space-y-0.5">
               {filteredSearchApps.length > 0 ? (
@@ -1448,7 +1484,7 @@ export function Taskbar(_props?: TaskbarProps) {
                 ))
               ) : (
                 <div className="px-3 py-4 text-center text-xs opacity-45">
-                  該当するアプリがありません
+                  {isJa ? '該当するアプリがありません' : 'No matching apps found'}
                 </div>
               )}
             </div>
@@ -1477,7 +1513,7 @@ export function Taskbar(_props?: TaskbarProps) {
                 <div className="flex items-center gap-2">
                   <span className="w-2 h-2 rounded-full bg-cyan-400 animate-pulse" />
                   <span className="text-xs font-black tracking-wide uppercase">
-                    Quick Controls Center
+                    {isJa ? 'クイックコントロール' : 'Quick Controls'}
                   </span>
                 </div>
                 <div className="flex items-center gap-1.5">
@@ -1492,10 +1528,10 @@ export function Taskbar(_props?: TaskbarProps) {
                         ? 'bg-slate-900/5 hover:bg-slate-900/10 text-slate-700'
                         : 'bg-white/10 hover:bg-white/20 text-white/85'
                     }`}
-                    title="今すぐ画面をロック"
+                    title={isJa ? '今すぐ画面をロック' : 'Lock screen now'}
                   >
                     <Icon name="Lock" size={12} />
-                    <span>ロック</span>
+                    <span>{isJa ? 'ロック' : 'Lock'}</span>
                   </button>
                   <button
                     type="button"
@@ -1506,7 +1542,7 @@ export function Taskbar(_props?: TaskbarProps) {
                     className="px-2.5 py-1 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/30 text-[11px] text-cyan-300 font-bold flex items-center gap-1 transition cursor-pointer"
                   >
                     <Icon name="Settings" size={12} />
-                    <span>設定</span>
+                    <span>{getLocalizedAppTitle('settings', language)}</span>
                   </button>
                 </div>
               </div>
@@ -1557,7 +1593,15 @@ export function Taskbar(_props?: TaskbarProps) {
                       <div className="flex items-center justify-between gap-1">
                         <span className="text-[10px] font-mono uppercase tracking-wider text-cyan-300 font-bold flex items-center gap-1">
                           <Icon name="Music" size={10} />
-                          <span>{musicState.isPlaying ? 'NOW PLAYING' : 'PAUSED'}</span>
+                          <span>
+                            {musicState.isPlaying
+                              ? isJa
+                                ? '再生中'
+                                : 'NOW PLAYING'
+                              : isJa
+                              ? '一時停止中'
+                              : 'PAUSED'}
+                          </span>
                         </span>
                         <button
                           type="button"
@@ -1567,7 +1611,7 @@ export function Taskbar(_props?: TaskbarProps) {
                           }}
                           className="text-[10px] text-cyan-300 hover:underline font-bold cursor-pointer"
                         >
-                          Musicを開く ↗
+                          {isJa ? 'ミュージックを開く ↗' : 'Open Music ↗'}
                         </button>
                       </div>
                       <div className="text-xs font-black truncate mt-0.5">
@@ -1584,7 +1628,7 @@ export function Taskbar(_props?: TaskbarProps) {
                         type="button"
                         onClick={() => prevMusicTrack()}
                         className="w-7 h-7 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center transition cursor-pointer"
-                        title="前の曲"
+                        title={isJa ? '前の曲' : 'Previous Track'}
                       >
                         <Icon name="SkipBack" size={13} />
                       </button>
@@ -1592,7 +1636,7 @@ export function Taskbar(_props?: TaskbarProps) {
                         type="button"
                         onClick={() => globalAudio.togglePlay()}
                         className="w-8 h-8 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 flex items-center justify-center shadow-md transition cursor-pointer"
-                        title={musicState.isPlaying ? '一時停止' : '再生'}
+                        title={musicState.isPlaying ? (isJa ? '一時停止' : 'Pause') : isJa ? '再生' : 'Play'}
                       >
                         <Icon name={musicState.isPlaying ? 'Pause' : 'Play'} size={14} />
                       </button>
@@ -1600,7 +1644,7 @@ export function Taskbar(_props?: TaskbarProps) {
                         type="button"
                         onClick={() => nextMusicTrack()}
                         className="w-7 h-7 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center transition cursor-pointer"
-                        title="次の曲"
+                        title={isJa ? '次の曲' : 'Next Track'}
                       >
                         <Icon name="SkipForward" size={13} />
                       </button>
@@ -1656,9 +1700,9 @@ export function Taskbar(_props?: TaskbarProps) {
                       <Icon name="Music" size={16} />
                     </div>
                     <div>
-                      <div className="text-xs font-bold">Glassium Music Player</div>
+                      <div className="text-xs font-bold">{getLocalizedAppTitle('synth', language)}</div>
                       <div className="text-[10px] opacity-60">
-                        クリックして音楽を再生 (Monochrome / Piped / Invidious)
+                        {isJa ? 'クリックして音楽を再生' : 'Click to play music'}
                       </div>
                     </div>
                   </div>
@@ -1672,37 +1716,37 @@ export function Taskbar(_props?: TaskbarProps) {
                   {
                     key: 'wifi' as const,
                     label: 'Wi-Fi',
-                    sub: quickSettings.wifi ? 'Connected' : 'Off',
+                    sub: quickSettings.wifi ? (isJa ? '接続済み' : 'Connected') : isJa ? 'オフ' : 'Off',
                     icon: 'Wifi',
                   },
                   {
                     key: 'bluetooth' as const,
                     label: 'Bluetooth',
-                    sub: quickSettings.bluetooth ? 'On' : 'Off',
+                    sub: quickSettings.bluetooth ? (isJa ? 'オン' : 'On') : isJa ? 'オフ' : 'Off',
                     icon: 'Bluetooth',
                   },
                   {
                     key: 'darkMode' as const,
-                    label: 'ダークモード',
-                    sub: quickSettings.darkMode ? 'Dark' : 'Light',
+                    label: isJa ? 'ダークモード' : 'Dark Mode',
+                    sub: quickSettings.darkMode ? (isJa ? 'ダーク' : 'Dark') : isJa ? 'ライト' : 'Light',
                     icon: 'Moon',
                   },
                   {
                     key: 'dnd' as const,
-                    label: '集中モード',
-                    sub: quickSettings.dnd ? 'DND On' : 'Off',
+                    label: isJa ? '集中モード' : 'Do Not Disturb',
+                    sub: quickSettings.dnd ? (isJa ? 'オン' : 'On') : isJa ? 'オフ' : 'Off',
                     icon: 'BellOff',
                   },
                   {
                     key: 'liteMode' as const,
-                    label: '軽量モード',
-                    sub: quickSettings.liteMode ? '60FPS Eco' : 'Full GPU',
+                    label: isJa ? '軽量モード' : 'Lite Mode',
+                    sub: quickSettings.liteMode ? (isJa ? '省負荷' : 'Eco') : isJa ? 'フル GPU' : 'Full GPU',
                     icon: 'Zap',
                   },
                   {
                     key: 'batterySaver' as const,
-                    label: '省電力',
-                    sub: quickSettings.batterySaver ? 'Active' : 'Standard',
+                    label: isJa ? '省電力' : 'Battery Saver',
+                    sub: quickSettings.batterySaver ? (isJa ? '有効' : 'Active') : isJa ? '標準' : 'Standard',
                     icon: 'BatteryCharging',
                   },
                 ].map((q) => (
@@ -1745,10 +1789,10 @@ export function Taskbar(_props?: TaskbarProps) {
                         size={13}
                         className="os-accent-text"
                       />
-                      <span>システム音量</span>
+                      <span>{isJa ? 'システム音量' : 'System Volume'}</span>
                     </button>
                     <span className="font-mono text-[11px] font-bold opacity-75">
-                      {soundEnabled ? `${volume}%` : 'ミュート'}
+                      {soundEnabled ? `${volume}%` : isJa ? 'ミュート' : 'Muted'}
                     </span>
                   </div>
                   <input
@@ -1770,7 +1814,7 @@ export function Taskbar(_props?: TaskbarProps) {
                   <div className="flex items-center justify-between text-xs mb-1">
                     <span className="flex items-center gap-1.5 font-bold">
                       <Icon name="Sun" size={13} className="text-amber-400" />
-                      <span>画面の明るさ</span>
+                      <span>{isJa ? '画面の明るさ' : 'Display Brightness'}</span>
                     </span>
                     <span className="font-mono text-[11px] font-bold opacity-75">
                       {brightness}%
@@ -1796,19 +1840,25 @@ export function Taskbar(_props?: TaskbarProps) {
                 <div className="flex items-center justify-between text-[11px]">
                   <span className="font-bold flex items-center gap-1.5">
                     <Icon name="Clock" size={12} className="text-cyan-400" />
-                    <span>自動画面ロック時間</span>
+                    <span>{isJa ? '自動画面ロック時間' : 'Auto Screen Lock'}</span>
                   </span>
                   <span className="font-mono text-[10px] text-cyan-400 font-bold">
-                    {autoLockMinutes === 0 ? 'オフ (常時ON)' : `${autoLockMinutes}分後`}
+                    {autoLockMinutes === 0
+                      ? isJa
+                        ? 'オフ'
+                        : 'Off'
+                      : isJa
+                      ? `${autoLockMinutes}分後`
+                      : `${autoLockMinutes}m`}
                   </span>
                 </div>
                 <div className="grid grid-cols-5 gap-1">
                   {[
-                    { m: 0, label: 'オフ' },
-                    { m: 1, label: '1分' },
-                    { m: 5, label: '5分' },
-                    { m: 15, label: '15分' },
-                    { m: 30, label: '30分' },
+                    { m: 0, label: isJa ? 'オフ' : 'Off' },
+                    { m: 1, label: isJa ? '1分' : '1m' },
+                    { m: 5, label: isJa ? '5分' : '5m' },
+                    { m: 15, label: isJa ? '15分' : '15m' },
+                    { m: 30, label: isJa ? '30分' : '30m' },
                   ].map((opt) => (
                     <button
                       key={opt.m}
@@ -1847,7 +1897,7 @@ export function Taskbar(_props?: TaskbarProps) {
               <div className="flex items-center justify-between pb-2">
                 <div className="text-sm font-bold flex items-center gap-2">
                   <Icon name="Calendar" size={16} className="text-cyan-400" />
-                  <span>{now.toLocaleDateString('ja-JP', { month: 'long', year: 'numeric' })}</span>
+                  <span>{now.toLocaleDateString(isJa ? 'ja-JP' : 'en-US', { month: 'long', year: 'numeric' })}</span>
                 </div>
                 <button
                   onClick={() => setCalendarFlyoutOpen(false)}
@@ -1859,7 +1909,7 @@ export function Taskbar(_props?: TaskbarProps) {
 
               {/* Mini Month Grid */}
               <div className="grid grid-cols-7 gap-1 text-center text-xs">
-                {['日', '月', '火', '水', '木', '金', '土'].map((d, i) => (
+                {(isJa ? ['日', '月', '火', '水', '木', '金', '土'] : ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa']).map((d, i) => (
                   <div key={d} className={`font-semibold py-1 ${i === 0 ? 'text-rose-400' : i === 6 ? 'text-sky-400' : 'text-white/65'}`}>
                     {d}
                   </div>
@@ -1884,7 +1934,7 @@ export function Taskbar(_props?: TaskbarProps) {
 
               <div className="pt-2 border-t border-white/10 flex items-center justify-between text-[11px] text-white/70">
                 <span className="font-mono">{timeStr}</span>
-                <span className="text-cyan-300 font-medium">予定 2件</span>
+                <span className="text-cyan-300 font-medium">{isJa ? '予定 2件' : '2 Events'}</span>
               </div>
             </motion.div>
           </>

@@ -36,6 +36,7 @@ export interface InstrumentPreset {
   type: 'piano' | 'rhodes' | 'guitar' | 'lead-guitar' | 'bass' | 'drums' | 'strings' | 'brass' | 'organ' | 'mic';
   previewNotes: string[];
   desc: string;
+  descEn: string;
 }
 
 const INSTRUMENT_LIBRARY: InstrumentPreset[] = [
@@ -51,6 +52,7 @@ const INSTRUMENT_LIBRARY: InstrumentPreset[] = [
     type: 'piano',
     previewNotes: ['C4', 'E4', 'G4', 'C5'],
     desc: '豊かで透明感のあるクラシック・アコースティックピアノ',
+    descEn: 'Rich, transparent classic acoustic concert grand piano',
   },
   {
     id: 'piano-rhodes',
@@ -63,6 +65,7 @@ const INSTRUMENT_LIBRARY: InstrumentPreset[] = [
     type: 'rhodes',
     previewNotes: ['D4', 'F#4', 'A4', 'C5'],
     desc: 'ウォームで甘い倍音響くヴィンテージ・エレクトリックピアノ',
+    descEn: 'Warm, bell-like vintage electric piano with sweet harmonics',
   },
   {
     id: 'organ-hammond',
@@ -75,6 +78,7 @@ const INSTRUMENT_LIBRARY: InstrumentPreset[] = [
     type: 'organ',
     previewNotes: ['C4', 'F4', 'A4', 'C5'],
     desc: 'ソウル・ジャズ・ロックに最適な伝統ドローバーオルガン',
+    descEn: 'Classic tonewheel drawbar organ for soul, jazz, and rock',
   },
 
   // ギター
@@ -89,6 +93,7 @@ const INSTRUMENT_LIBRARY: InstrumentPreset[] = [
     type: 'guitar',
     previewNotes: ['E3', 'G3', 'B3', 'E4'],
     desc: '繊細な木目調トーンとアコギのナチュラルフレーズ',
+    descEn: 'Warm wooden acoustic tone for crisp strums and fingerpicking',
   },
   {
     id: 'guitar-electric',
@@ -101,6 +106,7 @@ const INSTRUMENT_LIBRARY: InstrumentPreset[] = [
     type: 'guitar',
     previewNotes: ['A3', 'C#4', 'E4', 'A4'],
     desc: '透明感あふれるシングルコイルのカッティング・エレキ',
+    descEn: 'Sparkling single-coil clean electric tone for funk and pop',
   },
   {
     id: 'guitar-lead',
@@ -113,6 +119,7 @@ const INSTRUMENT_LIBRARY: InstrumentPreset[] = [
     type: 'lead-guitar',
     previewNotes: ['E4', 'G4', 'A4', 'B4'],
     desc: 'サステイン豊かなドライブとソロ用ハードロックリード',
+    descEn: 'High-sustain overdriven lead tone for solos and riffs',
   },
 
   // ベース
@@ -127,6 +134,7 @@ const INSTRUMENT_LIBRARY: InstrumentPreset[] = [
     type: 'bass',
     previewNotes: ['E2', 'A2', 'D3'],
     desc: 'バンドの骨組みを支える太くタイトなアタックベース',
+    descEn: 'Punchy, tight electric bass anchoring the rhythm section',
   },
   {
     id: 'bass-synth',
@@ -139,6 +147,7 @@ const INSTRUMENT_LIBRARY: InstrumentPreset[] = [
     type: 'bass',
     previewNotes: ['C2', 'G2', 'C3'],
     desc: '重低音が響き渡る808トラップ＆クラブ系サブベース',
+    descEn: 'Deep rumbling 808 sub-bass built for trap and electronic beats',
   },
 
   // ドラム・パーカッション
@@ -153,6 +162,7 @@ const INSTRUMENT_LIBRARY: InstrumentPreset[] = [
     type: 'drums',
     previewNotes: ['kick', 'snare', 'hihat'],
     desc: 'リアルな生ドラムのキック・スネア・シンバルキット',
+    descEn: 'Natural studio acoustic kit with punchy kick and crisp snare',
   },
   {
     id: 'drums-808',
@@ -165,6 +175,7 @@ const INSTRUMENT_LIBRARY: InstrumentPreset[] = [
     type: 'drums',
     previewNotes: ['kick', 'snare', 'hihat'],
     desc: 'ヒップホップ・R&B定番の808リズムマシン',
+    descEn: 'Iconic 808 drum machine for hip-hop and R&B grooves',
   },
 
   // ストリングス・管楽器
@@ -179,6 +190,7 @@ const INSTRUMENT_LIBRARY: InstrumentPreset[] = [
     type: 'strings',
     previewNotes: ['C4', 'G4', 'E5'],
     desc: '美しく重厚に響くヴァイオリン・チェロ合奏セクション',
+    descEn: 'Lush ensemble strings blending violins and warm cellos',
   },
   {
     id: 'brass-synth',
@@ -191,13 +203,14 @@ const INSTRUMENT_LIBRARY: InstrumentPreset[] = [
     type: 'brass',
     previewNotes: ['C4', 'E4', 'G4'],
     desc: '80年代ポップスのアッパーで華やかなブラス・セクション',
+    descEn: 'Bright retro 80s analog synth brass section',
   },
 
   // ボーカル
   {
     id: 'vocal-mic',
     name: 'Studio Condenser Mic',
-    nameJa: 'スタジオマイク (ボーカル)',
+    nameJa: 'スタジオマイク',
     category: 'vocal',
     icon: '🎤',
     lucideIcon: 'Mic2',
@@ -205,6 +218,7 @@ const INSTRUMENT_LIBRARY: InstrumentPreset[] = [
     type: 'mic',
     previewNotes: ['C4'],
     desc: 'ボーカル・ナレーション用クリア・オーディオトラック',
+    descEn: 'Clean vocal and narration audio recording input',
   },
 ];
 
@@ -271,7 +285,8 @@ const LIVE_LOOP_CLIPS = [
 ];
 
 export function GarageBandApp() {
-  const { theme, resolvedAccentHex, saveFile, openApp, addNotification } = useOS();
+  const { theme, resolvedAccentHex, saveFile, openApp, addNotification, language } = useOS();
+  const isJa = language === 'ja';
   const isLight = theme === 'light';
 
   // Audio Context & Master Graph
@@ -716,7 +731,7 @@ export function GarageBandApp() {
       } else {
         const newTrack: TrackDef = {
           id: `t-${Date.now()}`,
-          name: preset.nameJa,
+          name: isJa ? preset.nameJa : preset.name,
           icon: preset.lucideIcon || 'Music',
           color: preset.color,
           type: preset.type,
@@ -989,11 +1004,11 @@ export function GarageBandApp() {
     URL.revokeObjectURL(url);
     addNotification({
       title: 'GarageBand Studio',
-      message: 'WAVオーディオファイルを書き出しました',
+      message: isJa ? 'WAVオーディオファイルを書き出しました' : 'Exported WAV audio file',
       icon: 'Download',
       app: 'GarageBand',
     });
-  }, [addNotification, ensureAudioCtx, synthesizeProjectWavBuffer]);
+  }, [addNotification, ensureAudioCtx, isJa, synthesizeProjectWavBuffer]);
 
   // 1-Click Export Track to Music App (Glassium Groove)
   const handleExportToMusicApp = useCallback(() => {
@@ -1013,7 +1028,7 @@ export function GarageBandApp() {
       id: trackId,
       monoTrackId: trackId,
       title: `GarageBand Session (${bpm} BPM · ${activeInstName})`,
-      artist: 'GarageBand Studio (あなた)',
+      artist: isJa ? 'GarageBand Studio (あなた)' : 'GarageBand Studio (You)',
       album: 'GarageBand Creations',
       coverGradient: 'from-amber-500 via-orange-600 to-rose-900',
       coverAccent: resolvedAccentHex,
@@ -1026,11 +1041,17 @@ export function GarageBandApp() {
       bitrate: 'WAV Master',
       genre: 'GarageBand Original',
       year: new Date().getFullYear(),
-      lyrics: [
-        { time: 0, text: `🎹 GarageBand オリジナル制作トラック (${bpm} BPM)` },
-        { time: 3, text: `使用楽器: ${tracks.map((t) => t.name).join(' · ')}` },
-        { time: 6, text: '♪ Glassium Groove と上部ピルでリアルタイム再生中' },
-      ],
+      lyrics: isJa
+        ? [
+            { time: 0, text: `🎹 GarageBand オリジナル制作トラック (${bpm} BPM)` },
+            { time: 3, text: `使用楽器: ${tracks.map((t) => t.name).join(' · ')}` },
+            { time: 6, text: '♪ Glassium Groove と上部ピルでリアルタイム再生中' },
+          ]
+        : [
+            { time: 0, text: `🎹 GarageBand Original Session (${bpm} BPM)` },
+            { time: 3, text: `Instruments: ${tracks.map((t) => t.name).join(' · ')}` },
+            { time: 6, text: '♪ Playing live in Glassium Groove & Top Pill' },
+          ],
     };
 
     try {
@@ -1049,8 +1070,10 @@ export function GarageBandApp() {
       );
     }, 140);
     addNotification({
-      title: 'Music アプリへ書き出し完了',
-      message: `「${exportedTrack.title}」を Music アプリへ追加し再生を開始しました`,
+      title: isJa ? 'Music アプリへ書き出し完了' : 'Exported to Music App',
+      message: isJa
+        ? `「${exportedTrack.title}」を Music アプリへ追加し再生を開始しました`
+        : `Added "${exportedTrack.title}" to Music App and started playback`,
       icon: 'Music',
       app: 'GarageBand',
     });
@@ -1058,6 +1081,7 @@ export function GarageBandApp() {
     addNotification,
     bpm,
     ensureAudioCtx,
+    isJa,
     openApp,
     resolvedAccentHex,
     selectedTrackId,
@@ -1068,7 +1092,7 @@ export function GarageBandApp() {
   // Broadcast GarageBand Recording / Playback State to OS Top Pill Bar
   useEffect(() => {
     const activeInstName =
-      tracks.find((t) => t.id === selectedTrackId)?.name || 'グランドピアノ';
+      tracks.find((t) => t.id === selectedTrackId)?.name || (isJa ? 'グランドピアノ' : 'Grand Piano');
     window.dispatchEvent(
       new CustomEvent('glassium-garageband-pill-state', {
         detail: {
@@ -1080,7 +1104,7 @@ export function GarageBandApp() {
         },
       })
     );
-  }, [isPlaying, isRecording, bpm, playheadSec, selectedTrackId, tracks]);
+  }, [isPlaying, isRecording, bpm, playheadSec, selectedTrackId, tracks, isJa]);
 
   useEffect(() => {
     const onGbCmd = (e: Event) => {
@@ -1109,16 +1133,18 @@ export function GarageBandApp() {
       tracks,
       stepMatrix,
       savedAt: new Date().toISOString(),
-      version: '5.0 u4',
+      version: '5.0 u5',
     };
     saveFile(['Music', 'GarageBand'], `project_${Date.now()}.gbproj`, JSON.stringify(projectData, null, 2));
     addNotification({
       title: 'GarageBand Studio',
-      message: 'プロジェクトを「/Music/GarageBand/」へ保存しました',
+      message: isJa
+        ? 'プロジェクトを「/Music/GarageBand/」へ保存しました'
+        : 'Saved project to /Music/GarageBand/',
       icon: 'Save',
       app: 'GarageBand',
     });
-  }, [addNotification, bpm, tracks, stepMatrix, saveFile]);
+  }, [addNotification, bpm, tracks, stepMatrix, saveFile, isJa]);
 
   // Song Templates
   const loadSongTemplate = useCallback((template: 'lofi' | 'cyberpunk' | 'citypop') => {
@@ -1195,7 +1221,7 @@ export function GarageBandApp() {
           <button
             onClick={() => setPlayheadSec(0)}
             className="p-2 rounded-full hover:bg-white/10 text-white/80 hover:text-white transition"
-            title="先頭へ戻る"
+            title={isJa ? '先頭へ戻る' : 'Rewind'}
           >
             <Icon name="SkipBack" size={16} />
           </button>
@@ -1225,7 +1251,7 @@ export function GarageBandApp() {
                 ? 'bg-rose-600 text-white border-rose-400 animate-pulse'
                 : 'bg-white/10 text-rose-400 border-white/20 hover:bg-rose-600/30'
             }`}
-            title="録音 (トラックへ音符を記録)"
+            title={isJa ? '録音 (トラックへ音符を記録)' : 'Record notes to active track'}
           >
             <span className="h-3.5 w-3.5 rounded-full bg-rose-500" />
           </button>
@@ -1234,7 +1260,7 @@ export function GarageBandApp() {
           <button
             onClick={() => setIsLooping((v) => !v)}
             className={`p-2 rounded-full transition ${isLooping ? 'text-amber-400 bg-amber-400/15' : 'text-white/40 hover:text-white'}`}
-            title="サイクル再生 (ループ)"
+            title={isJa ? 'サイクル再生 (ループ)' : 'Cycle Loop'}
           >
             <Icon name="Repeat" size={16} />
           </button>
@@ -1277,20 +1303,20 @@ export function GarageBandApp() {
             className={`px-2.5 py-1.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 transition ${
               metronome ? 'bg-amber-500/20 border-amber-400 text-amber-300' : 'bg-white/5 border-white/15 text-white/60 hover:text-white'
             }`}
-            title="メトロノーム"
+            title={isJa ? 'メトロノーム' : 'Metronome'}
           >
             <Icon name="Clock" size={13} />
-            <span className="hidden md:inline">メトロノーム</span>
+            <span className="hidden md:inline">{isJa ? 'メトロノーム' : 'Metronome'}</span>
           </button>
 
           {/* Export directly to Music App */}
           <button
             onClick={handleExportToMusicApp}
             className="px-3 py-1.5 rounded-lg bg-gradient-to-r from-rose-500 to-amber-500 text-white font-bold text-xs flex items-center gap-1.5 hover:brightness-110 shadow-md transition cursor-pointer"
-            title="作成した曲を Music アプリ (Glassium Groove) のライブラリへ直接追加して再生"
+            title={isJa ? '作成した曲を Glassium Groove のライブラリへ直接追加して再生' : 'Export track directly to Glassium Groove'}
           >
             <Icon name="Music" size={13} />
-            <span className="hidden sm:inline">Musicアプリへ書き出し</span>
+            <span className="hidden sm:inline">{isJa ? 'Musicアプリへ書き出し' : 'Export to Music'}</span>
           </button>
 
           {/* Export WAV */}
@@ -1300,14 +1326,14 @@ export function GarageBandApp() {
             className="px-3 py-1.5 rounded-lg text-slate-950 font-bold text-xs flex items-center gap-1.5 hover:brightness-110 shadow-md transition cursor-pointer"
           >
             <Icon name="Download" size={13} />
-            <span className="hidden sm:inline">WAV保存</span>
+            <span className="hidden sm:inline">{isJa ? 'WAV保存' : 'Save WAV'}</span>
           </button>
 
           {/* Save Project */}
           <button
             onClick={handleSaveProject}
             className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white transition"
-            title="プロジェクト保存"
+            title={isJa ? 'プロジェクト保存' : 'Save Project'}
           >
             <Icon name="Save" size={15} />
           </button>
@@ -1323,10 +1349,10 @@ export function GarageBandApp() {
             className={`px-2.5 py-1.5 rounded-md font-semibold flex items-center gap-1.5 transition ${
               sidebarOpen ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40' : 'bg-white/10 text-white/70 hover:text-white'
             }`}
-            title="左側 楽器ライブラリ サイドバーの表示 / 非表示"
+            title={isJa ? '楽器ライブラリ サイドバーの表示切替' : 'Toggle Instrument Library Sidebar'}
           >
             <span className="text-sm">📚</span>
-            <span className="hidden sm:inline">楽器ライブラリ</span>
+            <span className="hidden sm:inline">{isJa ? '楽器ライブラリ' : 'Library'}</span>
           </button>
 
           <div className="h-4 w-px bg-white/15 mx-1" />
@@ -1335,43 +1361,43 @@ export function GarageBandApp() {
             onClick={() => setActiveTab('timeline')}
             className={`px-3 py-1.5 rounded-md font-semibold transition ${activeTab === 'timeline' ? 'bg-white/20 text-white' : 'text-white/60 hover:text-white'}`}
           >
-            🎼 マルチトラック
+            {isJa ? '🎼 マルチトラック' : '🎼 Multitrack'}
           </button>
           <button
             onClick={() => setActiveTab('piano')}
             className={`px-3 py-1.5 rounded-md font-semibold transition ${activeTab === 'piano' ? 'bg-white/20 text-white' : 'text-white/60 hover:text-white'}`}
           >
-            🎹 ピアノ鍵盤
+            {isJa ? '🎹 ピアノ鍵盤' : '🎹 Piano Keys'}
           </button>
           <button
             onClick={() => setActiveTab('drums')}
             className={`px-3 py-1.5 rounded-md font-semibold transition ${activeTab === 'drums' ? 'bg-white/20 text-white' : 'text-white/60 hover:text-white'}`}
           >
-            🥁 ドラムパッド (MPC)
+            {isJa ? '🥁 ドラムパッド' : '🥁 Drum Pads'}
           </button>
           <button
             onClick={() => setActiveTab('sequencer')}
             className={`px-3 py-1.5 rounded-md font-semibold transition ${activeTab === 'sequencer' ? 'bg-white/20 text-white' : 'text-white/60 hover:text-white'}`}
           >
-            🎛️ 16ステップ
+            {isJa ? '🎛️ 16ステップ' : '🎛️ Sequencer'}
           </button>
           <button
             onClick={() => setActiveTab('loops')}
             className={`px-3 py-1.5 rounded-md font-semibold transition ${activeTab === 'loops' ? 'bg-white/20 text-white' : 'text-white/60 hover:text-white'}`}
           >
-            🔄 ライブループ
+            {isJa ? '🔄 ライブループ' : '🔄 Live Loops'}
           </button>
           <button
             onClick={() => setActiveTab('fx')}
             className={`px-3 py-1.5 rounded-md font-semibold transition ${activeTab === 'fx' ? 'bg-white/20 text-white' : 'text-white/60 hover:text-white'}`}
           >
-            🎚️ スタジオEQ・FX
+            {isJa ? '🎚️ スタジオEQ・FX' : '🎚️ Studio EQ & FX'}
           </button>
         </div>
 
         {/* BPM Quick Slider */}
         <div className="flex items-center gap-2">
-          <span className="text-[11px] text-white/50">テンポ:</span>
+          <span className="text-[11px] text-white/50">{isJa ? 'テンポ:' : 'Tempo:'}</span>
           <input
             type="range"
             min={60}
@@ -1394,14 +1420,18 @@ export function GarageBandApp() {
               <div className="flex items-center gap-2">
                 <span className="text-base">📚</span>
                 <div>
-                  <div className="text-xs font-bold text-white tracking-wide">楽器ライブラリ</div>
-                  <div className="text-[9px] text-white/40">Apple GarageBand Presets</div>
+                  <div className="text-xs font-bold text-white tracking-wide">
+                    {isJa ? '楽器ライブラリ' : 'Instrument Library'}
+                  </div>
+                  <div className="text-[9px] text-white/40">
+                    {isJa ? 'GarageBand プリセット' : 'GarageBand Presets'}
+                  </div>
                 </div>
               </div>
               <button
                 onClick={() => setSidebarOpen(false)}
                 className="p-1 text-white/50 hover:text-white rounded hover:bg-white/10"
-                title="サイドバーを隠す"
+                title={isJa ? 'サイドバーを隠す' : 'Hide Sidebar'}
               >
                 <Icon name="X" size={14} />
               </button>
@@ -1415,7 +1445,7 @@ export function GarageBandApp() {
                   type="text"
                   value={searchFilter}
                   onChange={(e) => setSearchFilter(e.target.value)}
-                  placeholder="ピアノ, ギター, ドラムを検索..."
+                  placeholder={isJa ? 'ピアノ, ギター, ドラムを検索...' : 'Search piano, guitar, drums...'}
                   className="w-full bg-transparent outline-none text-[11px] text-white placeholder-white/40"
                 />
                 {searchFilter && (
@@ -1426,17 +1456,17 @@ export function GarageBandApp() {
               </div>
             </div>
 
-            {/* Category Filter Pills (ピアノ, ギター, ドラム, ベース, etc.) */}
+            {/* Category Filter Pills */}
             <div className="px-2 py-2 flex items-center gap-1 overflow-x-auto border-b border-white/10 shrink-0 scrollbar-none">
               {[
-                { id: 'all', label: 'すべて' },
-                { id: 'keyboard', label: '🎹ピアノ' },
-                { id: 'guitar', label: '🎸ギター' },
-                { id: 'bass', label: '🎸ベース' },
-                { id: 'drums', label: '🥁ドラム' },
-                { id: 'strings', label: '🎻弦楽器' },
-                { id: 'brass', label: '🎷ブラス' },
-                { id: 'vocal', label: '🎤マイク' },
+                { id: 'all', label: isJa ? 'すべて' : 'All' },
+                { id: 'keyboard', label: isJa ? '🎹ピアノ' : '🎹Keys' },
+                { id: 'guitar', label: isJa ? '🎸ギター' : '🎸Guitar' },
+                { id: 'bass', label: isJa ? '🎸ベース' : '🎸Bass' },
+                { id: 'drums', label: isJa ? '🥁ドラム' : '🥁Drums' },
+                { id: 'strings', label: isJa ? '🎻弦楽器' : '🎻Strings' },
+                { id: 'brass', label: isJa ? '🎷ブラス' : '🎷Brass' },
+                { id: 'vocal', label: isJa ? '🎤マイク' : '🎤Mic' },
               ].map((cat) => (
                 <button
                   key={cat.id}
@@ -1477,30 +1507,33 @@ export function GarageBandApp() {
                           <span>{preset.icon}</span>
                         </div>
                         <div>
-                          <div className="text-xs font-bold text-white leading-tight">{preset.nameJa}</div>
-                          <div className="text-[9px] text-white/40">{preset.name}</div>
+                          <div className="text-xs font-bold text-white leading-tight">
+                            {isJa ? preset.nameJa : preset.name}
+                          </div>
                         </div>
                       </div>
 
                       {isSelected && (
                         <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-500 text-black shrink-0">
-                          選択中
+                          {isJa ? '選択中' : 'Active'}
                         </span>
                       )}
                     </div>
 
                     {/* Description */}
-                    <div className="text-[10px] text-white/55 line-clamp-2 leading-snug">{preset.desc}</div>
+                    <div className="text-[10px] text-white/55 line-clamp-2 leading-snug">
+                      {isJa ? preset.desc : preset.descEn}
+                    </div>
 
                     {/* Action Buttons: Preview Sound & Add/Select Track */}
                     <div className="flex items-center gap-1.5 mt-1 pt-1.5 border-t border-white/5">
                       <button
                         onClick={() => handlePreviewInstrument(preset)}
                         className="flex-1 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[10px] font-semibold text-white/90 flex items-center justify-center gap-1 transition"
-                        title="サウンド試聴 (音階フレーズを再生)"
+                        title={isJa ? 'サウンド試聴' : 'Preview Sound'}
                       >
                         <Icon name="Play" size={10} className="text-amber-400" />
-                        <span>試聴</span>
+                        <span>{isJa ? '試聴' : 'Preview'}</span>
                       </button>
 
                       <button
@@ -1513,7 +1546,11 @@ export function GarageBandApp() {
                         }`}
                       >
                         <Icon name={activeTrack ? 'Check' : 'Plus'} size={10} />
-                        <span>{activeTrack ? 'トラック選択' : 'トラック追加'}</span>
+                        <span>
+                          {activeTrack
+                            ? isJa ? 'トラック選択' : 'Select Track'
+                            : isJa ? 'トラック追加' : 'Add Track'}
+                        </span>
                       </button>
                     </div>
                   </div>
@@ -1522,14 +1559,16 @@ export function GarageBandApp() {
 
               {filteredInstruments.length === 0 && (
                 <div className="p-4 text-center text-xs text-white/40">
-                  該当する楽器が見つかりませんでした
+                  {isJa ? '該当する楽器が見つかりませんでした' : 'No matching instruments found'}
                 </div>
               )}
             </div>
 
             {/* Sidebar Footer info */}
             <div className="p-2.5 border-t border-white/10 bg-black/40 text-[10px] text-white/40 text-center">
-              アイコンタップで試聴 ＆ DAWトラックへ即時追加
+              {isJa
+                ? 'タップで試聴 ＆ DAWトラックへ即時追加'
+                : 'Tap to preview & add directly to DAW tracks'}
             </div>
           </div>
         )}
@@ -1541,7 +1580,9 @@ export function GarageBandApp() {
             <div className="flex-1 flex flex-col overflow-hidden">
               {/* Timeline Ruler */}
               <div className="h-6 bg-black/40 border-b border-white/10 flex items-center text-[10px] text-white/50 px-4 select-none">
-                <div className="w-56 shrink-0 font-bold uppercase tracking-wider text-white/40">Track Header</div>
+                <div className="w-56 shrink-0 font-bold uppercase tracking-wider text-white/40">
+                  {isJa ? 'トラック' : 'Tracks'}
+                </div>
                 <div className="flex-1 flex items-center justify-between px-2 font-mono">
                   {Array.from({ length: 16 }).map((_, i) => (
                     <span key={i} className="border-l border-white/15 pl-1">
@@ -1675,7 +1716,7 @@ export function GarageBandApp() {
               {/* Keyboard Control Bar */}
               <div className="flex flex-wrap items-center justify-between gap-3 bg-black/40 p-3 rounded-2xl border border-white/10">
                 <div className="flex items-center gap-3">
-                  <span className="text-xs text-white/60">オクターブ:</span>
+                  <span className="text-xs text-white/60">{isJa ? 'オクターブ:' : 'Octave:'}</span>
                   <div className="flex items-center gap-1">
                     <button
                       onClick={() => setCurrentOctave((o) => Math.max(2, o - 1))}
@@ -1701,11 +1742,11 @@ export function GarageBandApp() {
                       sustainPedal ? 'bg-amber-500 text-black border-amber-400' : 'bg-white/5 border-white/15 text-white/70'
                     }`}
                   >
-                    サステインペダル: {sustainPedal ? 'ON' : 'OFF'}
+                    {isJa ? 'サステインペダル' : 'Sustain Pedal'}: {sustainPedal ? 'ON' : 'OFF'}
                   </button>
 
                   <div className="flex items-center gap-2">
-                    <span className="text-xs text-white/60">ピッチベンド:</span>
+                    <span className="text-xs text-white/60">{isJa ? 'ピッチベンド:' : 'Pitch Bend:'}</span>
                     <input
                       type="range"
                       min={-2}
@@ -1722,7 +1763,7 @@ export function GarageBandApp() {
 
                 {/* Velocity */}
                 <div className="flex items-center gap-2">
-                  <span className="text-xs text-white/60">ベロシティ:</span>
+                  <span className="text-xs text-white/60">{isJa ? 'ベロシティ:' : 'Velocity:'}</span>
                   <input
                     type="range"
                     min={0.2}
@@ -1789,7 +1830,9 @@ export function GarageBandApp() {
               </div>
 
               <div className="text-center text-xs text-white/40">
-                PCキーボードの [A, W, S, E, D, F, T, G, Y, H, U, J, K] キーでも演奏できます
+                {isJa
+                  ? 'キーボードの [A, W, S, E, D, F, T, G, Y, H, U, J, K] キーでも演奏できます'
+                  : 'You can also play using keyboard keys [A, W, S, E, D, F, T, G, Y, H, U, J, K]'}
               </div>
             </div>
           )}
@@ -1829,7 +1872,9 @@ export function GarageBandApp() {
           {activeTab === 'sequencer' && (
             <div className="flex-1 flex flex-col p-6 gap-5 overflow-y-auto">
               <div className="text-xs text-white/60">
-                ドラムのビートグリッドをタップしてパターンを作成。ループ再生と同期して自動演奏されます。
+                {isJa
+                  ? 'ドラムのビートグリッドをタップしてパターンを作成します。再生と同期して自動演奏されます。'
+                  : 'Tap cells in the drum beat grid to build patterns that sync automatically during playback.'}
               </div>
 
               <div className="space-y-3 max-w-3xl">
@@ -1902,9 +1947,13 @@ export function GarageBandApp() {
                         }`}
                       />
                     </div>
-                    <div className="text-[11px] text-white/50">{loop.bars} Bars · {loop.track}</div>
+                    <div className="text-[11px] text-white/50">
+                      {isJa ? `${loop.bars} 小節 · ${loop.track}` : `${loop.bars} Bars · ${loop.track}`}
+                    </div>
                     <div className="text-[10px] font-semibold text-emerald-400">
-                      {isTriggered ? '▶ 再生中 (BPM同期)' : 'タップでループ開始'}
+                      {isTriggered
+                        ? isJa ? '▶ 再生中 (BPM同期)' : '▶ Playing (BPM Synced)'
+                        : isJa ? 'タップでループ開始' : 'Tap to Start Loop'}
                     </div>
                   </div>
                 );
@@ -1917,10 +1966,10 @@ export function GarageBandApp() {
             <div className="flex-1 p-6 grid grid-cols-1 md:grid-cols-3 gap-6 overflow-y-auto">
               {/* 3-Band Equalizer */}
               <div className="bg-black/40 p-5 rounded-3xl border border-white/10 space-y-4">
-                <div className="font-bold text-sm">3バンド スタジオEQ</div>
+                <div className="font-bold text-sm">{isJa ? '3バンド スタジオEQ' : '3-Band Studio EQ'}</div>
                 <div>
                   <div className="flex justify-between text-xs mb-1">
-                    <span>Low (低音)</span>
+                    <span>{isJa ? '低音域' : 'Low'}</span>
                     <span>{eqLow.toFixed(1)} dB</span>
                   </div>
                   <input
@@ -1935,7 +1984,7 @@ export function GarageBandApp() {
                 </div>
                 <div>
                   <div className="flex justify-between text-xs mb-1">
-                    <span>Mid (中音)</span>
+                    <span>{isJa ? '中音域' : 'Mid'}</span>
                     <span>{eqMid.toFixed(1)} dB</span>
                   </div>
                   <input
@@ -1950,7 +1999,7 @@ export function GarageBandApp() {
                 </div>
                 <div>
                   <div className="flex justify-between text-xs mb-1">
-                    <span>High (高音)</span>
+                    <span>{isJa ? '高音域' : 'High'}</span>
                     <span>{eqHigh.toFixed(1)} dB</span>
                   </div>
                   <input
@@ -1967,10 +2016,10 @@ export function GarageBandApp() {
 
               {/* Reverb & Delay */}
               <div className="bg-black/40 p-5 rounded-3xl border border-white/10 space-y-4">
-                <div className="font-bold text-sm">空間エフェクト (残響 & ディレイ)</div>
+                <div className="font-bold text-sm">{isJa ? '空間エフェクト' : 'Spatial Effects'}</div>
                 <div>
                   <div className="flex justify-between text-xs mb-1">
-                    <span>Studio Reverb (残響)</span>
+                    <span>{isJa ? 'スタジオリバーブ' : 'Studio Reverb'}</span>
                     <span>{Math.round(reverbMix * 100)}%</span>
                   </div>
                   <input
@@ -1985,7 +2034,7 @@ export function GarageBandApp() {
                 </div>
                 <div>
                   <div className="flex justify-between text-xs mb-1">
-                    <span>Ping-Pong Delay (反響)</span>
+                    <span>{isJa ? 'ピンポンディレイ' : 'Ping-Pong Delay'}</span>
                     <span>{Math.round(delayMix * 100)}%</span>
                   </div>
                   <input
@@ -2000,7 +2049,7 @@ export function GarageBandApp() {
                 </div>
                 <div>
                   <div className="flex justify-between text-xs mb-1">
-                    <span>Tube Distortion (真空管歪み)</span>
+                    <span>{isJa ? 'チューブディストーション' : 'Tube Distortion'}</span>
                     <span>{Math.round(distortion * 100)}%</span>
                   </div>
                   <input
@@ -2018,10 +2067,10 @@ export function GarageBandApp() {
               {/* Master Limiter */}
               <div className="bg-black/40 p-5 rounded-3xl border border-white/10 space-y-4 flex flex-col justify-between">
                 <div>
-                  <div className="font-bold text-sm mb-4">マスター出力 & VUメーター</div>
+                  <div className="font-bold text-sm mb-4">{isJa ? 'マスター出力 & VUメーター' : 'Master Output & VU Meter'}</div>
                   <div className="flex items-center gap-4">
                     <div className="flex-1">
-                      <div className="text-xs mb-1">マスターフェーダー</div>
+                      <div className="text-xs mb-1">{isJa ? 'マスターフェーダー' : 'Master Fader'}</div>
                       <input
                         type="range"
                         min={0}

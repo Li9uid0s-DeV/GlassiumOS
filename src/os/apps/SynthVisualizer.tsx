@@ -21,6 +21,8 @@ import {
   ensureServiceWorkerReady,
   configureServiceWorkerWisp,
   testWispServerConnection,
+  getDefaultWispUrl,
+  getDefaultBareUrl,
 } from '../proxyService';
 import { useOS } from '../OSContext';
 import { globalAudio, SpatialAudioDetails } from '../globalAudioManager';
@@ -57,6 +59,7 @@ export interface MusicCollectionViewData {
   kind: CollectionKind;
   title: string;
   subtitle: string;
+  subtitleEn?: string;
   creator: string;
   year: number;
   artworkUrl: string;
@@ -286,12 +289,19 @@ const OFFICIAL_MV_CATALOG: MusicVideoItem[] = [
   },
 ];
 
-const ARTIST_METADATA_MAP: Record<string, Omit<ArtistProfileData, 'name' | 'mvs'>> = {
+interface PresetArtistMeta extends Omit<ArtistProfileData, 'name' | 'mvs'> {
+  monthlyListenersEn: string;
+  bioEn: string;
+}
+
+const ARTIST_METADATA_MAP: Record<string, PresetArtistMeta> = {
   YOASOBI: {
     englishName: 'Ayase & ikura',
     genre: 'J-Pop',
     monthlyListeners: '1,180万人 / 月',
+    monthlyListenersEn: '11.8M monthly listeners',
     bio: 'コンポーザーのAyaseとボーカルのikuraによる音楽ユニット。『夜に駆ける』『アイドル』『勇者』などを発表。',
+    bioEn: 'Japanese music duo composed of producer Ayase and vocalist ikura, known for Idol, Racing into the Night, and The Brave.',
     bannerGradient: 'from-rose-600 via-fuchsia-600 to-indigo-900',
     avatarUrl: 'https://img.youtube.com/vi/ZRtdQ81jPUQ/hqdefault.jpg',
   },
@@ -299,7 +309,9 @@ const ARTIST_METADATA_MAP: Record<string, Omit<ArtistProfileData, 'name' | 'mvs'
     englishName: 'Kenshi Yonezu',
     genre: 'J-Pop / Rock',
     monthlyListeners: '960万人 / 月',
+    monthlyListenersEn: '9.6M monthly listeners',
     bio: 'シンガーソングライター。『Lemon』『KICK BACK』『地球儀』『さよーならまたいつか！』などを発表。',
+    bioEn: 'Japanese singer-songwriter and producer behind hits such as Lemon, KICK BACK, and Spinning Globe.',
     bannerGradient: 'from-amber-600 via-orange-700 to-zinc-900',
     avatarUrl: 'https://img.youtube.com/vi/M2cckDmNLMI/hqdefault.jpg',
   },
@@ -307,7 +319,9 @@ const ARTIST_METADATA_MAP: Record<string, Omit<ArtistProfileData, 'name' | 'mvs'
     englishName: 'Ado',
     genre: 'J-Pop / Vocal',
     monthlyListeners: '890万人 / 月',
+    monthlyListenersEn: '8.9M monthly listeners',
     bio: 'シンガー。『うっせぇわ』『新時代』『唱』などを発表。',
+    bioEn: 'Japanese vocalist known for Usseewa, New Genesis, and Show.',
     bannerGradient: 'from-blue-700 via-indigo-800 to-slate-950',
     avatarUrl: 'https://img.youtube.com/vi/pgXpM4l_MwI/hqdefault.jpg',
   },
@@ -315,7 +329,9 @@ const ARTIST_METADATA_MAP: Record<string, Omit<ArtistProfileData, 'name' | 'mvs'
     englishName: 'Official HIGE DANdism',
     genre: 'J-Pop / Band',
     monthlyListeners: '780万人 / 月',
+    monthlyListenersEn: '7.8M monthly listeners',
     bio: '4人組ピアノポップバンド。『Pretender』『Subtitle』『ミックスナッツ』などを発表。',
+    bioEn: 'Four-piece Japanese piano-pop band celebrated for Pretender, Subtitle, and Mixed Nuts.',
     bannerGradient: 'from-cyan-600 via-teal-700 to-slate-900',
     avatarUrl: 'https://img.youtube.com/vi/TQ8WlA2GXbk/hqdefault.jpg',
   },
@@ -323,7 +339,9 @@ const ARTIST_METADATA_MAP: Record<string, Omit<ArtistProfileData, 'name' | 'mvs'
     englishName: 'Mrs. GREEN APPLE',
     genre: 'J-Pop / Rock',
     monthlyListeners: '1,020万人 / 月',
+    monthlyListenersEn: '10.2M monthly listeners',
     bio: '3人組ロックバンド。『ケセラセラ』『ダンスホール』『ライラック』などを発表。',
+    bioEn: 'Japanese pop-rock band known for Que Sera Sera, Dance Hall, and Lilac.',
     bannerGradient: 'from-emerald-600 via-green-700 to-teal-950',
     avatarUrl: 'https://img.youtube.com/vi/QjrkrVmC-8M/hqdefault.jpg',
   },
@@ -331,7 +349,9 @@ const ARTIST_METADATA_MAP: Record<string, Omit<ArtistProfileData, 'name' | 'mvs'
     englishName: 'Vaundy',
     genre: 'J-Pop / R&B / Rock',
     monthlyListeners: '710万人 / 月',
+    monthlyListenersEn: '7.1M monthly listeners',
     bio: 'マルチアーティスト。『怪獣の花唄』『踊り子』『タイムパラドックス』などを発表。',
+    bioEn: 'Multi-disciplinary Japanese artist known for Kaiju no Hanauta, Odoriko, and Time Paradox.',
     bannerGradient: 'from-purple-600 via-violet-800 to-zinc-950',
     avatarUrl: 'https://img.youtube.com/vi/UM9XNpgrqVk/hqdefault.jpg',
   },
@@ -339,7 +359,9 @@ const ARTIST_METADATA_MAP: Record<string, Omit<ArtistProfileData, 'name' | 'mvs'
     englishName: 'R-指定 & DJ松永',
     genre: 'Hip-Hop',
     monthlyListeners: '940万人 / 月',
+    monthlyListenersEn: '9.4M monthly listeners',
     bio: 'ラッパー「R-指定」とDJ「DJ松永」によるヒップホップユニット。『Bling-Bang-Bang-Born』『オトノケ』などを発表。',
+    bioEn: 'Japanese hip-hop duo featuring MC R-Shitei and DJ Matsunaga, known for Bling-Bang-Bang-Born and Otonoke.',
     bannerGradient: 'from-yellow-500 via-amber-700 to-zinc-950',
     avatarUrl: 'https://img.youtube.com/vi/mLW35YMzELE/hqdefault.jpg',
   },
@@ -347,7 +369,9 @@ const ARTIST_METADATA_MAP: Record<string, Omit<ArtistProfileData, 'name' | 'mvs'
     englishName: 'Daft Punk',
     genre: 'Electronic / House',
     monthlyListeners: '2,150万人 / 月',
+    monthlyListenersEn: '21.5M monthly listeners',
     bio: 'エレクトロニック・ミュージック・デュオ。『Discovery』『Random Access Memories』などを発表。',
+    bioEn: 'French electronic music duo acclaimed for Discovery and Random Access Memories.',
     bannerGradient: 'from-cyan-500 via-blue-700 to-indigo-950',
     avatarUrl: 'https://img.youtube.com/vi/FGBhQbmPwH8/hqdefault.jpg',
   },
@@ -357,6 +381,7 @@ const SPOTIFY_SEARCH_CATEGORIES = [
   {
     id: 'jpop',
     title: 'J-Pop',
+    titleEn: 'J-Pop',
     query: 'YOASOBI 米津玄師 Mrs. GREEN APPLE',
     gradient: 'from-rose-600 to-pink-800',
     coverUrl: 'https://img.youtube.com/vi/ZRtdQ81jPUQ/hqdefault.jpg',
@@ -364,13 +389,15 @@ const SPOTIFY_SEARCH_CATEGORIES = [
   {
     id: 'anime',
     title: 'アニメ & ゲーム',
+    titleEn: 'Anime & Games',
     query: 'アニメ 主題歌 LiSA YOASOBI',
     gradient: 'from-violet-600 to-indigo-900',
     coverUrl: 'https://img.youtube.com/vi/OIBODIPC_8Y/hqdefault.jpg',
   },
   {
     id: 'vocaloid',
-    title: 'ボカロ / Vocaloid',
+    title: 'ボカロ',
+    titleEn: 'Vocaloid',
     query: '初音ミク DECO*27 ピノキオピー',
     gradient: 'from-cyan-500 to-teal-800',
     coverUrl: 'https://img.youtube.com/vi/pgXpM4l_MwI/hqdefault.jpg',
@@ -378,6 +405,7 @@ const SPOTIFY_SEARCH_CATEGORIES = [
   {
     id: 'rock',
     title: 'ロック & バンド',
+    titleEn: 'Rock & Bands',
     query: 'King Gnu Official髭男dism Vaundy',
     gradient: 'from-amber-600 to-red-800',
     coverUrl: 'https://img.youtube.com/vi/TQ8WlA2GXbk/hqdefault.jpg',
@@ -385,6 +413,7 @@ const SPOTIFY_SEARCH_CATEGORIES = [
   {
     id: 'electronic',
     title: 'ダンス & EDM',
+    titleEn: 'Dance & EDM',
     query: 'Daft Punk Avicii Alan Walker',
     gradient: 'from-blue-600 to-indigo-950',
     coverUrl: 'https://img.youtube.com/vi/FGBhQbmPwH8/hqdefault.jpg',
@@ -392,6 +421,7 @@ const SPOTIFY_SEARCH_CATEGORIES = [
   {
     id: 'hiphop',
     title: 'ヒップホップ',
+    titleEn: 'Hip-Hop',
     query: 'Creepy Nuts Bling-Bang-Bang-Born',
     gradient: 'from-orange-500 to-amber-900',
     coverUrl: 'https://img.youtube.com/vi/mLW35YMzELE/hqdefault.jpg',
@@ -399,6 +429,7 @@ const SPOTIFY_SEARCH_CATEGORIES = [
   {
     id: 'chill',
     title: 'Lo-Fi & チル',
+    titleEn: 'Lo-Fi & Chill',
     query: 'Nujabes Lo-Fi Chillhop',
     gradient: 'from-emerald-600 to-teal-900',
     coverUrl: 'https://img.youtube.com/vi/UM9XNpgrqVk/hqdefault.jpg',
@@ -406,6 +437,7 @@ const SPOTIFY_SEARCH_CATEGORIES = [
   {
     id: 'kpop',
     title: 'K-Pop',
+    titleEn: 'K-Pop',
     query: 'NewJeans ILLIT LE SSERAFIM',
     gradient: 'from-fuchsia-600 to-purple-900',
     coverUrl: 'https://img.youtube.com/vi/QjrkrVmC-8M/hqdefault.jpg',
@@ -413,6 +445,7 @@ const SPOTIFY_SEARCH_CATEGORIES = [
   {
     id: 'citypop',
     title: 'シティポップ',
+    titleEn: 'City Pop',
     query: '藤井 風 竹内まりや シティポップ',
     gradient: 'from-sky-600 to-slate-900',
     coverUrl: 'https://img.youtube.com/vi/SX_ViT4Ra7k/hqdefault.jpg',
@@ -420,6 +453,7 @@ const SPOTIFY_SEARCH_CATEGORIES = [
   {
     id: 'classical',
     title: 'ピアノ & 室内楽',
+    titleEn: 'Piano & Chamber',
     query: '久石譲 坂本龍一 Piano',
     gradient: 'from-stone-600 to-zinc-900',
     coverUrl: 'https://img.youtube.com/vi/by4SYYWlhEs/hqdefault.jpg',
@@ -522,6 +556,7 @@ const BUILTIN_COLLECTIONS: MusicCollectionViewData[] = [
     kind: 'PLAYLIST',
     title: 'Tokyo Top Hits',
     subtitle: '日本のストリーミングチャート上位曲を集めたプレイリスト',
+    subtitleEn: 'Top tracks from Japanese streaming charts',
     creator: 'Glassium Music',
     year: 2025,
     artworkUrl: INITIAL_ENRICHED_CATALOG[0]?.artworkUrl || 'https://img.youtube.com/vi/ZRtdQ81jPUQ/hqdefault.jpg',
@@ -534,6 +569,7 @@ const BUILTIN_COLLECTIONS: MusicCollectionViewData[] = [
     kind: 'PLAYLIST',
     title: 'Midnight Liquid Drive',
     subtitle: '夜のドライブや作業に合うエレクトロ・J-Popミックス',
+    subtitleEn: 'Electronic and J-Pop mix for late-night drives and focus',
     creator: 'Glassium Music',
     year: 2025,
     artworkUrl: INITIAL_ENRICHED_CATALOG[1]?.artworkUrl || 'https://img.youtube.com/vi/by4SYYWlhEs/hqdefault.jpg',
@@ -546,6 +582,7 @@ const BUILTIN_COLLECTIONS: MusicCollectionViewData[] = [
     kind: 'ALBUM',
     title: 'THE BOOK 3',
     subtitle: 'YOASOBI · アルバム',
+    subtitleEn: 'YOASOBI · Album',
     creator: 'YOASOBI',
     year: 2023,
     artworkUrl: INITIAL_ENRICHED_CATALOG[0]?.artworkUrl || 'https://img.youtube.com/vi/ZRtdQ81jPUQ/hqdefault.jpg',
@@ -557,6 +594,7 @@ const BUILTIN_COLLECTIONS: MusicCollectionViewData[] = [
     kind: 'EP',
     title: 'LOST CORNER Sessions',
     subtitle: '米津玄師 · EP',
+    subtitleEn: 'Kenshi Yonezu · EP',
     creator: '米津玄師',
     year: 2024,
     artworkUrl: 'https://img.youtube.com/vi/M2cckDmNLMI/hqdefault.jpg',
@@ -568,6 +606,7 @@ const BUILTIN_COLLECTIONS: MusicCollectionViewData[] = [
     kind: 'SINGLE',
     title: 'Bling-Bang-Bang-Born',
     subtitle: 'Creepy Nuts · シングル',
+    subtitleEn: 'Creepy Nuts · Single',
     creator: 'Creepy Nuts',
     year: 2024,
     artworkUrl: 'https://img.youtube.com/vi/mLW35YMzELE/hqdefault.jpg',
@@ -579,6 +618,7 @@ const BUILTIN_COLLECTIONS: MusicCollectionViewData[] = [
     kind: 'ALBUM',
     title: 'Discovery',
     subtitle: 'Daft Punk · アルバム',
+    subtitleEn: 'Daft Punk · Album',
     creator: 'Daft Punk',
     year: 2001,
     artworkUrl: 'https://img.youtube.com/vi/FGBhQbmPwH8/hqdefault.jpg',
@@ -588,7 +628,8 @@ const BUILTIN_COLLECTIONS: MusicCollectionViewData[] = [
 ];
 
 export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {}) {
-  const { resolvedAccentHex } = useOS();
+  const { resolvedAccentHex, language } = useOS();
+  const isJa = language === 'ja';
 
   const [activeNav, setActiveNav] = useState<MusicNavId>(() => resolveInitialNav(initialTab));
   const [previousNav, setPreviousNav] = useState<MusicNavId>('home');
@@ -632,7 +673,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
 
   // External Playlist Import Modal State
   const [showImportModal, setShowImportModal] = useState(false);
-  const [importService, setImportService] = useState<'Spotify' | 'Apple Music' | 'YouTube Music' | 'URL / テキスト'>('Spotify');
+  const [importService, setImportService] = useState<'Spotify' | 'Apple Music' | 'YouTube Music' | 'Text'>('Spotify');
   const [importPlaylistName, setImportPlaylistName] = useState('');
   const [importSourceUrlOrText, setImportSourceUrlOrText] = useState('');
   const [isImportingPlaylist, setIsImportingPlaylist] = useState(false);
@@ -661,11 +702,26 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
   // Proxy Engine, Wisp v1 & Relay Server State
   const [proxyEngine] = useState<ProxyEngine>('scramjet');
   const [relayNode, setRelayNode] = useState<ProxyRelayNodeId>('auto');
-  const [wispServer, setWispServer] = useState<string>(WISP_SERVER_PRESETS[0].wispUrl);
+  const [wispServer, setWispServer] = useState<string>(() => getDefaultWispUrl());
   const [customWispUrlInput, setCustomWispUrlInput] = useState<string>('');
   const [, setActiveRelayLabel] = useState<string>('api.monochrome.tf');
   const [, setProxyLatency] = useState(11);
   const [isBuffering, setIsBuffering] = useState(false);
+
+  useEffect(() => {
+    const onBackendChanged = () => {
+      const nextWisp = getDefaultWispUrl();
+      setWispServer((prev) => {
+        if (!prev || prev.includes('/wisp/')) {
+          configureServiceWorkerWisp(nextWisp, proxyEngine, relayNode, getDefaultBareUrl());
+          return nextWisp;
+        }
+        return prev;
+      });
+    };
+    window.addEventListener('glassium-backend-url-changed', onBackendChanged);
+    return () => window.removeEventListener('glassium-backend-url-changed', onBackendChanged);
+  }, [proxyEngine, relayNode]);
 
   // Track Catalog State (including GarageBand exported tracks)
   const [tracks, setTracks] = useState<MonochromeTrack[]>(() => {
@@ -798,7 +854,9 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
   const [lastSearchedQuery, setLastSearchedQuery] = useState('');
   const [isSearchingOnline, setIsSearchingOnline] = useState(false);
   const [isFetchingLyrics, setIsFetchingLyrics] = useState(false);
-  const [statusBanner, setStatusBanner] = useState<string>('ストリーミング準備完了');
+  const [statusBanner, setStatusBanner] = useState<string>(() =>
+    language === 'ja' ? 'ストリーミング準備完了' : 'Ready to Stream'
+  );
 
   // Lyric Translation State (JA -> EN, EN -> JA, Other -> JA)
   const [showLyricsTranslation, setShowLyricsTranslation] = useState<boolean>(true);
@@ -889,10 +947,12 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
       a.click();
       document.body.removeChild(a);
       setStatusBanner(
-        `ダウンロード開始 (${musicSettings.downloadQuality.toUpperCase()}): ${track.title}`
+        isJa
+          ? `ダウンロード開始 (${musicSettings.downloadQuality.toUpperCase()}): ${track.title}`
+          : `Download started (${musicSettings.downloadQuality.toUpperCase()}): ${track.title}`
       );
     },
-    [musicSettings]
+    [isJa, musicSettings]
   );
 
   // Draggable, Minimizable & Dismissible Player Pill State
@@ -1309,7 +1369,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
     async (qOverride?: string) => {
       const q = (qOverride ?? searchQuery).trim() || 'YOASOBI';
       setIsSearchingOnline(true);
-      setStatusBanner(`"${q}" を検索中...`);
+      setStatusBanner(isJa ? `"${q}" を検索中...` : `Searching for "${q}"...`);
       try {
         const liveResults = await searchMonochromeLiveTracks(q);
         if (liveResults.length > 0) {
@@ -1336,17 +1396,25 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
           ) {
             setActiveNav('browse');
           }
-          setStatusBanner(`"${q}" の検索結果: ${enrichedLive.length} 曲`);
+          setStatusBanner(
+            isJa
+              ? `"${q}" の検索結果: ${enrichedLive.length} 曲`
+              : `Search results for "${q}": ${enrichedLive.length} tracks`
+          );
         } else {
-          setStatusBanner(`"${q}" の楽曲が見つかりませんでした`);
+          setStatusBanner(
+            isJa
+              ? `"${q}" の楽曲が見つかりませんでした`
+              : `No tracks found for "${q}"`
+          );
         }
       } catch {
-        setStatusBanner('検索中にエラーが発生しました');
+        setStatusBanner(isJa ? '検索中にエラーが発生しました' : 'Search failed');
       } finally {
         setIsSearchingOnline(false);
       }
     },
-    [activeNav, isPlaying, loadLyricsForTrack, searchQuery]
+    [activeNav, isJa, isPlaying, loadLyricsForTrack, searchQuery]
   );
 
   // Auto-search with 420ms debounce when typing in the search box
@@ -1493,15 +1561,19 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
   const handleCreateCustomPlaylist = useCallback(
     (e?: React.FormEvent) => {
       if (e) e.preventDefault();
-      const title = newPlaylistTitle.trim() || `マイプレイリスト #${userPlaylists.length + 1}`;
-      const subtitle = newPlaylistDesc.trim() || '自分で作成したカスタムプレイリスト';
+      const title =
+        newPlaylistTitle.trim() ||
+        (isJa ? `マイプレイリスト #${userPlaylists.length + 1}` : `My Playlist #${userPlaylists.length + 1}`);
+      const subtitle =
+        newPlaylistDesc.trim() ||
+        (isJa ? '自分で作成したカスタムプレイリスト' : 'Custom playlist created by you');
       const initialTracks = includeCurrentTrackInNew && currentTrack ? [currentTrack] : [];
       const customPl: MusicCollectionViewData = {
         id: `pl-user-${Date.now()}`,
         kind: 'PLAYLIST',
         title,
         subtitle,
-        creator: 'あなた (Glassium User)',
+        creator: isJa ? 'あなた' : 'You',
         year: new Date().getFullYear(),
         artworkUrl:
           initialTracks[0]?.artworkUrl ||
@@ -1509,7 +1581,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
           INITIAL_ENRICHED_CATALOG[0]?.artworkUrl ||
           '',
         coverGradient: 'from-cyan-600 via-blue-900 to-slate-950',
-        sourceService: 'カスタム作成',
+        sourceService: isJa ? 'カスタム作成' : 'Custom',
         tracks: initialTracks,
       };
       setUserPlaylists((prev) => [customPl, ...prev]);
@@ -1518,9 +1590,9 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
       setShowCreatePlaylistModal(false);
       setNewPlaylistTitle('');
       setNewPlaylistDesc('');
-      setStatusBanner(`プレイリスト「${title}」を作成しました`);
+      setStatusBanner(isJa ? `プレイリスト「${title}」を作成しました` : `Created playlist "${title}"`);
     },
-    [currentTrack, includeCurrentTrackInNew, newPlaylistDesc, newPlaylistTitle, userPlaylists.length]
+    [currentTrack, includeCurrentTrackInNew, isJa, newPlaylistDesc, newPlaylistTitle, userPlaylists.length]
   );
 
   // Add a Track to a User Custom Playlist
@@ -1543,9 +1615,11 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
         })
       );
       setTrackForPlaylistPicker(null);
-      setStatusBanner(`「${track.title}」をプレイリストに追加しました`);
+      setStatusBanner(
+        isJa ? `「${track.title}」をプレイリストに追加しました` : `Added "${track.title}" to playlist`
+      );
     },
-    [selectedCollection.id]
+    [isJa, selectedCollection.id]
   );
 
   // Remove a Track from a User Custom Playlist
@@ -1564,9 +1638,9 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
           return updated;
         })
       );
-      setStatusBanner('プレイリストから曲を削除しました');
+      setStatusBanner(isJa ? 'プレイリストから曲を削除しました' : 'Removed track from playlist');
     },
-    [selectedCollection.id]
+    [isJa, selectedCollection.id]
   );
 
   // Import Playlist from External Service (Spotify / Apple Music / YouTube Music / Text)
@@ -1574,7 +1648,11 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
     async (e?: React.FormEvent, presetQuery?: { service: 'Spotify' | 'Apple Music' | 'YouTube Music'; name: string; rawText: string }) => {
       if (e) e.preventDefault();
       const targetService = presetQuery?.service || importService;
-      const targetName = (presetQuery?.name || importPlaylistName).trim() || `${targetService} インポート`;
+      const targetServiceLabel =
+        targetService === 'Text' ? (isJa ? 'テキスト' : 'Text') : targetService;
+      const targetName =
+        (presetQuery?.name || importPlaylistName).trim() ||
+        (isJa ? `${targetServiceLabel} インポート` : `${targetServiceLabel} Import`);
       const targetRaw = (presetQuery?.rawText || importSourceUrlOrText).trim();
       if (!targetRaw) return;
 
@@ -1625,15 +1703,17 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
               id: `pl-imported-${Date.now()}`,
               kind: 'PLAYLIST',
               title: String(data.playlist.name || targetName),
-              subtitle: `${targetService} からインポートしたプレイリスト`,
-              creator: `${targetService} Import`,
+              subtitle: isJa
+                ? `${targetServiceLabel} からインポートしたプレイリスト`
+                : `Playlist imported from ${targetServiceLabel}`,
+              creator: `${targetServiceLabel} Import`,
               year: new Date().getFullYear(),
               artworkUrl:
                 importedTracks[0]?.artworkUrl ||
                 INITIAL_ENRICHED_CATALOG[0]?.artworkUrl ||
                 '',
               coverGradient: 'from-emerald-600 via-cyan-800 to-slate-950',
-              sourceService: targetService,
+              sourceService: targetServiceLabel,
               tracks: importedTracks.length > 0 ? importedTracks : INITIAL_ENRICHED_CATALOG.slice(0, 5),
             };
 
@@ -1643,17 +1723,19 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
             setImportSourceUrlOrText('');
             openCollectionDetail(newCollection);
             setStatusBanner(
-              `${targetService} から「${newCollection.title}」(${newCollection.tracks.length}曲) をインポートしました`
+              isJa
+                ? `${targetServiceLabel} から「${newCollection.title}」(${newCollection.tracks.length}曲) をインポートしました`
+                : `Imported "${newCollection.title}" (${newCollection.tracks.length} tracks) from ${targetServiceLabel}`
             );
           }
         }
       } catch {
-        setStatusBanner('プレイリストのインポートに失敗しました');
+        setStatusBanner(isJa ? 'プレイリストのインポートに失敗しました' : 'Failed to import playlist');
       } finally {
         setIsImportingPlaylist(false);
       }
     },
-    [importPlaylistName, importService, importSourceUrlOrText, openCollectionDetail, resolvedAccentHex]
+    [importPlaylistName, importService, importSourceUrlOrText, isJa, openCollectionDetail, resolvedAccentHex]
   );
 
   // Artwork Palette Extraction
@@ -1839,8 +1921,10 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
           const newPl: MusicCollectionViewData = {
             id: plId,
             kind: 'PLAYLIST',
-            title: 'GarageBand Studio 書き出し',
-            subtitle: 'GarageBandで作曲・ミックスしたオリジナル楽曲',
+            title: isJa ? 'GarageBand Studio 書き出し' : 'GarageBand Studio Exports',
+            subtitle: isJa
+              ? 'GarageBandで作曲・ミックスしたオリジナル楽曲'
+              : 'Original tracks composed and mixed in GarageBand',
             creator: 'GarageBand Studio',
             year: new Date().getFullYear(),
             artworkUrl: gbTrack.artworkUrl || INITIAL_ENRICHED_CATALOG[0]?.artworkUrl || '',
@@ -1850,7 +1934,11 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
           };
           return [newPl, ...prev];
         });
-        setStatusBanner(`GarageBandから「${gbTrack.title}」を取り込み再生開始しました`);
+        setStatusBanner(
+          isJa
+            ? `GarageBandから「${gbTrack.title}」を取り込み再生開始しました`
+            : `Imported and playing "${gbTrack.title}" from GarageBand`
+        );
         playTrack(gbTrack);
       }
     };
@@ -1862,6 +1950,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
       window.removeEventListener('glassium-export-track-to-music', onGarageBandExport);
     };
   }, [
+    isJa,
     togglePlay,
     nextTrack,
     prevTrack,
@@ -2186,9 +2275,13 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
             englishName: presetMeta?.englishName || cleanArtist,
             genre: String(data.genre || presetMeta?.genre || 'Artist'),
             monthlyListeners: String(
-              data.monthlyListeners || presetMeta?.monthlyListeners || '840万人 / 月'
+              isJa
+                ? data.monthlyListeners || presetMeta?.monthlyListeners || '840万人 / 月'
+                : presetMeta?.monthlyListenersEn || data.monthlyListeners || '8.4M monthly listeners'
             ),
-            bio: presetMeta?.bio || String(data.bio || `${cleanArtist} のプロフィール。`),
+            bio: isJa
+              ? presetMeta?.bio || String(data.bio || `${cleanArtist} のプロフィール。`)
+              : presetMeta?.bioEn || String(data.bio || `${cleanArtist} artist profile.`),
             bannerGradient:
               presetMeta?.bannerGradient || 'from-cyan-700 via-indigo-800 to-slate-950',
             avatarUrl: String(data.avatarUrl || presetMeta?.avatarUrl || ''),
@@ -2205,7 +2298,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
         setIsFetchingArtist(false);
       }
     },
-    [resolvedAccentHex]
+    [isJa, resolvedAccentHex]
   );
 
   const openArtistPage = useCallback(
@@ -2240,6 +2333,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
 
   const activeArtistProfile: ArtistProfileData = useMemo(() => {
     const cleanSelected = cleanPrimaryArtistName(selectedArtistName);
+    const meta = ARTIST_METADATA_MAP[cleanSelected];
     if (
       liveArtistProfile &&
       normArtistCompare(liveArtistProfile.name) === normArtistCompare(cleanSelected)
@@ -2247,6 +2341,12 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
       const matchedTrackArt = artistStrictTopTracks[0]?.artworkUrl;
       return {
         ...liveArtistProfile,
+        monthlyListeners: isJa
+          ? meta?.monthlyListeners || liveArtistProfile.monthlyListeners
+          : meta?.monthlyListenersEn || liveArtistProfile.monthlyListeners,
+        bio: isJa
+          ? meta?.bio || liveArtistProfile.bio
+          : meta?.bioEn || liveArtistProfile.bio,
         avatarUrl: liveArtistProfile.avatarUrl || matchedTrackArt || '',
         mvs:
           liveArtistProfile.mvs.length > 0
@@ -2255,7 +2355,6 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
       };
     }
 
-    const meta = ARTIST_METADATA_MAP[cleanSelected];
     const matchedTrackArt = artistStrictTopTracks[0]?.artworkUrl || '';
     const artistMvs = OFFICIAL_MV_CATALOG.filter((m) =>
       isSameArtistClient(m.artist, cleanSelected)
@@ -2265,8 +2364,12 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
       name: cleanSelected,
       englishName: meta?.englishName || cleanSelected,
       genre: meta?.genre || 'Artist',
-      monthlyListeners: meta?.monthlyListeners || '680万人 / 月',
-      bio: meta?.bio || `${cleanSelected} のアーティストページ。`,
+      monthlyListeners: isJa
+        ? meta?.monthlyListeners || '680万人 / 月'
+        : meta?.monthlyListenersEn || '6.8M monthly listeners',
+      bio: isJa
+        ? meta?.bio || `${cleanSelected} のアーティストページ。`
+        : meta?.bioEn || `${cleanSelected} artist page.`,
       bannerGradient: meta?.bannerGradient || 'from-cyan-700 via-indigo-800 to-slate-950',
       avatarUrl: meta?.avatarUrl || matchedTrackArt || '',
       topTracks: artistStrictTopTracks,
@@ -2274,16 +2377,17 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
       singles: [],
       mvs: artistMvs,
     };
-  }, [selectedArtistName, liveArtistProfile, artistStrictTopTracks]);
+  }, [selectedArtistName, liveArtistProfile, artistStrictTopTracks, isJa]);
 
   // All Collections (Built-in + User Imported + Favorites Playlist)
   const allPlaylistsAndCollections = useMemo(() => {
     const favCollection: MusicCollectionViewData = {
       id: 'pl-favorites',
       kind: 'PLAYLIST',
-      title: 'お気に入りソング',
-      subtitle: 'お気に入り登録した曲',
-      creator: 'あなた',
+      title: isJa ? 'お気に入りソング' : 'Liked Songs',
+      subtitle: isJa ? 'お気に入り登録した曲' : 'Songs you liked',
+      subtitleEn: 'Songs you liked',
+      creator: isJa ? 'あなた' : 'You',
       year: 2025,
       artworkUrl:
         favoriteTracks[0]?.artworkUrl ||
@@ -2294,7 +2398,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
       tracks: favoriteTracks,
     };
     return [favCollection, ...userPlaylists, ...BUILTIN_COLLECTIONS];
-  }, [favoriteTracks, userPlaylists]);
+  }, [favoriteTracks, isJa, userPlaylists]);
 
   // -----------------------------------------------------------------------
   // Apple Music Live Lyrics & DeepL Bilingual Translation Panel
@@ -2341,7 +2445,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
             </span>
             {isTranslatingLyrics && (
               <span className="text-[10px] text-white/60 font-mono animate-pulse">
-                · DeepL 翻訳同期中...
+                {isJa ? '· DeepL 翻訳同期中...' : '· Syncing DeepL translation...'}
               </span>
             )}
           </div>
@@ -2356,10 +2460,12 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                   ? 'bg-white text-black shadow-sm'
                   : 'bg-white/10 text-white/75 hover:bg-white/20 hover:text-white'
               }`}
-              title="DeepL 自動通訳表示の切り替え"
+              title={isJa ? 'DeepL 自動通訳表示の切り替え' : 'Toggle DeepL translation'}
             >
               <span className="material-symbols-rounded text-xs">translate</span>
-              <span>通訳 {showLyricsTranslation ? 'ON' : 'OFF'}</span>
+              <span>
+                {isJa ? '通訳' : 'Translate'} {showLyricsTranslation ? 'ON' : 'OFF'}
+              </span>
             </button>
 
             {/* Sync Offset Controls */}
@@ -2393,11 +2499,11 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                   ? 'bg-rose-500 text-white shadow-sm'
                   : 'bg-white/10 text-white/80 hover:bg-white/20 hover:text-white'
               }`}
-              title="Apple Music Sing カラオケ・ボーカル音量調整"
+              title={isJa ? 'Apple Music Sing ボーカル音量調整' : 'Apple Music Sing Vocal Level'}
             >
               <span className="material-symbols-rounded text-xs">mic</span>
               <span>
-                Sing {vocalLevelPercent === 100 ? 'ボーカル' : `${vocalLevelPercent}%`}
+                Sing {vocalLevelPercent === 100 ? (isJa ? 'ボーカル' : 'Vocal') : `${vocalLevelPercent}%`}
               </span>
             </button>
 
@@ -2410,7 +2516,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
               }}
               className="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-white/10 text-white/80 hover:bg-white/20 hover:text-white transition"
             >
-              編集
+              {isJa ? '編集' : 'Edit'}
             </button>
 
             <button
@@ -2421,7 +2527,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                   : 'bg-white/10 text-white/80 hover:bg-white/20 hover:text-white'
               }`}
             >
-              {currentFav ? '♥ 保存済' : '♡ 保存'}
+              {currentFav ? (isJa ? '♥ 保存済' : '♥ Saved') : (isJa ? '♡ 保存' : '♡ Save')}
             </button>
 
             <button
@@ -2429,7 +2535,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
               disabled={isFetchingLyrics}
               className="px-2.5 py-1 rounded-lg bg-white/10 text-[11px] text-white/80 hover:bg-white/20 hover:text-white transition"
             >
-              {isFetchingLyrics ? '取得中...' : '再取得'}
+              {isFetchingLyrics ? (isJa ? '取得中...' : 'Loading...') : (isJa ? '再取得' : 'Refresh')}
             </button>
           </div>
         </div>
@@ -2441,19 +2547,31 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
               <span className="material-symbols-rounded text-sm text-rose-400">mic_external_on</span>
               <div>
                 <div className="text-[11px] font-bold text-white flex items-center gap-1.5">
-                  <span>Apple Music Sing · ボーカル音量調整</span>
+                  <span>
+                    {isJa ? 'Apple Music Sing · ボーカル音量調整' : 'Apple Music Sing · Vocal Level'}
+                  </span>
                   <span className="px-1.5 py-0.5 rounded bg-rose-500/25 text-rose-200 font-mono text-[10px]">
                     {vocalLevelPercent === 0
-                      ? 'カラオケ (Inst)'
+                      ? isJa
+                        ? 'カラオケ'
+                        : 'Karaoke'
                       : vocalLevelPercent < 100
-                      ? `ボーカル抑制 ${vocalLevelPercent}%`
+                      ? isJa
+                        ? `ボーカル抑制 ${vocalLevelPercent}%`
+                        : `Vocals ${vocalLevelPercent}%`
                       : vocalLevelPercent === 100
-                      ? '原曲 (100%)'
-                      : `ボーカル強調 ${vocalLevelPercent}%`}
+                      ? isJa
+                        ? '原曲 (100%)'
+                        : 'Original (100%)'
+                      : isJa
+                      ? `ボーカル強調 ${vocalLevelPercent}%`
+                      : `Boosted ${vocalLevelPercent}%`}
                   </span>
                 </div>
                 <div className="text-[10px] text-white/55">
-                  中域ボーカル帯域をリアルタイム減衰・強調してカラオケ練習ができます
+                  {isJa
+                    ? '中域ボーカル帯域をリアルタイム減衰・強調してカラオケ練習ができます'
+                    : 'Attenuate or boost center vocal frequencies in real time'}
                 </div>
               </div>
             </div>
@@ -2463,7 +2581,13 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                 onClick={() => handleVocalLevelChange(vocalLevelPercent <= 15 ? 100 : 10)}
                 className="px-2 py-1 rounded-md bg-white/10 hover:bg-white/20 text-[10px] font-bold text-white shrink-0 cursor-pointer"
               >
-                {vocalLevelPercent <= 15 ? '原曲に戻す' : 'カラオケ化'}
+                {vocalLevelPercent <= 15
+                  ? isJa
+                    ? '原曲に戻す'
+                    : 'Restore Vocals'
+                  : isJa
+                  ? 'カラオケ化'
+                  : 'Karaoke'}
               </button>
               <input
                 type="range"
@@ -2482,7 +2606,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
         {showCustomLyricEditor && (
           <div className="p-4 border-b border-white/[0.12] bg-black/75 backdrop-blur-3xl space-y-2.5 z-20">
             <div className="text-[11px] font-semibold text-white/90">
-              歌詞データ編集 (LRC / TTML / JSON)
+              {isJa ? '歌詞データ編集' : 'Edit Lyrics'} (LRC / TTML / JSON)
             </div>
             <textarea
               value={customLyricInput}
@@ -2495,7 +2619,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                 onClick={() => setShowCustomLyricEditor(false)}
                 className="px-3 py-1 rounded text-xs text-white/60 hover:text-white"
               >
-                閉じる
+                {isJa ? '閉じる' : 'Close'}
               </button>
               <button
                 onClick={() => {
@@ -2510,7 +2634,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                 style={{ backgroundColor: resolvedAccentHex }}
                 className="px-3.5 py-1 rounded text-white text-xs font-semibold"
               >
-                適用
+                {isJa ? '適用' : 'Apply'}
               </button>
             </div>
           </div>
@@ -2525,7 +2649,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
               }}
               className="px-4 py-1.5 rounded-full bg-white/90 text-black font-bold text-xs shadow-xl hover:bg-white transition cursor-pointer"
             >
-              同期に戻る
+              {isJa ? '同期に戻る' : 'Resync'}
             </button>
           </div>
         )}
@@ -2722,11 +2846,11 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
       <div className="w-full">
         <div className="grid grid-cols-[36px_minmax(160px,2fr)_minmax(110px,1.2fr)_minmax(100px,1fr)_140px_52px] items-center px-4 py-2 border-b border-white/[0.08] text-[11px] font-medium text-white/45 uppercase tracking-wider">
           <span>#</span>
-          <span>タイトル</span>
-          <span className="hidden sm:block">アーティスト</span>
-          <span className="hidden md:block">アルバム</span>
-          <span className="text-center">操作</span>
-          <span className="text-right">時間</span>
+          <span>{isJa ? 'タイトル' : 'Title'}</span>
+          <span className="hidden sm:block">{isJa ? 'アーティスト' : 'Artist'}</span>
+          <span className="hidden md:block">{isJa ? 'アルバム' : 'Album'}</span>
+          <span className="text-center">{isJa ? '操作' : 'Actions'}</span>
+          <span className="text-right">{isJa ? '時間' : 'Time'}</span>
         </div>
 
         <div className="divide-y divide-white/[0.04]">
@@ -2834,7 +2958,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                       e.stopPropagation();
                       setTrackForPlaylistPicker(track);
                     }}
-                    title="自分のプレイリストに追加"
+                    title={isJa ? '自分のプレイリストに追加' : 'Add to playlist'}
                     className="px-2 py-0.5 rounded bg-white/[0.08] hover:bg-white/20 text-white/85 text-[10px] font-semibold transition border border-white/15"
                   >
                     +PL
@@ -2847,10 +2971,10 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                           e.stopPropagation();
                           handleRemoveTrackFromPlaylist(selectedCollection.id, track.id);
                         }}
-                        title="このプレイリストから削除"
+                        title={isJa ? 'このプレイリストから削除' : 'Remove from playlist'}
                         className="px-1.5 py-0.5 rounded bg-rose-500/20 hover:bg-rose-500/40 text-rose-200 text-[10px] font-semibold transition border border-rose-400/30"
                       >
-                        削除
+                        {isJa ? '削除' : 'Remove'}
                       </button>
                     )}
                   <button
@@ -2871,7 +2995,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                         : 'bg-transparent text-white/45 border-white/15 hover:text-white hover:border-white/40'
                     }`}
                   >
-                    {fav ? '保存済' : '保存'}
+                    {fav ? (isJa ? '保存済' : 'Saved') : (isJa ? '保存' : 'Save')}
                   </button>
                 </div>
 
@@ -2896,12 +3020,36 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
       label: string;
       desc: string;
     }[] = [
-      { id: 'studio', label: 'Studio Nearfield', desc: '原音忠実・モニター室' },
-      { id: 'binaural', label: 'HRTF バイノーラル', desc: 'ヘッドホン3D頭部伝達関数' },
-      { id: 'theater', label: 'Cinema 7.1.4', desc: '映画館サラウンド音場' },
-      { id: 'concert-hall', label: 'Symphony Hall', desc: 'コンサートホール残響' },
-      { id: 'club-arena', label: 'Club Arena', desc: '重低音アリーナ空間' },
-      { id: 'cathedral', label: 'Cathedral Dome', desc: '大聖堂ロングディケイ' },
+      {
+        id: 'studio',
+        label: 'Studio Nearfield',
+        desc: isJa ? '原音忠実・モニター室' : 'Reference nearfield monitor',
+      },
+      {
+        id: 'binaural',
+        label: isJa ? 'HRTF バイノーラル' : 'HRTF Binaural',
+        desc: isJa ? 'ヘッドホン3D頭部伝達関数' : '3D headphone spatialization',
+      },
+      {
+        id: 'theater',
+        label: 'Cinema 7.1.4',
+        desc: isJa ? '映画館サラウンド音場' : 'Cinema surround soundstage',
+      },
+      {
+        id: 'concert-hall',
+        label: 'Symphony Hall',
+        desc: isJa ? 'コンサートホール残響' : 'Concert hall acoustics',
+      },
+      {
+        id: 'club-arena',
+        label: 'Club Arena',
+        desc: isJa ? '重低音アリーナ空間' : 'Deep-bass arena sound',
+      },
+      {
+        id: 'cathedral',
+        label: 'Cathedral Dome',
+        desc: isJa ? '大聖堂ロングディケイ' : 'Cathedral long decay',
+      },
     ];
 
     return (
@@ -2912,10 +3060,12 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
               <span className="material-symbols-rounded text-lg" style={{ color: resolvedAccentHex }}>
                 spatial_audio_off
               </span>
-              <span>3D 立体音響 (HRTF Spatial Audio) 詳細設定</span>
+              <span>{isJa ? '3D 立体音響 詳細設定' : '3D Spatial Audio Settings'}</span>
             </h3>
             <p className="text-[11px] text-white/55 mt-0.5">
-              音源定位 (方位角・仰角・距離)、ルーム音響モデル、ステレオ幅、サブベース、残響をリアルタイム制御
+              {isJa
+                ? '音源定位、ルーム音響モデル、ステレオ幅、サブベース、残響をリアルタイム制御'
+                : 'Real-time control of 3D positioning, room acoustics, stereo width, sub-bass, and reverb'}
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -2933,7 +3083,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                   : 'bg-white/10 text-white/70 hover:bg-white/20'
               }`}
             >
-              360°自動回転: {spatialDetails.autoOrbit ? 'ON' : 'OFF'}
+              {isJa ? '360°自動回転' : '360° Auto-Orbit'}: {spatialDetails.autoOrbit ? 'ON' : 'OFF'}
             </button>
             <button
               type="button"
@@ -2953,18 +3103,24 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                   airBrillianceDb: 3.0,
                   autoOrbit: false,
                 });
-                setStatusBanner('立体音響パラメータを標準推奨値にリセットしました');
+                setStatusBanner(
+                  isJa
+                    ? '立体音響パラメータを標準推奨値にリセットしました'
+                    : 'Spatial audio parameters reset to defaults'
+                );
               }}
               className="px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-xs font-semibold text-white/80"
             >
-              推奨値に戻す
+              {isJa ? '推奨値に戻す' : 'Reset Defaults'}
             </button>
           </div>
         </div>
 
         {/* Room Acoustic Model Selector */}
         <div className="space-y-2">
-          <div className="text-xs font-bold text-white/80">1. ルーム音響モデル (Room Acoustics)</div>
+          <div className="text-xs font-bold text-white/80">
+            {isJa ? '1. ルーム音響モデル' : '1. Room Acoustic Model'}
+          </div>
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
             {ROOM_MODELS.map((rm) => {
               const active = spatialDetails.roomModel === rm.id;
@@ -3002,14 +3158,14 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
         <div className="space-y-3 pt-1">
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold text-white/80">
-              2. 3D サウンドステージ定位 (HRTF 音源位置)
+              {isJa ? '2. 3D サウンドステージ定位' : '2. 3D Soundstage Positioning'}
             </span>
             <div className="flex items-center gap-1.5">
               {[
-                { label: '正面', az: 0, el: 0, dist: 1.2 },
-                { label: '前方ワイド', az: 25, el: 12, dist: 1.6 },
-                { label: '頭上ドーム', az: 0, el: 40, dist: 1.8 },
-                { label: 'ライブ最前列', az: -15, el: 5, dist: 0.9 },
+                { label: isJa ? '正面' : 'Front', az: 0, el: 0, dist: 1.2 },
+                { label: isJa ? '前方ワイド' : 'Wide Front', az: 25, el: 12, dist: 1.6 },
+                { label: isJa ? '頭上ドーム' : 'Overhead', az: 0, el: 40, dist: 1.8 },
+                { label: isJa ? 'ライブ最前列' : 'Front Row', az: -15, el: 5, dist: 0.9 },
               ].map((p) => (
                 <button
                   key={p.label}
@@ -3033,7 +3189,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="p-3 rounded-xl bg-black/30 border border-white/10 space-y-1.5">
               <div className="flex justify-between text-xs">
-                <span className="text-white/70">水平方位角 (Azimuth 左右角度)</span>
+                <span className="text-white/70">{isJa ? '水平方位角' : 'Azimuth'}</span>
                 <span className="font-mono font-bold text-white">{spatialDetails.azimuthDeg}°</span>
               </div>
               <input
@@ -3049,15 +3205,15 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                 className="w-full cursor-pointer"
               />
               <div className="flex justify-between text-[10px] text-white/40 font-mono">
-                <span>-180° (左後方)</span>
-                <span>0° (正面)</span>
-                <span>+180° (右後方)</span>
+                <span>{isJa ? '-180° (左後方)' : '-180° (Rear L)'}</span>
+                <span>{isJa ? '0° (正面)' : '0° (Front)'}</span>
+                <span>{isJa ? '+180° (右後方)' : '+180° (Rear R)'}</span>
               </div>
             </div>
 
             <div className="p-3 rounded-xl bg-black/30 border border-white/10 space-y-1.5">
               <div className="flex justify-between text-xs">
-                <span className="text-white/70">垂直仰角 (Elevation 高さ角度)</span>
+                <span className="text-white/70">{isJa ? '垂直仰角' : 'Elevation'}</span>
                 <span className="font-mono font-bold text-white">{spatialDetails.elevationDeg}°</span>
               </div>
               <input
@@ -3071,15 +3227,15 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                 className="w-full cursor-pointer"
               />
               <div className="flex justify-between text-[10px] text-white/40 font-mono">
-                <span>-45° (下方)</span>
-                <span>0° (耳の高さ)</span>
-                <span>+45° (頭上)</span>
+                <span>{isJa ? '-45° (下方)' : '-45° (Low)'}</span>
+                <span>{isJa ? '0° (耳の高さ)' : '0° (Ear Level)'}</span>
+                <span>{isJa ? '+45° (頭上)' : '+45° (Overhead)'}</span>
               </div>
             </div>
 
             <div className="p-3 rounded-xl bg-black/30 border border-white/10 space-y-1.5">
               <div className="flex justify-between text-xs">
-                <span className="text-white/70">音源距離 (Distance 奥行き)</span>
+                <span className="text-white/70">{isJa ? '音源距離' : 'Distance'}</span>
                 <span className="font-mono font-bold text-white">
                   {spatialDetails.distanceMeters.toFixed(1)} m
                 </span>
@@ -3095,15 +3251,15 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                 className="w-full cursor-pointer"
               />
               <div className="flex justify-between text-[10px] text-white/40 font-mono">
-                <span>0.5m (耳元)</span>
-                <span>2.0m (標準)</span>
-                <span>5.0m (ホール奥)</span>
+                <span>{isJa ? '0.5m (近距離)' : '0.5m (Near)'}</span>
+                <span>{isJa ? '2.0m (標準)' : '2.0m (Normal)'}</span>
+                <span>{isJa ? '5.0m (遠距離)' : '5.0m (Far)'}</span>
               </div>
             </div>
 
             <div className="p-3 rounded-xl bg-black/30 border border-white/10 space-y-1.5">
               <div className="flex justify-between text-xs">
-                <span className="text-white/70">ステレオ拡張幅 (Stereo Width)</span>
+                <span className="text-white/70">{isJa ? 'ステレオ拡張幅' : 'Stereo Width'}</span>
                 <span className="font-mono font-bold text-white">{spatialDetails.stereoWidth}%</span>
               </div>
               <input
@@ -3117,9 +3273,9 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                 className="w-full cursor-pointer"
               />
               <div className="flex justify-between text-[10px] text-white/40 font-mono">
-                <span>50% (ナロー)</span>
-                <span>100% (原音)</span>
-                <span>200% (超ワイド)</span>
+                <span>{isJa ? '50% (ナロー)' : '50% (Narrow)'}</span>
+                <span>{isJa ? '100% (原音)' : '100% (Normal)'}</span>
+                <span>{isJa ? '200% (超ワイド)' : '200% (Ultra Wide)'}</span>
               </div>
             </div>
           </div>
@@ -3128,12 +3284,14 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
         {/* Acoustic Character & Psychoacoustic Sliders */}
         <div className="space-y-3 pt-1">
           <div className="text-xs font-bold text-white/80">
-            3. 空間残響・低域LFE・ボーカル明瞭度・超高域Air調整
+            {isJa
+              ? '3. 空間残響・低域LFE・ボーカル明瞭度・超高域調整'
+              : '3. Reverb, Sub-Bass, Vocal Clarity & Air'}
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             <div className="p-3 rounded-xl bg-black/30 border border-white/10 space-y-1">
               <div className="flex justify-between text-xs">
-                <span className="text-white/70">空間リバーブ量 (Wet)</span>
+                <span className="text-white/70">{isJa ? '空間リバーブ量' : 'Spatial Reverb'}</span>
                 <span className="font-mono text-white">{spatialDetails.reverbWet}%</span>
               </div>
               <input
@@ -3149,7 +3307,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
 
             <div className="p-3 rounded-xl bg-black/30 border border-white/10 space-y-1">
               <div className="flex justify-between text-xs">
-                <span className="text-white/70">残響ディケイ時間</span>
+                <span className="text-white/70">{isJa ? '残響ディケイ時間' : 'Room Decay'}</span>
                 <span className="font-mono text-white">{spatialDetails.roomDecaySec.toFixed(1)}s</span>
               </div>
               <input
@@ -3166,7 +3324,9 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
 
             <div className="p-3 rounded-xl bg-black/30 border border-white/10 space-y-1">
               <div className="flex justify-between text-xs">
-                <span className="text-white/70">バイノーラル Crossfeed</span>
+                <span className="text-white/70">
+                  {isJa ? 'バイノーラル クロスフィード' : 'Binaural Crossfeed'}
+                </span>
                 <span className="font-mono text-white">{spatialDetails.crossfeed}%</span>
               </div>
               <input
@@ -3182,7 +3342,9 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
 
             <div className="p-3 rounded-xl bg-black/30 border border-white/10 space-y-1">
               <div className="flex justify-between text-xs">
-                <span className="text-white/70">LFE 重低音ブースト (55Hz)</span>
+                <span className="text-white/70">
+                  {isJa ? 'LFE 重低音ブースト (55Hz)' : 'LFE Sub-Bass Boost (55Hz)'}
+                </span>
                 <span className="font-mono text-white">
                   {spatialDetails.subBassBoostDb >= 0 ? `+${spatialDetails.subBassBoostDb}` : spatialDetails.subBassBoostDb} dB
                 </span>
@@ -3201,7 +3363,9 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
 
             <div className="p-3 rounded-xl bg-black/30 border border-white/10 space-y-1">
               <div className="flex justify-between text-xs">
-                <span className="text-white/70">ボーカル定位明瞭度 (2.8kHz)</span>
+                <span className="text-white/70">
+                  {isJa ? 'ボーカル定位明瞭度 (2.8kHz)' : 'Vocal Clarity (2.8kHz)'}
+                </span>
                 <span className="font-mono text-white">
                   {spatialDetails.vocalClarityDb >= 0 ? `+${spatialDetails.vocalClarityDb}` : spatialDetails.vocalClarityDb} dB
                 </span>
@@ -3220,7 +3384,9 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
 
             <div className="p-3 rounded-xl bg-black/30 border border-white/10 space-y-1">
               <div className="flex justify-between text-xs">
-                <span className="text-white/70">超高域 Air 輝き (12kHz)</span>
+                <span className="text-white/70">
+                  {isJa ? '超高域ブースト (12kHz)' : 'Air Brilliance (12kHz)'}
+                </span>
                 <span className="font-mono text-white">
                   {spatialDetails.airBrillianceDb >= 0 ? `+${spatialDetails.airBrillianceDb}` : spatialDetails.airBrillianceDb} dB
                 </span>
@@ -3261,10 +3427,12 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
             <div className="flex items-center justify-between border-b border-white/10 pb-3">
               <div>
                 <h2 className="text-lg font-bold text-white">
-                  別サービスからプレイリストをインポート
+                  {isJa ? '別サービスからプレイリストをインポート' : 'Import Playlist'}
                 </h2>
                 <p className="text-xs text-white/55 mt-0.5">
-                  Spotify、Apple Music、YouTube Music の共有URLまたは曲リストを取り込みます
+                  {isJa
+                    ? 'Spotify、Apple Music、YouTube Music の共有URLまたは曲リストを取り込みます'
+                    : 'Import a shared URL or track list from Spotify, Apple Music, or YouTube Music'}
                 </p>
               </div>
               <button
@@ -3278,7 +3446,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
 
             {/* Service Selector */}
             <div className="grid grid-cols-4 gap-2">
-              {(['Spotify', 'Apple Music', 'YouTube Music', 'URL / テキスト'] as const).map(
+              {(['Spotify', 'Apple Music', 'YouTube Music', 'Text'] as const).map(
                 (srv) => {
                   const active = importService === srv;
                   return (
@@ -3300,7 +3468,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                           : 'bg-white/[0.04] border-white/10 text-white/65 hover:text-white'
                       }`}
                     >
-                      {srv}
+                      {srv === 'Text' ? (isJa ? 'URL / テキスト' : 'URL / Text') : srv}
                     </button>
                   );
                 }
@@ -3310,7 +3478,9 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
             {/* Quick One-Click Sample Playlists from External Services */}
             <div className="space-y-2">
               <div className="text-[11px] font-semibold text-white/60">
-                ワンクリックで人気プレイリストを取り込む:
+                {isJa
+                  ? 'ワンクリックで人気プレイリストを取り込む:'
+                  : 'One-click popular playlist presets:'}
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 {[
@@ -3354,24 +3524,34 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
             <form onSubmit={handleImportExternalPlaylist} className="space-y-3">
               <div>
                 <label className="text-xs text-white/70 block mb-1">
-                  プレイリスト名 (任意)
+                  {isJa ? 'プレイリスト名 (任意)' : 'Playlist Name (Optional)'}
                 </label>
                 <input
                   value={importPlaylistName}
                   onChange={(e) => setImportPlaylistName(e.target.value)}
-                  placeholder={`${importService} マイプレイリスト`}
+                  placeholder={
+                    isJa
+                      ? `${importService === 'Text' ? 'テキスト' : importService} マイプレイリスト`
+                      : `My ${importService} Playlist`
+                  }
                   className="w-full px-3 py-2 rounded-xl bg-black/50 border border-white/15 text-xs text-white outline-none"
                 />
               </div>
               <div>
                 <label className="text-xs text-white/70 block mb-1">
-                  プレイリストURL または 曲リスト (1行に1曲「アーティスト - 曲名」)
+                  {isJa
+                    ? 'プレイリストURL または 曲リスト (1行に1曲「アーティスト - 曲名」)'
+                    : 'Playlist URL or Track List (One per line: "Artist - Title")'}
                 </label>
                 <textarea
                   value={importSourceUrlOrText}
                   onChange={(e) => setImportSourceUrlOrText(e.target.value)}
                   rows={4}
-                  placeholder={`https://open.spotify.com/playlist/...\nまたは:\nYOASOBI - 夜に駆ける\n米津玄師 - Lemon\nOfficial髭男dism - Pretender`}
+                  placeholder={
+                    isJa
+                      ? `https://open.spotify.com/playlist/...\nまたは:\nYOASOBI - 夜に駆ける\n米津玄師 - Lemon\nOfficial髭男dism - Pretender`
+                      : `https://open.spotify.com/playlist/...\nor:\nYOASOBI - Racing into the Night\nKenshi Yonezu - Lemon\nDaft Punk - One More Time`
+                  }
                   className="w-full px-3 py-2 rounded-xl bg-black/50 border border-white/15 text-xs text-white font-mono outline-none"
                 />
               </div>
@@ -3381,7 +3561,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                   onClick={() => setShowImportModal(false)}
                   className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-semibold text-white/80"
                 >
-                  キャンセル
+                  {isJa ? 'キャンセル' : 'Cancel'}
                 </button>
                 <button
                   type="submit"
@@ -3389,7 +3569,13 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                   style={{ backgroundColor: resolvedAccentHex }}
                   className="px-5 py-2 rounded-xl text-xs font-bold text-white shadow-lg disabled:opacity-40 transition"
                 >
-                  {isImportingPlaylist ? 'インポート中...' : 'インポート実行'}
+                  {isImportingPlaylist
+                    ? isJa
+                      ? 'インポート中...'
+                      : 'Importing...'
+                    : isJa
+                    ? 'インポート実行'
+                    : 'Import'}
                 </button>
               </div>
             </form>
@@ -3411,9 +3597,13 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
           >
             <div className="flex items-center justify-between border-b border-white/10 pb-3">
               <div>
-                <h2 className="text-lg font-bold text-white">新しいプレイリストを作成</h2>
+                <h2 className="text-lg font-bold text-white">
+                  {isJa ? '新しいプレイリストを作成' : 'Create New Playlist'}
+                </h2>
                 <p className="text-xs text-white/55 mt-0.5">
-                  自分だけのオリジナルプレイリストを作成して楽曲を自由に追加できます
+                  {isJa
+                    ? '自分だけのオリジナルプレイリストを作成して楽曲を自由に追加できます'
+                    : 'Create your own custom playlist and add tracks'}
                 </p>
               </div>
               <button
@@ -3428,12 +3618,16 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
             <form onSubmit={handleCreateCustomPlaylist} className="space-y-3.5">
               <div>
                 <label className="text-xs text-white/75 block mb-1 font-semibold">
-                  プレイリスト名
+                  {isJa ? 'プレイリスト名' : 'Playlist Name'}
                 </label>
                 <input
                   value={newPlaylistTitle}
                   onChange={(e) => setNewPlaylistTitle(e.target.value)}
-                  placeholder={`マイプレイリスト #${userPlaylists.length + 1}`}
+                  placeholder={
+                    isJa
+                      ? `マイプレイリスト #${userPlaylists.length + 1}`
+                      : `My Playlist #${userPlaylists.length + 1}`
+                  }
                   autoFocus
                   className="w-full px-3.5 py-2 rounded-xl bg-black/50 border border-white/15 text-xs sm:text-sm text-white outline-none"
                 />
@@ -3441,12 +3635,16 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
 
               <div>
                 <label className="text-xs text-white/75 block mb-1 font-semibold">
-                  説明・メモ (任意)
+                  {isJa ? '説明・メモ (任意)' : 'Description (Optional)'}
                 </label>
                 <input
                   value={newPlaylistDesc}
                   onChange={(e) => setNewPlaylistDesc(e.target.value)}
-                  placeholder="作業用BGM、ドライブ用、お気に入り曲など"
+                  placeholder={
+                    isJa
+                      ? '作業用BGM、ドライブ用、お気に入り曲など'
+                      : 'Focus mix, night drive, favorites, etc.'
+                  }
                   className="w-full px-3.5 py-2 rounded-xl bg-black/50 border border-white/15 text-xs text-white outline-none"
                 />
               </div>
@@ -3461,7 +3659,9 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                     className="rounded"
                   />
                   <span className="text-xs text-white/85 truncate">
-                    現在選択中の曲「{currentTrack.title}」を最初の曲として追加する
+                    {isJa
+                      ? `現在選択中の曲「${currentTrack.title}」を最初の曲として追加する`
+                      : `Add current track "${currentTrack.title}" as first song`}
                   </span>
                 </label>
               )}
@@ -3472,14 +3672,14 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                   onClick={() => setShowCreatePlaylistModal(false)}
                   className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-semibold text-white/80"
                 >
-                  キャンセル
+                  {isJa ? 'キャンセル' : 'Cancel'}
                 </button>
                 <button
                   type="submit"
                   style={{ backgroundColor: resolvedAccentHex }}
                   className="px-5 py-2 rounded-xl text-xs font-bold text-white shadow-lg transition"
                 >
-                  作成する
+                  {isJa ? '作成する' : 'Create'}
                 </button>
               </div>
             </form>
@@ -3502,10 +3702,10 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
             <div className="flex items-center justify-between border-b border-white/10 pb-3">
               <div className="min-w-0">
                 <h2 className="text-base font-bold text-white truncate">
-                  プレイリストに曲を追加
+                  {isJa ? 'プレイリストに曲を追加' : 'Add Track to Playlist'}
                 </h2>
                 <p className="text-xs text-white/60 truncate mt-0.5">
-                  対象曲: {trackForPlaylistPicker.title} — {trackForPlaylistPicker.artist}
+                  {isJa ? '対象曲' : 'Track'}: {trackForPlaylistPicker.title} — {trackForPlaylistPicker.artist}
                 </p>
               </div>
               <button
@@ -3520,7 +3720,9 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
             {userPlaylists.length === 0 ? (
               <div className="py-6 text-center space-y-3">
                 <p className="text-xs text-white/60">
-                  まだカスタムプレイリストがありません。新しく作成してこの曲を追加しましょう！
+                  {isJa
+                    ? 'まだカスタムプレイリストがありません。新しく作成してこの曲を追加しましょう！'
+                    : 'No custom playlists yet. Create one to add this track!'}
                 </p>
                 <button
                   type="button"
@@ -3530,24 +3732,30 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                     const customPl: MusicCollectionViewData = {
                       id: `pl-user-${Date.now()}`,
                       kind: 'PLAYLIST',
-                      title: 'マイプレイリスト #1',
-                      subtitle: '自分で作成したカスタムプレイリスト',
-                      creator: 'あなた (Glassium User)',
+                      title: isJa ? 'マイプレイリスト #1' : 'My Playlist #1',
+                      subtitle: isJa
+                        ? '自分で作成したカスタムプレイリスト'
+                        : 'Custom playlist created by you',
+                      creator: isJa ? 'あなた' : 'You',
                       year: new Date().getFullYear(),
                       artworkUrl: target.artworkUrl || '',
                       coverGradient: 'from-cyan-600 via-blue-900 to-slate-950',
-                      sourceService: 'カスタム作成',
+                      sourceService: isJa ? 'カスタム作成' : 'Custom',
                       tracks: [target],
                     };
                     setUserPlaylists((prev) => [customPl, ...prev]);
                     setSelectedCollection(customPl);
                     setActiveNav('collection-detail');
-                    setStatusBanner(`「マイプレイリスト #1」を作成し、「${target.title}」を追加しました`);
+                    setStatusBanner(
+                      isJa
+                        ? `「マイプレイリスト #1」を作成し、「${target.title}」を追加しました`
+                        : `Created "My Playlist #1" and added "${target.title}"`
+                    );
                   }}
                   style={{ backgroundColor: resolvedAccentHex }}
                   className="px-5 py-2.5 rounded-xl text-xs font-bold text-white shadow-lg"
                 >
-                  + 新規プレイリストを作成して追加
+                  {isJa ? '+ 新規プレイリストを作成して追加' : '+ Create New Playlist & Add'}
                 </button>
               </div>
             ) : (
@@ -3562,14 +3770,14 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                     <div className="min-w-0">
                       <div className="text-xs font-bold text-white truncate">{pl.title}</div>
                       <div className="text-[10px] text-white/50">
-                        {pl.tracks.length}曲 · {pl.creator}
+                        {isJa ? `${pl.tracks.length}曲` : `${pl.tracks.length} tracks`} · {pl.creator}
                       </div>
                     </div>
                     <span
                       style={{ backgroundColor: resolvedAccentHex }}
                       className="px-2.5 py-1 rounded-lg text-[10px] font-bold text-white shrink-0"
                     >
-                      + 追加
+                      {isJa ? '+ 追加' : '+ Add'}
                     </span>
                   </button>
                 ))}
@@ -3620,7 +3828,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
               className="self-end px-3 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-white text-xs font-semibold transition flex items-center gap-1"
             >
               <span className="material-symbols-rounded text-sm">close_fullscreen</span>
-              <span>閉じる</span>
+              <span>{isJa ? '閉じる' : 'Close'}</span>
             </button>
             <div className="w-64 h-64 sm:w-80 sm:h-80 rounded-3xl overflow-hidden border border-white/30 shadow-2xl bg-zinc-900">
               {currentTrack.artworkUrl ? (
@@ -3658,7 +3866,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
         <div
           onClick={() => setActiveNav('lyrics')}
           className="cursor-pointer px-4 py-1.5 rounded-full bg-black/55 backdrop-blur-2xl border border-white/20 hover:border-white/35 shadow-xl flex items-center gap-3 max-w-full transition-all duration-300"
-          title="クリックして Apple Music ライブ歌詞を表示"
+          title={isJa ? 'クリックして Apple Music ライブ歌詞を表示' : 'Click to view Live Lyrics'}
         >
           {/* Smooth Circular Track Progress Ring + Artwork */}
           <div className="relative w-7 h-7 flex items-center justify-center shrink-0">
@@ -3741,7 +3949,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
               type="button"
               onClick={prevTrack}
               className="w-6 h-6 rounded-full hover:bg-white/15 text-white/80 hover:text-white flex items-center justify-center transition cursor-pointer"
-              title="前の曲"
+              title={isJa ? '前の曲' : 'Previous'}
             >
               <span className="material-symbols-rounded text-[16px]">skip_previous</span>
             </button>
@@ -3751,13 +3959,13 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
               style={{ backgroundColor: isPlaying ? '#fbbf24' : resolvedAccentHex }}
               className="px-2.5 py-0.5 rounded-full text-[10px] font-black text-slate-950 hover:brightness-110 transition cursor-pointer"
             >
-              {isPlaying ? '一時停止' : '再生'}
+              {isPlaying ? (isJa ? '一時停止' : 'Pause') : (isJa ? '再生' : 'Play')}
             </button>
             <button
               type="button"
               onClick={nextTrack}
               className="w-6 h-6 rounded-full hover:bg-white/15 text-white/80 hover:text-white flex items-center justify-center transition cursor-pointer"
-              title="次の曲"
+              title={isJa ? '次の曲' : 'Next'}
             >
               <span className="material-symbols-rounded text-[16px]">skip_next</span>
             </button>
@@ -3787,7 +3995,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                   <div className="text-xs font-extrabold tracking-tight text-white">
                     Glassium Groove
                   </div>
-                  <div className="text-[10px] text-white/45 font-mono">GlassiumOS 5 u4</div>
+                  <div className="text-[10px] text-white/45 font-mono">GlassiumOS 5 u5</div>
                 </div>
               </div>
             </div>
@@ -3796,13 +4004,13 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
             <div className="space-y-1">
               {(
                 [
-                  { id: 'home', label: 'ホーム', icon: 'home' },
-                  { id: 'browse', label: '検索', icon: 'search' },
-                  { id: 'lyrics', label: '歌詞 & 翻訳', icon: 'translate' },
-                  { id: 'mv', label: 'ミュージックビデオ', icon: 'smart_display' },
-                  { id: 'artist', label: 'アーティスト', icon: 'person' },
-                  { id: 'eq', label: 'イコライザー (EQ)', icon: 'equalizer' },
-                  { id: 'settings', label: '設定', icon: 'settings' },
+                  { id: 'home', label: isJa ? 'ホーム' : 'Home', icon: 'home' },
+                  { id: 'browse', label: isJa ? '検索' : 'Search', icon: 'search' },
+                  { id: 'lyrics', label: isJa ? '歌詞 & 翻訳' : 'Lyrics & Translation', icon: 'translate' },
+                  { id: 'mv', label: isJa ? 'ミュージックビデオ' : 'Music Videos', icon: 'smart_display' },
+                  { id: 'artist', label: isJa ? 'アーティスト' : 'Artists', icon: 'person' },
+                  { id: 'eq', label: isJa ? 'イコライザー' : 'Equalizer', icon: 'equalizer' },
+                  { id: 'settings', label: isJa ? '設定' : 'Settings', icon: 'settings' },
                 ] as { id: MusicNavId; label: string; icon: string }[]
               ).map((item) => {
                 const active = activeNav === item.id;
@@ -3837,7 +4045,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
             <div className="pt-2 border-t border-white/[0.08] space-y-2">
               <div className="flex items-center justify-between px-2">
                 <span className="text-[11px] font-bold text-white/60 uppercase tracking-wider">
-                  マイライブラリ
+                  {isJa ? 'マイライブラリ' : 'Your Library'}
                 </span>
                 <div className="flex items-center gap-2">
                   <button
@@ -3845,19 +4053,23 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                     onClick={() => setShowCreatePlaylistModal(true)}
                     style={{ color: resolvedAccentHex }}
                     className="text-[11px] font-bold hover:underline flex items-center gap-0.5"
-                    title="自分で新しいプレイリストを作成"
+                    title={isJa ? '自分で新しいプレイリストを作成' : 'Create new playlist'}
                   >
                     <span className="material-symbols-rounded text-[15px]">playlist_add</span>
-                    <span>作成</span>
+                    <span>{isJa ? '作成' : 'Create'}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => setShowImportModal(true)}
                     className="text-[11px] font-bold text-white/70 hover:text-white hover:underline flex items-center gap-0.5"
-                    title="Spotify / Apple Music / YouTube Music からプレイリストを取り込む"
+                    title={
+                      isJa
+                        ? 'Spotify / Apple Music / YouTube Music からプレイリストを取り込む'
+                        : 'Import playlist from Spotify, Apple Music, or YouTube Music'
+                    }
                   >
                     <span className="material-symbols-rounded text-[15px]">add</span>
-                    <span>取込</span>
+                    <span>{isJa ? '取込' : 'Import'}</span>
                   </button>
                 </div>
               </div>
@@ -3875,8 +4087,12 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                     <span className="material-symbols-rounded text-[16px]">add</span>
                   </div>
                   <div className="min-w-0">
-                    <div className="text-[11px] font-bold text-white truncate">新規作成</div>
-                    <div className="text-[9px] text-white/50 truncate">自作リスト</div>
+                    <div className="text-[11px] font-bold text-white truncate">
+                      {isJa ? '新規作成' : 'New List'}
+                    </div>
+                    <div className="text-[9px] text-white/50 truncate">
+                      {isJa ? '自作リスト' : 'Custom'}
+                    </div>
                   </div>
                 </button>
 
@@ -3892,8 +4108,12 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                     <span className="material-symbols-rounded text-[16px]">cloud_download</span>
                   </div>
                   <div className="min-w-0">
-                    <div className="text-[11px] font-bold text-white truncate">外部取込</div>
-                    <div className="text-[9px] text-white/50 truncate">Spotify等</div>
+                    <div className="text-[11px] font-bold text-white truncate">
+                      {isJa ? '外部取込' : 'Import'}
+                    </div>
+                    <div className="text-[9px] text-white/50 truncate">
+                      {isJa ? 'Spotify等' : 'External'}
+                    </div>
                   </div>
                 </button>
               </div>
@@ -3940,9 +4160,9 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
               <div className="pt-1 space-y-1">
                 {(
                   [
-                    { id: 'songs', label: 'すべての曲', count: tracks.length, icon: 'library_music' },
-                    { id: 'recent', label: '再生履歴', count: recentTracks.length, icon: 'history' },
-                    { id: 'synth', label: 'シンセサイザー', count: 0, icon: 'piano' },
+                    { id: 'songs', label: isJa ? 'すべての曲' : 'All Songs', count: tracks.length, icon: 'library_music' },
+                    { id: 'recent', label: isJa ? '再生履歴' : 'Recently Played', count: recentTracks.length, icon: 'history' },
+                    { id: 'synth', label: isJa ? 'シンセサイザー' : 'Synthesizer', count: 0, icon: 'piano' },
                   ] as { id: MusicNavId; label: string; count: number; icon: string }[]
                 ).map((item) => (
                   <button
@@ -3982,10 +4202,10 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                 <div className="flex items-center gap-2">
                   {(
                     [
-                      { id: 'all', label: 'すべて' },
-                      { id: 'music', label: '音楽' },
-                      { id: 'playlists', label: 'プレイリスト' },
-                      { id: 'albums', label: 'アルバム・EP・シングル' },
+                      { id: 'all', label: isJa ? 'すべて' : 'All' },
+                      { id: 'music', label: isJa ? '音楽' : 'Music' },
+                      { id: 'playlists', label: isJa ? 'プレイリスト' : 'Playlists' },
+                      { id: 'albums', label: isJa ? 'アルバム・EP・シングル' : 'Albums, EPs & Singles' },
                     ] as const
                   ).map((chip) => {
                     const active = homeFilterChip === chip.id;
@@ -4019,7 +4239,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                     className="px-3.5 py-1.5 rounded-full text-xs font-bold text-white flex items-center gap-1.5 shadow-md transition"
                   >
                     <span className="material-symbols-rounded text-[16px]">playlist_add</span>
-                    <span>+ 自分でプレイリスト作成</span>
+                    <span>{isJa ? '+ 自分でプレイリスト作成' : '+ Create Playlist'}</span>
                   </button>
                   <button
                     type="button"
@@ -4027,7 +4247,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                     className="px-3.5 py-1.5 rounded-full bg-white/[0.08] hover:bg-white/[0.15] border border-white/15 text-xs font-semibold text-white flex items-center gap-1.5 transition"
                   >
                     <span className="material-symbols-rounded text-[16px]">cloud_download</span>
-                    <span>他サービスから取込</span>
+                    <span>{isJa ? '他サービスから取込' : 'Import Playlist'}</span>
                   </button>
                   <button
                     type="button"
@@ -4035,7 +4255,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                     className="px-3.5 py-1.5 rounded-full bg-white/[0.08] hover:bg-white/[0.15] border border-white/15 text-xs font-semibold text-white flex items-center gap-1.5 transition"
                   >
                     <span className="material-symbols-rounded text-[16px]">search</span>
-                    <span>検索</span>
+                    <span>{isJa ? '検索' : 'Search'}</span>
                   </button>
                 </div>
               </div>
@@ -4094,7 +4314,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                 <section className="space-y-3">
                   <div className="flex items-center justify-between">
                     <h2 className="text-lg sm:text-xl font-extrabold tracking-tight text-white">
-                      おすすめプレイリスト
+                      {isJa ? 'おすすめプレイリスト' : 'Recommended Playlists'}
                     </h2>
                     <button
                       type="button"
@@ -4102,7 +4322,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                       style={{ color: resolvedAccentHex }}
                       className="text-xs font-bold hover:underline"
                     >
-                      + 別サービスからインポート
+                      {isJa ? '+ 別サービスからインポート' : '+ Import Playlist'}
                     </button>
                   </div>
                   <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
@@ -4144,7 +4364,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                               {pl.title}
                             </div>
                             <div className="text-[11px] text-white/50 line-clamp-2 mt-0.5">
-                              {pl.subtitle}
+                              {isJa ? pl.subtitle : pl.subtitleEn || pl.subtitle}
                             </div>
                           </div>
                         </div>
@@ -4158,7 +4378,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                 <section className="space-y-3">
                   <div className="flex items-center justify-between">
                     <h2 className="text-lg sm:text-xl font-extrabold tracking-tight text-white">
-                      人気のアルバム・EP・シングル
+                      {isJa ? '人気のアルバム・EP・シングル' : 'Popular Albums, EPs & Singles'}
                     </h2>
                   </div>
                   <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
@@ -4200,7 +4420,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                               {alb.title}
                             </div>
                             <div className="text-[11px] text-white/50 truncate mt-0.5">
-                              {alb.year}年 · {alb.creator}
+                              {isJa ? `${alb.year}年` : alb.year} · {alb.creator}
                             </div>
                           </div>
                         </div>
@@ -4214,17 +4434,20 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                 <section className="space-y-3">
                   <div className="flex items-center justify-between">
                     <h2 className="text-lg sm:text-xl font-extrabold tracking-tight text-white">
-                      人気の楽曲
+                      {isJa ? '人気の楽曲' : 'Popular Tracks'}
                     </h2>
                     <button
                       type="button"
                       onClick={() => setActiveNav('songs')}
                       className="text-xs text-white/60 hover:text-white"
                     >
-                      すべて表示
+                      {isJa ? 'すべて表示' : 'Show All'}
                     </button>
                   </div>
-                  {renderSpotifyTrackTable(tracks.slice(0, 8), '楽曲がありません')}
+                  {renderSpotifyTrackTable(
+                    tracks.slice(0, 8),
+                    isJa ? '楽曲がありません' : 'No tracks available'
+                  )}
                 </section>
               )}
             </div>
@@ -4246,7 +4469,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                     className="px-3 py-1.5 rounded-full bg-black/40 hover:bg-black/60 border border-white/15 text-xs font-semibold text-white flex items-center gap-1 transition"
                   >
                     <span className="material-symbols-rounded text-sm">arrow_back</span>
-                    <span>戻る</span>
+                    <span>{isJa ? '戻る' : 'Back'}</span>
                   </button>
                 </div>
 
@@ -4278,14 +4501,20 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                       {selectedCollection.title}
                     </h1>
                     <p className="text-xs sm:text-sm text-white/75 max-w-2xl">
-                      {selectedCollection.subtitle}
+                      {isJa
+                        ? selectedCollection.subtitle
+                        : selectedCollection.subtitleEn || selectedCollection.subtitle}
                     </p>
                     <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 text-xs text-white/80 pt-1">
                       <span className="font-bold text-white">{selectedCollection.creator}</span>
                       <span>•</span>
-                      <span>{selectedCollection.year}年</span>
+                      <span>{isJa ? `${selectedCollection.year}年` : selectedCollection.year}</span>
                       <span>•</span>
-                      <span>{selectedCollection.tracks.length}曲</span>
+                      <span>
+                        {isJa
+                          ? `${selectedCollection.tracks.length}曲`
+                          : `${selectedCollection.tracks.length} tracks`}
+                      </span>
                     </div>
                   </div>
                 </div>
@@ -4302,7 +4531,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                   }}
                   style={{ backgroundColor: resolvedAccentHex }}
                   className="w-14 h-14 rounded-full text-white flex items-center justify-center shadow-xl hover:scale-105 active:scale-95 transition"
-                  title="再生"
+                  title={isJa ? '再生' : 'Play'}
                 >
                   <span
                     className="material-symbols-rounded text-3xl"
@@ -4317,7 +4546,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                   onClick={() => setIsShuffle((s) => !s)}
                   style={isShuffle ? { color: resolvedAccentHex } : undefined}
                   className="w-10 h-10 rounded-full bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 flex items-center justify-center text-white/75 transition"
-                  title="シャッフル再生"
+                  title={isJa ? 'シャッフル再生' : 'Shuffle'}
                 >
                   <span className="material-symbols-rounded text-xl">shuffle</span>
                 </button>
@@ -4330,7 +4559,11 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                     className="px-4 py-2 rounded-full border text-xs font-bold text-white flex items-center gap-1.5 transition"
                   >
                     <span className="material-symbols-rounded text-sm">add</span>
-                    <span>再生中の曲「{currentTrack.title}」をここに追加</span>
+                    <span>
+                      {isJa
+                        ? `再生中の曲「${currentTrack.title}」をここに追加`
+                        : `Add "${currentTrack.title}"`}
+                    </span>
                   </button>
                 )}
 
@@ -4340,7 +4573,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                   className="px-4 py-2 rounded-full bg-white/[0.06] hover:bg-white/[0.14] border border-white/15 text-xs font-semibold text-white flex items-center gap-1.5 transition"
                 >
                   <span className="material-symbols-rounded text-sm">playlist_add</span>
-                  <span>新規プレイリスト作成</span>
+                  <span>{isJa ? '新規プレイリスト作成' : 'New Playlist'}</span>
                 </button>
 
                 <button
@@ -4349,7 +4582,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                   className="px-4 py-2 rounded-full bg-white/[0.06] hover:bg-white/[0.14] border border-white/15 text-xs font-semibold text-white flex items-center gap-1.5 transition"
                 >
                   <span className="material-symbols-rounded text-sm">cloud_download</span>
-                  <span>別サービスから追加</span>
+                  <span>{isJa ? '別サービスから追加' : 'Import Playlist'}</span>
                 </button>
               </div>
 
@@ -4357,7 +4590,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
               <div className="p-6 sm:p-8 pt-4">
                 {renderSpotifyTrackTable(
                   selectedCollection.tracks,
-                  'このコレクションにはまだ曲がありません'
+                  isJa ? 'このコレクションにはまだ曲がありません' : 'No tracks in this collection yet'
                 )}
               </div>
             </div>
@@ -4381,7 +4614,11 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                   <input
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="何を聴きたいですか？ (曲名・アーティスト・アルバム)"
+                    placeholder={
+                      isJa
+                        ? '何を聴きたいですか？ (曲名・アーティスト・アルバム)'
+                        : 'What do you want to listen to?'
+                    }
                     className="bg-transparent text-white placeholder-white/45 outline-none w-full text-xs sm:text-sm"
                   />
                   {searchQuery && (
@@ -4407,14 +4644,14 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                     style={{ backgroundColor: resolvedAccentHex }}
                     className="px-5 py-2.5 rounded-full text-white text-xs font-bold shadow-md transition"
                   >
-                    {isSearchingOnline ? '検索中...' : '検索'}
+                    {isSearchingOnline ? (isJa ? '検索中...' : 'Searching...') : (isJa ? '検索' : 'Search')}
                   </button>
                   <button
                     type="button"
                     onClick={() => setShowImportModal(true)}
                     className="px-4 py-2.5 rounded-full bg-white/[0.08] hover:bg-white/[0.14] border border-white/15 text-xs font-semibold text-white transition"
                   >
-                    プレイリスト取込
+                    {isJa ? 'プレイリスト取込' : 'Import Playlist'}
                   </button>
                 </div>
               </div>
@@ -4424,7 +4661,9 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
                   {/* Left: Top Result Card */}
                   <div className="lg:col-span-5 space-y-3">
-                    <h2 className="text-base font-extrabold text-white">上位の検索結果</h2>
+                    <h2 className="text-base font-extrabold text-white">
+                      {isJa ? '上位の検索結果' : 'Top Result'}
+                    </h2>
                     <div
                       onClick={() => playTrack(filteredTracks[0])}
                       className="group p-5 rounded-2xl apple-liquid-glass border border-white/15 hover:bg-white/[0.08] transition cursor-pointer relative space-y-4"
@@ -4447,7 +4686,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                           {filteredTracks[0].title}
                         </div>
                         <div className="flex items-center gap-2 text-xs text-white/65 mt-1">
-                          <span>曲</span>
+                          <span>{isJa ? '曲' : 'Song'}</span>
                           <span>•</span>
                           <span className="font-bold text-white">{filteredTracks[0].artist}</span>
                         </div>
@@ -4464,7 +4703,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
 
                   {/* Right: Top 4 Songs */}
                   <div className="lg:col-span-7 space-y-3">
-                    <h2 className="text-base font-extrabold text-white">曲</h2>
+                    <h2 className="text-base font-extrabold text-white">{isJa ? '曲' : 'Songs'}</h2>
                     <div className="space-y-1">
                       {filteredTracks.slice(0, 4).map((t) => (
                         <div
@@ -4497,10 +4736,10 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                 </div>
               )}
 
-              {/* Spotify-Style "すべて閲覧" (Browse All Category Cards with Liquid Glass) */}
+              {/* Spotify-Style Browse All Category Cards with Liquid Glass */}
               <div className="space-y-3">
                 <h2 className="text-lg font-extrabold tracking-tight text-white">
-                  すべて閲覧
+                  {isJa ? 'すべて閲覧' : 'Browse All'}
                 </h2>
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
                   {SPOTIFY_SEARCH_CATEGORIES.map((cat) => (
@@ -4513,12 +4752,12 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                       className={`group relative h-28 sm:h-32 rounded-2xl overflow-hidden p-4 bg-gradient-to-br ${cat.gradient} border border-white/20 shadow-lg cursor-pointer hover:scale-[1.02] transition`}
                     >
                       <div className="text-sm sm:text-base font-extrabold text-white tracking-tight relative z-10">
-                        {cat.title}
+                        {isJa ? cat.title : cat.titleEn}
                       </div>
                       {cat.coverUrl && (
                         <img
                           src={cat.coverUrl}
-                          alt={cat.title}
+                          alt={isJa ? cat.title : cat.titleEn}
                           className="w-16 h-16 sm:w-20 sm:h-20 object-cover rounded-xl shadow-2xl absolute -bottom-2 -right-2 rotate-[22deg] group-hover:rotate-[14deg] group-hover:scale-105 transition duration-300 border border-white/20"
                         />
                       )}
@@ -4530,9 +4769,14 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
               {/* Full Search Results Table */}
               <div className="space-y-3">
                 <h2 className="text-base font-bold text-white">
-                  楽曲一覧 ({filteredTracks.length}曲)
+                  {isJa
+                    ? `楽曲一覧 (${filteredTracks.length}曲)`
+                    : `Tracks (${filteredTracks.length})`}
                 </h2>
-                {renderSpotifyTrackTable(filteredTracks, '検索結果がありません')}
+                {renderSpotifyTrackTable(
+                  filteredTracks,
+                  isJa ? '検索結果がありません' : 'No results found'
+                )}
               </div>
             </div>
           )}
@@ -4545,24 +4789,30 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
               <div className="max-w-3xl mx-auto space-y-8">
                 <div className="border-b border-white/10 pb-4">
                   <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
-                    設定
+                    {isJa ? '設定' : 'Settings'}
                   </h1>
                   <p className="text-xs text-white/55 mt-1">
-                    音質、イコライザー (EQ)、プレイリスト連携、およびバージョン情報
+                    {isJa
+                      ? '音質、イコライザー、プレイリスト連携、およびバージョン情報'
+                      : 'Audio quality, equalizer, playlist integration, and version info'}
                   </p>
                 </div>
 
-                {/* Section 1: 音質 (Audio Quality) */}
+                {/* Section 1: Audio Quality */}
                 <section className="rounded-2xl apple-liquid-glass border border-white/15 p-5 space-y-4">
-                  <h2 className="text-base font-bold text-white">音質</h2>
+                  <h2 className="text-base font-bold text-white">
+                    {isJa ? '音質' : 'Audio Quality'}
+                  </h2>
 
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 py-2 border-b border-white/[0.06]">
                     <div>
                       <div className="text-xs sm:text-sm font-semibold text-white">
-                        ストリーミング音質
+                        {isJa ? 'ストリーミング音質' : 'Streaming Quality'}
                       </div>
                       <div className="text-[11px] text-white/55">
-                        オンライン再生時のビットレートを選択します
+                        {isJa
+                          ? 'オンライン再生時のビットレートを選択します'
+                          : 'Choose bitrate for online streaming'}
                       </div>
                     </div>
                     <select
@@ -4573,20 +4823,22 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                       }}
                       className="bg-black/60 border border-white/20 rounded-xl px-3.5 py-2 text-xs font-semibold text-white outline-none"
                     >
-                      <option value="128">標準 (128 kbps)</option>
-                      <option value="192">高音質 (192 kbps)</option>
-                      <option value="320">最高音質 (320 kbps)</option>
-                      <option value="lossless">ロスレス (FLAC)</option>
+                      <option value="128">{isJa ? '標準 (128 kbps)' : 'Standard (128 kbps)'}</option>
+                      <option value="192">{isJa ? '高音質 (192 kbps)' : 'High (192 kbps)'}</option>
+                      <option value="320">{isJa ? '最高音質 (320 kbps)' : 'Very High (320 kbps)'}</option>
+                      <option value="lossless">{isJa ? 'FLAC ロスレス' : 'Lossless (FLAC)'}</option>
                     </select>
                   </div>
 
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 py-2 border-b border-white/[0.06]">
                     <div>
                       <div className="text-xs sm:text-sm font-semibold text-white">
-                        ダウンロード音質
+                        {isJa ? 'ダウンロード音質' : 'Download Quality'}
                       </div>
                       <div className="text-[11px] text-white/55">
-                        楽曲をローカルに保存する際のフォーマット
+                        {isJa
+                          ? '楽曲をローカルに保存する際のフォーマット'
+                          : 'Audio format when saving tracks locally'}
                       </div>
                     </div>
                     <select
@@ -4600,17 +4852,19 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                       <option value="128">128 kbps MP3</option>
                       <option value="192">192 kbps MP3</option>
                       <option value="320">320 kbps MP3/M4A</option>
-                      <option value="flac">FLAC ロスレス</option>
+                      <option value="flac">{isJa ? 'FLAC ロスレス' : 'FLAC Lossless'}</option>
                     </select>
                   </div>
 
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 py-2">
                     <div>
                       <div className="text-xs sm:text-sm font-semibold text-white">
-                        音源ストリーム取得先
+                        {isJa ? '音源ストリーム取得先' : 'Audio Source'}
                       </div>
                       <div className="text-[11px] text-white/55">
-                        優先して使用する音源サーバー
+                        {isJa
+                          ? '優先して使用する音源サーバー'
+                          : 'Preferred audio streaming backend'}
                       </div>
                     </div>
                     <select
@@ -4621,7 +4875,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                       }}
                       className="bg-black/60 border border-white/20 rounded-xl px-3.5 py-2 text-xs font-semibold text-white outline-none"
                     >
-                      <option value="auto">自動選択 (推奨)</option>
+                      <option value="auto">{isJa ? '自動選択 (推奨)' : 'Auto (Recommended)'}</option>
                       <option value="monochrome">api.monochrome.tf</option>
                       <option value="saavn">JioSaavn (320kbps)</option>
                       <option value="netease">NetEase Cloud</option>
@@ -4630,15 +4884,17 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                   </div>
                 </section>
 
-                {/* Section 2: イコライザー (EQ) & 立体音響 */}
+                {/* Section 2: Equalizer & Spatial Audio */}
                 <section className="rounded-2xl apple-liquid-glass border border-white/15 p-5 space-y-5">
                   <div className="flex items-center justify-between">
                     <div>
                       <h2 className="text-base font-bold text-white">
-                        イコライザー (EQ) &amp; 立体音響
+                        {isJa ? 'イコライザー & 立体音響' : 'Equalizer & Spatial Audio'}
                       </h2>
                       <p className="text-[11px] text-white/55">
-                        10バンド周波数調整および空間オーディオ設定
+                        {isJa
+                          ? '10バンド周波数調整および空間オーディオ設定'
+                          : '10-band frequency tuning and spatial audio settings'}
                       </p>
                     </div>
                     <button
@@ -4659,7 +4915,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                           : 'bg-white/10 text-white/70 hover:bg-white/20'
                       }`}
                     >
-                      立体音響: {musicSettings.dolbyAtmosEnabled ? 'ON' : 'OFF'}
+                      {isJa ? '立体音響' : 'Spatial Audio'}: {musicSettings.dolbyAtmosEnabled ? 'ON' : 'OFF'}
                     </button>
                   </div>
 
@@ -4669,22 +4925,24 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                   />
                 </section>
 
-                {/* Section 2.5: 3D 立体音響 (HRTF Spatial Audio) 詳細設定 */}
+                {/* Section 2.5: 3D Spatial Audio Details */}
                 {renderSpatialAudioDetailPanel()}
 
-                {/* Section 3: 歌詞翻訳 & 外部プレイリスト連携 */}
+                {/* Section 3: Lyrics Translation & External Playlist Sync */}
                 <section className="rounded-2xl apple-liquid-glass border border-white/15 p-5 space-y-4">
                   <h2 className="text-base font-bold text-white">
-                    歌詞翻訳 &amp; プレイリスト連携
+                    {isJa ? '歌詞翻訳 & プレイリスト連携' : 'Lyrics Translation & Playlist Import'}
                   </h2>
 
                   <div className="flex items-center justify-between py-2 border-b border-white/[0.06]">
                     <div>
                       <div className="text-xs sm:text-sm font-semibold text-white">
-                        歌詞の自動翻訳を表示
+                        {isJa ? '歌詞の自動翻訳を表示' : 'Auto-Translate Lyrics'}
                       </div>
                       <div className="text-[11px] text-white/55">
-                        日本語は英語に、英語は日本語に、その他の言語は日本語に翻訳します
+                        {isJa
+                          ? '日本語は英語に、英語は日本語に、その他の言語は日本語に翻訳します'
+                          : 'Automatically display bilingual translations alongside live lyrics'}
                       </div>
                     </div>
                     <button
@@ -4699,17 +4957,19 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                         showLyricsTranslation ? 'text-white' : 'bg-white/10 text-white/70'
                       }`}
                     >
-                      {showLyricsTranslation ? '有効' : '無効'}
+                      {showLyricsTranslation ? (isJa ? '有効' : 'Enabled') : (isJa ? '無効' : 'Disabled')}
                     </button>
                   </div>
 
                   <div className="flex items-center justify-between py-2">
                     <div>
                       <div className="text-xs sm:text-sm font-semibold text-white">
-                        外部サービスからプレイリストをインポート
+                        {isJa ? '外部サービスからプレイリストをインポート' : 'Import External Playlist'}
                       </div>
                       <div className="text-[11px] text-white/55">
-                        Spotify、Apple Music、YouTube Music のプレイリストを取り込みます
+                        {isJa
+                          ? 'Spotify、Apple Music、YouTube Music のプレイリストを取り込みます'
+                          : 'Import playlists from Spotify, Apple Music, or YouTube Music'}
                       </div>
                     </div>
                     <button
@@ -4718,35 +4978,47 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                       style={{ backgroundColor: resolvedAccentHex }}
                       className="px-4 py-2 rounded-xl text-xs font-bold text-white transition"
                     >
-                      インポート画面を開く
+                      {isJa ? 'インポート画面を開く' : 'Open Importer'}
                     </button>
                   </div>
                 </section>
 
-                {/* Section 4: バージョン・仕様情報 (GlassiumOS 5 u4(fix 1)) */}
+                {/* Section 4: Version & Specifications */}
                 <section className="rounded-2xl apple-liquid-glass border border-white/15 p-5 space-y-3">
-                  <h2 className="text-base font-bold text-white">バージョン・仕様</h2>
+                  <h2 className="text-base font-bold text-white">
+                    {isJa ? 'バージョン・仕様' : 'Version & Specifications'}
+                  </h2>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                     <div className="p-3 rounded-xl bg-white/[0.04] border border-white/10">
-                      <div className="text-white/50 text-[11px]">システムバージョン</div>
-                      <div className="font-bold text-white mt-0.5">GlassiumOS 5 u4(fix 1)</div>
+                      <div className="text-white/50 text-[11px]">
+                        {isJa ? 'システムバージョン' : 'System Version'}
+                      </div>
+                      <div className="font-bold text-white mt-0.5">GlassiumOS 5 u5</div>
                     </div>
                     <div className="p-3 rounded-xl bg-white/[0.04] border border-white/10">
-                      <div className="text-white/50 text-[11px]">アプリケーション</div>
+                      <div className="text-white/50 text-[11px]">
+                        {isJa ? 'アプリケーション' : 'Application'}
+                      </div>
                       <div className="font-bold text-white mt-0.5">
-                        Glassium Groove 5.0 u4(fix 1)
+                        Glassium Groove 5.0 u5
                       </div>
                     </div>
                     <div className="p-3 rounded-xl bg-white/[0.04] border border-white/10">
-                      <div className="text-white/50 text-[11px]">オーディオ処理</div>
+                      <div className="text-white/50 text-[11px]">
+                        {isJa ? 'オーディオ処理' : 'Audio Engine'}
+                      </div>
                       <div className="font-bold text-white mt-0.5">
-                        Web Audio 10バンド BiquadFilter EQ
+                        {isJa ? 'Web Audio 10バンド BiquadFilter EQ' : 'Web Audio 10-Band BiquadFilter EQ'}
                       </div>
                     </div>
                     <div className="p-3 rounded-xl bg-white/[0.04] border border-white/10">
-                      <div className="text-white/50 text-[11px]">歌詞・翻訳仕様</div>
+                      <div className="text-white/50 text-[11px]">
+                        {isJa ? '歌詞・翻訳仕様' : 'Lyrics & Translation'}
+                      </div>
                       <div className="font-bold text-white mt-0.5">
-                        LRCLIB 同期歌詞 / 日↔英・多言語→日翻訳
+                        {isJa
+                          ? 'LRCLIB 同期歌詞 / 日↔英・多言語→日翻訳'
+                          : 'LRCLIB Synced Lyrics / Bilingual Translation'}
                       </div>
                     </div>
                   </div>
@@ -4761,11 +5033,11 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
               <div className="flex flex-wrap items-end justify-between gap-4 border-b border-white/[0.08] pb-4">
                 <div>
                   <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white">
-                    ミュージックビデオ (MV)
+                    {isJa ? 'ミュージックビデオ' : 'Music Videos'}
                   </h1>
                   <p className="text-xs text-white/55 mt-1">
                     {activeMvItem.title} — {activeMvItem.artist}
-                    {isFetchingMv ? ' · 読み込み中...' : ''}
+                    {isFetchingMv ? (isJa ? ' · 読み込み中...' : ' · Loading...') : ''}
                   </p>
                 </div>
 
@@ -4797,7 +5069,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                   <input
                     value={customMvYoutubeInput}
                     onChange={(e) => setCustomMvYoutubeInput(e.target.value)}
-                    placeholder="曲名・歌手名でMV検索..."
+                    placeholder={isJa ? '曲名・歌手名でMV検索...' : 'Search music videos...'}
                     className="w-60 px-3 py-1.5 rounded-lg bg-white/[0.07] border border-white/15 text-xs text-white outline-none"
                   />
                   <button
@@ -4805,7 +5077,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                     style={{ backgroundColor: resolvedAccentHex }}
                     className="px-3.5 py-1.5 rounded-lg text-white text-xs font-semibold"
                   >
-                    MV検索
+                    {isJa ? 'MV検索' : 'Search MV'}
                   </button>
                   <button
                     type="button"
@@ -4823,10 +5095,14 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                       );
                     }}
                     className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 border border-white/20 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-                    title="デスクトップ最前面のPiPミニ動画プレイヤーで再生"
+                    title={
+                      isJa
+                        ? 'デスクトップ最前面のPiPミニ動画プレイヤーで再生'
+                        : 'Open Picture-in-Picture mini player'
+                    }
                   >
                     <span className="material-symbols-rounded text-sm">picture_in_picture_alt</span>
-                    <span>PiP 小窓再生</span>
+                    <span>{isJa ? 'PiP 小窓再生' : 'PiP Mini Player'}</span>
                   </button>
                 </form>
               </div>
@@ -4853,7 +5129,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                     />
                   ) : (
                     <div className="w-full h-full flex items-center justify-center text-xs text-white/60">
-                      MVを読み込み中...
+                      {isJa ? 'MVを読み込み中...' : 'Loading Music Video...'}
                     </div>
                   )}
                 </div>
@@ -4936,7 +5212,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                   <div className="flex-1 min-w-0 space-y-2 text-center sm:text-left">
                     <div className="text-xs text-white/80 font-mono">
                       {activeArtistProfile.monthlyListeners}
-                      {isFetchingArtist ? ' · 読み込み中...' : ''}
+                      {isFetchingArtist ? (isJa ? ' · 読み込み中...' : ' · Loading...') : ''}
                     </div>
                     <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-white">
                       {activeArtistProfile.name}
@@ -4955,7 +5231,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                         style={{ backgroundColor: resolvedAccentHex }}
                         className="px-5 py-2 rounded-full text-white text-xs font-bold shadow-lg"
                       >
-                        人気曲を再生
+                        {isJa ? '人気曲を再生' : 'Play Top Tracks'}
                       </button>
                     </div>
                   </div>
@@ -4963,13 +5239,20 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
               </div>
 
               <div className="space-y-3">
-                <h2 className="text-lg font-bold text-white">人気曲</h2>
-                {renderSpotifyTrackTable(artistStrictTopTracks, '楽曲が見つかりませんでした')}
+                <h2 className="text-lg font-bold text-white">
+                  {isJa ? '人気曲' : 'Popular'}
+                </h2>
+                {renderSpotifyTrackTable(
+                  artistStrictTopTracks,
+                  isJa ? '楽曲が見つかりませんでした' : 'No tracks found'
+                )}
               </div>
 
               {activeArtistProfile.albums && activeArtistProfile.albums.length > 0 && (
                 <div className="space-y-3">
-                  <h2 className="text-lg font-bold text-white">アルバム</h2>
+                  <h2 className="text-lg font-bold text-white">
+                    {isJa ? 'アルバム' : 'Albums'}
+                  </h2>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
                     {activeArtistProfile.albums.map((alb) => (
                       <div
@@ -4980,7 +5263,8 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                               id: alb.id,
                               kind: 'ALBUM',
                               title: alb.title,
-                              subtitle: `${alb.artist} · アルバム`,
+                              subtitle: `${alb.artist} · ${isJa ? 'アルバム' : 'Album'}`,
+                              subtitleEn: `${alb.artist} · Album`,
                               creator: alb.artist,
                               year: alb.year,
                               artworkUrl: alb.artworkUrl,
@@ -5003,7 +5287,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                         </div>
                         <div className="text-xs font-bold text-white truncate">{alb.title}</div>
                         <div className="text-[11px] text-white/50">
-                          {alb.year}年 · アルバム
+                          {isJa ? `${alb.year}年 · アルバム` : `${alb.year} · Album`}
                         </div>
                       </div>
                     ))}
@@ -5013,7 +5297,9 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
 
               {activeArtistProfile.singles && activeArtistProfile.singles.length > 0 && (
                 <div className="space-y-3">
-                  <h2 className="text-lg font-bold text-white">シングル &amp; EP</h2>
+                  <h2 className="text-lg font-bold text-white">
+                    {isJa ? 'シングル & EP' : 'Singles & EPs'}
+                  </h2>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
                     {activeArtistProfile.singles.map((sg) => (
                       <div
@@ -5023,7 +5309,10 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                             id: sg.id,
                             kind: sg.trackCount > 1 ? 'EP' : 'SINGLE',
                             title: sg.cleanTitle,
-                            subtitle: `${sg.artist} · ${sg.trackCount > 1 ? 'EP' : 'シングル'}`,
+                            subtitle: `${sg.artist} · ${
+                              sg.trackCount > 1 ? 'EP' : isJa ? 'シングル' : 'Single'
+                            }`,
+                            subtitleEn: `${sg.artist} · ${sg.trackCount > 1 ? 'EP' : 'Single'}`,
                             creator: sg.artist,
                             year: sg.year,
                             artworkUrl: sg.artworkUrl,
@@ -5066,7 +5355,8 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                             {sg.cleanTitle}
                           </div>
                           <div className="text-[10px] text-white/50">
-                            {sg.year}年 · {sg.trackCount > 1 ? 'EP' : 'シングル'}
+                            {isJa ? `${sg.year}年` : sg.year} ·{' '}
+                            {sg.trackCount > 1 ? 'EP' : isJa ? 'シングル' : 'Single'}
                           </div>
                         </div>
                       </div>
@@ -5081,9 +5371,14 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
           {activeNav === 'favorites' && (
             <div className="flex-1 overflow-y-auto p-6 sm:p-8 pb-36 space-y-6">
               <h1 className="text-2xl sm:text-3xl font-bold text-white">
-                お気に入り ({favoriteTracks.length}曲)
+                {isJa
+                  ? `お気に入り (${favoriteTracks.length}曲)`
+                  : `Favorites (${favoriteTracks.length})`}
               </h1>
-              {renderSpotifyTrackTable(favoriteTracks, 'お気に入りに登録された曲がまだありません')}
+              {renderSpotifyTrackTable(
+                favoriteTracks,
+                isJa ? 'お気に入りに登録された曲がまだありません' : 'No liked songs yet'
+              )}
             </div>
           )}
 
@@ -5091,9 +5386,14 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
           {activeNav === 'songs' && (
             <div className="flex-1 overflow-y-auto p-6 sm:p-8 pb-36 space-y-6">
               <h1 className="text-2xl sm:text-3xl font-bold text-white">
-                すべての曲 ({filteredTracks.length}曲)
+                {isJa
+                  ? `すべての曲 (${filteredTracks.length}曲)`
+                  : `All Songs (${filteredTracks.length})`}
               </h1>
-              {renderSpotifyTrackTable(filteredTracks, '楽曲がありません')}
+              {renderSpotifyTrackTable(
+                filteredTracks,
+                isJa ? '楽曲がありません' : 'No tracks available'
+              )}
             </div>
           )}
 
@@ -5101,9 +5401,14 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
           {activeNav === 'recent' && (
             <div className="flex-1 overflow-y-auto p-6 sm:p-8 pb-36 space-y-6">
               <h1 className="text-2xl sm:text-3xl font-bold text-white">
-                再生履歴 ({recentTracks.length}曲)
+                {isJa
+                  ? `再生履歴 (${recentTracks.length}曲)`
+                  : `Recently Played (${recentTracks.length})`}
               </h1>
-              {renderSpotifyTrackTable(recentTracks, '再生履歴がありません')}
+              {renderSpotifyTrackTable(
+                recentTracks,
+                isJa ? '再生履歴がありません' : 'No recently played tracks'
+              )}
             </div>
           )}
 
@@ -5165,10 +5470,12 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
             <div className="flex-1 p-6 sm:p-8 pb-36 overflow-y-auto space-y-6">
               <div>
                 <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white">
-                  10バンド イコライザー (EQ)
+                  {isJa ? '10バンド イコライザー' : '10-Band Equalizer'}
                 </h1>
                 <p className="text-xs text-white/55 mt-1">
-                  周波数スライダーまたはプリセットで音質を調整できます
+                  {isJa
+                    ? '周波数スライダーまたはプリセットで音質を調整できます'
+                    : 'Fine-tune audio balance with frequency sliders or presets'}
                 </p>
               </div>
               <MusicEqualizerPanel
@@ -5253,13 +5560,15 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                     style={{ backgroundColor: resolvedAccentHex }}
                     className="px-6 py-2.5 rounded-xl font-semibold text-xs text-white"
                   >
-                    {isPlaying ? '一時停止' : '再生'}
+                    {isPlaying ? (isJa ? '一時停止' : 'Pause') : (isJa ? '再生' : 'Play')}
                   </button>
                 </div>
               </div>
               <div className="w-72 border-l border-white/10 p-5 space-y-4 bg-black/30">
                 <div>
-                  <label className="text-[11px] text-white/60 mb-1.5 block">波形</label>
+                  <label className="text-[11px] text-white/60 mb-1.5 block">
+                    {isJa ? '波形' : 'Waveform'}
+                  </label>
                   <div className="grid grid-cols-2 gap-1.5">
                     {(['sawtooth', 'sine', 'triangle', 'square'] as OscillatorType[]).map((wf) => (
                       <button
@@ -5279,7 +5588,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                 </div>
                 <div>
                   <div className="flex justify-between text-xs mb-1">
-                    <span className="text-white/60">基本周波数</span>
+                    <span className="text-white/60">{isJa ? '基本周波数' : 'Base Frequency'}</span>
                     <span className="font-mono text-white">{baseFreq} Hz</span>
                   </div>
                   <input
@@ -5293,7 +5602,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                 </div>
                 <div>
                   <div className="flex justify-between text-xs mb-1">
-                    <span className="text-white/60">倍音</span>
+                    <span className="text-white/60">{isJa ? '倍音' : 'Harmonics'}</span>
                     <span className="font-mono text-white">{harmonics}</span>
                   </div>
                   <input
@@ -5307,7 +5616,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                 </div>
                 <div>
                   <div className="flex justify-between text-xs mb-1">
-                    <span className="text-white/60">フィルター</span>
+                    <span className="text-white/60">{isJa ? 'フィルター' : 'Filter Cutoff'}</span>
                     <span className="font-mono text-white">{filterCutoff} Hz</span>
                   </div>
                   <input
@@ -5333,23 +5642,42 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
           {/* VIEW: PROXY */}
           {activeNav === 'proxy' && (
             <div className="flex-1 p-6 overflow-y-auto space-y-6 max-w-3xl">
-              <h2 className="text-lg font-bold text-white">プロキシ設定</h2>
+              <h2 className="text-lg font-bold text-white">
+                {isJa ? 'プロキシ設定' : 'Proxy Settings'}
+              </h2>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                {WISP_SERVER_PRESETS.map((w) => (
-                  <button
-                    key={w.id}
-                    onClick={async () => {
-                      setWispServer(w.wispUrl);
-                      configureServiceWorkerWisp(w.wispUrl, proxyEngine, relayNode);
-                      const res = await testWispServerConnection(w.wispUrl);
-                      setProxyLatency(res.latencyMs);
-                    }}
-                    className="p-3 rounded-xl border border-white/10 bg-white/[0.04] text-left"
-                  >
-                    <div className="text-xs font-bold text-white">{w.name}</div>
-                    <div className="text-[11px] font-mono text-white/60 truncate">{w.wispUrl}</div>
-                  </button>
-                ))}
+                {WISP_SERVER_PRESETS.map((w) => {
+                  const targetWispUrl =
+                    w.id === 'wisp-glassium-render' ? getDefaultWispUrl() : w.wispUrl;
+                  return (
+                    <button
+                      key={w.id}
+                      onClick={async () => {
+                        setWispServer(targetWispUrl);
+                        configureServiceWorkerWisp(
+                          targetWispUrl,
+                          proxyEngine,
+                          relayNode,
+                          getDefaultBareUrl()
+                        );
+                        try {
+                          const res = await testWispServerConnection(targetWispUrl);
+                          setProxyLatency(res.latencyMs);
+                        } catch {
+                          setProxyLatency(999);
+                        }
+                      }}
+                      className="p-3 rounded-xl border border-white/10 bg-white/[0.04] text-left"
+                    >
+                      <div className="text-xs font-bold text-white">
+                        {isJa ? w.nameJa || w.name : w.name}
+                      </div>
+                      <div className="text-[11px] font-mono text-white/60 truncate">
+                        {targetWispUrl}
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
               <div className="flex gap-2">
                 <input
@@ -5365,7 +5693,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                   style={{ backgroundColor: resolvedAccentHex }}
                   className="px-4 py-1.5 rounded-lg text-white text-xs font-semibold"
                 >
-                  適用
+                  {isJa ? '適用' : 'Apply'}
                 </button>
               </div>
             </div>
@@ -5386,10 +5714,10 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
             onClick={() => setIsPillHidden(false)}
             style={{ backgroundColor: resolvedAccentHex }}
             className="px-3.5 py-2 rounded-full text-white text-xs font-bold shadow-2xl border border-white/25 flex items-center gap-1.5 hover:scale-105 transition cursor-pointer"
-            title="音楽ピルを再表示"
+            title={isJa ? '音楽プレイヤーを再表示' : 'Show Player'}
           >
             <span className="material-symbols-rounded text-[16px]">music_note</span>
-            <span>プレイヤーを表示</span>
+            <span>{isJa ? 'プレイヤーを表示' : 'Show Player'}</span>
           </button>
         </div>
       ) : (
@@ -5443,7 +5771,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                 type="button"
                 onClick={() => setIsPillMinimized(false)}
                 className="w-7 h-7 rounded-lg bg-white/15 hover:bg-white/25 text-white flex items-center justify-center"
-                title="展開"
+                title={isJa ? '展開' : 'Expand'}
               >
                 <span className="material-symbols-rounded text-[16px]">open_in_full</span>
               </button>
@@ -5451,7 +5779,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                 type="button"
                 onClick={() => setIsPillHidden(true)}
                 className="w-7 h-7 rounded-lg bg-white/10 hover:bg-rose-500/40 text-white/75 hover:text-white flex items-center justify-center"
-                title="再生中でもピルを消す"
+                title={isJa ? 'プレイヤーを非表示' : 'Hide Player'}
               >
                 <span className="material-symbols-rounded text-[16px]">close</span>
               </button>
@@ -5505,7 +5833,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                 data-no-pill-drag="true"
                 onClick={() => setIsPillMinimized(true)}
                 className="w-6 h-6 rounded-lg bg-white/10 hover:bg-white/25 text-white/80 flex items-center justify-center"
-                title="最小化"
+                title={isJa ? '最小化' : 'Minimize'}
               >
                 <span className="material-symbols-rounded text-[14px]">close_fullscreen</span>
               </button>
@@ -5514,7 +5842,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                 data-no-pill-drag="true"
                 onClick={() => setIsPillHidden(true)}
                 className="w-6 h-6 rounded-lg bg-white/10 hover:bg-rose-500/40 text-white/80 hover:text-white flex items-center justify-center"
-                title="再生中でもピルを消す"
+                title={isJa ? 'プレイヤーを非表示' : 'Hide Player'}
               >
                 <span className="material-symbols-rounded text-[14px]">close</span>
               </button>
@@ -5555,7 +5883,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                     )}
                     {isBuffering && (
                       <span className="text-[10px] font-mono text-white/60 animate-pulse">
-                        読込中...
+                        {isJa ? '読込中...' : 'Buffering...'}
                       </span>
                     )}
                   </div>
@@ -5614,7 +5942,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
 
               {/* Right: Lyrics, EQ, Settings, Volume */}
               <div
-                className="flex items-center justify-end gap-1.5 flex-1"
+                className="flex items-center justify-end gap-1.5 flex-1 min-w-fit shrink-0"
                 data-no-pill-drag="true"
               >
                 <button
@@ -5625,14 +5953,14 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                       ? { backgroundColor: resolvedAccentHex, borderColor: resolvedAccentHex }
                       : undefined
                   }
-                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition flex items-center gap-1 border ${
+                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition flex items-center gap-1 border whitespace-nowrap shrink-0 ${
                     showLyricsDrawer || activeNav === 'lyrics'
                       ? 'text-white'
                       : 'bg-white/[0.08] border-white/15 text-white/85 hover:bg-white/15'
                   }`}
                 >
-                  <span className="material-symbols-rounded text-[15px]">translate</span>
-                  <span>歌詞・翻訳</span>
+                  <span className="material-symbols-rounded text-[15px] shrink-0">translate</span>
+                  <span className="whitespace-nowrap">{isJa ? '歌詞・翻訳' : 'Lyrics'}</span>
                 </button>
 
                 <button
@@ -5643,14 +5971,14 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                       ? { backgroundColor: resolvedAccentHex, borderColor: resolvedAccentHex }
                       : undefined
                   }
-                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition flex items-center gap-1 border ${
+                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition flex items-center gap-1 border whitespace-nowrap shrink-0 ${
                     activeNav === 'eq'
                       ? 'text-white'
                       : 'bg-white/[0.08] border-white/15 text-white/85 hover:bg-white/15'
                   }`}
                 >
-                  <span className="material-symbols-rounded text-[15px]">equalizer</span>
-                  <span>EQ</span>
+                  <span className="material-symbols-rounded text-[15px] shrink-0">equalizer</span>
+                  <span className="whitespace-nowrap">EQ</span>
                 </button>
 
                 <button
@@ -5661,14 +5989,14 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                       ? { backgroundColor: resolvedAccentHex, borderColor: resolvedAccentHex }
                       : undefined
                   }
-                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition flex items-center gap-1 border ${
+                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition flex items-center gap-1 border whitespace-nowrap shrink-0 ${
                     activeNav === 'settings'
                       ? 'text-white'
                       : 'bg-white/[0.08] border-white/15 text-white/85 hover:bg-white/15'
                   }`}
                 >
-                  <span className="material-symbols-rounded text-[15px]">tune</span>
-                  <span>設定</span>
+                  <span className="material-symbols-rounded text-[15px] shrink-0">tune</span>
+                  <span className="whitespace-nowrap">{isJa ? '設定' : 'Settings'}</span>
                 </button>
 
                 <div className="hidden xl:flex items-center gap-1.5 pl-1">

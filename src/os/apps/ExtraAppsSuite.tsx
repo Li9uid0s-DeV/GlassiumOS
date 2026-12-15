@@ -13,7 +13,7 @@ export interface ExtraAppMeta {
 }
 
 export const EXTRA_APPS_LIST: ExtraAppMeta[] = [
-  { id: 'paint', name: 'Spect Studio', nameJa: 'Spect Studio (お絵かき・制作)', icon: 'paint', category: 'utilities', parentApp: 'paint', description: 'GlasispectUI キャンバス描画・カラーピッカー・QRコード作成を統合した制作ツール。' },
+  { id: 'paint', name: 'Spect Studio', nameJa: 'Spect Studio', icon: 'paint', category: 'utilities', parentApp: 'paint', description: 'GlasispectUI キャンバス描画・カラーピッカー・QRコード作成を統合した制作ツール。' },
   { id: 'colorpicker', name: 'Color Mixer', nameJa: 'カラーピッカー', icon: 'Palette', category: 'utilities', parentApp: 'paint', description: 'RGB数値調整とHEXカラーコード出力。' },
   { id: 'qrcode', name: 'QR Generator', nameJa: 'QRコード作成', icon: 'Grid3x3', category: 'utilities', parentApp: 'paint', description: 'URLやテキストからQRマトリクスを生成。' },
   { id: 'pomodoro', name: 'Pomodoro Timer', nameJa: 'ポモドーロタイマー', icon: 'Clock', category: 'utilities', parentApp: 'clock', description: '25分集中と5分休憩のサイクルタイマー。' },
@@ -50,6 +50,8 @@ export const EXTRA_APPS_LIST: ExtraAppMeta[] = [
    ============================================================================ */
 
 export function PaintView() {
+  const { language } = useOS();
+  const isJa = language === 'ja';
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [color, setColor] = useState('#06b6d4');
   const [size, setSize] = useState(4);
@@ -130,17 +132,17 @@ export function PaintView() {
         </div>
         <div className="flex items-center gap-4 text-xs">
           <label className="flex items-center gap-2 text-white/70">
-            <span>線幅 {size}px</span>
+            <span>{isJa ? `線幅 ${size}px` : `Size ${size}px`}</span>
             <input type="range" min={1} max={32} value={size} onChange={(e) => setSize(Number(e.target.value))} className="w-24 accent-cyan-400" />
           </label>
           <button
             onClick={() => setTool(tool === 'eraser' ? 'brush' : 'eraser')}
             className={`px-3 py-1.5 transition ${tool === 'eraser' ? 'text-cyan-400 font-semibold border-b-2 border-cyan-400' : 'text-white/70 hover:text-white'}`}
           >
-            消しゴム
+            {isJa ? '消しゴム' : 'Eraser'}
           </button>
-          <button onClick={clearCanvas} className="px-3 py-1.5 text-white/70 hover:text-white">消去</button>
-          <button onClick={downloadImage} className="px-3.5 py-1.5 bg-cyan-500 text-black font-semibold">PNG保存</button>
+          <button onClick={clearCanvas} className="px-3 py-1.5 text-white/70 hover:text-white">{isJa ? '消去' : 'Clear'}</button>
+          <button onClick={downloadImage} className="px-3.5 py-1.5 bg-cyan-500 text-black font-semibold">{isJa ? 'PNG保存' : 'Save PNG'}</button>
         </div>
       </div>
       <div className="flex-1 flex items-center justify-center overflow-hidden bg-black/30">
@@ -160,6 +162,8 @@ export function PaintView() {
 }
 
 export function ColorPickerView() {
+  const { language } = useOS();
+  const isJa = language === 'ja';
   const [r, setR] = useState(6);
   const [g, setG] = useState(182);
   const [b, setB] = useState(212);
@@ -178,16 +182,16 @@ export function ColorPickerView() {
             onClick={() => { navigator.clipboard?.writeText(hex); setCopied(true); setTimeout(() => setCopied(false), 1500); }}
             className="mt-1 px-4 py-1.5 bg-cyan-500 text-black text-xs font-semibold"
           >
-            {copied ? 'コピー完了' : 'HEXをコピー'}
+            {copied ? (isJa ? 'コピー完了' : 'Copied') : (isJa ? 'HEXをコピー' : 'Copy HEX')}
           </button>
         </div>
       </div>
 
       <div className="space-y-5">
         {[
-          { label: 'Red (赤)', val: r, set: setR, color: 'accent-rose-500' },
-          { label: 'Green (緑)', val: g, set: setG, color: 'accent-emerald-500' },
-          { label: 'Blue (青)', val: b, set: setB, color: 'accent-sky-500' },
+          { label: isJa ? '赤' : 'Red', val: r, set: setR, color: 'accent-rose-500' },
+          { label: isJa ? '緑' : 'Green', val: g, set: setG, color: 'accent-emerald-500' },
+          { label: isJa ? '青' : 'Blue', val: b, set: setB, color: 'accent-sky-500' },
         ].map((ch) => (
           <div key={ch.label} className="space-y-1.5">
             <div className="flex justify-between text-xs">
@@ -203,6 +207,8 @@ export function ColorPickerView() {
 }
 
 export function QRCodeView() {
+  const { language } = useOS();
+  const isJa = language === 'ja';
   const [text, setText] = useState('https://glassium.os');
   const grid = useMemo(() => {
     const size = 15;
@@ -231,7 +237,7 @@ export function QRCodeView() {
       <input
         value={text}
         onChange={(e) => setText(e.target.value)}
-        placeholder="URL またはテキストを入力"
+        placeholder={isJa ? 'URL またはテキストを入力' : 'Enter URL or text'}
         className="w-full max-w-md bg-transparent border-b border-white/20 px-2 py-2 text-sm text-white outline-none focus:border-cyan-400"
       />
       <div className="p-4 bg-white">
@@ -249,11 +255,13 @@ export function QRCodeView() {
 }
 
 export function PomodoroView() {
+  const { language } = useOS();
+  const isJa = language === 'ja';
   const [mode, setMode] = useState<'work' | 'short' | 'long'>('work');
   const [secondsLeft, setSecondsLeft] = useState(25 * 60);
   const [running, setRunning] = useState(false);
   const [sessions, setSessions] = useState(0);
-  const [task, setTask] = useState('現在の集中タスク');
+  const [task, setTask] = useState(() => (language === 'ja' ? '現在の集中タスク' : 'Current Focus Task'));
 
   const durations = { work: 25 * 60, short: 5 * 60, long: 15 * 60 };
 
@@ -285,9 +293,9 @@ export function PomodoroView() {
     <div className="flex flex-col items-center justify-center py-8 gap-6">
       <div className="flex gap-6 border-b border-white/10 pb-2">
         {[
-          { id: 'work', label: '集中 25分' },
-          { id: 'short', label: '小休憩 5分' },
-          { id: 'long', label: '長休憩 15分' },
+          { id: 'work', label: isJa ? '集中 25分' : 'Focus 25m' },
+          { id: 'short', label: isJa ? '小休憩 5分' : 'Short Break 5m' },
+          { id: 'long', label: isJa ? '長休憩 15分' : 'Long Break 15m' },
         ].map((item) => (
           <button
             key={item.id}
@@ -316,22 +324,24 @@ export function PomodoroView() {
           onClick={() => setRunning(!running)}
           className="px-6 py-2 bg-cyan-500 text-black font-semibold text-xs hover:brightness-110 transition"
         >
-          {running ? '一時停止' : '開始'}
+          {running ? (isJa ? '一時停止' : 'Pause') : (isJa ? '開始' : 'Start')}
         </button>
         <button
           onClick={() => { setRunning(false); setSecondsLeft(durations[mode]); }}
           className="px-4 py-2 text-white/70 hover:text-white text-xs transition"
         >
-          リセット
+          {isJa ? 'リセット' : 'Reset'}
         </button>
       </div>
 
-      <div className="text-xs text-white/50">完了サイクル数: <span className="text-cyan-400 font-mono font-bold">{sessions}</span></div>
+      <div className="text-xs text-white/50">{isJa ? '完了サイクル数:' : 'Completed sessions:'} <span className="text-cyan-400 font-mono font-bold">{sessions}</span></div>
     </div>
   );
 }
 
 export function UnitConverterView() {
+  const { language } = useOS();
+  const isJa = language === 'ja';
   const [cat, setCat] = useState<'length' | 'weight' | 'temp' | 'data'>('length');
   const [val, setVal] = useState('1');
   const num = parseFloat(val) || 0;
@@ -339,44 +349,44 @@ export function UnitConverterView() {
   const results = useMemo(() => {
     if (cat === 'length') {
       return [
-        { label: 'メートル (m)', value: num.toFixed(4) },
-        { label: 'キロメートル (km)', value: (num / 1000).toFixed(6) },
-        { label: 'センチメートル (cm)', value: (num * 100).toFixed(2) },
-        { label: 'インチ (in)', value: (num * 39.3701).toFixed(3) },
-        { label: 'フィート (ft)', value: (num * 3.28084).toFixed(3) },
+        { label: isJa ? 'メートル' : 'Meters (m)', value: `${num.toFixed(4)} m` },
+        { label: isJa ? 'キロメートル' : 'Kilometers (km)', value: `${(num / 1000).toFixed(6)} km` },
+        { label: isJa ? 'センチメートル' : 'Centimeters (cm)', value: `${(num * 100).toFixed(2)} cm` },
+        { label: isJa ? 'インチ' : 'Inches (in)', value: `${(num * 39.3701).toFixed(3)} in` },
+        { label: isJa ? 'フィート' : 'Feet (ft)', value: `${(num * 3.28084).toFixed(3)} ft` },
       ];
     }
     if (cat === 'weight') {
       return [
-        { label: 'キログラム (kg)', value: num.toFixed(3) },
-        { label: 'グラム (g)', value: (num * 1000).toFixed(1) },
-        { label: 'ポンド (lb)', value: (num * 2.20462).toFixed(3) },
-        { label: 'オンス (oz)', value: (num * 35.274).toFixed(2) },
+        { label: isJa ? 'キログラム' : 'Kilograms (kg)', value: `${num.toFixed(3)} kg` },
+        { label: isJa ? 'グラム' : 'Grams (g)', value: `${(num * 1000).toFixed(1)} g` },
+        { label: isJa ? 'ポンド' : 'Pounds (lb)', value: `${(num * 2.20462).toFixed(3)} lb` },
+        { label: isJa ? 'オンス' : 'Ounces (oz)', value: `${(num * 35.274).toFixed(2)} oz` },
       ];
     }
     if (cat === 'temp') {
       return [
-        { label: '摂氏 (°C)', value: num.toFixed(2) },
-        { label: '華氏 (°F)', value: ((num * 9) / 5 + 32).toFixed(2) },
-        { label: '絶対温度 (K)', value: (num + 273.15).toFixed(2) },
+        { label: isJa ? '摂氏' : 'Celsius', value: `${num.toFixed(2)} °C` },
+        { label: isJa ? '華氏' : 'Fahrenheit', value: `${((num * 9) / 5 + 32).toFixed(2)} °F` },
+        { label: isJa ? '絶対温度' : 'Kelvin', value: `${(num + 273.15).toFixed(2)} K` },
       ];
     }
     return [
-      { label: 'メガバイト (MB)', value: num.toFixed(2) },
-      { label: 'キロバイト (KB)', value: (num * 1024).toFixed(0) },
-      { label: 'ギガバイト (GB)', value: (num / 1024).toFixed(4) },
-      { label: 'テラバイト (TB)', value: (num / (1024 * 1024)).toFixed(6) },
+      { label: isJa ? 'メガバイト' : 'Megabytes', value: `${num.toFixed(2)} MB` },
+      { label: isJa ? 'キロバイト' : 'Kilobytes', value: `${(num * 1024).toFixed(0)} KB` },
+      { label: isJa ? 'ギガバイト' : 'Gigabytes', value: `${(num / 1024).toFixed(4)} GB` },
+      { label: isJa ? 'テラバイト' : 'Terabytes', value: `${(num / (1024 * 1024)).toFixed(6)} TB` },
     ];
-  }, [cat, num]);
+  }, [cat, num, isJa]);
 
   return (
     <div className="flex flex-col gap-5">
       <div className="flex gap-5 border-b border-white/10 pb-2.5">
         {[
-          { id: 'length', label: '長さ (m)' },
-          { id: 'weight', label: '重さ (kg)' },
-          { id: 'temp', label: '温度 (°C)' },
-          { id: 'data', label: '容量 (MB)' },
+          { id: 'length', label: isJa ? '長さ' : 'Length' },
+          { id: 'weight', label: isJa ? '重さ' : 'Weight' },
+          { id: 'temp', label: isJa ? '温度' : 'Temperature' },
+          { id: 'data', label: isJa ? 'データ容量' : 'Data' },
         ].map((c) => (
           <button
             key={c.id}
@@ -389,7 +399,7 @@ export function UnitConverterView() {
       </div>
 
       <div>
-        <label className="text-xs text-white/50 block mb-1">基準値</label>
+        <label className="text-xs text-white/50 block mb-1">{isJa ? '基準値' : 'Base Value'}</label>
         <input
           type="number"
           value={val}
@@ -411,6 +421,8 @@ export function UnitConverterView() {
 }
 
 export function BmiView() {
+  const { language } = useOS();
+  const isJa = language === 'ja';
   const [height, setHeight] = useState(170);
   const [weight, setWeight] = useState(62);
   const hMeters = height / 100;
@@ -421,24 +433,24 @@ export function BmiView() {
     <div className="flex flex-col gap-6 py-2">
       <div className="space-y-4">
         <div>
-          <div className="flex justify-between text-xs mb-1"><span>身長</span><span className="font-mono text-cyan-400">{height} cm</span></div>
+          <div className="flex justify-between text-xs mb-1"><span>{isJa ? '身長' : 'Height'}</span><span className="font-mono text-cyan-400">{height} cm</span></div>
           <input type="range" min={130} max={210} value={height} onChange={(e) => setHeight(Number(e.target.value))} className="w-full accent-cyan-400" />
         </div>
         <div>
-          <div className="flex justify-between text-xs mb-1"><span>体重</span><span className="font-mono text-cyan-400">{weight} kg</span></div>
+          <div className="flex justify-between text-xs mb-1"><span>{isJa ? '体重' : 'Weight'}</span><span className="font-mono text-cyan-400">{weight} kg</span></div>
           <input type="range" min={35} max={140} value={weight} onChange={(e) => setWeight(Number(e.target.value))} className="w-full accent-cyan-400" />
         </div>
       </div>
       <div className="divide-y divide-white/[0.08] border-t border-white/[0.08]">
         <div className="flex items-center justify-between py-4">
           <div>
-            <div className="text-xs text-white/60">BMI 指数</div>
-            <div className="text-[11px] text-white/40">{bmi < 18.5 ? '低体重' : bmi < 25 ? '普通体重' : '肥満傾向'}</div>
+            <div className="text-xs text-white/60">{isJa ? 'BMI 指数' : 'BMI Index'}</div>
+            <div className="text-[11px] text-white/40">{bmi < 18.5 ? (isJa ? '低体重' : 'Underweight') : bmi < 25 ? (isJa ? '普通体重' : 'Normal') : (isJa ? '肥満傾向' : 'Overweight')}</div>
           </div>
           <div className="text-2xl font-mono font-bold text-cyan-400">{bmi.toFixed(1)}</div>
         </div>
         <div className="flex items-center justify-between py-4">
-          <div className="text-xs text-white/60">標準体重 (BMI 22)</div>
+          <div className="text-xs text-white/60">{isJa ? '標準体重' : 'Ideal Weight'}</div>
           <div className="text-2xl font-mono font-bold text-emerald-400">{ideal.toFixed(1)} kg</div>
         </div>
       </div>
@@ -447,10 +459,12 @@ export function BmiView() {
 }
 
 export function ExpenseView() {
+  const { language } = useOS();
+  const isJa = language === 'ja';
   const [records, setRecords] = useState([
-    { id: '1', title: '昼食', amount: -1200 },
-    { id: '2', title: '書籍購入', amount: -3400 },
-    { id: '3', title: '売上入金', amount: 45000 },
+    { id: '1', title: language === 'ja' ? '昼食' : 'Lunch', amount: -1200 },
+    { id: '2', title: language === 'ja' ? '書籍購入' : 'Books', amount: -3400 },
+    { id: '3', title: language === 'ja' ? '売上入金' : 'Income', amount: 45000 },
   ]);
   const [title, setTitle] = useState('');
   const [amount, setAmount] = useState('');
@@ -468,15 +482,15 @@ export function ExpenseView() {
   return (
     <div className="flex flex-col gap-5">
       <div className="flex items-baseline justify-between pb-3 border-b border-white/[0.08]">
-        <span className="text-xs text-white/60">収支合計</span>
+        <span className="text-xs text-white/60">{isJa ? '収支合計' : 'Total Balance'}</span>
         <span className={`text-2xl font-mono font-bold ${total >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
           ¥{total.toLocaleString()}
         </span>
       </div>
       <div className="flex gap-3">
-        <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="項目名" className="flex-1 bg-transparent border-b border-white/20 py-1.5 text-xs outline-none" />
-        <input value={amount} onChange={(e) => setAmount(e.target.value)} type="number" placeholder="金額 (支出はマイナス)" className="w-40 bg-transparent border-b border-white/20 py-1.5 text-xs outline-none" />
-        <button onClick={add} className="px-4 py-1.5 bg-cyan-500 text-black text-xs font-semibold">追加</button>
+        <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder={isJa ? '項目名' : 'Item'} className="flex-1 bg-transparent border-b border-white/20 py-1.5 text-xs outline-none" />
+        <input value={amount} onChange={(e) => setAmount(e.target.value)} type="number" placeholder={isJa ? '金額 (支出はマイナス)' : 'Amount (negative for expense)'} className="w-40 bg-transparent border-b border-white/20 py-1.5 text-xs outline-none" />
+        <button onClick={add} className="px-4 py-1.5 bg-cyan-500 text-black text-xs font-semibold">{isJa ? '追加' : 'Add'}</button>
       </div>
       <div className="divide-y divide-white/[0.08]">
         {records.map((r) => (
@@ -493,10 +507,12 @@ export function ExpenseView() {
 }
 
 export function KanbanView() {
+  const { language } = useOS();
+  const isJa = language === 'ja';
   const [items, setItems] = useState<{ id: string; text: string; col: 'todo' | 'doing' | 'done' }[]>([
-    { id: '1', text: 'UIレイアウト確認', col: 'todo' },
-    { id: '2', text: 'AI統合モジュール検証', col: 'doing' },
-    { id: '3', text: '多言語設定の反映', col: 'done' },
+    { id: '1', text: language === 'ja' ? 'UIレイアウト確認' : 'Review UI layout', col: 'todo' },
+    { id: '2', text: language === 'ja' ? 'AI統合モジュール検証' : 'Verify AI integration module', col: 'doing' },
+    { id: '3', text: language === 'ja' ? '表示言語の反映' : 'Apply language settings', col: 'done' },
   ]);
   const [newText, setNewText] = useState('');
   const [aiLoading, setAiLoading] = useState(false);
@@ -512,7 +528,9 @@ export function KanbanView() {
     setAiLoading(true);
     try {
       const res = await requestAIChat({
-        message: `目標「${newText}」を実行するための具体的な短いタスクを3つ、改行区切りで出力してください。余計な説明は省いてください。`,
+        message: isJa
+          ? `目標「${newText}」を実行するための具体的な短いタスクを3つ、改行区切りで出力してください。余計な説明は省いてください。`
+          : `Output 3 short actionable tasks to achieve the goal "${newText}", one per line without extra commentary.`,
       });
       const lines = res.reply
         .split('\n')
@@ -536,9 +554,9 @@ export function KanbanView() {
   };
 
   const cols: { key: 'todo' | 'doing' | 'done'; title: string }[] = [
-    { key: 'todo', title: '未着手' },
-    { key: 'doing', title: '進行中' },
-    { key: 'done', title: '完了' },
+    { key: 'todo', title: isJa ? '未着手' : 'To Do' },
+    { key: 'doing', title: isJa ? '進行中' : 'In Progress' },
+    { key: 'done', title: isJa ? '完了' : 'Done' },
   ];
 
   return (
@@ -548,12 +566,12 @@ export function KanbanView() {
           value={newText}
           onChange={(e) => setNewText(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && addCard()}
-          placeholder="タスクまたは目標を入力..."
+          placeholder={isJa ? 'タスクまたは目標を入力...' : 'Enter a task or goal...'}
           className="flex-1 bg-transparent border-b border-white/20 py-1.5 text-xs outline-none focus:border-cyan-400"
         />
-        <button onClick={addCard} className="px-4 py-1.5 bg-cyan-500 text-black text-xs font-semibold">追加</button>
+        <button onClick={addCard} className="px-4 py-1.5 bg-cyan-500 text-black text-xs font-semibold">{isJa ? '追加' : 'Add'}</button>
         <button onClick={askAiBreakdown} disabled={aiLoading} className="px-3 py-1.5 text-cyan-400 hover:text-cyan-300 text-xs font-medium">
-          {aiLoading ? 'AI分解中...' : 'AIでサブタスク分解'}
+          {aiLoading ? (isJa ? 'AI分解中...' : 'Splitting...') : (isJa ? 'AIでサブタスク分解' : 'Split with AI')}
         </button>
       </div>
       <div className="grid grid-cols-3 divide-x divide-white/[0.08] flex-1 min-h-0">
@@ -565,9 +583,9 @@ export function KanbanView() {
                 <div key={card.id} className="py-3 text-xs space-y-2">
                   <div>{card.text}</div>
                   <div className="flex gap-3 text-[11px] text-white/50">
-                    {c.key !== 'todo' && <button onClick={() => moveCard(card.id, 'todo')} className="hover:text-white">未着手へ</button>}
-                    {c.key !== 'doing' && <button onClick={() => moveCard(card.id, 'doing')} className="hover:text-cyan-400">進行中へ</button>}
-                    {c.key !== 'done' && <button onClick={() => moveCard(card.id, 'done')} className="hover:text-emerald-400">完了へ</button>}
+                    {c.key !== 'todo' && <button onClick={() => moveCard(card.id, 'todo')} className="hover:text-white">{isJa ? '未着手へ' : 'To Do'}</button>}
+                    {c.key !== 'doing' && <button onClick={() => moveCard(card.id, 'doing')} className="hover:text-cyan-400">{isJa ? '進行中へ' : 'In Progress'}</button>}
+                    {c.key !== 'done' && <button onClick={() => moveCard(card.id, 'done')} className="hover:text-emerald-400">{isJa ? '完了へ' : 'Done'}</button>}
                   </div>
                 </div>
               ))}
@@ -580,12 +598,14 @@ export function KanbanView() {
 }
 
 export function HabitView() {
-  const days = ['月', '火', '水', '木', '金', '土', '日'];
+  const { language } = useOS();
+  const isJa = language === 'ja';
+  const days = isJa ? ['月', '火', '水', '木', '金', '土', '日'] : ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
   const [habits, setHabits] = useState([
-    { name: '運動・ストレッチ', checks: [true, true, false, true, true, false, false] },
-    { name: '技術学習 1時間', checks: [true, true, true, true, false, true, false] },
-    { name: '読書', checks: [false, true, true, false, true, true, true] },
-    { name: '水分補給 2L', checks: [true, true, true, true, true, true, false] },
+    { name: language === 'ja' ? '運動・ストレッチ' : 'Exercise & Stretch', checks: [true, true, false, true, true, false, false] },
+    { name: language === 'ja' ? '技術学習 1時間' : '1h Study', checks: [true, true, true, true, false, true, false] },
+    { name: language === 'ja' ? '読書' : 'Reading', checks: [false, true, true, false, true, true, true] },
+    { name: language === 'ja' ? '水分補給 2L' : 'Drink 2L Water', checks: [true, true, true, true, true, true, false] },
   ]);
 
   const toggle = (hIdx: number, dIdx: number) => {
@@ -601,7 +621,7 @@ export function HabitView() {
       <table className="w-full text-left text-xs border-collapse">
         <thead>
           <tr className="border-b border-white/10 text-white/60">
-            <th className="py-2.5">項目</th>
+            <th className="py-2.5">{isJa ? '項目' : 'Habit'}</th>
             {days.map((d) => <th key={d} className="py-2.5 text-center">{d}</th>)}
           </tr>
         </thead>
@@ -628,9 +648,11 @@ export function HabitView() {
 }
 
 export function WhiteboardView() {
+  const { language } = useOS();
+  const isJa = language === 'ja';
   const [notes, setNotes] = useState([
-    { id: '1', text: 'UIの余白と直線のバランスを調整する' },
-    { id: '2', text: 'キーボードショートカット一覧を整備する' },
+    { id: '1', text: language === 'ja' ? 'UIの余白と直線のバランスを調整する' : 'Refine UI spacing and alignment' },
+    { id: '2', text: language === 'ja' ? 'キーボードショートカット一覧を整備する' : 'Organize keyboard shortcuts list' },
   ]);
   const [input, setInput] = useState('');
 
@@ -643,14 +665,14 @@ export function WhiteboardView() {
   return (
     <div className="flex flex-col gap-4">
       <div className="flex gap-3 pb-3 border-b border-white/[0.08]">
-        <input value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} placeholder="メモを入力..." className="flex-1 bg-transparent border-b border-white/20 py-1.5 text-xs outline-none" />
-        <button onClick={add} className="px-4 py-1.5 bg-cyan-500 text-black text-xs font-semibold">追加</button>
+        <input value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} placeholder={isJa ? 'メモを入力...' : 'Enter a note...'} className="flex-1 bg-transparent border-b border-white/20 py-1.5 text-xs outline-none" />
+        <button onClick={add} className="px-4 py-1.5 bg-cyan-500 text-black text-xs font-semibold">{isJa ? '追加' : 'Add'}</button>
       </div>
       <div className="divide-y divide-white/[0.08]">
         {notes.map((n) => (
           <div key={n.id} className="py-3.5 flex items-center justify-between gap-4">
             <span className="text-xs leading-relaxed">{n.text}</span>
-            <button onClick={() => setNotes((prev) => prev.filter((x) => x.id !== n.id))} className="text-xs text-white/40 hover:text-rose-400">削除</button>
+            <button onClick={() => setNotes((prev) => prev.filter((x) => x.id !== n.id))} className="text-xs text-white/40 hover:text-rose-400">{isJa ? '削除' : 'Delete'}</button>
           </div>
         ))}
       </div>
@@ -659,6 +681,8 @@ export function WhiteboardView() {
 }
 
 export function JsonFormatView() {
+  const { language } = useOS();
+  const isJa = language === 'ja';
   const [input, setInput] = useState('{"os":"GlassiumOS","version":5.0,"edition":"Minimal"}');
   const [error, setError] = useState<string | null>(null);
 
@@ -668,7 +692,7 @@ export function JsonFormatView() {
       setInput(JSON.stringify(parsed, null, spaces));
       setError(null);
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : '構文エラー');
+      setError(e instanceof Error ? e.message : (isJa ? '構文エラー' : 'Syntax error'));
     }
   };
 
@@ -676,10 +700,10 @@ export function JsonFormatView() {
     <div className="flex h-full w-full flex-col gap-3">
       <div className="flex items-center justify-between pb-2.5 border-b border-white/[0.08]">
         <div className="flex gap-4">
-          <button onClick={() => format(2)} className="px-3.5 py-1 bg-cyan-500 text-black text-xs font-semibold">整形 (2スペース)</button>
-          <button onClick={() => format(0)} className="px-3 py-1 text-white/70 hover:text-white text-xs">1行化</button>
+          <button onClick={() => format(2)} className="px-3.5 py-1 bg-cyan-500 text-black text-xs font-semibold">{isJa ? '整形 (2スペース)' : 'Format (2 spaces)'}</button>
+          <button onClick={() => format(0)} className="px-3 py-1 text-white/70 hover:text-white text-xs">{isJa ? '1行化' : 'Minify'}</button>
         </div>
-        {error ? <span className="text-xs text-rose-400">{error}</span> : <span className="text-xs text-emerald-400">有効なJSON</span>}
+        {error ? <span className="text-xs text-rose-400">{error}</span> : <span className="text-xs text-emerald-400">{isJa ? '有効なJSON' : 'Valid JSON'}</span>}
       </div>
       <textarea
         value={input}
@@ -691,9 +715,11 @@ export function JsonFormatView() {
 }
 
 export function RegexView() {
+  const { language } = useOS();
+  const isJa = language === 'ja';
   const [pattern, setPattern] = useState('\\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}\\b');
   const [flags, setFlags] = useState('g');
-  const [sample, setSample] = useState('連絡先: info@glassium.os または dev@example.com');
+  const [sample, setSample] = useState(() => (language === 'ja' ? '連絡先: info@glassium.os または dev@example.com' : 'Contact: info@glassium.os or dev@example.com'));
 
   const matches = useMemo(() => {
     try {
@@ -710,7 +736,7 @@ export function RegexView() {
         <input
           value={pattern}
           onChange={(e) => setPattern(e.target.value)}
-          placeholder="正規表現パターン"
+          placeholder={isJa ? '正規表現パターン' : 'Regex pattern'}
           className="flex-1 bg-transparent border-b border-white/20 py-1.5 font-mono text-xs text-cyan-300 outline-none"
         />
         <input
@@ -727,7 +753,7 @@ export function RegexView() {
         className="w-full bg-transparent border-b border-white/[0.08] py-2 text-xs font-mono outline-none"
       />
       <div className="space-y-1">
-        <div className="text-xs text-white/50">一致結果 ({matches.length}件)</div>
+        <div className="text-xs text-white/50">{isJa ? `一致結果 (${matches.length}件)` : `Matches (${matches.length})`}</div>
         <div className="divide-y divide-white/[0.06] font-mono text-xs text-cyan-400">
           {matches.map((m, i) => <div key={i} className="py-1.5">{m}</div>)}
         </div>
@@ -737,6 +763,8 @@ export function RegexView() {
 }
 
 export function Base64MorseView() {
+  const { language } = useOS();
+  const isJa = language === 'ja';
   const [raw, setRaw] = useState('GlassiumOS 5.0');
   const encodedB64 = useMemo(() => {
     try {
@@ -758,7 +786,7 @@ export function Base64MorseView() {
   return (
     <div className="flex flex-col divide-y divide-white/[0.08]">
       <div className="pb-4">
-        <div className="text-xs text-white/50 mb-1.5">入力テキスト</div>
+        <div className="text-xs text-white/50 mb-1.5">{isJa ? '入力テキスト' : 'Input Text'}</div>
         <input value={raw} onChange={(e) => setRaw(e.target.value)} className="w-full bg-transparent border-b border-white/20 py-1.5 text-xs font-mono outline-none" />
       </div>
       <div className="py-4">
@@ -766,11 +794,11 @@ export function Base64MorseView() {
         <div className="font-mono text-xs text-cyan-400 break-all select-all">{encodedB64}</div>
       </div>
       <div className="py-4">
-        <div className="text-xs text-white/50 mb-1">URL エンコード</div>
+        <div className="text-xs text-white/50 mb-1">{isJa ? 'URL エンコード' : 'URL Encoded'}</div>
         <div className="font-mono text-xs text-emerald-400 break-all select-all">{encodeURIComponent(raw)}</div>
       </div>
       <div className="pt-4">
-        <div className="text-xs text-white/50 mb-1">モールス符号</div>
+        <div className="text-xs text-white/50 mb-1">{isJa ? 'モールス符号' : 'Morse Code'}</div>
         <div className="font-mono text-sm tracking-widest text-amber-300 break-all">{morse || '-'}</div>
       </div>
     </div>
@@ -778,6 +806,8 @@ export function Base64MorseView() {
 }
 
 export function PassGenView() {
+  const { language } = useOS();
+  const isJa = language === 'ja';
   const [length, setLength] = useState(16);
   const [useUpper, setUseUpper] = useState(true);
   const [useNumbers, setUseNumbers] = useState(true);
@@ -804,25 +834,27 @@ export function PassGenView() {
           onClick={() => { navigator.clipboard?.writeText(password); setCopied(true); setTimeout(() => setCopied(false), 1500); }}
           className="px-4 py-1.5 bg-cyan-500 text-black text-xs font-semibold shrink-0"
         >
-          {copied ? 'コピー完了' : 'コピー'}
+          {copied ? (isJa ? 'コピー完了' : 'Copied') : (isJa ? 'コピー' : 'Copy')}
         </button>
       </div>
       <div className="divide-y divide-white/[0.08] text-xs">
         <div className="py-3">
-          <div className="flex justify-between mb-1.5"><span>文字数</span><span className="font-mono text-cyan-400">{length}</span></div>
+          <div className="flex justify-between mb-1.5"><span>{isJa ? '文字数' : 'Length'}</span><span className="font-mono text-cyan-400">{length}</span></div>
           <input type="range" min={8} max={48} value={length} onChange={(e) => setLength(Number(e.target.value))} className="w-full accent-cyan-400" />
         </div>
-        <label className="flex items-center justify-between py-3"><span>大文字 (A-Z)</span><input type="checkbox" checked={useUpper} onChange={(e) => setUseUpper(e.target.checked)} className="accent-cyan-400" /></label>
-        <label className="flex items-center justify-between py-3"><span>数字 (0-9)</span><input type="checkbox" checked={useNumbers} onChange={(e) => setUseNumbers(e.target.checked)} className="accent-cyan-400" /></label>
-        <label className="flex items-center justify-between py-3"><span>記号 (!@#$)</span><input type="checkbox" checked={useSymbols} onChange={(e) => setUseSymbols(e.target.checked)} className="accent-cyan-400" /></label>
+        <label className="flex items-center justify-between py-3"><span>{isJa ? '大文字 A-Z' : 'Uppercase A-Z'}</span><input type="checkbox" checked={useUpper} onChange={(e) => setUseUpper(e.target.checked)} className="accent-cyan-400" /></label>
+        <label className="flex items-center justify-between py-3"><span>{isJa ? '数字 0-9' : 'Numbers 0-9'}</span><input type="checkbox" checked={useNumbers} onChange={(e) => setUseNumbers(e.target.checked)} className="accent-cyan-400" /></label>
+        <label className="flex items-center justify-between py-3"><span>{isJa ? '記号 !@#$' : 'Symbols !@#$'}</span><input type="checkbox" checked={useSymbols} onChange={(e) => setUseSymbols(e.target.checked)} className="accent-cyan-400" /></label>
       </div>
     </div>
   );
 }
 
 export function WordCountDiffView() {
-  const [text, setText] = useState('GlassiumOS 5 は、十分な余白とシンプルな直線で構成されたインターフェースです。');
-  const [compareText, setCompareText] = useState('GlassiumOS 5 は、余白と直線のみを用いた明快なインターフェースです。');
+  const { language } = useOS();
+  const isJa = language === 'ja';
+  const [text, setText] = useState(() => (language === 'ja' ? 'GlassiumOS 5 は、十分な余白とシンプルな直線で構成されたインターフェースです。' : 'GlassiumOS 5 features generous spacing and clean geometric lines.'));
+  const [compareText, setCompareText] = useState(() => (language === 'ja' ? 'GlassiumOS 5 は、余白と直線のみを用いた明快なインターフェースです。' : 'GlassiumOS 5 offers crisp lines and minimal spacing.'));
   const [showDiff, setShowDiff] = useState(false);
 
   const chars = text.length;
@@ -834,13 +866,13 @@ export function WordCountDiffView() {
     <div className="flex h-full w-full flex-col gap-4">
       <div className="flex items-center justify-between pb-3 border-b border-white/[0.08]">
         <div className="flex gap-6 text-xs">
-          <span>文字数: <strong className="font-mono text-cyan-400">{chars}</strong></span>
-          <span>空白除外: <strong className="font-mono text-cyan-400">{noSpace}</strong></span>
-          <span>単語数: <strong className="font-mono text-cyan-400">{words}</strong></span>
-          <span>行数: <strong className="font-mono text-cyan-400">{lines}</strong></span>
+          <span>{isJa ? '文字数:' : 'Chars:'} <strong className="font-mono text-cyan-400">{chars}</strong></span>
+          <span>{isJa ? '空白除外:' : 'No spaces:'} <strong className="font-mono text-cyan-400">{noSpace}</strong></span>
+          <span>{isJa ? '単語数:' : 'Words:'} <strong className="font-mono text-cyan-400">{words}</strong></span>
+          <span>{isJa ? '行数:' : 'Lines:'} <strong className="font-mono text-cyan-400">{lines}</strong></span>
         </div>
         <button onClick={() => setShowDiff(!showDiff)} className="text-xs text-cyan-400 hover:underline">
-          {showDiff ? '文字数解析へ戻る' : 'テキスト差分比較を表示'}
+          {showDiff ? (isJa ? '文字数解析へ戻る' : 'Back to Counter') : (isJa ? 'テキスト差分比較を表示' : 'Compare Text Diff')}
         </button>
       </div>
 
@@ -848,14 +880,14 @@ export function WordCountDiffView() {
         <textarea
           value={text}
           onChange={(e) => setText(e.target.value)}
-          placeholder="解析するテキストを入力..."
+          placeholder={isJa ? '解析するテキストを入力...' : 'Enter text to analyze...'}
           className="flex-1 bg-transparent py-2 text-xs leading-relaxed outline-none resize-none"
         />
       ) : (
         <div className="flex-1 flex flex-col gap-4 overflow-y-auto">
           <div className="grid grid-cols-2 gap-4 border-b border-white/[0.08] pb-3">
-            <textarea value={text} onChange={(e) => setText(e.target.value)} rows={4} className="bg-transparent text-xs font-mono outline-none" placeholder="元のテキスト" />
-            <textarea value={compareText} onChange={(e) => setCompareText(e.target.value)} rows={4} className="bg-transparent text-xs font-mono outline-none" placeholder="比較するテキスト" />
+            <textarea value={text} onChange={(e) => setText(e.target.value)} rows={4} className="bg-transparent text-xs font-mono outline-none" placeholder={isJa ? '元のテキスト' : 'Original text'} />
+            <textarea value={compareText} onChange={(e) => setCompareText(e.target.value)} rows={4} className="bg-transparent text-xs font-mono outline-none" placeholder={isJa ? '比較するテキスト' : 'Comparison text'} />
           </div>
           <div className="divide-y divide-white/[0.06] font-mono text-xs">
             {Array.from({ length: Math.max(text.split('\n').length, compareText.split('\n').length) }).map((_, i) => {
@@ -875,6 +907,8 @@ export function WordCountDiffView() {
 }
 
 export function DrumPadTunerView() {
+  const { language } = useOS();
+  const isJa = language === 'ja';
   const [freq, setFreq] = useState(440);
   const [wave, setWave] = useState<OscillatorType>('sine');
   const [playing, setPlaying] = useState(false);
@@ -943,7 +977,7 @@ export function DrumPadTunerView() {
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 gap-8 py-4 divide-y md:divide-y-0 md:divide-x divide-white/[0.08]">
       <div className="space-y-3">
-        <div className="text-xs font-bold text-cyan-400">808 ドラムパッド</div>
+        <div className="text-xs font-bold text-cyan-400">{isJa ? '808 ドラムパッド' : '808 Drum Pad'}</div>
         <div className="grid grid-cols-3 gap-2">
           {pads.map((p) => (
             <button
@@ -959,7 +993,7 @@ export function DrumPadTunerView() {
       </div>
 
       <div className="md:pl-8 flex flex-col justify-center gap-5">
-        <div className="text-xs font-bold text-cyan-400">周波数ジェネレーター</div>
+        <div className="text-xs font-bold text-cyan-400">{isJa ? '周波数ジェネレーター' : 'Tone Generator'}</div>
         <div className="text-4xl font-mono font-bold">{freq} Hz</div>
         <input type="range" min={80} max={1200} value={freq} onChange={(e) => setFreq(Number(e.target.value))} className="w-full accent-cyan-400" />
         <div className="flex gap-3">
@@ -968,7 +1002,7 @@ export function DrumPadTunerView() {
           ))}
         </div>
         <button onClick={toggleTone} className={`w-fit px-5 py-2 text-xs font-semibold ${playing ? 'bg-rose-500 text-white' : 'bg-cyan-500 text-black'}`}>
-          {playing ? '発振停止' : '発振開始'}
+          {playing ? (isJa ? '発振停止' : 'Stop Tone') : (isJa ? '発振開始' : 'Start Tone')}
         </button>
       </div>
     </div>
@@ -976,6 +1010,8 @@ export function DrumPadTunerView() {
 }
 
 export function PuzzleGamesView({ initialGame = 'minesweeper' }: { initialGame?: string }) {
+  const { language } = useOS();
+  const isJa = language === 'ja';
   const [tab, setTab] = useState<'minesweeper' | 'tictactoe' | 'memory' | 'typing' | 'sudoku'>(
     (['minesweeper', 'tictactoe', 'memory', 'typing', 'sudoku'].includes(initialGame) ? initialGame : 'minesweeper') as 'minesweeper'
   );
@@ -1040,11 +1076,11 @@ export function PuzzleGamesView({ initialGame = 'minesweeper' }: { initialGame?:
     <div className="flex h-full w-full flex-col gap-5">
       <div className="flex gap-6 border-b border-white/[0.08] pb-2.5">
         {[
-          { id: 'minesweeper', label: 'マインスイーパー' },
-          { id: 'tictactoe', label: '〇×ゲーム' },
-          { id: 'memory', label: '神経衰弱' },
-          { id: 'typing', label: 'タイピング練習' },
-          { id: 'sudoku', label: 'ナンプレ' },
+          { id: 'minesweeper', label: isJa ? 'マインスイーパー' : 'Minesweeper' },
+          { id: 'tictactoe', label: isJa ? '〇×ゲーム' : 'Tic-Tac-Toe' },
+          { id: 'memory', label: isJa ? '神経衰弱' : 'Memory' },
+          { id: 'typing', label: isJa ? 'タイピング練習' : 'Typing' },
+          { id: 'sudoku', label: isJa ? 'ナンプレ' : 'Sudoku' },
         ].map((t) => (
           <button
             key={t.id}
@@ -1060,8 +1096,8 @@ export function PuzzleGamesView({ initialGame = 'minesweeper' }: { initialGame?:
         {tab === 'minesweeper' && (
           <div className="flex flex-col items-center gap-4">
             <div className="flex items-center justify-between w-64 text-xs">
-              <span>{mineOver ? 'ゲームオーバー' : '地雷を避けてマスを開く'}</span>
-              <button onClick={() => { setBoard(createBoard()); setMineOver(false); }} className="text-cyan-400 font-semibold">リセット</button>
+              <span>{mineOver ? (isJa ? 'ゲームオーバー' : 'Game Over') : (isJa ? '地雷を避けてマスを開く' : 'Uncover safe tiles')}</span>
+              <button onClick={() => { setBoard(createBoard()); setMineOver(false); }} className="text-cyan-400 font-semibold">{isJa ? 'リセット' : 'Reset'}</button>
             </div>
             <div className="grid grid-cols-8 gap-1">
               {board.map((cell, i) => (
@@ -1087,7 +1123,7 @@ export function PuzzleGamesView({ initialGame = 'minesweeper' }: { initialGame?:
 
         {tab === 'tictactoe' && (
           <div className="flex flex-col items-center gap-4">
-            <div className="text-xs font-semibold text-cyan-400">{tttWinner ? `勝者: ${tttWinner}` : `手番: ${xTurn ? 'X' : 'O'}`}</div>
+            <div className="text-xs font-semibold text-cyan-400">{tttWinner ? (isJa ? `勝者: ${tttWinner}` : `Winner: ${tttWinner}`) : (isJa ? `手番: ${xTurn ? 'X' : 'O'}` : `Turn: ${xTurn ? 'X' : 'O'}`)}</div>
             <div className="grid grid-cols-3 gap-1.5">
               {ttt.map((v, i) => (
                 <button
@@ -1105,15 +1141,15 @@ export function PuzzleGamesView({ initialGame = 'minesweeper' }: { initialGame?:
                 </button>
               ))}
             </div>
-            <button onClick={() => { setTtt(Array(9).fill(null)); setXTurn(true); }} className="text-xs text-white/60 hover:text-white">リセット</button>
+            <button onClick={() => { setTtt(Array(9).fill(null)); setXTurn(true); }} className="text-xs text-white/60 hover:text-white">{isJa ? 'リセット' : 'Reset'}</button>
           </div>
         )}
 
         {tab === 'memory' && (
           <div className="flex flex-col items-center gap-4">
             <div className="flex justify-between w-56 text-xs">
-              <span>達成ペア: {matched.length / 2} / 8</span>
-              <button onClick={() => { setDeck([...symbols, ...symbols].sort(() => Math.random() - 0.5)); setMatched([]); setOpenCards([]); }} className="text-cyan-400">シャッフル</button>
+              <span>{isJa ? `達成ペア: ${matched.length / 2} / 8` : `Pairs: ${matched.length / 2} / 8`}</span>
+              <button onClick={() => { setDeck([...symbols, ...symbols].sort(() => Math.random() - 0.5)); setMatched([]); setOpenCards([]); }} className="text-cyan-400">{isJa ? 'シャッフル' : 'Shuffle'}</button>
             </div>
             <div className="grid grid-cols-4 gap-1.5">
               {deck.map((s, i) => {
@@ -1147,7 +1183,7 @@ export function PuzzleGamesView({ initialGame = 'minesweeper' }: { initialGame?:
         {tab === 'typing' && (
           <div className="flex flex-col items-center gap-5 w-full max-w-lg">
             <div className="text-xs text-white/60">
-              速度: <span className="font-mono font-bold text-cyan-400">{startTime ? Math.round(typed.length / 5 / Math.max(0.05, (Date.now() - startTime) / 60000)) : 0} WPM</span>
+              {isJa ? '速度:' : 'Speed:'} <span className="font-mono font-bold text-cyan-400">{startTime ? Math.round(typed.length / 5 / Math.max(0.05, (Date.now() - startTime) / 60000)) : 0} WPM</span>
             </div>
             <div className="w-full py-3 border-b border-white/10 font-mono text-sm">
               {phrases[pIdx].split('').map((c, i) => (
@@ -1164,7 +1200,7 @@ export function PuzzleGamesView({ initialGame = 'minesweeper' }: { initialGame?:
                   setTimeout(() => { setPIdx((pIdx + 1) % phrases.length); setTyped(''); setStartTime(null); }, 400);
                 }
               }}
-              placeholder="上のテキストを入力..."
+              placeholder={isJa ? '上のテキストを入力...' : 'Type the text above...'}
               className="w-full bg-transparent border-b border-white/20 py-2 font-mono text-sm outline-none focus:border-cyan-400"
             />
           </div>
@@ -1173,7 +1209,7 @@ export function PuzzleGamesView({ initialGame = 'minesweeper' }: { initialGame?:
         {tab === 'sudoku' && (
           <div className="flex flex-col items-center gap-4">
             <div className="text-xs text-cyan-400">
-              {JSON.stringify(sudoku) === JSON.stringify(solution) ? '正解です' : '各行・各列に1〜4を重複なく配置'}
+              {JSON.stringify(sudoku) === JSON.stringify(solution) ? (isJa ? '正解です' : 'Solved') : (isJa ? '各行・各列に1〜4を重複なく配置' : 'Fill each row & column with 1–4')}
             </div>
             <div className="grid grid-cols-4 gap-1.5">
               {sudoku.flatMap((row, r) =>
@@ -1196,6 +1232,8 @@ export function PuzzleGamesView({ initialGame = 'minesweeper' }: { initialGame?:
 }
 
 export function StudyReferenceHubApp({ initialTab = 'dictionary' }: { initialTab?: string }) {
+  const { language } = useOS();
+  const isJa = language === 'ja';
   const [tab, setTab] = useState<'dictionary' | 'periodic' | 'flashcards'>(
     (['dictionary', 'periodic', 'flashcards'].includes(initialTab) ? initialTab : 'dictionary') as 'dictionary'
   );
@@ -1204,44 +1242,45 @@ export function StudyReferenceHubApp({ initialTab = 'dictionary' }: { initialTab
   const [aiLoading, setAiLoading] = useState(false);
 
   const entries = [
-    { term: 'API (Application Programming Interface)', desc: 'ソフトウェア間で機能やデータを共有するためのインターフェース仕様。' },
-    { term: 'HTTP 405 (Method Not Allowed)', desc: '対象URLで許可されていないHTTPメソッドが送信された際の応答コード。' },
-    { term: 'TypeScript', desc: 'JavaScriptに静的型付けを加えたプログラミング言語。' },
-    { term: 'WebGL', desc: 'ブラウザ上でGPUを用いて2D/3Dグラフィックスを描画する標準仕様。' },
-    { term: 'GlassiumOS 5 u4', desc: 'マルチシェル対応・Surface Material Engine搭載のデスクトップWeb OS環境。' },
+    { term: 'API', desc: isJa ? 'ソフトウェア間で機能やデータを共有するためのインターフェース仕様。' : 'Interface specification for sharing features and data between software.' },
+    { term: 'HTTP 405', desc: isJa ? '対象URLで許可されていないHTTPメソッドが送信された際の応答コード。' : 'Method Not Allowed response status for disallowed HTTP methods.' },
+    { term: 'TypeScript', desc: isJa ? 'JavaScriptに静的型付けを加えたプログラミング言語。' : 'Statically typed superset of JavaScript.' },
+    { term: 'WebGL', desc: isJa ? 'ブラウザ上でGPUを用いて2D/3Dグラフィックスを描画する標準仕様。' : 'Web standard API for rendering GPU-accelerated 2D/3D graphics.' },
+    { term: 'GlassiumOS 5 u5', desc: isJa ? 'マルチシェル対応・Surface Material Engine搭載のデスクトップWeb OS環境。' : 'Desktop Web OS with multi-shell support and Surface Material Engine.' },
   ];
 
   const handleAiLookup = async () => {
     if (!q.trim() || aiLoading) return;
     setAiLoading(true);
     try {
-      const res = await requestAIChat(`「${q.trim()}」の意味と概要を簡潔に解説してください。`);
+      const res = await requestAIChat(isJa ? `「${q.trim()}」の意味と概要を簡潔に解説してください。` : `Explain the meaning and overview of "${q.trim()}" concisely.`);
       setAiResult(res.reply);
     } catch {
-      setAiResult('解説を取得できませんでした。');
+      setAiResult(isJa ? '解説を取得できませんでした。' : 'Failed to fetch explanation.');
     } finally {
       setAiLoading(false);
     }
   };
 
   const elements = [
-    { num: 1, sym: 'H', name: '水素 (Hydrogen)', mass: '1.008', cat: '非金属' },
-    { num: 2, sym: 'He', name: 'ヘリウム (Helium)', mass: '4.0026', cat: '貴ガス' },
-    { num: 6, sym: 'C', name: '炭素 (Carbon)', mass: '12.011', cat: '非金属' },
-    { num: 7, sym: 'N', name: '窒素 (Nitrogen)', mass: '14.007', cat: '非金属' },
-    { num: 8, sym: 'O', name: '酸素 (Oxygen)', mass: '15.999', cat: '非金属' },
-    { num: 14, sym: 'Si', name: 'ケイ素 (Silicon)', mass: '28.085', cat: '半金属' },
-    { num: 26, sym: 'Fe', name: '鉄 (Iron)', mass: '55.845', cat: '遷移金属' },
-    { num: 29, sym: 'Cu', name: '銅 (Copper)', mass: '63.546', cat: '遷移金属' },
-    { num: 47, sym: 'Ag', name: '銀 (Silver)', mass: '107.87', cat: '遷移金属' },
-    { num: 79, sym: 'Au', name: '金 (Gold)', mass: '196.97', cat: '遷移金属' },
+    { num: 1, sym: 'H', name: isJa ? '水素' : 'Hydrogen', mass: '1.008', cat: isJa ? '非金属' : 'Nonmetal' },
+    { num: 2, sym: 'He', name: isJa ? 'ヘリウム' : 'Helium', mass: '4.0026', cat: isJa ? '貴ガス' : 'Noble Gas' },
+    { num: 6, sym: 'C', name: isJa ? '炭素' : 'Carbon', mass: '12.011', cat: isJa ? '非金属' : 'Nonmetal' },
+    { num: 7, sym: 'N', name: isJa ? '窒素' : 'Nitrogen', mass: '14.007', cat: isJa ? '非金属' : 'Nonmetal' },
+    { num: 8, sym: 'O', name: isJa ? '酸素' : 'Oxygen', mass: '15.999', cat: isJa ? '非金属' : 'Nonmetal' },
+    { num: 14, sym: 'Si', name: isJa ? 'ケイ素' : 'Silicon', mass: '28.085', cat: isJa ? '半金属' : 'Metalloid' },
+    { num: 26, sym: 'Fe', name: isJa ? '鉄' : 'Iron', mass: '55.845', cat: isJa ? '遷移金属' : 'Transition Metal' },
+    { num: 29, sym: 'Cu', name: isJa ? '銅' : 'Copper', mass: '63.546', cat: isJa ? '遷移金属' : 'Transition Metal' },
+    { num: 47, sym: 'Ag', name: isJa ? '銀' : 'Silver', mass: '107.87', cat: isJa ? '遷移金属' : 'Transition Metal' },
+    { num: 79, sym: 'Au', name: isJa ? '金' : 'Gold', mass: '196.97', cat: isJa ? '遷移金属' : 'Transition Metal' },
   ];
-  const [selectedEl, setSelectedEl] = useState(elements[0]);
+  const [selectedElNum, setSelectedElNum] = useState(1);
+  const selectedEl = elements.find((e) => e.num === selectedElNum) || elements[0];
 
   const cards = [
-    { q: 'HTTP 405 エラーの意味は？', a: '許可されていないHTTPメソッド（POST等）によるリクエスト。' },
-    { q: 'React の useMemo の用途は？', a: '依存値が変化した時のみ計算を再実行して処理を最適化する。' },
-    { q: 'ケイ素 (Silicon) の元素記号と原子番号は？', a: '元素記号 Si、原子番号 14。' },
+    { q: isJa ? 'HTTP 405 エラーの意味は？' : 'What does HTTP 405 mean?', a: isJa ? '許可されていないHTTPメソッド（POST等）によるリクエスト。' : 'Method Not Allowed — the request HTTP method is unsupported for the target.' },
+    { q: isJa ? 'React の useMemo の用途は？' : 'What is React useMemo used for?', a: isJa ? '依存値が変化した時のみ計算を再実行して処理を最適化する。' : 'Memoizes computed values and recalculates only when dependencies change.' },
+    { q: isJa ? 'ケイ素の元素記号と原子番号は？' : 'Symbol & atomic number of Silicon?', a: isJa ? '元素記号 Si、原子番号 14。' : 'Symbol Si, Atomic Number 14.' },
   ];
   const [cardIdx, setCardIdx] = useState(0);
   const [flipped, setFlipped] = useState(false);
@@ -1250,9 +1289,9 @@ export function StudyReferenceHubApp({ initialTab = 'dictionary' }: { initialTab
     <div className="flex h-full w-full flex-col bg-slate-950 text-white p-6 gap-5 overflow-y-auto">
       <div className="flex gap-6 border-b border-white/[0.08] pb-3">
         {[
-          { id: 'dictionary', label: '用語辞典' },
-          { id: 'periodic', label: '元素周期表' },
-          { id: 'flashcards', label: '学習カード' },
+          { id: 'dictionary', label: isJa ? '用語辞典' : 'Dictionary' },
+          { id: 'periodic', label: isJa ? '元素周期表' : 'Periodic Table' },
+          { id: 'flashcards', label: isJa ? '学習カード' : 'Flashcards' },
         ].map((t) => (
           <button
             key={t.id}
@@ -1271,7 +1310,7 @@ export function StudyReferenceHubApp({ initialTab = 'dictionary' }: { initialTab
               value={q}
               onChange={(e) => setQ(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter') handleAiLookup(); }}
-              placeholder="用語を検索または入力してAI解説..."
+              placeholder={isJa ? '用語を検索または入力してAI解説...' : 'Search term or ask AI...'}
               className="flex-1 bg-transparent border-b border-white/20 py-2 text-xs outline-none focus:border-cyan-400"
             />
             <button
@@ -1279,17 +1318,17 @@ export function StudyReferenceHubApp({ initialTab = 'dictionary' }: { initialTab
               disabled={!q.trim() || aiLoading}
               className="px-3.5 py-1.5 bg-cyan-500 text-black text-xs font-semibold disabled:opacity-40"
             >
-              {aiLoading ? '検索中...' : 'AIで用語解説'}
+              {aiLoading ? (isJa ? '検索中...' : 'Looking up...') : (isJa ? 'AIで用語解説' : 'Ask AI')}
             </button>
           </div>
           {aiResult && (
             <div className="py-3 border-b border-cyan-500/30 text-xs text-white/90 whitespace-pre-wrap leading-relaxed">
-              <div className="text-[11px] font-bold text-cyan-400 mb-1">AI 解説結果</div>
+              <div className="text-[11px] font-bold text-cyan-400 mb-1">{isJa ? 'AI 解説結果' : 'AI Explanation'}</div>
               {aiResult}
             </div>
           )}
           <div className="divide-y divide-white/[0.08]">
-            {entries.filter((e) => e.term.toLowerCase().includes(q.toLowerCase()) || e.desc.includes(q)).map((item) => (
+            {entries.filter((e) => e.term.toLowerCase().includes(q.toLowerCase()) || e.desc.toLowerCase().includes(q.toLowerCase())).map((item) => (
               <div key={item.term} className="py-3.5 space-y-1">
                 <div className="text-xs font-bold text-cyan-400">{item.term}</div>
                 <div className="text-xs text-white/70">{item.desc}</div>
@@ -1306,18 +1345,18 @@ export function StudyReferenceHubApp({ initialTab = 'dictionary' }: { initialTab
               <span className="text-2xl font-mono font-bold text-cyan-400 mr-3">{selectedEl.sym}</span>
               <span className="text-sm font-bold">{selectedEl.name}</span>
             </div>
-            <div className="text-xs text-white/60 font-mono">原子番号 {selectedEl.num} · 原子量 {selectedEl.mass} · {selectedEl.cat}</div>
+            <div className="text-xs text-white/60 font-mono">{isJa ? `原子番号 ${selectedEl.num} · 原子量 ${selectedEl.mass} · ${selectedEl.cat}` : `No. ${selectedEl.num} · Mass ${selectedEl.mass} · ${selectedEl.cat}`}</div>
           </div>
           <div className="grid grid-cols-5 gap-2">
             {elements.map((el) => (
               <button
                 key={el.num}
-                onClick={() => setSelectedEl(el)}
+                onClick={() => setSelectedElNum(el.num)}
                 className={`p-3 text-left transition ${selectedEl.num === el.num ? 'bg-cyan-500 text-black font-bold' : 'bg-white/[0.04] hover:bg-white/[0.08]'}`}
               >
                 <div className="text-[10px] opacity-60 font-mono">{el.num}</div>
                 <div className="text-base font-bold">{el.sym}</div>
-                <div className="text-[10px] truncate">{el.name.split(' ')[0]}</div>
+                <div className="text-[10px] truncate">{el.name}</div>
               </button>
             ))}
           </div>
@@ -1326,17 +1365,17 @@ export function StudyReferenceHubApp({ initialTab = 'dictionary' }: { initialTab
 
       {tab === 'flashcards' && (
         <div className="flex-1 flex flex-col items-center justify-center gap-6">
-          <div className="text-xs text-white/50">カード {cardIdx + 1} / {cards.length} (クリックで解答表示)</div>
+          <div className="text-xs text-white/50">{isJa ? `カード ${cardIdx + 1} / ${cards.length} (クリックで解答表示)` : `Card ${cardIdx + 1} / ${cards.length} (Click to flip)`}</div>
           <button
             onClick={() => setFlipped(!flipped)}
             className="w-full max-w-md py-12 px-6 border-y border-white/15 text-center hover:bg-white/[0.02] transition"
           >
-            <div className="text-[11px] text-cyan-400 mb-2">{flipped ? '解答' : '問題'}</div>
+            <div className="text-[11px] text-cyan-400 mb-2">{flipped ? (isJa ? '解答' : 'Answer') : (isJa ? '問題' : 'Question')}</div>
             <div className="text-base font-medium">{flipped ? cards[cardIdx].a : cards[cardIdx].q}</div>
           </button>
           <div className="flex gap-6 text-xs">
-            <button onClick={() => { setFlipped(false); setCardIdx((cardIdx - 1 + cards.length) % cards.length); }} className="text-white/70 hover:text-white">前へ</button>
-            <button onClick={() => { setFlipped(false); setCardIdx((cardIdx + 1) % cards.length); }} className="text-cyan-400 font-semibold">次へ</button>
+            <button onClick={() => { setFlipped(false); setCardIdx((cardIdx - 1 + cards.length) % cards.length); }} className="text-white/70 hover:text-white">{isJa ? '前へ' : 'Prev'}</button>
+            <button onClick={() => { setFlipped(false); setCardIdx((cardIdx + 1) % cards.length); }} className="text-cyan-400 font-semibold">{isJa ? '次へ' : 'Next'}</button>
           </div>
         </div>
       )}
@@ -1345,6 +1384,8 @@ export function StudyReferenceHubApp({ initialTab = 'dictionary' }: { initialTab
 }
 
 export function CreativeStudioHubApp({ initialTab = 'paint' }: { initialTab?: string }) {
+  const { language } = useOS();
+  const isJa = language === 'ja';
   const [tab, setTab] = useState<'paint' | 'colorpicker' | 'qrcode'>(
     (['paint', 'colorpicker', 'qrcode'].includes(initialTab) ? initialTab : 'paint') as 'paint'
   );
@@ -1353,9 +1394,9 @@ export function CreativeStudioHubApp({ initialTab = 'paint' }: { initialTab?: st
     <div className="flex h-full w-full flex-col bg-slate-950 text-white p-6 gap-4 overflow-y-auto">
       <div className="flex gap-6 border-b border-white/[0.08] pb-3 shrink-0">
         {[
-          { id: 'paint', label: 'キャンバス描画' },
-          { id: 'colorpicker', label: 'カラーピッカー' },
-          { id: 'qrcode', label: 'QRコード生成' },
+          { id: 'paint', label: isJa ? 'キャンバス描画' : 'Canvas Paint' },
+          { id: 'colorpicker', label: isJa ? 'カラーピッカー' : 'Color Mixer' },
+          { id: 'qrcode', label: isJa ? 'QRコード生成' : 'QR Generator' },
         ].map((t) => (
           <button
             key={t.id}
@@ -1377,15 +1418,16 @@ export function CreativeStudioHubApp({ initialTab = 'paint' }: { initialTab?: st
 
 export function SysInfoView() {
   const { shellMode, designEngine, theme, language } = useOS();
+  const isJa = language === 'ja';
 
   const specs = [
-    { label: 'OS バージョン', value: 'GlassiumOS 5 u4' },
-    { label: '現在のシェルモード', value: shellMode === 'windows' ? 'GlassiumOS 5 u4' : shellMode },
-    { label: 'サーフェスマテリアル', value: designEngine },
-    { label: 'テーマ / 表示言語', value: `${theme} / ${language.toUpperCase()}` },
-    { label: 'CPU 論理コア数', value: `${navigator.hardwareConcurrency || 8}` },
-    { label: '画面解像度', value: `${window.innerWidth} × ${window.innerHeight} px` },
-    { label: '実行プラットフォーム', value: navigator.platform || 'Web Environment' },
+    { label: isJa ? 'OS バージョン' : 'OS Version', value: 'GlassiumOS 5 u5' },
+    { label: isJa ? '現在のシェルモード' : 'Active Shell Mode', value: shellMode === 'windows' ? 'GlassiumOS 5 u5' : shellMode },
+    { label: isJa ? 'サーフェスマテリアル' : 'Surface Material', value: designEngine },
+    { label: isJa ? 'テーマ / 表示言語' : 'Theme / Language', value: `${theme} / ${language.toUpperCase()}` },
+    { label: isJa ? 'CPU 論理コア数' : 'CPU Logical Cores', value: `${navigator.hardwareConcurrency || 8}` },
+    { label: isJa ? '画面解像度' : 'Screen Resolution', value: `${window.innerWidth} × ${window.innerHeight} px` },
+    { label: isJa ? '実行プラットフォーム' : 'Runtime Platform', value: navigator.platform || 'Web Environment' },
   ];
 
   return (

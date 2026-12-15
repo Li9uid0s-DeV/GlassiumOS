@@ -72,10 +72,13 @@ export function parseSpectClipExpression(raw: string): { cleanExpr: string; resu
  * Natural language Context Formula Simulator parser:
  * Handles Japanese/English financial & project scenarios, plus AI fallback.
  */
-function simulateContextFormulaLocally(prompt: string, savedVars: TaggedVariable[]): ContextSimResult {
+function simulateContextFormulaLocally(
+  prompt: string,
+  savedVars: TaggedVariable[],
+  isJa: boolean
+): ContextSimResult {
   const text = prompt.trim();
 
-  // Inject any referenced saved variable tags
   let enrichedText = text;
   savedVars.forEach((v) => {
     if (enrichedText.includes(v.tag)) {
@@ -83,16 +86,14 @@ function simulateContextFormulaLocally(prompt: string, savedVars: TaggedVariable
     }
   });
 
-  // Normalize full-width digits
   const norm = enrichedText
     .replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
     .replace(/,/g, '');
 
-  // Pattern 1: Initial cost + monthly cost * years/months (e.g. "初期費用が5万円で、毎月3,000円のサーバー代がかかる場合、2年間の総額は？")
-  const initMatch = norm.match(/初期[^\d]*(\d+(?:\.\d+)?)\s*(万)?/);
-  const monthlyMatch = norm.match(/(?:毎月|月額)[^\d]*(\d+(?:\.\d+)?)\s*(万)?/);
-  const yearsMatch = norm.match(/(\d+(?:\.\d+)?)\s*年/);
-  const monthsMatch = norm.match(/(\d+(?:\.\d+)?)\s*(?:ヶ月|か月|カ月|月間)/);
+  const initMatch = norm.match(/(?:初期|initial)[^\d]*(\d+(?:\.\d+)?)\s*(万)?/i);
+  const monthlyMatch = norm.match(/(?:毎月|月額|monthly)[^\d]*(\d+(?:\.\d+)?)\s*(万)?/i);
+  const yearsMatch = norm.match(/(\d+(?:\.\d+)?)\s*(?:年|years?)/i);
+  const monthsMatch = norm.match(/(\d+(?:\.\d+)?)\s*(?:ヶ月|か月|カ月|月間|months?)/i);
 
   if (initMatch || monthlyMatch) {
     const initVal = initMatch ? parseFloat(initMatch[1]) * (initMatch[2] === '万' ? 10000 : 1) : 0;
@@ -113,11 +114,17 @@ function simulateContextFormulaLocally(prompt: string, savedVars: TaggedVariable
         : `${initVal}`;
 
     const breakdown: { label: string; amount: number; color: string }[] = [];
-    if (initVal > 0) breakdown.push({ label: '初期費用 (Initial)', amount: initVal, color: '#06b6d4' });
+    if (initVal > 0) breakdown.push({ label: isJa ? '初期費用' : 'Initial Cost', amount: initVal, color: '#06b6d4' });
     if (recurringTotal > 0)
-      breakdown.push({ label: `継続費用 (${months}ヶ月分)`, amount: recurringTotal, color: '#8b5cf6' });
+      breakdown.push({
+        label: isJa ? `継続費用 (${months}ヶ月分)` : `Recurring (${months} months)`,
+        amount: recurringTotal,
+        color: '#8b5cf6',
+      });
 
-    const devVar = savedVars.find((v) => v.tag.includes('開発') || v.tag.includes('予算'));
+    const devVar = savedVars.find(
+      (v) => v.tag.includes('開発') || v.tag.includes('予算') || v.tag.toLowerCase().includes('budget')
+    );
     const runwayMonths =
       monthlyVal > 0
         ? Math.floor((devVar ? devVar.value : Math.max(total * 1.5, 300000)) / monthlyVal)
@@ -127,12 +134,15 @@ function simulateContextFormulaLocally(prompt: string, savedVars: TaggedVariable
       prompt,
       formula,
       total,
-      breakdown: breakdown.length ? breakdown : [{ label: '算出合計', amount: total, color: '#06b6d4' }],
-      forecastNote: `予測シミュレーション: 月額 ${monthlyVal.toLocaleString()}円のペースで運用した場合、1年あたり ${(monthlyVal * 12).toLocaleString()}円（日割り約 ${Math.round(monthlyVal / 30).toLocaleString()}円）。予備予算 300,000円 に対するランウェイは約 ${runwayMonths}ヶ月です。`,
+      breakdown: breakdown.length
+        ? breakdown
+        : [{ label: isJa ? '算出合計' : 'Total', amount: total, color: '#06b6d4' }],
+      forecastNote: isJa
+        ? `予測シミュレーション: 月額 ${monthlyVal.toLocaleString()}円のペースで運用した場合、1年あたり ${(monthlyVal * 12).toLocaleString()}円（日割り約 ${Math.round(monthlyVal / 30).toLocaleString()}円）。予備予算 300,000円 に対するランウェイは約 ${runwayMonths}ヶ月です。`
+        : `Forecast: At ${monthlyVal.toLocaleString()}/mo, annual spend is ${(monthlyVal * 12).toLocaleString()} (~${Math.round(monthlyVal / 30).toLocaleString()}/day). Estimated runway on 300,000 reserve is ~${runwayMonths} months.`,
     };
   }
 
-  // Pattern 2: Runway / Budget question ("予算100万円で毎月8万円使うと何ヶ月持つ？")
   const numbers: number[] = [];
   const numRegex = /(\d+(?:\.\d+)?)\s*(億|万|千)?/g;
   let m: RegExpExecArray | null;
@@ -141,7 +151,10 @@ function simulateContextFormulaLocally(prompt: string, savedVars: TaggedVariable
     numbers.push(parseFloat(m[1]) * mult);
   }
 
-  if ((norm.includes('何ヶ月') || norm.includes('何カ月') || norm.includes('持つ')) && numbers.length >= 2) {
+  if (
+    (norm.includes('何ヶ月') || norm.includes('何カ月') || norm.includes('持つ') || norm.toLowerCase().includes('runway') || norm.toLowerCase().includes('last')) &&
+    numbers.length >= 2
+  ) {
     const budget = Math.max(numbers[0], numbers[1]);
     const burn = Math.min(numbers[0], numbers[1]);
     const months = burn > 0 ? Math.round((budget / burn) * 10) / 10 : 0;
@@ -150,26 +163,28 @@ function simulateContextFormulaLocally(prompt: string, savedVars: TaggedVariable
       formula: `${budget} / ${burn}`,
       total: months,
       breakdown: [
-        { label: '総予算 (Budget)', amount: budget, color: '#10b981' },
-        { label: '月間消費 (Monthly Burn)', amount: burn, color: '#f43f5e' },
+        { label: isJa ? '総予算' : 'Total Budget', amount: budget, color: '#10b981' },
+        { label: isJa ? '月間消費' : 'Monthly Burn', amount: burn, color: '#f43f5e' },
       ],
-      forecastNote: `ランウェイ予測: 総予算 ${budget.toLocaleString()}円 を毎月 ${burn.toLocaleString()}円 のペースで使用すると、約 ${months}ヶ月 持続します（10%節約時は約 ${Math.round((budget / (burn * 0.9)) * 10) / 10}ヶ月）。`,
+      forecastNote: isJa
+        ? `ランウェイ予測: 総予算 ${budget.toLocaleString()}円 を毎月 ${burn.toLocaleString()}円 のペースで使用すると、約 ${months}ヶ月 持続します（10%節約時は約 ${Math.round((budget / (burn * 0.9)) * 10) / 10}ヶ月）。`
+        : `Runway Forecast: With a ${budget.toLocaleString()} budget burning ${burn.toLocaleString()}/mo, funds last ~${months} months (~${Math.round((budget / (burn * 0.9)) * 10) / 10} months with 10% savings).`,
     };
   }
 
-  // Pattern 3: SpectClip expression fallback
   const spect = parseSpectClipExpression(norm);
   if (spect.result !== null) {
     return {
       prompt,
       formula: spect.cleanExpr,
       total: spect.result,
-      breakdown: [{ label: '計算結果', amount: Math.abs(spect.result), color: '#06b6d4' }],
-      forecastNote: `数式「${spect.cleanExpr}」を自動抽出して計算しました。`,
+      breakdown: [{ label: isJa ? '計算結果' : 'Result', amount: Math.abs(spect.result), color: '#06b6d4' }],
+      forecastNote: isJa
+        ? `数式「${spect.cleanExpr}」を自動抽出して計算しました。`
+        : `Extracted and evaluated formula "${spect.cleanExpr}".`,
     };
   }
 
-  // Pattern 4: Sum all extracted numbers
   if (numbers.length > 0) {
     const sum = numbers.reduce((a, b) => a + b, 0);
     return {
@@ -177,11 +192,13 @@ function simulateContextFormulaLocally(prompt: string, savedVars: TaggedVariable
       formula: numbers.join(' + '),
       total: sum,
       breakdown: numbers.map((n, idx) => ({
-        label: `項目 ${idx + 1}`,
+        label: isJa ? `項目 ${idx + 1}` : `Item ${idx + 1}`,
         amount: n,
         color: ['#06b6d4', '#8b5cf6', '#10b981', '#f59e0b', '#f43f5e'][idx % 5],
       })),
-      forecastNote: `入力テキスト内の数値項目（計 ${numbers.length} 件）を合算して内訳を算出しました。`,
+      forecastNote: isJa
+        ? `入力テキスト内の数値項目（計 ${numbers.length} 件）を合算して内訳を算出しました。`
+        : `Summed ${numbers.length} numeric values detected in the prompt.`,
     };
   }
 
@@ -190,15 +207,18 @@ function simulateContextFormulaLocally(prompt: string, savedVars: TaggedVariable
     formula: '50000 + (3000 * 24)',
     total: 122000,
     breakdown: [
-      { label: '初期費用', amount: 50000, color: '#06b6d4' },
-      { label: '月額費用 (24ヶ月)', amount: 72000, color: '#8b5cf6' },
+      { label: isJa ? '初期費用' : 'Initial Cost', amount: 50000, color: '#06b6d4' },
+      { label: isJa ? '月額費用 (24ヶ月)' : 'Monthly Cost (24 mo)', amount: 72000, color: '#8b5cf6' },
     ],
-    forecastNote: '例:「初期費用が5万円で、毎月3,000円のサーバー代がかかる場合、2年間の総額は？」のように入力してください。',
+    forecastNote: isJa
+      ? '例:「初期費用が5万円で、毎月3,000円のサーバー代がかかる場合、2年間の総額は？」のように入力してください。'
+      : 'Example: "Initial cost 50000 and monthly 3000 for 2 years total?"',
   };
 }
 
 export function Calculator({ initialTab }: { initialTab?: string }) {
-  const { windows, updateWindowRect, openApp, saveFile, addNotification, playSound } = useOS();
+  const { windows, updateWindowRect, openApp, saveFile, addNotification, playSound, language } = useOS();
+  const isJa = language === 'ja';
 
   const [display, setDisplay] = useState('0');
   const [equation, setEquation] = useState('');
@@ -215,16 +235,13 @@ export function Calculator({ initialTab }: { initialTab?: string }) {
     return 'standard';
   });
 
-  // Mini Widget / Magnetic Edge Dock State
   const [miniWidgetMode, setMiniWidgetMode] = useState<boolean>(false);
   const [dockSide, setDockSide] = useState<'left' | 'right'>('right');
 
-  // SpectClip Smart Clipboard Input
   const [spectClipInput, setSpectClipInput] = useState('');
   const [spectClipStatus, setSpectClipStatus] = useState<string>('');
   const [copiedClean, setCopiedClean] = useState(false);
 
-  // Smart Tag Variable Storage ("計算履歴のスマート・タグ保存")
   const [taggedVars, setTaggedVars] = useState<TaggedVariable[]>(() => {
     try {
       const saved = localStorage.getItem('glasispect_calc_tagged_vars');
@@ -240,12 +257,12 @@ export function Calculator({ initialTab }: { initialTab?: string }) {
   });
   const [newTagName, setNewTagName] = useState('');
 
-  // AI Context Formula Simulator State
-  const [simPrompt, setSimPrompt] = useState(
-    '初期費用が5万円で、毎月3,000円のサーバー代がかかる場合、2年間の総額は？'
-  );
+  const defaultPrompt = isJa
+    ? '初期費用が5万円で、毎月3,000円のサーバー代がかかる場合、2年間の総額は？'
+    : 'Initial cost 50000 and monthly 3000 server fee for 2 years total?';
+  const [simPrompt, setSimPrompt] = useState(defaultPrompt);
   const [simResult, setSimResult] = useState<ContextSimResult>(() =>
-    simulateContextFormulaLocally('初期費用が5万円で、毎月3,000円のサーバー代がかかる場合、2年間の総額は？', [])
+    simulateContextFormulaLocally(defaultPrompt, [], isJa)
   );
   const [simLoading, setSimLoading] = useState(false);
 
@@ -356,10 +373,16 @@ export function Calculator({ initialTab }: { initialTab?: string }) {
       setDisplay(String(result));
       setWaitingForOperand(true);
       setHistory((prev) => [{ eq: `${rawText.trim()} → ${cleanExpr}`, res: String(result) }, ...prev]);
-      setSpectClipStatus(`SpectClip 変換完了: ${cleanExpr} = ${result.toLocaleString()}`);
+      setSpectClipStatus(
+        isJa
+          ? `SpectClip 変換完了: ${cleanExpr} = ${result.toLocaleString()}`
+          : `SpectClip converted: ${cleanExpr} = ${result.toLocaleString()}`
+      );
       playSound('click');
     } else if (rawText.trim()) {
-      setSpectClipStatus('数値または数式を検出できませんでした');
+      setSpectClipStatus(
+        isJa ? '数値または数式を検出できませんでした' : 'Could not detect a valid number or formula'
+      );
     } else {
       setSpectClipStatus('');
     }
@@ -383,7 +406,7 @@ export function Calculator({ initialTab }: { initialTab?: string }) {
     e.preventDefault();
     const numVal = parseFloat(display);
     if (isNaN(numVal)) return;
-    const label = newTagName.trim() || `変数_${taggedVars.length + 1}`;
+    const label = newTagName.trim() || (isJa ? `変数_${taggedVars.length + 1}` : `Var_${taggedVars.length + 1}`);
     const item: TaggedVariable = {
       id: `tv-${Date.now()}`,
       tag: label,
@@ -413,7 +436,10 @@ export function Calculator({ initialTab }: { initialTab?: string }) {
 
   // Export Tagged Variables & Calculation Breakdown to Editor (Notepad) with Graph
   const exportToEditorWithGraph = () => {
-    const items = taggedVars.length > 0 ? taggedVars : [{ id: '1', tag: '計算結果', value: parseFloat(display) || 0 }];
+    const items =
+      taggedVars.length > 0
+        ? taggedVars
+        : [{ id: '1', tag: isJa ? '計算結果' : 'Result', value: parseFloat(display) || 0 }];
     const maxVal = Math.max(1, ...items.map((i) => Math.abs(i.value)));
     const totalVal = items.reduce((acc, i) => acc + i.value, 0);
 
@@ -426,15 +452,16 @@ export function Calculator({ initialTab }: { initialTab?: string }) {
       })
       .join('\n');
 
-    const mdContent = `# Glasispect 電卓 スマート・タグ集計 ＆ グラフ分析レポート
+    const mdContent = isJa
+      ? `# Glasispect 電卓 スマート・タグ集計 ＆ グラフ分析レポート
 
 - **出力日時**: ${new Date().toLocaleString('ja-JP')}
 - **現在の計算値**: \`${Number(display || 0).toLocaleString()}\`
 - **タグ変数合計**: \`${totalVal.toLocaleString()} 円\`
 
-## 1. 変数タグ別ビジュアルグラフ (Visual Breakdown)
+## 1. 変数タグ別ビジュアルグラフ
 
-| タグ名 (Variable) | 数値 (Amount) | 構成比 | グラフ (Chart) |
+| タグ名 | 数値 | 構成比 | グラフ |
 | :--- | :---: | :---: | :--- |
 ${barsMd}
 
@@ -447,6 +474,28 @@ ${
         .join('\n')
     : '- 履歴なし'
 }
+`
+      : `# Glasispect Calculator Smart Tag Summary & Graph Report
+
+- **Exported At**: ${new Date().toLocaleString('en-US')}
+- **Current Result**: \`${Number(display || 0).toLocaleString()}\`
+- **Tagged Variables Total**: \`¥${totalVal.toLocaleString()}\`
+
+## 1. Visual Breakdown by Variable Tag
+
+| Variable | Amount | Share | Chart |
+| :--- | :---: | :---: | :--- |
+${barsMd}
+
+## 2. Recent Calculation History
+${
+  history.length > 0
+    ? history
+        .slice(0, 8)
+        .map((h) => `- \`${h.eq} = ${Number(h.res).toLocaleString()}\``)
+        .join('\n')
+    : '- No history'
+}
 `;
 
     saveFile(['Documents'], 'Calculator_Graph_Report.md', mdContent);
@@ -455,8 +504,10 @@ ${
       payload: { fileName: 'Calculator_Graph_Report.md', content: mdContent },
     });
     addNotification({
-      title: 'Editor 連携完了',
-      message: 'スマート・タグ集計とグラフを Editor (Calculator_Graph_Report.md) に出力しました。',
+      title: isJa ? 'エディタ連携完了' : 'Exported to Editor',
+      message: isJa
+        ? 'スマート・タグ集計とグラフを Calculator_Graph_Report.md に出力しました。'
+        : 'Exported smart tag summary and chart to Calculator_Graph_Report.md.',
       icon: 'FileText',
     });
   };
@@ -465,14 +516,16 @@ ${
   const runContextSimulator = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     setSimLoading(true);
-    const localSim = simulateContextFormulaLocally(simPrompt, taggedVars);
+    const localSim = simulateContextFormulaLocally(simPrompt, taggedVars, isJa);
     setSimResult(localSim);
     setDisplay(String(localSim.total));
     setEquation(localSim.formula);
 
     try {
       const aiRes = await requestAIChat({
-        message: `次の計算・予算シミュレーションに対して、1〜2文で簡潔な財務アドバイスまたは予測コメントを日本語で作成してください: 「${simPrompt}」 (算出式: ${localSim.formula} = ${localSim.total})`,
+        message: isJa
+          ? `次の計算・予算シミュレーションに対して、1〜2文で簡潔な財務アドバイスまたは予測コメントを日本語で作成してください: 「${simPrompt}」 (算出式: ${localSim.formula} = ${localSim.total})`
+          : `Provide a concise 1-2 sentence financial insight or forecast in English for this calculation/budget simulation: "${simPrompt}" (Formula: ${localSim.formula} = ${localSim.total})`,
       });
       if (aiRes.reply) {
         setSimResult((prev) => ({
@@ -648,12 +701,12 @@ ${
   }, [handleKeyDown]);
 
   const TABS: { id: CalcMode; label: string }[] = [
-    { id: 'standard', label: '標準＋タグ' },
-    { id: 'ai-simulator', label: 'AI数式シミュ' },
-    { id: 'scientific', label: '関数電卓' },
-    { id: 'unitconverter', label: '単位変換' },
+    { id: 'standard', label: isJa ? '標準＋タグ' : 'Standard & Tags' },
+    { id: 'ai-simulator', label: isJa ? 'AI数式シミュ' : 'AI Formula Sim' },
+    { id: 'scientific', label: isJa ? '関数電卓' : 'Scientific' },
+    { id: 'unitconverter', label: isJa ? '単位変換' : 'Unit Converter' },
     { id: 'bmi', label: 'BMI' },
-    { id: 'expense', label: '収支' },
+    { id: 'expense', label: isJa ? '収支' : 'Expenses' },
   ];
 
   return (
@@ -713,9 +766,9 @@ ${
                 ? 'bg-cyan-400 text-black font-bold'
                 : 'bg-white/10 hover:bg-white/20 text-cyan-200'
             }`}
-            title="画面左端に Liquid Glass ミニウィジェットとして吸着"
+            title={isJa ? '画面左端にミニウィジェットとして吸着' : 'Dock mini widget to left edge'}
           >
-            ◀端吸着
+            {isJa ? '◀端吸着' : '◀ Dock'}
           </button>
           <button
             type="button"
@@ -725,16 +778,16 @@ ${
                 ? 'bg-cyan-400 text-black font-bold'
                 : 'bg-white/10 hover:bg-white/20 text-cyan-200'
             }`}
-            title="画面右端に Liquid Glass ミニウィジェットとして吸着"
+            title={isJa ? '画面右端にミニウィジェットとして吸着' : 'Dock mini widget to right edge'}
           >
-            端吸着▶
+            {isJa ? '端吸着▶' : 'Dock ▶'}
           </button>
           {!miniWidgetMode && (mode === 'standard' || mode === 'scientific') && (
             <button
               type="button"
               onClick={() => setShowRightPanel(!showRightPanel)}
               className={`p-1.5 transition ${showRightPanel ? 'text-cyan-300' : 'text-white/50 hover:text-white'}`}
-              title="スマート・タグ保存＆履歴パネル表示切替"
+              title={isJa ? 'スマート・タグ保存＆履歴パネル表示切替' : 'Toggle Smart Tags & History panel'}
             >
               <Icon name="Layers" size={14} />
             </button>
@@ -750,16 +803,20 @@ ${
             type="text"
             value={spectClipInput}
             onChange={(e) => applySpectClip(e.target.value)}
-            placeholder="例:「1,500円×3個」「1200 + 450円」をペーストで自動計算..."
+            placeholder={
+              isJa
+                ? '例:「1,500円×3個」「1200 + 450円」をペーストで自動計算...'
+                : 'Paste text like "$1,500 x 3" or "1200 + 450" to auto-calculate...'
+            }
             className="flex-1 bg-transparent text-white placeholder-white/35 outline-none text-[11px] min-w-0"
           />
           <button
             type="button"
             onClick={copyCleanResult}
             className="px-2 py-0.5 bg-cyan-500/20 hover:bg-cyan-500/35 text-cyan-200 text-[10px] font-semibold shrink-0 transition"
-            title="計算結果を綺麗な数字としてクリップボードにコピー"
+            title={isJa ? '計算結果を綺麗な数字としてクリップボードにコピー' : 'Copy clean numeric result'}
           >
-            {copiedClean ? 'コピー完了!' : '結果コピー'}
+            {copiedClean ? (isJa ? 'コピー完了!' : 'Copied!') : isJa ? '結果コピー' : 'Copy'}
           </button>
         </div>
       )}
@@ -794,10 +851,12 @@ ${
           <div className="flex items-center justify-between border-b border-white/10 pb-3">
             <div>
               <h2 className="text-sm font-bold text-cyan-300">
-                電卓 × AI：コンテキスト数式シミュレーター
+                {isJa ? '電卓 × AI：コンテキスト数式シミュレーター' : 'Calculator × AI: Context Formula Simulator'}
               </h2>
               <p className="text-[11px] text-white/55">
-                自然な文章から数式を自動構築し、内訳グラフと予算ランウェイ予測を算出します
+                {isJa
+                  ? '自然な文章から数式を自動構築し、内訳グラフと予算ランウェイ予測を算出します'
+                  : 'Builds formulas from natural language with breakdown charts and runway forecasts'}
               </p>
             </div>
             <button
@@ -805,20 +864,26 @@ ${
               onClick={exportToEditorWithGraph}
               className="px-3 py-1.5 bg-cyan-500 text-black text-xs font-bold hover:bg-cyan-400 transition shrink-0"
             >
-              Editorへグラフ出力
+              {isJa ? 'Editorへグラフ出力' : 'Export Chart to Editor'}
             </button>
           </div>
 
           <form onSubmit={runContextSimulator} className="space-y-2">
             <label className="block text-[11px] text-white/70 font-semibold">
-              シミュレーションしたい文章を入力（保存したスマート・タグ名もそのまま使えます）:
+              {isJa
+                ? 'シミュレーションしたい文章を入力（保存したスマート・タグ名もそのまま使えます）:'
+                : 'Enter a scenario to simulate (saved Smart Tag names can also be referenced):'}
             </label>
             <div className="flex gap-2">
               <input
                 type="text"
                 value={simPrompt}
                 onChange={(e) => setSimPrompt(e.target.value)}
-                placeholder="例: 初期費用が5万円で、毎月3,000円のサーバー代がかかる場合、2年間の総額は？"
+                placeholder={
+                  isJa
+                    ? '例: 初期費用が5万円で、毎月3,000円のサーバー代がかかる場合、2年間の総額は？'
+                    : 'e.g. Initial cost 50,000 plus 3,000 monthly server fee for 2 years?'
+                }
                 className="flex-1 bg-white/[0.05] border-b border-cyan-400/60 px-3 py-2 text-xs text-white outline-none"
               />
               <button
@@ -826,23 +891,30 @@ ${
                 disabled={simLoading}
                 className="px-4 py-2 bg-cyan-500 hover:bg-cyan-400 text-black text-xs font-bold shrink-0 transition"
               >
-                {simLoading ? '解析中...' : '数式生成＆計算'}
+                {simLoading ? (isJa ? '解析中...' : 'Analyzing...') : isJa ? '数式生成＆計算' : 'Simulate'}
               </button>
             </div>
 
             {/* Preset scenario chips */}
             <div className="flex flex-wrap gap-1.5 pt-1">
-              {[
-                '初期費用が5万円で、毎月3,000円のサーバー代がかかる場合、2年間の総額は？',
-                '予算120万円で毎月15万円の開発費を使うと、予算はあと何ヶ月持つ？',
-                '1,500円×3個 と 2,800円×4個 の合計は？',
-              ].map((sample) => (
+              {(isJa
+                ? [
+                    '初期費用が5万円で、毎月3,000円のサーバー代がかかる場合、2年間の総額は？',
+                    '予算120万円で毎月15万円の開発費を使うと、予算はあと何ヶ月持つ？',
+                    '1,500円×3個 と 2,800円×4個 の合計は？',
+                  ]
+                : [
+                    'Initial cost 50,000 and monthly 3,000 server fee for 2 years total?',
+                    'With budget 1,200,000 and monthly 150,000 burn, how many months runway?',
+                    '1,500 x 3 and 2,800 x 4 total?',
+                  ]
+              ).map((sample) => (
                 <button
                   key={sample}
                   type="button"
                   onClick={() => {
                     setSimPrompt(sample);
-                    const res = simulateContextFormulaLocally(sample, taggedVars);
+                    const res = simulateContextFormulaLocally(sample, taggedVars, isJa);
                     setSimResult(res);
                     setDisplay(String(res.total));
                   }}
@@ -857,11 +929,15 @@ ${
           {/* Generated Formula & Total Card */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-white/[0.03] border-t border-cyan-400/50 p-4">
             <div>
-              <div className="text-[10px] font-mono text-white/45 uppercase">自動生成された数式 (Auto Formula)</div>
+              <div className="text-[10px] font-mono text-white/45 uppercase">
+                {isJa ? '自動生成された数式' : 'Auto Formula'}
+              </div>
               <div className="text-sm font-mono text-cyan-300 mt-1 break-all">{simResult.formula}</div>
             </div>
             <div className="sm:text-right">
-              <div className="text-[10px] font-mono text-white/45 uppercase">算出結果 (Computed Result)</div>
+              <div className="text-[10px] font-mono text-white/45 uppercase">
+                {isJa ? '算出結果' : 'Computed Result'}
+              </div>
               <div className="text-2xl font-bold font-mono text-white mt-0.5">
                 {simResult.total.toLocaleString()}
               </div>
@@ -870,7 +946,9 @@ ${
 
           {/* Visual Breakdown Bar Chart */}
           <div className="space-y-2 bg-white/[0.02] p-4 border-t border-white/10">
-            <div className="text-xs font-bold text-white/85">内訳ビジュアルグラフ (Visual Breakdown)</div>
+            <div className="text-xs font-bold text-white/85">
+              {isJa ? '内訳ビジュアルグラフ' : 'Visual Breakdown'}
+            </div>
             <div className="space-y-2.5 pt-1">
               {simResult.breakdown.map((item, idx) => {
                 const maxAmt = Math.max(1, ...simResult.breakdown.map((b) => b.amount));
@@ -895,7 +973,9 @@ ${
 
           {/* AI Forecast & Simulation Insight */}
           <div className="p-3.5 bg-cyan-500/10 border-l-2 border-cyan-400 text-xs text-cyan-100 leading-relaxed">
-            <div className="font-bold text-cyan-300 mb-1">AI 将来予測 ＆ シミュレーション分析</div>
+            <div className="font-bold text-cyan-300 mb-1">
+              {isJa ? 'AI 将来予測 ＆ シミュレーション分析' : 'AI Forecast & Simulation Insight'}
+            </div>
             {simResult.forecastNote}
           </div>
         </div>
@@ -952,7 +1032,7 @@ ${
             {/* Quick Smart Tag Bar inside Mini Widget Mode */}
             {miniWidgetMode && taggedVars.length > 0 && (
               <div className="flex items-center gap-1.5 px-2.5 py-1.5 border-b border-white/10 overflow-x-auto bg-black/30">
-                <span className="text-[10px] text-white/45 shrink-0">タグ呼出:</span>
+                <span className="text-[10px] text-white/45 shrink-0">{isJa ? 'タグ呼出:' : 'Tags:'}</span>
                 {taggedVars.map((v) => (
                   <button
                     key={v.id}
@@ -1075,24 +1155,28 @@ ${
                 {/* Save Current Result with Smart Tag */}
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
-                    <span className="font-bold text-cyan-300">スマート・タグ保存 (変数管理)</span>
+                    <span className="font-bold text-cyan-300">
+                      {isJa ? 'スマート・タグ保存' : 'Smart Variable Tags'}
+                    </span>
                   </div>
                   <p className="text-[10px] text-white/50 leading-relaxed">
-                    現在の計算結果にタグ（例: 家賃・開発費）をつけてストックし、ワンクリックで次の計算に呼び出せます。
+                    {isJa
+                      ? '現在の計算結果にタグをつけてストックし、ワンクリックで次の計算に呼び出せます。'
+                      : 'Tag and save the current value to insert it into any calculation with one click.'}
                   </p>
                   <form onSubmit={saveCurrentWithTag} className="flex gap-1.5">
                     <input
                       type="text"
                       value={newTagName}
                       onChange={(e) => setNewTagName(e.target.value)}
-                      placeholder="タグ名 (例: 家賃, 開発費)"
+                      placeholder={isJa ? 'タグ名 (例: 家賃, 開発費)' : 'Tag name (e.g. Rent)'}
                       className="flex-1 min-w-0 bg-white/[0.06] border-b border-white/20 px-2 py-1 text-[11px] text-white outline-none"
                     />
                     <button
                       type="submit"
                       className="px-2.5 py-1 bg-cyan-500 text-black font-bold text-[11px] shrink-0"
                     >
-                      保存
+                      {isJa ? '保存' : 'Save'}
                     </button>
                   </form>
                 </div>
@@ -1100,7 +1184,7 @@ ${
                 {/* Stocked Variable Tags List */}
                 <div className="space-y-1.5">
                   <div className="text-[10px] font-mono text-white/45 uppercase">
-                    ストック済み変数 (クリックで計算に挿入)
+                    {isJa ? 'ストック済み変数 (クリックで挿入)' : 'Saved Variables (Click to Insert)'}
                   </div>
                   <div className="divide-y divide-white/10 border-t border-b border-white/10">
                     {taggedVars.map((v) => (
@@ -1112,7 +1196,7 @@ ${
                           type="button"
                           onClick={() => insertTaggedVariable(v)}
                           className="flex-1 text-left min-w-0"
-                          title="クリックして現在の計算に呼び出す"
+                          title={isJa ? 'クリックして現在の計算に呼び出す' : 'Click to insert into calculation'}
                         >
                           <div className="text-xs font-bold text-cyan-300 truncate">#{v.tag}</div>
                           <div className="text-[11px] font-mono text-white/85">
@@ -1123,7 +1207,7 @@ ${
                           type="button"
                           onClick={() => setTaggedVars((prev) => prev.filter((item) => item.id !== v.id))}
                           className="opacity-40 hover:opacity-100 text-rose-400 p-1 text-[10px]"
-                          title="削除"
+                          title={isJa ? '削除' : 'Delete'}
                         >
                           ×
                         </button>
@@ -1135,20 +1219,24 @@ ${
                 {/* Calculation History */}
                 <div className="space-y-1.5 pt-1">
                   <div className="flex items-center justify-between">
-                    <span className="text-[10px] font-mono text-white/45 uppercase">計算履歴</span>
+                    <span className="text-[10px] font-mono text-white/45 uppercase">
+                      {isJa ? '計算履歴' : 'History'}
+                    </span>
                     {history.length > 0 && (
                       <button
                         type="button"
                         onClick={() => setHistory([])}
                         className="text-[10px] text-rose-400/80 hover:text-rose-300"
                       >
-                        クリア
+                        {isJa ? 'クリア' : 'Clear'}
                       </button>
                     )}
                   </div>
                   <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1">
                     {history.length === 0 ? (
-                      <div className="text-[11px] text-white/35 py-2">履歴はまだありません</div>
+                      <div className="text-[11px] text-white/35 py-2">
+                        {isJa ? '履歴はまだありません' : 'No history yet'}
+                      </div>
                     ) : (
                       history.map((h, i) => (
                         <button
@@ -1177,7 +1265,7 @@ ${
                   className="w-full py-2 px-3 bg-white/10 hover:bg-cyan-500 hover:text-black text-white text-[11px] font-bold transition flex items-center justify-center gap-1.5"
                 >
                   <Icon name="FileText" size={13} />
-                  <span>Editorでグラフ・表に変換</span>
+                  <span>{isJa ? 'Editorでグラフ・表に変換' : 'Export Chart to Editor'}</span>
                 </button>
               </div>
             </div>

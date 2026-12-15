@@ -1,0 +1,19 @@
+{
+  "version": "5.5.0",
+  "build": 550,
+  "codename": "GlassiumOS 5 u5",
+  "edition": "GlassiumOS 5 u5 Final Polish",
+  "releasedAt": "2026-12-15",
+  "releaseNotes": [
+    "デスクトップアイコンのアプリ名ラベルを最大2行（line-clamp-2）で折り返し表示に対応",
+    "Glassium Groove（ミュージック）ミニプレイヤー内の「歌詞・翻訳」「設定」ボタンの文字折り返しを修正",
+    "Super Island 展開時の背景ディミング（backdrop-brightness-75）による視認性向上",
+    "OTA 自動バージョン検知・Super Island＆通知センター連携・キャッシュクリア再起動アップデートを実装"
+  ],
+  "releaseNotesEn": [
+    "Wrapped desktop icon labels up to 2 lines (line-clamp-2) to avoid ellipsis clipping",
+    "Prevented vertical wrapping on Lyrics and Settings buttons in Glassium Groove mini-player",
+    "Added backdrop-brightness-75 background dimming when Super Island expands",
+    "Implemented OTA automatic version detection, Super Island & Notification Center alerts, and cache-clearing restart update"
+  ]
+}

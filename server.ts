@@ -317,8 +317,8 @@ async function getIntelligentLocalResponse(userPrompt: string): Promise<{ reply:
   }
   if (lower.includes('glassium') && (lower.includes('mode') || lower.includes('モード') || lower.includes('ui') || lower.includes('戻'))) {
     return {
-      reply: 'シェル環境を **GlassiumOS 5 u4** 標準モードに切り替えました。',
-      action: makeAction('set_shell', 'windows', 'GlassiumOS 5 u4 モードに切替'),
+      reply: 'シェル環境を **GlassiumOS 5 u5** 標準モードに切り替えました。',
+      action: makeAction('set_shell', 'windows', 'GlassiumOS 5 u5 モードに切替'),
     };
   }
 
@@ -470,7 +470,7 @@ async function getIntelligentLocalResponse(userPrompt: string): Promise<{ reply:
   // 9. Greetings & OS Guide
   if (/^(こんにちは|こんばんは|おはよう|hello|hi|hey|はじめまして|ヘルプ|help|何ができる)/i.test(lower)) {
     return {
-      reply: `こんにちは！**GlassiumOS 5 u4 AI アシスタント**です。\n\n以下のような操作や質問に即座に対応できます：\n- **OS操作**: 「ダークモードにして」「macOSにして」「Windows 11にして」「壁紙を桜に変えて」「電卓を開いて」\n- **文書作成・要約**: Editorアプリでの文法修正、要約、ビジネス文書化、英語翻訳\n- **計算・知識検索**: 数式の計算（例: \`(128 * 45) / 12\`）や用語の解説\n- **コーディング支援**: TypeScript / Python などのサンプルコード生成\n\n何かお手伝いできることはありますか？`,
+      reply: `こんにちは！**GlassiumOS 5 u5 AI アシスタント**です。\n\n以下のような操作や質問に即座に対応できます：\n- **OS操作**: 「ダークモードにして」「macOSにして」「Windows 11にして」「壁紙を桜に変えて」「電卓を開いて」\n- **文書作成・要約**: Editorアプリでの文法修正、要約、ビジネス文書化、英語翻訳\n- **計算・知識検索**: 数式の計算（例: \`(128 * 45) / 12\`）や用語の解説\n- **コーディング支援**: TypeScript / Python などのサンプルコード生成\n\n何かお手伝いできることはありますか？`,
     };
   }
 
@@ -484,12 +484,12 @@ async function getIntelligentLocalResponse(userPrompt: string): Promise<{ reply:
   const isEn = !/[\u3040-\u30ff\u4e00-\u9faf]/.test(msg);
   if (isEn) {
     return {
-      reply: `Here is a structured overview regarding **"${msg.slice(0, 80)}"**:\n\n1. **Core Concept**: Focuses on clarity, modular architecture, and direct execution within GlassiumOS 5 u4.\n2. **Recommended Action**: You can test code in **Glassium Studio**, draft notes in **Editor**, or adjust system behavior in **Settings**.\n3. **OS Shortcut**: Try commands like *"Switch to macOS"*, *"Set wallpaper to Cyber Grid"*, or *"Open Calculator"*.`,
+      reply: `Here is a structured overview regarding **"${msg.slice(0, 80)}"**:\n\n1. **Core Concept**: Focuses on clarity, modular architecture, and direct execution within GlassiumOS 5 u5.\n2. **Recommended Action**: You can test code in **Glassium Studio**, draft notes in **Editor**, or adjust system behavior in **Settings**.\n3. **OS Shortcut**: Try commands like *"Switch to macOS"*, *"Set wallpaper to Cyber Grid"*, or *"Open Calculator"*.`,
     };
   }
 
   return {
-    reply: `「**${msg.slice(0, 60)}**」についての回答です：\n\n1. **要点整理**: 目的と優先順位を明確にし、シンプルな手順に分割して進めることが効果的です。\n2. **GlassiumOS 5 u4 での活用**: **Editor** アプリでの文書作成・要約、**Kanban Board** でのタスク分割、または **Glassium Studio** でのコード検証と連携できます。\n3. **音声・テキストコマンド**: 「設定を開いて」「壁紙をStarlight Pulseにして」「Windows 11モードにして」などのシステム操作も直接指示できます。`,
+    reply: `「**${msg.slice(0, 60)}**」についての回答です：\n\n1. **要点整理**: 目的と優先順位を明確にし、シンプルな手順に分割して進めることが効果的です。\n2. **GlassiumOS 5 u5 での活用**: **Editor** アプリでの文書作成・要約、**Kanban Board** でのタスク分割、または **Glassium Studio** でのコード検証と連携できます。\n3. **音声・テキストコマンド**: 「設定を開いて」「壁紙をStarlight Pulseにして」「Windows 11モードにして」などのシステム操作も直接指示できます。`,
   };
 }
 
@@ -529,13 +529,13 @@ async function startServer() {
   app.use(express.json({ limit: '2mb' }));
 
   // Koyeb / Render Health Check & WebOS Connection Verification Endpoint
-  app.get(['/api/health', '/healthz'], (_req, res) => {
+  app.get(['/health', '/api/health', '/healthz'], (_req, res) => {
     const apiKey = process.env.GEMINI_API_KEY;
     const aiConfigured = Boolean(apiKey && apiKey !== 'MY_GEMINI_API_KEY' && apiKey.trim() !== '');
     res.json({
       status: 'ok',
-      service: 'glassiumos-koyeb-server',
-      version: '5.0-u4',
+      service: 'glassiumos-backend-server',
+      version: '5.0-u5',
       aiConfigured,
       capabilities: ['ultraviolet', 'scramjet', 'wisp', 'music', 'entertainment', 'ai', 'weather'],
       timestamp: Date.now(),
@@ -560,7 +560,7 @@ async function startServer() {
         res.json({
           reply: localCheck.reply,
           action: localCheck.action,
-          model: 'glassium-5-u4-local-engine',
+          model: 'glassium-5-u5-local-engine',
           isFallback: true,
         });
         return;
@@ -568,9 +568,9 @@ async function startServer() {
 
       const ai = new GoogleGenAI({ apiKey });
 
-      const systemInstruction = `You are GlassiumOS 5 u4 AI Assistant, an intelligent assistant integrated into the GlassiumOS 5 u4 web desktop environment.
+      const systemInstruction = `You are GlassiumOS 5 u5 AI Assistant, an intelligent assistant integrated into the GlassiumOS 5 u5 web desktop environment.
 Answer any question the user asks accurately, helpfully, and concisely in the same language the user uses (Japanese if asked in Japanese, English if asked in English).
-You can help with general knowledge, programming, writing, math, productivity, and controlling GlassiumOS 5 u4.
+You can help with general knowledge, programming, writing, math, productivity, and controlling GlassiumOS 5 u5.
 Current OS State: ${JSON.stringify(systemContext || {})}
 
 If the user explicitly asks to perform an OS action (like opening an app, changing theme/wallpaper, switching shell mode, locking screen, or snapping windows), include an JSON block at the VERY END of your response wrapped in <os_action>...</os_action> tags.
@@ -6517,7 +6517,7 @@ Only output <os_action> if the user is asking to change an OS setting or open an
 
   const listenOn3000 = () => {
     primaryServer.listen(3000, '0.0.0.0', () => {
-      console.log('GlassiumOS 5 u4 Server running on http://localhost:3000');
+      console.log('GlassiumOS 5 u5 Server running on http://localhost:3000');
     });
   };
 
@@ -6558,7 +6558,7 @@ Only output <os_action> if the user is asking to change an OS setting or open an
   if (PORT !== 3000) {
     try {
       const secondaryServer = app.listen(PORT, '0.0.0.0', () => {
-        console.log(`GlassiumOS 5 u4 Server also listening on http://localhost:${PORT}`);
+        console.log(`GlassiumOS 5 u5 Server also listening on http://localhost:${PORT}`);
       });
       secondaryServer.on('error', (err: NodeJS.ErrnoException) => {
         if (err.code === 'EADDRINUSE') {

@@ -1,12 +1,44 @@
 // -------------------------------------------------------------------------
-// GlassiumOS 5 — Automatic Render Backend Connector & Diagnostics Engine
-// Automatically connects to https://glassiumos-backend-2.onrender.com (or saved
-// custom backend URL), routes all /api/* requests with full URLs, and classifies
-// errors cleanly (Render sleeping / cold start, CORS, 404, timeout).
+// GlassiumOS 5 u5 — Centralized Backend Connector, Startup Wakeup & Diagnostics
+// Manages the backend base URL via VITE_BACKEND_URL (default:
+// https://backend-fnys.onrender.com) and optional custom server override in Settings.
 // -------------------------------------------------------------------------
 
 const BACKEND_URL_STORAGE_KEY = 'glassium_koyeb_backend_url';
-export const DEFAULT_BACKEND_URL = 'https://glassiumos-backend-2.onrender.com';
+const OBSOLETE_BACKEND_URLS = ['https://glassiumos-backend-2.onrender.com'];
+export const FALLBACK_BACKEND_URL = 'https://backend-fnys.onrender.com';
+
+export function isValidBackendUrl(rawUrl: string): boolean {
+  if (!rawUrl || typeof rawUrl !== 'string') return false;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol === 'https:') return true;
+    if (
+      parsed.protocol === 'http:' &&
+      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
+    ) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+export function getEnvBackendUrl(): string {
+  try {
+    const envUrl = (import.meta as unknown as { env?: Record<string, string> }).env
+      ?.VITE_BACKEND_URL;
+    if (envUrl && isValidBackendUrl(envUrl)) {
+      return envUrl.trim().replace(/\/+$/, '');
+    }
+  } catch {
+    // ignore env access errors
+  }
+  return FALLBACK_BACKEND_URL;
+}
+
+export const DEFAULT_BACKEND_URL = getEnvBackendUrl();
 
 export type BackendErrorCategory =
   | 'none'
@@ -32,7 +64,7 @@ export interface BackendDiagnosticResult {
 }
 
 export interface BackendConnectionState {
-  status: 'connecting' | 'connected' | 'standby';
+  status: 'waking' | 'connected' | 'standby';
   url: string;
   engines: string[];
   latencyMs: number;
@@ -40,60 +72,74 @@ export interface BackendConnectionState {
   lastDiagnostic?: BackendDiagnosticResult;
 }
 
+const DEFAULT_ENGINES = [
+  'ultraviolet',
+  'scramjet',
+  'wisp',
+  'music',
+  'entertainment',
+  'ai',
+  'roblox',
+];
+
 let currentConnectionState: BackendConnectionState = {
-  status: 'connecting',
+  status: 'waking',
   url: DEFAULT_BACKEND_URL,
-  engines: ['ultraviolet', 'scramjet', 'wisp', 'music', 'entertainment', 'ai', 'roblox'],
+  engines: DEFAULT_ENGINES,
   latencyMs: 0,
   lastChecked: 0,
 };
+
+function emitBackendStatus(state: BackendConnectionState): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.dispatchEvent(new CustomEvent('glassium-backend-status', { detail: state }));
+  } catch {
+    // ignore event dispatch errors
+  }
+}
 
 export function getBackendConnectionState(): BackendConnectionState {
   return currentConnectionState;
 }
 
-export function isValidBackendUrl(rawUrl: string): boolean {
-  if (!rawUrl || typeof rawUrl !== 'string') return false;
-  try {
-    const parsed = new URL(rawUrl.trim());
-    if (parsed.protocol === 'https:') return true;
-    if (
-      parsed.protocol === 'http:' &&
-      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
-    ) {
-      return true;
-    }
-    return false;
-  } catch {
-    return false;
-  }
+function isObsoleteDefaultUrl(url: string): boolean {
+  const cleaned = url.trim().replace(/\/+$/, '').toLowerCase();
+  return OBSOLETE_BACKEND_URLS.some((oldUrl) => cleaned === oldUrl);
 }
 
 export function getBackendBaseUrl(): string {
-  if (typeof window === 'undefined') return DEFAULT_BACKEND_URL;
+  const envDefault = getEnvBackendUrl();
+  if (typeof window === 'undefined') return envDefault;
   try {
     const saved = localStorage.getItem(BACKEND_URL_STORAGE_KEY);
-    if (saved && isValidBackendUrl(saved)) {
-      return saved.trim().replace(/\/+$/, '');
+    if (saved) {
+      if (isObsoleteDefaultUrl(saved)) {
+        localStorage.setItem(BACKEND_URL_STORAGE_KEY, envDefault);
+        return envDefault;
+      }
+      if (isValidBackendUrl(saved)) {
+        return saved.trim().replace(/\/+$/, '');
+      }
     }
   } catch {
     // ignore storage errors
   }
-  const envUrl = (import.meta as unknown as { env?: Record<string, string> }).env
-    ?.VITE_BACKEND_URL;
-  if (envUrl && isValidBackendUrl(envUrl)) {
-    return envUrl.trim().replace(/\/+$/, '');
-  }
-  return DEFAULT_BACKEND_URL;
+  return envDefault;
+}
+
+export function getBackendWsBaseUrl(): string {
+  const base = getBackendBaseUrl();
+  if (base.startsWith('https://')) return `wss://${base.slice('https://'.length)}`;
+  if (base.startsWith('http://')) return `ws://${base.slice('http://'.length)}`;
+  return base;
 }
 
 export function setBackendBaseUrl(url: string): void {
   if (typeof window === 'undefined') return;
-  const candidate = url.trim();
-  const cleaned = (isValidBackendUrl(candidate) ? candidate : DEFAULT_BACKEND_URL).replace(
-    /\/+$/,
-    ''
-  );
+  const candidate = (url || '').trim();
+  const envDefault = getEnvBackendUrl();
+  const cleaned = (isValidBackendUrl(candidate) ? candidate : envDefault).replace(/\/+$/, '');
   try {
     localStorage.setItem(BACKEND_URL_STORAGE_KEY, cleaned);
     window.dispatchEvent(
@@ -131,7 +177,7 @@ export function hasIntegratedLocalServer(): boolean {
 
 /**
  * Resolves a relative server path like `/api/music/play?...`, `/api/proxy?...`,
- * or `/wisp/` to the active Backend Server full URL on external/custom domain hosts.
+ * `/health`, or `/wisp/` to the active Backend Server full URL on external/custom domain hosts.
  */
 export function resolveBackendUrl(pathOrUrl: string): string {
   if (!pathOrUrl) return pathOrUrl;
@@ -146,10 +192,12 @@ export function resolveBackendUrl(pathOrUrl: string): string {
 
   if (
     hasIntegratedLocalServer() &&
-    (normalized.startsWith('/api/') ||
+    (normalized === '/health' ||
+      normalized.startsWith('/api/') ||
       normalized.startsWith('/uv/service/') ||
       normalized.startsWith('/scramjet/') ||
-      normalized.startsWith('/wisp'))
+      normalized.startsWith('/wisp') ||
+      normalized.startsWith('/bare'))
   ) {
     return normalized;
   }
@@ -158,10 +206,14 @@ export function resolveBackendUrl(pathOrUrl: string): string {
   if (!base) return pathOrUrl;
 
   if (
+    normalized === '/health' ||
     normalized.startsWith('/api/') ||
     normalized.startsWith('/wisp') ||
     normalized.startsWith('/bare')
   ) {
+    if (normalized.startsWith('/wisp')) {
+      return `${getBackendWsBaseUrl()}${normalized}`;
+    }
     return `${base}${normalized}`;
   }
   return pathOrUrl;
@@ -185,16 +237,31 @@ export async function diagnoseBackendUrl(customUrl?: string): Promise<BackendDia
     ? window.location.origin
     : getBackendBaseUrl();
 
-  const healthUrl = useLocal ? '/api/health' : `${base}/api/health`;
+  let healthUrl = useLocal ? '/health' : `${base}/health`;
   const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
 
   try {
-    const res = await nativeFetch(healthUrl, {
+    let res = await nativeFetch(healthUrl, {
       method: 'GET',
       mode: useLocal ? 'same-origin' : 'cors',
       headers: { Accept: 'application/json' },
       signal: AbortSignal.timeout(useLocal ? 6000 : 25000),
     });
+
+    // Backward compatibility: fallback once to /api/health if /health returns 404
+    if (res.status === 404) {
+      const legacyUrl = useLocal ? '/api/health' : `${base}/api/health`;
+      const legacyRes = await nativeFetch(legacyUrl, {
+        method: 'GET',
+        mode: useLocal ? 'same-origin' : 'cors',
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(useLocal ? 6000 : 12000),
+      }).catch(() => null);
+      if (legacyRes && legacyRes.ok) {
+        res = legacyRes;
+        healthUrl = legacyUrl;
+      }
+    }
 
     const latencyMs = Math.max(
       1,
@@ -207,7 +274,7 @@ export async function diagnoseBackendUrl(customUrl?: string): Promise<BackendDia
         ? data.engines
         : Array.isArray(data.capabilities)
         ? data.capabilities
-        : ['ultraviolet', 'scramjet', 'wisp', 'music', 'entertainment', 'ai', 'roblox'];
+        : DEFAULT_ENGINES;
 
       const isColdWake = !useLocal && latencyMs > 3200;
       return {
@@ -218,11 +285,11 @@ export async function diagnoseBackendUrl(customUrl?: string): Promise<BackendDia
         latencyMs,
         errorType: 'none',
         titleJa: isColdWake
-          ? `接続成功 (Render スリープ復帰: ${Math.round(latencyMs / 100) / 10}秒)`
-          : `接続成功 (${latencyMs}ms)`,
+          ? `オンライン (Render スリープ復帰: ${(latencyMs / 1000).toFixed(1)}秒)`
+          : `オンライン (${latencyMs}ms)`,
         titleEn: isColdWake
-          ? `Connected (Woke from Render sleep in ${(latencyMs / 1000).toFixed(1)}s)`
-          : `Connected (${latencyMs}ms)`,
+          ? `Online (Woke from Render sleep in ${(latencyMs / 1000).toFixed(1)}s)`
+          : `Online (${latencyMs}ms)`,
         detailJa: `稼働エンジン: ${engines.join(', ')}`,
         detailEn: `Active engines: ${engines.join(', ')}`,
         engines,
@@ -237,8 +304,8 @@ export async function diagnoseBackendUrl(customUrl?: string): Promise<BackendDia
         statusCode: 404,
         latencyMs,
         errorType: 'not_found',
-        titleJa: '404 Not Found (/api/health が見つかりません)',
-        titleEn: '404 Not Found (/api/health endpoint missing)',
+        titleJa: '404 Not Found (/health が見つかりません)',
+        titleEn: '404 Not Found (/health endpoint missing)',
         detailJa:
           'サーバーは応答していますが、古い server.js がデプロイされているか URL パスが誤っています。最新の server.js をデプロイしてください。',
         detailEn:
@@ -255,12 +322,12 @@ export async function diagnoseBackendUrl(customUrl?: string): Promise<BackendDia
         statusCode: res.status,
         latencyMs,
         errorType: 'cold_start',
-        titleJa: `Render スリープ中・起動待ち (HTTP ${res.status})`,
-        titleEn: `Render Sleeping / Starting Up (HTTP ${res.status})`,
+        titleJa: `スリープ起動中 (HTTP ${res.status})`,
+        titleEn: `Waking from sleep (HTTP ${res.status})`,
         detailJa:
-          '無料枠サーバーがスリープから起動中、または再起動直後です。15〜30秒待ってから再試行してください。',
+          'Renderサーバーがスリープから起動中です。15〜30秒待ってから再試行してください。',
         detailEn:
-          'Free-tier Render instance is waking up from sleep or restarting. Retry in 15-30 seconds.',
+          'Render instance is waking up from sleep. Retry in 15-30 seconds.',
         engines: [],
       };
     }
@@ -287,7 +354,12 @@ export async function diagnoseBackendUrl(customUrl?: string): Promise<BackendDia
     const errMsg = err instanceof Error ? err.message : String(err || '');
     const lower = errMsg.toLowerCase();
 
-    if (errName === 'TimeoutError' || errName === 'AbortError' || lower.includes('timed out') || lower.includes('timeout')) {
+    if (
+      errName === 'TimeoutError' ||
+      errName === 'AbortError' ||
+      lower.includes('timed out') ||
+      lower.includes('timeout')
+    ) {
       return {
         ok: false,
         url: base,
@@ -295,12 +367,12 @@ export async function diagnoseBackendUrl(customUrl?: string): Promise<BackendDia
         statusCode: 0,
         latencyMs,
         errorType: 'cold_start',
-        titleJa: `タイムアウト / Render スリープ中 (${Math.round(latencyMs / 1000)}s)`,
-        titleEn: `Timeout / Render Cold Start (${Math.round(latencyMs / 1000)}s)`,
+        titleJa: `スリープ起動中 / タイムアウト (${Math.round(latencyMs / 1000)}s)`,
+        titleEn: `Waking from sleep / Timeout (${Math.round(latencyMs / 1000)}s)`,
         detailJa:
-          'Render インスタンスがスリープ状態で起動に時間がかかっています。「再試行」すると起動が完了して接続できます。',
+          'Render インスタンスがスリープから起動中です。少し待ってから再接続すると接続できます。',
         detailEn:
-          'Request timed out while Render free tier is waking up from sleep. Click Retry in a few seconds.',
+          'Render instance is waking up from sleep. Retry in a few seconds.',
         engines: [],
       };
     }
@@ -321,8 +393,12 @@ export async function diagnoseBackendUrl(customUrl?: string): Promise<BackendDia
       };
     }
 
-    if (lower.includes('failed to fetch') || lower.includes('networkerror') || lower.includes('load failed') || errName === 'TypeError') {
-      // Distinguish likely Render sleep/502 without CORS headers vs explicit CORS misconfiguration
+    if (
+      lower.includes('failed to fetch') ||
+      lower.includes('networkerror') ||
+      lower.includes('load failed') ||
+      errName === 'TypeError'
+    ) {
       return {
         ok: false,
         url: base,
@@ -330,10 +406,10 @@ export async function diagnoseBackendUrl(customUrl?: string): Promise<BackendDia
         statusCode: 0,
         latencyMs,
         errorType: 'cors',
-        titleJa: 'CORS ブロック / サーバー応答不可 (Failed to fetch)',
-        titleEn: 'CORS Error or Backend Unreachable',
-        detailJa: `対象URL (${base}) への通信が CORS ポリシーまたは Render スリープ停止によりブロックされました。Render ダッシュボードで稼働状態と CORS ヘッダを確認してください。`,
-        detailEn: `Request to ${base} was blocked by CORS headers or the backend is offline/sleeping.`,
+        titleJa: 'スリープ起動中またはCORS応答待機 (Failed to fetch)',
+        titleEn: 'Waking from sleep or CORS Unavailable',
+        detailJa: `対象URL (${base}) がスリープ起動中、または CORS ポリシーにより待機状態です。`,
+        detailEn: `Backend ${base} is waking from sleep or blocked by CORS policy.`,
         engines: [],
       };
     }
@@ -355,34 +431,53 @@ export async function diagnoseBackendUrl(customUrl?: string): Promise<BackendDia
 }
 
 /**
- * Automatically pings the active backend server (/api/health) to verify connection
- * and honestly reports standby state + diagnostics if unreachable.
+ * Checks `/health` and updates global OS backend connection state cleanly.
  */
 export async function autoConnectBackendServer(): Promise<BackendConnectionState> {
-  const diag = await diagnoseBackendUrl();
+  const base = hasIntegratedLocalServer() && typeof window !== 'undefined'
+    ? window.location.origin
+    : getBackendBaseUrl();
+
   currentConnectionState = {
-    status: diag.ok ? 'connected' : 'standby',
+    ...currentConnectionState,
+    status: 'waking',
+    url: base,
+  };
+  emitBackendStatus(currentConnectionState);
+
+  const diag = await diagnoseBackendUrl();
+  const isSleeping =
+    !diag.ok && (diag.errorType === 'cold_start' || diag.errorType === 'timeout');
+
+  currentConnectionState = {
+    status: diag.ok ? 'connected' : isSleeping ? 'waking' : 'standby',
     url: diag.url,
-    engines:
-      diag.engines.length > 0
-        ? diag.engines
-        : ['ultraviolet', 'scramjet', 'wisp', 'music', 'entertainment', 'ai', 'roblox'],
+    engines: diag.engines.length > 0 ? diag.engines : DEFAULT_ENGINES,
     latencyMs: diag.latencyMs,
     lastChecked: Date.now(),
     lastDiagnostic: diag,
   };
 
-  if (typeof window !== 'undefined') {
-    window.dispatchEvent(
-      new CustomEvent('glassium-backend-status', { detail: currentConnectionState })
-    );
-  }
+  emitBackendStatus(currentConnectionState);
   return currentConnectionState;
 }
 
+let startupWakeupPromise: Promise<BackendConnectionState> | null = null;
+
 /**
- * Server-first fetch router that converts relative `/api/*` calls into full backend URLs
- * on static / custom-domain hosts (e.g. https://glassiumos.dpdns.org -> Render backend).
+ * Invokes `/health` strictly once on OS startup to wake Render from sleep
+ * and populate System Monitor connection telemetry without duplicate requests.
+ */
+export function wakeupBackendOnStartup(): Promise<BackendConnectionState> {
+  if (!startupWakeupPromise) {
+    startupWakeupPromise = autoConnectBackendServer().catch(() => currentConnectionState);
+  }
+  return startupWakeupPromise;
+}
+
+/**
+ * Server-first fetch router that converts relative `/api/*` and `/health` calls
+ * into full backend URLs on static / custom-domain hosts.
  */
 export async function backendFetch(
   input: RequestInfo | URL,
@@ -405,14 +500,12 @@ export async function backendFetch(
     cleanPath = urlStr.slice(1);
   }
 
-  const isBackendApiRoute = cleanPath.startsWith('/api/');
+  const isBackendApiRoute = cleanPath.startsWith('/api/') || cleanPath === '/health';
 
-  // 1. If running on the integrated Express server host, hit local server.ts directly
   if (hasIntegratedLocalServer() && isBackendApiRoute) {
     return nativeFetch(cleanPath, init);
   }
 
-  // 2. Always use full URL pointing to Render/custom backend on static & custom domain hosts
   if (base && isBackendApiRoute) {
     const targetUrl = `${base}${cleanPath}`;
     return nativeFetch(targetUrl, {
@@ -433,9 +526,10 @@ export function installBackendFetchInterceptor(): void {
   interceptorInstalled = true;
 
   try {
+    const envDefault = getEnvBackendUrl();
     const existing = localStorage.getItem(BACKEND_URL_STORAGE_KEY);
-    if (!existing || !isValidBackendUrl(existing)) {
-      localStorage.setItem(BACKEND_URL_STORAGE_KEY, DEFAULT_BACKEND_URL);
+    if (!existing || !isValidBackendUrl(existing) || isObsoleteDefaultUrl(existing)) {
+      localStorage.setItem(BACKEND_URL_STORAGE_KEY, envDefault);
     }
   } catch {
     // ignore
@@ -451,7 +545,7 @@ export function installBackendFetchInterceptor(): void {
     // Environment has non-configurable window.fetch; direct backendFetch handles routing.
   }
 
-  autoConnectBackendServer().catch(() => {});
+  void wakeupBackendOnStartup();
   if (healthCheckIntervalId !== null) {
     window.clearInterval(healthCheckIntervalId);
   }

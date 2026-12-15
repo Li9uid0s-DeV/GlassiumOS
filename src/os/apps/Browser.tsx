@@ -3,9 +3,8 @@ import {
   ProxyEngine,
   ProxyRelayNodeId,
   PROXY_RELAY_SERVERS,
-  WISP_SERVER_PRESETS,
-  DEFAULT_WISP_URL,
-  DEFAULT_BARE_URL,
+  getDefaultWispUrl,
+  getDefaultBareUrl,
   encodeUltraviolet,
   encodeScramjet,
   getServiceWorkerProxyUrl,
@@ -17,6 +16,7 @@ import {
   fetchHtmlViaProxyCascade,
   generateGcsStandaloneLauncherHtml,
 } from '../proxyService';
+import { useOS } from '../OSContext';
 import {
   BackendDiagnosticReport,
   backendFetch,
@@ -31,14 +31,14 @@ interface Props {
 const DEFAULT_HOME = 'about:start';
 
 const SPEED_DIAL = [
-  { label: 'Monochrome', url: 'https://monochrome.tf', icon: 'music_note', desc: 'Hi-Fi Music Proxy' },
-  { label: 'DuckDuckGo', url: 'https://html.duckduckgo.com/html/', icon: 'search', desc: 'Private Web Search' },
-  { label: 'YouTube Proxy', url: 'about:youtube', icon: 'smart_display', desc: 'NoCookie & Piped Player' },
-  { label: 'Roblox Login', url: 'https://www.roblox.com/login', icon: 'sports_esports', desc: 'Roblox Auth via Proxy' },
-  { label: 'GCS Gateway', url: 'about:gcs', icon: 'cloud_queue', desc: 'Cloud Storage Sandbox' },
-  { label: 'Wikipedia', url: 'https://ja.wikipedia.org', icon: 'menu_book', desc: 'Encyclopedia via SW' },
-  { label: 'GitHub', url: 'https://github.com', icon: 'code', desc: 'Zero-404 Repo Hub' },
-  { label: 'MDN Docs', url: 'https://developer.mozilla.org', icon: 'description', desc: 'Web API Reference' },
+  { label: 'Monochrome', url: 'https://monochrome.tf', icon: 'music_note', descEn: 'Hi-Fi Music Proxy', descJa: 'Hi-Fi 音楽プロキシ' },
+  { label: 'DuckDuckGo', url: 'https://html.duckduckgo.com/html/', icon: 'search', descEn: 'Private Web Search', descJa: 'プライバシー検索' },
+  { label: 'YouTube Proxy', url: 'about:youtube', icon: 'smart_display', descEn: 'NoCookie & Piped Player', descJa: 'NoCookie & Piped 再生' },
+  { label: 'Roblox Login', url: 'https://www.roblox.com/login', icon: 'sports_esports', descEn: 'Roblox Auth via Proxy', descJa: 'プロキシ経由でログイン' },
+  { label: 'GCS Gateway', url: 'about:gcs', icon: 'cloud_queue', descEn: 'Cloud Storage Sandbox', descJa: 'クラウドストレージ中継' },
+  { label: 'Wikipedia', url: 'https://ja.wikipedia.org', icon: 'menu_book', descEn: 'Encyclopedia via SW', descJa: 'SW経由で百科事典を閲覧' },
+  { label: 'GitHub', url: 'https://github.com', icon: 'code', descEn: 'Zero-404 Repo Hub', descJa: 'リポジトリハブ' },
+  { label: 'MDN Docs', url: 'https://developer.mozilla.org', icon: 'description', descEn: 'Web API Reference', descJa: 'Web API リファレンス' },
 ];
 
 interface GitHubRepoItem {
@@ -150,6 +150,8 @@ function normalizeUrl(input: string): string {
 }
 
 export function BrowserApp({ payload }: Props) {
+  const { language } = useOS();
+  const isJa = language === 'ja';
   const initialUrl = payload?.url ?? DEFAULT_HOME;
   const isImage = payload?.isImage;
 
@@ -158,7 +160,7 @@ export function BrowserApp({ payload }: Props) {
   const [inputVal, setInputVal] = useState(initialUrl === 'about:start' ? '' : initialUrl);
   const [engine, setEngine] = useState<ProxyEngine>(payload?.engine ?? 'scramjet');
   const [relayNode, setRelayNode] = useState<ProxyRelayNodeId>('auto');
-  const [wispServer, setWispServer] = useState<string>(WISP_SERVER_PRESETS[0]?.wispUrl || DEFAULT_WISP_URL);
+  const [wispServer, setWispServer] = useState<string>(() => getDefaultWispUrl());
   const [customWispInput, setCustomWispInput] = useState<string>('');
   const [wispModeLabel, setWispModeLabel] = useState<string>('BareMux + Service Worker');
   const [activeNodeLabel, setActiveNodeLabel] = useState<string>('Service Worker Proxy');
@@ -240,23 +242,41 @@ export function BrowserApp({ payload }: Props) {
   }, [addLog]);
 
   useEffect(() => {
+    const onBackendChanged = () => {
+      const nextWisp = getDefaultWispUrl();
+      setWispServer((prev) => (prev.includes('/wisp/') ? nextWisp : prev));
+    };
+    window.addEventListener('glassium-backend-url-changed', onBackendChanged);
+    return () => window.removeEventListener('glassium-backend-url-changed', onBackendChanged);
+  }, []);
+
+  useEffect(() => {
     let cancelled = false;
     (async () => {
-      const [ready, muxStatus] = await Promise.all([
-        ensureServiceWorkerReady(),
-        ensureBareMuxTransport(wispServer, DEFAULT_BARE_URL),
-      ]);
-      if (cancelled) return;
-      configureServiceWorkerWisp(wispServer, engine, relayNode, DEFAULT_BARE_URL);
-      setLatency(muxStatus.latencyMs);
-      const transportDesc =
-        muxStatus.transport === 'epoxy-wisp'
-          ? `Epoxy Wisp -> ${muxStatus.endpoint}`
-          : muxStatus.transport === 'bare-fallback'
-          ? `Bare Fallback -> ${muxStatus.endpoint}`
-          : `SW Bare Tunnel -> ${muxStatus.endpoint}`;
-      setWispModeLabel(transportDesc);
-      if (ready) addLog(`[SW] ${engine.toUpperCase()} ready (${transportDesc})`);
+      try {
+        const bareUrl = getDefaultBareUrl();
+        const [ready, muxStatus] = await Promise.all([
+          ensureServiceWorkerReady(),
+          ensureBareMuxTransport(wispServer, bareUrl),
+        ]);
+        if (cancelled) return;
+        configureServiceWorkerWisp(wispServer, engine, relayNode, bareUrl);
+        setLatency(muxStatus.latencyMs);
+        const transportDesc =
+          muxStatus.transport === 'epoxy-wisp'
+            ? `Epoxy Wisp -> ${muxStatus.endpoint}`
+            : muxStatus.transport === 'bare-fallback'
+            ? `Bare Fallback -> ${muxStatus.endpoint}`
+            : `SW Bare Tunnel -> ${muxStatus.endpoint}`;
+        setWispModeLabel(transportDesc);
+        if (ready) addLog(`[SW] ${engine.toUpperCase()} ready (${transportDesc})`);
+      } catch (err) {
+        if (!cancelled) {
+          const msg = err instanceof Error ? err.message : 'Service Worker / Transport init error';
+          setWispModeLabel(`Fallback Relay (${msg})`);
+          addLog(`[Warn] Proxy transport fallback: ${msg}`);
+        }
+      }
     })();
     return () => {
       cancelled = true;
@@ -267,22 +287,29 @@ export function BrowserApp({ payload }: Props) {
     async (nextWispUrl: string) => {
       const clean = nextWispUrl.trim();
       if (!clean) return;
+      const bareUrl = getDefaultBareUrl();
       setWispServer(clean);
-      configureServiceWorkerWisp(clean, engine, relayNode, DEFAULT_BARE_URL);
-      const [res, mux] = await Promise.all([
-        testWispServerConnection(clean),
-        ensureBareMuxTransport(clean, DEFAULT_BARE_URL, true),
-      ]);
-      setLatency(mux.latencyMs || res.latencyMs);
-      setWispModeLabel(
-        mux.transport === 'epoxy-wisp'
-          ? `Epoxy Wisp (${clean})`
-          : mux.transport === 'bare-fallback'
-          ? `Bare Fallback (${DEFAULT_BARE_URL})`
-          : res.mode
-      );
+      try {
+        configureServiceWorkerWisp(clean, engine, relayNode, bareUrl);
+        const [res, mux] = await Promise.all([
+          testWispServerConnection(clean),
+          ensureBareMuxTransport(clean, bareUrl, true),
+        ]);
+        setLatency(mux.latencyMs || res.latencyMs);
+        setWispModeLabel(
+          mux.transport === 'epoxy-wisp'
+            ? `Epoxy Wisp (${clean})`
+            : mux.transport === 'bare-fallback'
+            ? `Bare Fallback (${bareUrl})`
+            : res.mode
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Connection test error';
+        setWispModeLabel(`Standby (${msg})`);
+        addLog(`[Warn] Wisp switch error: ${msg}`);
+      }
     },
-    [engine, relayNode]
+    [addLog, engine, relayNode]
   );
 
   const searchGitHubRepos = useCallback(async (q: string) => {
@@ -353,8 +380,8 @@ export function BrowserApp({ payload }: Props) {
     const cleanQ = q.trim() || 'GlassiumOS';
     setSearchLoading(true);
     setWikiArticle(null);
-    const isJa = /[\u3040-\u30ff\u4e00-\u9faf]/.test(cleanQ);
-    const lang = isJa ? 'ja' : 'en';
+    const hasJaChars = /[\u3040-\u30ff\u4e00-\u9faf]/.test(cleanQ);
+    const lang = hasJaChars ? 'ja' : 'en';
     try {
       const url = `https://${lang}.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(cleanQ)}&utf8=&format=json&origin=*&srlimit=6`;
       const res = await fetch(url);
@@ -399,32 +426,52 @@ export function BrowserApp({ payload }: Props) {
       setProxyDiagnostic(null);
       const t0 = performance.now();
 
-      await ensureProxyRuntimesReady();
-      configureServiceWorkerWisp(wispServer, engineToUse, nodeToUse, DEFAULT_BARE_URL);
-      const [swReady, muxStatus] = await Promise.all([
-        ensureServiceWorkerReady(),
-        ensureBareMuxTransport(wispServer, DEFAULT_BARE_URL),
-      ]);
+      let swReady = false;
+      let muxStatus = { transport: 'sw-bare' as const, endpoint: getDefaultBareUrl(), latencyMs: 12 };
+      const bareUrl = getDefaultBareUrl();
+
+      try {
+        await ensureProxyRuntimesReady();
+        configureServiceWorkerWisp(wispServer, engineToUse, nodeToUse, bareUrl);
+        const [readyRes, muxRes] = await Promise.all([
+          ensureServiceWorkerReady(),
+          ensureBareMuxTransport(wispServer, bareUrl),
+        ]);
+        swReady = readyRes;
+        muxStatus = {
+          transport: muxRes.transport as typeof muxStatus.transport,
+          endpoint: muxRes.endpoint,
+          latencyMs: muxRes.latencyMs,
+        };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Proxy initialization failed';
+        addLog(`[Warn] SW init fallback -> HTTP cascade (${msg})`);
+      }
 
       const useDirectServiceWorkerRoute =
         swReady &&
         (nodeToUse === 'auto' || nodeToUse === 'wisp-mux' || nodeToUse === 'sw-tunnel');
 
       if (useDirectServiceWorkerRoute) {
-        const swRoute = getServiceWorkerProxyUrl(targetUrl, engineToUse);
-        setProxiedSrcDoc('');
-        setSwIframeSrc(swRoute);
-        const transportTag =
-          muxStatus.transport === 'epoxy-wisp'
-            ? `Epoxy Wisp (${muxStatus.endpoint})`
-            : muxStatus.transport === 'bare-fallback'
-            ? `Bare Fallback (${muxStatus.endpoint})`
-            : `SW Bare Tunnel (${muxStatus.endpoint})`;
-        setActiveNodeLabel(`${engineToUse.toUpperCase()} · ${transportTag}`);
-        setLatency(Math.max(5, Math.round(performance.now() - t0)));
-        addLog(`[SW Route] ${engineToUse} -> ${swRoute}`);
-        setTimeout(() => setIsLoading(false), 450);
-        return;
+        try {
+          const swRoute = getServiceWorkerProxyUrl(targetUrl, engineToUse);
+          setProxiedSrcDoc('');
+          setSwIframeSrc(swRoute);
+          const transportTag =
+            muxStatus.transport === 'epoxy-wisp'
+              ? `Epoxy Wisp (${muxStatus.endpoint})`
+              : muxStatus.transport === 'bare-fallback'
+              ? `Bare Fallback (${muxStatus.endpoint})`
+              : `SW Bare Tunnel (${muxStatus.endpoint})`;
+          setActiveNodeLabel(`${engineToUse.toUpperCase()} · ${transportTag}`);
+          setLatency(Math.max(5, Math.round(performance.now() - t0)));
+          addLog(`[SW Route] ${engineToUse} -> ${swRoute}`);
+          setTimeout(() => setIsLoading(false), 450);
+          return;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'SW route generation error';
+          addLog(`[Warn] SW route error, falling back to HTTP cascade: ${msg}`);
+        }
       }
 
       addLog(`[Proxy Cascade] Fetching ${targetUrl} via ${nodeToUse}`);
@@ -658,7 +705,7 @@ export function BrowserApp({ payload }: Props) {
               {isYouTubeView ? 'smart_display' : isStartPage ? 'explore' : 'public'}
             </span>
             <span className="truncate">
-              {isYouTubeView ? activeYtVideo.title : isStartPage ? 'New Tab' : loadedUrl}
+              {isYouTubeView ? activeYtVideo.title : isStartPage ? (isJa ? '新しいタブ' : 'New Tab') : loadedUrl}
             </span>
           </div>
 
@@ -666,7 +713,7 @@ export function BrowserApp({ payload }: Props) {
             type="button"
             onClick={() => navigateTo('about:start')}
             className="w-7 h-7 rounded-lg hover:bg-white/10 text-white/65 hover:text-white flex items-center justify-center transition cursor-pointer shrink-0"
-            title="新しいタブ / スタートページ"
+            title={isJa ? '新しいタブ' : 'New Tab'}
           >
             <span className="material-symbols-rounded text-[17px]">add</span>
           </button>
@@ -676,9 +723,9 @@ export function BrowserApp({ payload }: Props) {
         <div className="flex items-center gap-1 shrink-0">
           {(
             [
-              { id: 'chrome', icon: 'public', label: 'Chrome Style' },
-              { id: 'opera-gx', icon: 'sports_esports', label: 'Opera GX Style' },
-              { id: 'firefox', icon: 'local_fire_department', label: 'Firefox Style' },
+              { id: 'chrome', icon: 'public', label: isJa ? 'Chrome スタイル' : 'Chrome Style' },
+              { id: 'opera-gx', icon: 'sports_esports', label: isJa ? 'Opera GX スタイル' : 'Opera GX Style' },
+              { id: 'firefox', icon: 'local_fire_department', label: isJa ? 'Firefox スタイル' : 'Firefox Style' },
             ] as const
           ).map((sk) => (
             <button
@@ -704,7 +751,7 @@ export function BrowserApp({ payload }: Props) {
             onClick={goBack}
             disabled={historyIdx === 0}
             className="w-8 h-8 rounded-xl flex items-center justify-center text-white/75 hover:bg-white/10 disabled:opacity-30 transition cursor-pointer"
-            title="戻る"
+            title={isJa ? '戻る' : 'Back'}
           >
             <span className="material-symbols-rounded text-[18px]">arrow_back</span>
           </button>
@@ -713,7 +760,7 @@ export function BrowserApp({ payload }: Props) {
             onClick={goForward}
             disabled={historyIdx >= history.length - 1}
             className="w-8 h-8 rounded-xl flex items-center justify-center text-white/75 hover:bg-white/10 disabled:opacity-30 transition cursor-pointer"
-            title="進む"
+            title={isJa ? '進む' : 'Forward'}
           >
             <span className="material-symbols-rounded text-[18px]">arrow_forward</span>
           </button>
@@ -721,7 +768,7 @@ export function BrowserApp({ payload }: Props) {
             type="button"
             onClick={refreshPage}
             className="w-8 h-8 rounded-xl flex items-center justify-center text-white/75 hover:bg-white/10 transition cursor-pointer"
-            title="再読み込み"
+            title={isJa ? '再読み込み' : 'Reload'}
           >
             <span className={`material-symbols-rounded text-[18px] ${isLoading ? 'animate-spin text-cyan-300' : ''}`}>
               refresh
@@ -733,7 +780,7 @@ export function BrowserApp({ payload }: Props) {
             className={`w-8 h-8 rounded-xl flex items-center justify-center transition cursor-pointer ${
               isStartPage ? 'bg-white/15 text-white' : 'text-white/75 hover:bg-white/10'
             }`}
-            title="ホーム"
+            title={isJa ? 'ホーム' : 'Home'}
           >
             <span className="material-symbols-rounded text-[18px]">home</span>
           </button>
@@ -754,7 +801,7 @@ export function BrowserApp({ payload }: Props) {
             type="text"
             value={inputVal}
             onChange={(e) => setInputVal(e.target.value)}
-            placeholder="検索またはURLを入力 (youtube.com, roblox.com, monochrome.tf)..."
+            placeholder={isJa ? '検索またはURLを入力 (youtube.com, roblox.com, monochrome.tf)...' : 'Search or enter URL (youtube.com, roblox.com, monochrome.tf)...'}
             className="flex-1 min-w-0 bg-transparent text-xs text-white placeholder-white/40 outline-none"
           />
           {inputVal && (
@@ -770,7 +817,7 @@ export function BrowserApp({ payload }: Props) {
             type="submit"
             className={`px-3 py-1 rounded-full text-[11px] font-bold transition cursor-pointer shrink-0 ${skinAccent.accentBg}`}
           >
-            開く
+            {isJa ? '開く' : 'Go'}
           </button>
         </form>
 
@@ -781,7 +828,7 @@ export function BrowserApp({ payload }: Props) {
               type="button"
               onClick={() => {
                 setEngine('scramjet');
-                configureServiceWorkerWisp(wispServer, 'scramjet', relayNode, DEFAULT_BARE_URL);
+                configureServiceWorkerWisp(wispServer, 'scramjet', relayNode, getDefaultBareUrl());
                 if (!loadedUrl.startsWith('about:')) void loadProxiedWebpage(loadedUrl, relayNode, 'scramjet');
               }}
               className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition cursor-pointer whitespace-nowrap ${
@@ -794,7 +841,7 @@ export function BrowserApp({ payload }: Props) {
               type="button"
               onClick={() => {
                 setEngine('ultraviolet');
-                configureServiceWorkerWisp(wispServer, 'ultraviolet', relayNode, DEFAULT_BARE_URL);
+                configureServiceWorkerWisp(wispServer, 'ultraviolet', relayNode, getDefaultBareUrl());
                 if (!loadedUrl.startsWith('about:')) void loadProxiedWebpage(loadedUrl, relayNode, 'ultraviolet');
               }}
               className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition cursor-pointer whitespace-nowrap ${
@@ -813,7 +860,7 @@ export function BrowserApp({ payload }: Props) {
                 ? 'bg-cyan-500/20 border-cyan-400/50 text-cyan-200'
                 : 'bg-white/5 border-white/10 text-white/80 hover:bg-white/15'
             }`}
-            title="プロキシ詳細設定・接続診断"
+            title={isJa ? 'プロキシ詳細設定・接続診断' : 'Proxy Settings & Diagnostics'}
           >
             <span className="material-symbols-rounded text-[16px]">tune</span>
             <span className="hidden md:inline tabular-nums">{latency}ms</span>
@@ -827,7 +874,7 @@ export function BrowserApp({ payload }: Props) {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <span className="material-symbols-rounded text-[18px] text-cyan-300">dns</span>
-              <span className="font-bold">プロキシ &amp; バックエンド接続診断</span>
+              <span className="font-bold">{isJa ? 'プロキシ & バックエンド接続診断' : 'Proxy & Backend Diagnostics'}</span>
               <span className="text-[11px] text-white/55 font-mono">{wispModeLabel}</span>
             </div>
 
@@ -839,7 +886,7 @@ export function BrowserApp({ payload }: Props) {
                 className="px-3 py-1.5 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-bold text-xs flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap"
               >
                 <span className="material-symbols-rounded text-[15px]">network_check</span>
-                <span>{isDiagnosing ? '診断中...' : '接続テスト実行'}</span>
+                <span>{isDiagnosing ? (isJa ? '診断中...' : 'Diagnosing...') : (isJa ? '接続テスト実行' : 'Run Connection Test')}</span>
               </button>
               <button
                 type="button"
@@ -876,7 +923,7 @@ export function BrowserApp({ payload }: Props) {
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             <div className="space-y-1.5">
-              <div className="text-[11px] font-semibold text-white/60">中継モード (Relay Node)</div>
+              <div className="text-[11px] font-semibold text-white/60">{isJa ? '中継モード' : 'Relay Node'}</div>
               <div className="flex flex-wrap gap-1.5">
                 {PROXY_RELAY_SERVERS.map((srv) => (
                   <button
@@ -902,7 +949,7 @@ export function BrowserApp({ payload }: Props) {
             </div>
 
             <div className="space-y-1.5">
-              <div className="text-[11px] font-semibold text-white/60">Wisp サーバー URL</div>
+              <div className="text-[11px] font-semibold text-white/60">{isJa ? 'Wisp サーバー URL' : 'Wisp Server URL'}</div>
               <div className="flex items-center gap-2">
                 <input
                   type="text"
@@ -921,7 +968,7 @@ export function BrowserApp({ payload }: Props) {
                   }}
                   className="px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white font-semibold text-[11px] cursor-pointer whitespace-nowrap"
                 >
-                  適用
+                  {isJa ? '適用' : 'Apply'}
                 </button>
               </div>
             </div>
@@ -956,7 +1003,7 @@ export function BrowserApp({ payload }: Props) {
                   </div>
                   <div>
                     <div className="text-base font-bold">YouTube Proxy</div>
-                    <p className="text-[11px] text-white/55">動画検索・URL指定でプロキシ再生</p>
+                    <p className="text-[11px] text-white/55">{isJa ? '動画検索・URL指定でプロキシ再生' : 'Search or enter URL to play via proxy'}</p>
                   </div>
                 </div>
 
@@ -971,14 +1018,14 @@ export function BrowserApp({ payload }: Props) {
                     type="text"
                     value={ytQuery}
                     onChange={(e) => setYtQuery(e.target.value)}
-                    placeholder="YouTube動画を検索 / URL入力..."
+                    placeholder={isJa ? 'YouTube動画を検索 / URL入力...' : 'Search YouTube videos or enter URL...'}
                     className="flex-1 bg-black/60 border border-white/15 rounded-xl px-3.5 py-2 text-xs text-white outline-none focus:border-rose-500"
                   />
                   <button
                     type="submit"
                     className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs transition cursor-pointer shrink-0"
                   >
-                    {ytLoading ? '検索中...' : '検索'}
+                    {ytLoading ? (isJa ? '検索中...' : 'Searching...') : (isJa ? '検索' : 'Search')}
                   </button>
                 </form>
               </div>
@@ -1061,7 +1108,9 @@ export function BrowserApp({ payload }: Props) {
                 <div>
                   <h2 className="text-lg font-bold">Cloud Storage Gateway &amp; Sandbox Launcher</h2>
                   <p className="text-xs text-white/60 mt-1">
-                    storage.googleapis.com バケットや任意URLのスタンドアロンHTMLランチャーを生成します。
+                    {isJa
+                      ? 'storage.googleapis.com バケットや任意URLのスタンドアロンHTMLランチャーを生成します。'
+                      : 'Generate standalone HTML launchers for storage.googleapis.com buckets or custom URLs.'}
                   </p>
                 </div>
                 <button
@@ -1070,12 +1119,14 @@ export function BrowserApp({ payload }: Props) {
                   className="px-4 py-2 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-bold text-xs transition flex items-center gap-1.5 cursor-pointer"
                 >
                   <span className="material-symbols-rounded text-[16px]">download</span>
-                  <span>HTMLランチャー保存</span>
+                  <span>{isJa ? 'HTMLランチャー保存' : 'Save HTML Launcher'}</span>
                 </button>
               </div>
 
               <div className="p-5 rounded-2xl bg-white/[0.03] border border-white/10 space-y-3">
-                <div className="text-xs font-bold text-cyan-300">storage.googleapis.com バケットをプロキシで開く</div>
+                <div className="text-xs font-bold text-cyan-300">
+                  {isJa ? 'storage.googleapis.com バケットをプロキシで開く' : 'Open storage.googleapis.com bucket via proxy'}
+                </div>
                 <div className="flex gap-2">
                   <input
                     type="text"
@@ -1091,13 +1142,15 @@ export function BrowserApp({ payload }: Props) {
                     }}
                     className="px-4 py-2 rounded-xl bg-cyan-400 text-slate-950 font-bold text-xs shrink-0 hover:bg-cyan-300 transition cursor-pointer"
                   >
-                    開く
+                    {isJa ? '開く' : 'Open'}
                   </button>
                 </div>
               </div>
 
               <div className="p-5 rounded-2xl bg-white/[0.03] border border-white/10 space-y-3">
-                <div className="text-xs font-bold text-amber-300">任意サイトをサンドボックス / Wisp SW で起動</div>
+                <div className="text-xs font-bold text-amber-300">
+                  {isJa ? '任意サイトをサンドボックス / Wisp SW で起動' : 'Launch custom site in Sandbox / Wisp SW'}
+                </div>
                 <div className="flex gap-2">
                   <input
                     type="text"
@@ -1110,14 +1163,14 @@ export function BrowserApp({ payload }: Props) {
                     onClick={() => handleCreateGcsSandbox(gcsCustomTargetUrl)}
                     className="px-4 py-2 rounded-xl bg-amber-400 text-slate-950 font-bold text-xs shrink-0 hover:bg-amber-300 transition cursor-pointer"
                   >
-                    サンドボックス起動
+                    {isJa ? 'サンドボックス起動' : 'Launch Sandbox'}
                   </button>
                   <button
                     type="button"
                     onClick={() => navigateTo(gcsCustomTargetUrl, true)}
                     className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs shrink-0 transition cursor-pointer"
                   >
-                    SWプロキシで開く
+                    {isJa ? 'SWプロキシで開く' : 'Open via SW Proxy'}
                   </button>
                 </div>
 
@@ -1126,7 +1179,7 @@ export function BrowserApp({ payload }: Props) {
                     <div className="px-3 py-1.5 bg-zinc-900 border-b border-white/10 flex items-center justify-between text-[11px]">
                       <span className="text-emerald-400 font-mono">Sandbox Active ({gcsCustomTargetUrl})</span>
                       <button type="button" onClick={() => setGcsBlobSandboxUrl(null)} className="text-white/60 hover:text-white cursor-pointer">
-                        閉じる
+                        {isJa ? '閉じる' : 'Close'}
                       </button>
                     </div>
                     <iframe
@@ -1166,7 +1219,7 @@ export function BrowserApp({ payload }: Props) {
                   type="text"
                   value={inputVal}
                   onChange={(e) => setInputVal(e.target.value)}
-                  placeholder="Web検索、roblox.com、monochrome.tf、またはURLを入力..."
+                  placeholder={isJa ? 'Web検索、roblox.com、monochrome.tf、またはURLを入力...' : 'Search the web or enter roblox.com, monochrome.tf, or URL...'}
                   className="w-full bg-transparent text-sm text-white placeholder-white/35 outline-none"
                   autoFocus
                 />
@@ -1174,7 +1227,7 @@ export function BrowserApp({ payload }: Props) {
                   type="submit"
                   className="px-4 py-1.5 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 text-xs font-bold shrink-0 transition cursor-pointer"
                 >
-                  接続
+                  {isJa ? '接続' : 'Go'}
                 </button>
               </form>
 
@@ -1191,7 +1244,7 @@ export function BrowserApp({ payload }: Props) {
                     </div>
                     <div>
                       <div className="text-xs font-bold text-white">{item.label}</div>
-                      <div className="text-[10px] text-white/45 truncate">{item.desc}</div>
+                      <div className="text-[10px] text-white/45 truncate">{isJa ? item.descJa : item.descEn}</div>
                     </div>
                   </button>
                 ))}
@@ -1203,7 +1256,7 @@ export function BrowserApp({ payload }: Props) {
             <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-4">
               <div>
                 <h2 className="text-base font-bold">GitHub Explorer</h2>
-                <p className="text-xs text-white/50">リポジトリ検索とREADME参照</p>
+                <p className="text-xs text-white/50">{isJa ? 'リポジトリ検索とREADME参照' : 'Search repositories & read README'}</p>
               </div>
               <form
                 onSubmit={(e) => {
@@ -1219,7 +1272,7 @@ export function BrowserApp({ payload }: Props) {
                   className="bg-black/50 border border-white/15 rounded-xl px-3 py-1.5 text-xs text-white outline-none w-48"
                 />
                 <button type="submit" className="px-3 py-1.5 rounded-xl bg-cyan-400 text-slate-950 text-xs font-bold cursor-pointer">
-                  検索
+                  {isJa ? '検索' : 'Search'}
                 </button>
               </form>
             </div>
@@ -1233,7 +1286,7 @@ export function BrowserApp({ payload }: Props) {
                     className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 text-xs flex items-center gap-1.5 cursor-pointer"
                   >
                     <span className="material-symbols-rounded text-[16px]">arrow_back</span>
-                    <span>一覧に戻る</span>
+                    <span>{isJa ? '一覧に戻る' : 'Back to List'}</span>
                   </button>
                   <button
                     type="button"
@@ -1243,7 +1296,7 @@ export function BrowserApp({ payload }: Props) {
                     }}
                     className="px-3 py-1.5 rounded-xl bg-cyan-500/20 text-cyan-300 text-xs cursor-pointer"
                   >
-                    プロキシで開く
+                    {isJa ? 'プロキシで開く' : 'Open via Proxy'}
                   </button>
                 </div>
                 <div className="p-5 rounded-2xl bg-white/[0.03] border border-white/10 space-y-2">
@@ -1254,7 +1307,7 @@ export function BrowserApp({ payload }: Props) {
                 </div>
               </div>
             ) : ghLoading ? (
-              <div className="py-16 text-center text-xs text-white/50">リポジトリを取得中...</div>
+              <div className="py-16 text-center text-xs text-white/50">{isJa ? 'リポジトリを取得中...' : 'Loading repositories...'}</div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 {ghRepos.map((repo) => (
@@ -1281,7 +1334,7 @@ export function BrowserApp({ payload }: Props) {
             <div className="flex items-center justify-between border-b border-white/10 pb-3">
               <div>
                 <h2 className="text-base font-bold text-cyan-300">Smart Search</h2>
-                <p className="text-xs text-white/50">検索語句: {inputVal || 'GlassiumOS'}</p>
+                <p className="text-xs text-white/50">{isJa ? `検索語句: ${inputVal || 'GlassiumOS'}` : `Query: ${inputVal || 'GlassiumOS'}`}</p>
               </div>
               <button
                 type="button"
@@ -1292,12 +1345,12 @@ export function BrowserApp({ payload }: Props) {
                 }}
                 className="px-3 py-1.5 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/35 text-cyan-300 text-xs font-semibold cursor-pointer"
               >
-                DuckDuckGo で開く
+                {isJa ? 'DuckDuckGo で開く' : 'Open in DuckDuckGo'}
               </button>
             </div>
 
             {searchLoading ? (
-              <div className="py-12 text-center text-xs text-white/50">検索結果を取得中...</div>
+              <div className="py-12 text-center text-xs text-white/50">{isJa ? '検索結果を取得中...' : 'Fetching results...'}</div>
             ) : (
               <div className="space-y-4">
                 {wikiArticle && (
@@ -1339,14 +1392,16 @@ export function BrowserApp({ payload }: Props) {
                   }}
                   className="px-2.5 py-0.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-[11px] cursor-pointer"
                 >
-                  {engine === 'scramjet' ? 'Ultraviolet で再読込' : 'Scramjet で再読込'}
+                  {engine === 'scramjet'
+                    ? (isJa ? 'Ultraviolet で再読込' : 'Reload with Ultraviolet')
+                    : (isJa ? 'Scramjet で再読込' : 'Reload with Scramjet')}
                 </button>
                 <button
                   type="button"
                   onClick={() => void runBackendDiagnostics().then(() => setShowSettingsDrawer(true))}
                   className="px-2.5 py-0.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/30 text-cyan-300 text-[11px] cursor-pointer"
                 >
-                  接続診断
+                  {isJa ? '接続診断' : 'Diagnostics'}
                 </button>
               </div>
             </div>
@@ -1356,7 +1411,9 @@ export function BrowserApp({ payload }: Props) {
                 <div className="absolute inset-0 z-20 bg-zinc-950/85 backdrop-blur-sm flex flex-col items-center justify-center gap-2.5 text-xs text-cyan-300">
                   <span className="material-symbols-rounded text-[28px] animate-spin">progress_activity</span>
                   <span>
-                    {engine.toUpperCase()} プロキシ経由で読み込み中 ({loadedUrl})
+                    {isJa
+                      ? `${engine.toUpperCase()} プロキシ経由で読み込み中 (${loadedUrl})`
+                      : `Loading via ${engine.toUpperCase()} proxy (${loadedUrl})`}
                   </span>
                 </div>
               )}
@@ -1392,16 +1449,18 @@ export function BrowserApp({ payload }: Props) {
                   </div>
                   <div className="max-w-lg space-y-1.5">
                     <h2 className="text-base font-bold text-white">
-                      {proxyDiagnostic ? proxyDiagnostic.title : 'プロキシ読み込みエラー'}
+                      {proxyDiagnostic ? proxyDiagnostic.title : (isJa ? 'プロキシ読み込みエラー' : 'Proxy Load Error')}
                     </h2>
                     <p className="text-xs text-white/70 leading-relaxed">
                       {proxyDiagnostic
                         ? proxyDiagnostic.detail
-                        : `${loadedUrl} の取得に失敗しました。原因を診断するか別の中継エンジンをお試しください。`}
+                        : isJa
+                        ? `${loadedUrl} の取得に失敗しました。原因を診断するか別の中継エンジンをお試しください。`
+                        : `Failed to fetch ${loadedUrl}. Diagnose the cause or try another relay engine.`}
                     </p>
                     {proxyDiagnostic && (
                       <div className="text-[11px] font-mono text-white/45 pt-1">
-                        原因区分: {proxyDiagnostic.category} · Target: {proxyDiagnostic.targetUrl}
+                        {isJa ? '原因区分' : 'Category'}: {proxyDiagnostic.category} · Target: {proxyDiagnostic.targetUrl}
                       </div>
                     )}
                   </div>
@@ -1414,14 +1473,14 @@ export function BrowserApp({ payload }: Props) {
                       className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-semibold cursor-pointer flex items-center gap-1.5"
                     >
                       <span className="material-symbols-rounded text-[15px]">network_check</span>
-                      <span>{isDiagnosing ? '診断中...' : '原因を再診断'}</span>
+                      <span>{isDiagnosing ? (isJa ? '診断中...' : 'Diagnosing...') : (isJa ? '原因を再診断' : 'Re-diagnose')}</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => void loadProxiedWebpage(loadedUrl, 'render-relay', engine)}
                       className="px-4 py-2 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-bold text-xs cursor-pointer"
                     >
-                      Render バックエンド中継で再試行
+                      {isJa ? 'Render バックエンド中継で再試行' : 'Retry via Render Backend'}
                     </button>
                     <button
                       type="button"
@@ -1430,14 +1489,14 @@ export function BrowserApp({ payload }: Props) {
                       }
                       className="px-4 py-2 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white font-semibold text-xs cursor-pointer"
                     >
-                      SWエンジン切替して再試行
+                      {isJa ? 'SWエンジン切替して再試行' : 'Switch SW Engine & Retry'}
                     </button>
                     <button
                       type="button"
                       onClick={() => navigateTo('about:start')}
                       className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs cursor-pointer"
                     >
-                      スタートページへ
+                      {isJa ? 'スタートページへ' : 'Start Page'}
                     </button>
                   </div>
 

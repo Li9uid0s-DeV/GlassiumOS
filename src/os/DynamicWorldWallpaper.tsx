@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchMultiSourceWeatherConsensus } from './weatherConsensus';
 import { getRustCore, isRustWasmActive } from './rustWasmCore';
+import { useOS } from './OSContext';
 
 export type DynamicTimeOfDay = 'auto' | 'dawn' | 'day' | 'dusk' | 'night';
 export type DynamicWeatherMode =
@@ -25,81 +26,103 @@ export type DynamicTerrainType = 'auto' | 'urban' | 'suburban-plains' | 'mountai
 export interface DynamicLocationPreset {
   id: string;
   labelJa: string;
+  labelEn: string;
   query: string;
   terrain: Exclude<DynamicTerrainType, 'auto'>;
   descJa: string;
+  descEn: string;
 }
 
 export const DYNAMIC_LOCATION_PRESETS: DynamicLocationPreset[] = [
   {
     id: 'saitama',
-    labelJa: '🌾 埼玉・関東平野 (郊外・原野)',
+    labelJa: '🌾 埼玉・関東平野（郊外・原野）',
+    labelEn: '🌾 Saitama & Kanto Plain (Suburban Plains)',
     query: 'Saitama',
     terrain: 'suburban-plains',
     descJa: '遠くに山並みが見え、手前に広い原っぱ・田園と家が点在する風景',
+    descEn: 'Wide grasslands and quiet homes with distant mountain ridges',
   },
   {
     id: 'tokyo',
-    labelJa: '🏙️ 東京・都心 (高層ビル・都市部)',
+    labelJa: '🏙️ 東京・都心（高層ビル・都市部）',
+    labelEn: '🏙️ Central Tokyo (Urban Skyline)',
     query: 'Tokyo',
     terrain: 'urban',
     descJa: '高層ビル群とタワー、多くの住宅が立ち並ぶ大都市の風景',
+    descEn: 'Metropolis skyline with dense skyscrapers and towers',
   },
   {
     id: 'yokohama',
-    labelJa: '🏙️ 横浜・みなとみらい (都市部)',
+    labelJa: '🏙️ 横浜・みなとみらい（都市部）',
+    labelEn: '🏙️ Yokohama Minato Mirai (Urban)',
     query: 'Yokohama',
     terrain: 'urban',
     descJa: '近代的なビル群と市街地が広がる都市風景',
+    descEn: 'Modern waterfront buildings and dense city blocks',
   },
   {
     id: 'osaka',
-    labelJa: '🏙️ 大阪・梅田 (都市部・ビル街)',
+    labelJa: '🏙️ 大阪・梅田（都市部・ビル街）',
+    labelEn: '🏙️ Osaka Umeda (Urban)',
     query: 'Osaka',
     terrain: 'urban',
     descJa: '高層ビルと密集した街並みが広がる都市風景',
+    descEn: 'High-rise commercial towers and vibrant streets',
   },
   {
     id: 'tsukuba',
-    labelJa: '🌾 茨城・つくば (遠い山と広い平原)',
+    labelJa: '🌾 茨城・つくば（遠い山と広い平原）',
+    labelEn: '🌾 Tsukuba (Plains & Distant Peaks)',
     query: 'Tsukuba',
     terrain: 'suburban-plains',
     descJa: '地平線に遠い山を望む広大な原野と郊外の街並み',
+    descEn: 'Expansive plains overlooking distant mountain horizons',
   },
   {
     id: 'nagano',
-    labelJa: '⛰️ 長野・日本アルプス (山岳地帯)',
+    labelJa: '⛰️ 長野・日本アルプス（山岳地帯）',
+    labelEn: '⛰️ Nagano Alps (Mountainous)',
     query: 'Nagano',
     terrain: 'mountain',
     descJa: '幾重にも連なる険しい山々と深い森・山里の風景',
+    descEn: 'Layered alpine peaks, deep forests, and mountain villages',
   },
   {
     id: 'fuji',
-    labelJa: '⛰️ 山梨・富士山麓 (山岳・高原)',
+    labelJa: '⛰️ 山梨・富士山麓（山岳・高原）',
+    labelEn: '⛰️ Mt. Fuji Foothills (Highlands)',
     query: 'Fujiyoshida',
     terrain: 'mountain',
     descJa: '雄大な山岳稜線と針葉樹林が広がる山の風景',
+    descEn: 'Majestic mountain ridges and coniferous highland forests',
   },
   {
     id: 'shirakawago',
-    labelJa: '⛰️ 岐阜・飛騨白川郷 (深い山里)',
+    labelJa: '⛰️ 岐阜・飛騨白川郷（深い山里）',
+    labelEn: '⛰️ Shirakawa-go (Alpine Valley)',
     query: 'Takayama',
     terrain: 'mountain',
     descJa: '急峻な山々に囲まれた山里・豪雪地帯の風景',
+    descEn: 'Steep snow-country mountain valleys and traditional homes',
   },
   {
     id: 'sapporo',
-    labelJa: '🏙️ 北海道・札幌 (北の都市)',
+    labelJa: '🏙️ 北海道・札幌（北の都市）',
+    labelEn: '🏙️ Sapporo (Northern City)',
     query: 'Sapporo',
     terrain: 'urban',
     descJa: '北国のビル街と住宅が並ぶ都市風景',
+    descEn: 'Northern city skyline and residential quarters',
   },
   {
     id: 'custom',
     labelJa: '📍 カスタム場所指定',
+    labelEn: '📍 Custom Location',
     query: 'Saitama',
     terrain: 'suburban-plains',
     descJa: '任意の都市名・地域名を入力して天候と地形を連動',
+    descEn: 'Sync weather and terrain with any custom city or region',
   },
 ];
 
@@ -194,7 +217,10 @@ export function resolveEffectiveTerrain(cfg: DynamicEnvironmentConfig): Exclude<
   return preset ? preset.terrain : 'suburban-plains';
 }
 
-export function resolveEffectiveLocationQuery(cfg: DynamicEnvironmentConfig): {
+export function resolveEffectiveLocationQuery(
+  cfg: DynamicEnvironmentConfig,
+  isJa = true
+): {
   query: string;
   displayLabel: string;
 } {
@@ -203,9 +229,10 @@ export function resolveEffectiveLocationQuery(cfg: DynamicEnvironmentConfig): {
     return { query: q, displayLabel: q };
   }
   const preset = DYNAMIC_LOCATION_PRESETS.find((p) => p.id === cfg.locationId) || DYNAMIC_LOCATION_PRESETS[0];
+  const rawLabel = isJa ? preset.labelJa : preset.labelEn;
   return {
     query: preset.query,
-    displayLabel: preset.labelJa.replace(/^[^\s]+\s/, ''),
+    displayLabel: rawLabel.replace(/^[^\s]+\s/, ''),
   };
 }
 
@@ -302,6 +329,21 @@ export const WEATHER_MODE_LABELS: Record<Exclude<DynamicWeatherMode, 'auto'>, st
   Aurora: '🌌 オーロラ',
 };
 
+export const WEATHER_MODE_LABELS_EN: Record<Exclude<DynamicWeatherMode, 'auto'>, string> = {
+  Sunny: '☀️ Clear Sky',
+  PartlyCloudy: '🌤️ Partly Cloudy',
+  Cloudy: '☁️ Cloudy',
+  LightRain: '🌦️ Light Rain',
+  Rainy: '🌧️ Rainy',
+  HeavyRain: '⛈️ Heavy Rain',
+  Thunderstorm: '⚡ Thunderstorm',
+  Fog: '🌫️ Dense Fog',
+  Snow: '❄️ Snow',
+  HeavySnow: '🌨️ Blizzard',
+  Sunshower: '🌈 Sunshower & Rainbow',
+  Aurora: '🌌 Aurora',
+};
+
 interface EnvParticle {
   x: number;
   y: number;
@@ -318,6 +360,8 @@ export function DynamicWorldWallpaper({
 }: {
   showControllerHud?: boolean;
 }) {
+  const { language } = useOS();
+  const isJa = language === 'ja';
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [config, setConfig] = useState<DynamicEnvironmentConfig>(() => loadDynamicEnvironmentConfig());
   const [liveWeatherCondition, setLiveWeatherCondition] =
@@ -362,7 +406,7 @@ export function DynamicWorldWallpaper({
     return () => clearInterval(id);
   }, []);
 
-  const locInfo = resolveEffectiveLocationQuery(config);
+  const locInfo = resolveEffectiveLocationQuery(config, isJa);
   const effectiveTerrain = resolveEffectiveTerrain(config);
 
   // Fetch live weather consensus for the configured location
@@ -464,8 +508,8 @@ export function DynamicWorldWallpaper({
       effectiveWeather === 'Snow' ||
       effectiveWeather === 'HeavySnow' ||
       effectiveWeather === 'Sunshower';
-    const alertMsg =
-      effectiveWeather === 'HeavySnow'
+    const alertMsg = isJa
+      ? effectiveWeather === 'HeavySnow'
         ? '大雪・吹雪アラート'
         : effectiveWeather === 'Snow'
         ? '降雪・路面凍結注意'
@@ -474,8 +518,19 @@ export function DynamicWorldWallpaper({
         : effectiveWeather === 'HeavyRain'
         ? '豪雨アラート'
         : isPrecipitation
-        ? '降水アラート (傘推奨)'
-        : `積雪 ${Math.round(config.snowAccumulation)}%`;
+        ? '降水アラート（傘推奨）'
+        : `積雪 ${Math.round(config.snowAccumulation)}%`
+      : effectiveWeather === 'HeavySnow'
+      ? 'Blizzard Alert'
+      : effectiveWeather === 'Snow'
+      ? 'Snow & Frost Advisory'
+      : effectiveWeather === 'Thunderstorm'
+      ? 'Thunderstorm Alert'
+      : effectiveWeather === 'HeavyRain'
+      ? 'Heavy Rain Alert'
+      : isPrecipitation
+      ? 'Rain Advisory'
+      : `Snow ${Math.round(config.snowAccumulation)}%`;
 
     const rafId = window.requestAnimationFrame(() => {
       window.dispatchEvent(
@@ -486,7 +541,9 @@ export function DynamicWorldWallpaper({
             locationLabel: locInfo.displayLabel,
             weather: effectiveWeather,
             condition: effectiveWeather,
-            weatherLabel: WEATHER_MODE_LABELS[effectiveWeather] || effectiveWeather,
+            weatherLabel:
+              (isJa ? WEATHER_MODE_LABELS[effectiveWeather] : WEATHER_MODE_LABELS_EN[effectiveWeather]) ||
+              effectiveWeather,
             tempC: liveTempC,
             temperatureC: liveTempC,
             snowAccumulation: Math.round(config.snowAccumulation),
@@ -497,7 +554,7 @@ export function DynamicWorldWallpaper({
       );
     });
     return () => window.cancelAnimationFrame(rafId);
-  }, [effectiveWeather, locInfo.displayLabel, liveTempC, config.snowAccumulation]);
+  }, [effectiveWeather, locInfo.displayLabel, liveTempC, config.snowAccumulation, isJa]);
 
   // Store latest resolved state in ref for 60fps canvas animation loop
   const stateRef = useRef({
@@ -1814,28 +1871,47 @@ export function DynamicWorldWallpaper({
     };
   }, []);
 
-  const timeLabelJa =
-    effectiveTime === 'dawn'
-      ? '朝焼け (Dawn)'
+  const timeLabel = isJa
+    ? effectiveTime === 'dawn'
+      ? '朝焼け'
       : effectiveTime === 'day'
-      ? '昼 (Daylight)'
+      ? '昼'
       : effectiveTime === 'dusk'
-      ? '夕暮れ (Sunset)'
-      : '夜 (Starlight)';
-  const seasonLabelJa =
-    effectiveSeason === 'spring'
-      ? '春 (桜吹雪)'
+      ? '夕暮れ'
+      : '夜'
+    : effectiveTime === 'dawn'
+    ? 'Dawn'
+    : effectiveTime === 'day'
+    ? 'Day'
+    : effectiveTime === 'dusk'
+    ? 'Dusk'
+    : 'Night';
+  const seasonLabel = isJa
+    ? effectiveSeason === 'spring'
+      ? '春'
       : effectiveSeason === 'summer'
-      ? '夏 (新緑・蛍)'
+      ? '夏'
       : effectiveSeason === 'autumn'
-      ? '秋 (紅葉)'
-      : '冬 (銀世界)';
-  const terrainLabelJa =
-    effectiveTerrain === 'urban'
-      ? '🏙️ 都市部 (ビル・密集住宅)'
+      ? '秋'
+      : '冬'
+    : effectiveSeason === 'spring'
+    ? 'Spring'
+    : effectiveSeason === 'summer'
+    ? 'Summer'
+    : effectiveSeason === 'autumn'
+    ? 'Autumn'
+    : 'Winter';
+  const terrainLabel = isJa
+    ? effectiveTerrain === 'urban'
+      ? '🏙️ 都市部'
       : effectiveTerrain === 'mountain'
-      ? '⛰️ 山岳部 (連なる山々)'
-      : '🌾 郊外・平原 (遠い山と広い原)';
+      ? '⛰️ 山岳部'
+      : '🌾 郊外・平原'
+    : effectiveTerrain === 'urban'
+    ? '🏙️ Urban'
+    : effectiveTerrain === 'mountain'
+    ? '⛰️ Mountain'
+    : '🌾 Suburban Plains';
 
   return (
     <div className="absolute inset-0 overflow-hidden pointer-events-none z-0">
@@ -1849,13 +1925,21 @@ export function DynamicWorldWallpaper({
               type="button"
               onClick={() => setHudExpanded(true)}
               className="px-3 py-1.5 rounded-xl bg-black/55 hover:bg-black/75 backdrop-blur-xl border border-white/15 text-[11px] text-white/90 flex items-center gap-2 shadow-xl transition cursor-pointer"
-              title="クリックしてライブ壁紙の場所・地形・天候・積雪量・季節・時間帯を調整"
+              title={
+                isJa
+                  ? 'クリックしてライブ壁紙の場所・地形・天候・積雪量・季節・時間帯を調整'
+                  : 'Adjust live wallpaper location, terrain, weather, snow depth, season, and time'
+              }
             >
               <span className="material-symbols-rounded text-cyan-300 text-sm">landscape</span>
               <span className="font-semibold truncate">
-                {locInfo.displayLabel} · {WEATHER_MODE_LABELS[effectiveWeather]} · 積雪 {Math.round(config.snowAccumulation)}%
+                {locInfo.displayLabel} ·{' '}
+                {isJa ? WEATHER_MODE_LABELS[effectiveWeather] : WEATHER_MODE_LABELS_EN[effectiveWeather]} ·{' '}
+                {isJa ? `積雪 ${Math.round(config.snowAccumulation)}%` : `Snow ${Math.round(config.snowAccumulation)}%`}
               </span>
-              <span className="text-[10px] text-cyan-300 font-mono shrink-0">場所・天候設定</span>
+              <span className="text-[10px] text-cyan-300 font-mono shrink-0">
+                {isJa ? '場所・天候設定' : 'Environment'}
+              </span>
             </button>
           ) : (
             <div className="p-4 rounded-2xl bg-slate-950/90 backdrop-blur-2xl border border-white/20 text-white shadow-2xl space-y-3 w-80 sm:w-96 max-h-[84vh] overflow-y-auto custom-scrollbar">
@@ -1865,7 +1949,7 @@ export function DynamicWorldWallpaper({
                     landscape
                   </span>
                   <span className="text-xs font-bold">
-                    季節・場所・天候ライブ壁紙スタジオ
+                    {isJa ? '季節・場所・天候ライブ壁紙スタジオ' : 'Dynamic World Wallpaper Studio'}
                   </span>
                   {wasmReady && (
                     <span className="text-[9px] font-mono text-orange-300">· 🦀 Rust</span>
@@ -1876,21 +1960,21 @@ export function DynamicWorldWallpaper({
                   onClick={() => setHudExpanded(false)}
                   className="px-2 py-0.5 rounded-lg bg-white/10 hover:bg-white/20 text-[10px] font-bold text-white/80 cursor-pointer"
                 >
-                  閉じる
+                  {isJa ? '閉じる' : 'Close'}
                 </button>
               </div>
 
               <div className="text-[10px] text-white/70 flex flex-wrap items-center gap-x-2 gap-y-0.5">
                 <span>📍 {locInfo.displayLabel} ({liveTempC}°C)</span>
-                <span>· {terrainLabelJa}</span>
-                <span>· {timeLabelJa.split(' ')[0]}</span>
-                <span>· {seasonLabelJa.split(' ')[0]}</span>
+                <span>· {terrainLabel}</span>
+                <span>· {timeLabel}</span>
+                <span>· {seasonLabel}</span>
               </div>
 
-              {/* 1. Location Preset Selector (場所設定) */}
+              {/* 1. Location Preset Selector */}
               <div className="space-y-1.5">
                 <div className="text-[10px] font-bold text-cyan-300">
-                  📍 場所設定 (都市部 / 埼玉・郊外平原 / 山岳地帯):
+                  {isJa ? '📍 場所設定:' : '📍 Location:'}
                 </div>
                 <select
                   value={config.locationId}
@@ -1899,7 +1983,7 @@ export function DynamicWorldWallpaper({
                 >
                   {DYNAMIC_LOCATION_PRESETS.map((p) => (
                     <option key={p.id} value={p.id}>
-                      {p.labelJa}
+                      {isJa ? p.labelJa : p.labelEn}
                     </option>
                   ))}
                 </select>
@@ -1909,7 +1993,7 @@ export function DynamicWorldWallpaper({
                       type="text"
                       value={customInputDraft}
                       onChange={(e) => setCustomInputDraft(e.target.value)}
-                      placeholder="例: さいたま / 渋谷 / 軽井沢 / 札幌..."
+                      placeholder={isJa ? '例: さいたま / 渋谷 / 軽井沢 / 札幌...' : 'e.g. Tokyo, London, Zurich...'}
                       className="flex-1 bg-black/60 border border-white/15 rounded-lg px-2.5 py-1 text-xs text-white outline-none"
                     />
                     <button
@@ -1921,24 +2005,24 @@ export function DynamicWorldWallpaper({
                       }
                       className="px-2.5 py-1 rounded-lg bg-cyan-500 text-slate-950 text-[10px] font-bold cursor-pointer"
                     >
-                      反映
+                      {isJa ? '反映' : 'Apply'}
                     </button>
                   </div>
                 )}
               </div>
 
-              {/* 2. Terrain / Scenery Override (地形・街並み) */}
+              {/* 2. Terrain / Scenery Override */}
               <div className="space-y-1">
                 <div className="text-[10px] font-bold text-white/75">
-                  街並み・地形スタイル (場所連動または手動選択):
+                  {isJa ? '街並み・地形スタイル:' : 'Terrain Style:'}
                 </div>
                 <div className="grid grid-cols-2 gap-1">
                   {(
                     [
-                      { id: 'auto', label: '🔄 場所から自動判定' },
-                      { id: 'suburban-plains', label: '🌾 郊外・原野 (遠い山と原)' },
-                      { id: 'urban', label: '🏙️ 都市部 (ビル・密集住宅)' },
-                      { id: 'mountain', label: '⛰️ 山岳部 (連なる山々)' },
+                      { id: 'auto', labelJa: '🔄 場所から自動判定', labelEn: '🔄 Auto by Location' },
+                      { id: 'suburban-plains', labelJa: '🌾 郊外・原野', labelEn: '🌾 Suburban Plains' },
+                      { id: 'urban', labelJa: '🏙️ 都市部', labelEn: '🏙️ Urban Skyline' },
+                      { id: 'mountain', labelJa: '⛰️ 山岳部', labelEn: '⛰️ Mountainous' },
                     ] as const
                   ).map((tr) => (
                     <button
@@ -1951,33 +2035,33 @@ export function DynamicWorldWallpaper({
                           : 'bg-white/5 hover:bg-white/15 border-white/10 text-white/80'
                       }`}
                     >
-                      {tr.label}
+                      {isJa ? tr.labelJa : tr.labelEn}
                     </button>
                   ))}
                 </div>
               </div>
 
-              {/* 3. Expanded Weather Selector (天候設定) */}
+              {/* 3. Expanded Weather Selector */}
               <div className="space-y-1">
                 <div className="text-[10px] font-bold text-white/75">
-                  天候 (Weather — 全12種 + 現地自動連動):
+                  {isJa ? '天候（全12種・現地自動連動）:' : 'Weather (12 Modes & Live Sync):'}
                 </div>
                 <div className="grid grid-cols-3 gap-1">
                   {(
                     [
-                      { id: 'auto', label: '🔄 自動天候' },
-                      { id: 'Sunny', label: '☀️ 快晴' },
-                      { id: 'PartlyCloudy', label: '🌤️ 晴時々曇' },
-                      { id: 'Cloudy', label: '☁️ 曇天' },
-                      { id: 'LightRain', label: '🌦️ 小雨' },
-                      { id: 'Rainy', label: '🌧️ 雨' },
-                      { id: 'HeavyRain', label: '⛈️ 豪雨' },
-                      { id: 'Thunderstorm', label: '⚡ 雷雨' },
-                      { id: 'Fog', label: '🌫️ 濃霧' },
-                      { id: 'Snow', label: '❄️ 雪' },
-                      { id: 'HeavySnow', label: '🌨️ 大雪・吹雪' },
-                      { id: 'Sunshower', label: '🌈 天気雨・虹' },
-                      { id: 'Aurora', label: '🌌 オーロラ' },
+                      { id: 'auto', labelJa: '🔄 自動天候', labelEn: '🔄 Auto' },
+                      { id: 'Sunny', labelJa: '☀️ 快晴', labelEn: '☀️ Sunny' },
+                      { id: 'PartlyCloudy', labelJa: '🌤️ 晴時々曇', labelEn: '🌤️ Partly Cloudy' },
+                      { id: 'Cloudy', labelJa: '☁️ 曇天', labelEn: '☁️ Cloudy' },
+                      { id: 'LightRain', labelJa: '🌦️ 小雨', labelEn: '🌦️ Light Rain' },
+                      { id: 'Rainy', labelJa: '🌧️ 雨', labelEn: '🌧️ Rain' },
+                      { id: 'HeavyRain', labelJa: '⛈️ 豪雨', labelEn: '⛈️ Heavy Rain' },
+                      { id: 'Thunderstorm', labelJa: '⚡ 雷雨', labelEn: '⚡ Storm' },
+                      { id: 'Fog', labelJa: '🌫️ 濃霧', labelEn: '🌫️ Fog' },
+                      { id: 'Snow', labelJa: '❄️ 雪', labelEn: '❄️ Snow' },
+                      { id: 'HeavySnow', labelJa: '🌨️ 大雪・吹雪', labelEn: '🌨️ Blizzard' },
+                      { id: 'Sunshower', labelJa: '🌈 天気雨・虹', labelEn: '🌈 Rainbow' },
+                      { id: 'Aurora', labelJa: '🌌 オーロラ', labelEn: '🌌 Aurora' },
                     ] as const
                   ).map((wt) => (
                     <button
@@ -1999,17 +2083,19 @@ export function DynamicWorldWallpaper({
                           : 'bg-white/5 hover:bg-white/15 border-white/10 text-white/80'
                       }`}
                     >
-                      {wt.label}
+                      {isJa ? wt.labelJa : wt.labelEn}
                     </button>
                   ))}
                 </div>
               </div>
 
-              {/* 4. Snow Accumulation Depth Control (積雪量スライダー & 自動積雪) */}
+              {/* 4. Snow Accumulation Depth Control */}
               <div className="space-y-1.5 pt-1 border-t border-white/10">
                 <div className="flex items-center justify-between text-[10px]">
                   <span className="font-bold text-white/85">
-                    ❄️ 積雪量 (屋根・原っぱ・山・ビルの積雪): {Math.round(config.snowAccumulation)}%
+                    {isJa
+                      ? `❄️ 積雪量: ${Math.round(config.snowAccumulation)}%`
+                      : `❄️ Snow Depth: ${Math.round(config.snowAccumulation)}%`}
                   </span>
                   <button
                     type="button"
@@ -2022,7 +2108,9 @@ export function DynamicWorldWallpaper({
                         : 'bg-white/10 text-white/60'
                     }`}
                   >
-                    降雪時自動積雪 {config.autoSnowAccumulate ? 'ON' : 'OFF'}
+                    {isJa
+                      ? `降雪時自動積雪 ${config.autoSnowAccumulate ? 'ON' : 'OFF'}`
+                      : `Auto Accumulate ${config.autoSnowAccumulate ? 'ON' : 'OFF'}`}
                   </button>
                 </div>
                 <input
@@ -2038,10 +2126,10 @@ export function DynamicWorldWallpaper({
                 />
                 <div className="grid grid-cols-4 gap-1">
                   {[
-                    { val: 0, label: '0% なし' },
-                    { val: 25, label: '25% うっすら' },
-                    { val: 60, label: '60% 積雪' },
-                    { val: 100, label: '100% 豪雪' },
+                    { val: 0, labelJa: '0% なし', labelEn: '0% None' },
+                    { val: 25, labelJa: '25% 薄雪', labelEn: '25% Light' },
+                    { val: 60, labelJa: '60% 積雪', labelEn: '60% Deep' },
+                    { val: 100, labelJa: '100% 豪雪', labelEn: '100% Max' },
                   ].map((preset) => (
                     <button
                       key={preset.val}
@@ -2049,7 +2137,7 @@ export function DynamicWorldWallpaper({
                       onClick={() => updateConfig({ snowAccumulation: preset.val })}
                       className="py-0.5 rounded bg-white/10 hover:bg-white/20 text-[9px] font-mono text-white/80 cursor-pointer"
                     >
-                      {preset.label}
+                      {isJa ? preset.labelJa : preset.labelEn}
                     </button>
                   ))}
                 </div>
@@ -2058,7 +2146,9 @@ export function DynamicWorldWallpaper({
               {/* 5. Time of Day & Season */}
               <div className="grid grid-cols-2 gap-2 pt-1 border-t border-white/10">
                 <div>
-                  <div className="text-[10px] font-bold text-white/75 mb-1">時間帯:</div>
+                  <div className="text-[10px] font-bold text-white/75 mb-1">
+                    {isJa ? '時間帯:' : 'Time of Day:'}
+                  </div>
                   <select
                     value={config.timeOfDay}
                     onChange={(e) =>
@@ -2066,15 +2156,17 @@ export function DynamicWorldWallpaper({
                     }
                     className="w-full bg-black/60 border border-white/15 rounded-lg px-2 py-1 text-[11px] text-white outline-none"
                   >
-                    <option value="auto">自動 (現在時刻)</option>
-                    <option value="dawn">🌅 朝焼け</option>
-                    <option value="day">☀️ 昼</option>
-                    <option value="dusk">🌇 夕暮れ</option>
-                    <option value="night">🌙 夜</option>
+                    <option value="auto">{isJa ? '自動（現在時刻）' : 'Auto (Current Time)'}</option>
+                    <option value="dawn">{isJa ? '🌅 朝焼け' : '🌅 Dawn'}</option>
+                    <option value="day">{isJa ? '☀️ 昼' : '☀️ Day'}</option>
+                    <option value="dusk">{isJa ? '🌇 夕暮れ' : '🌇 Dusk'}</option>
+                    <option value="night">{isJa ? '🌙 夜' : '🌙 Night'}</option>
                   </select>
                 </div>
                 <div>
-                  <div className="text-[10px] font-bold text-white/75 mb-1">季節:</div>
+                  <div className="text-[10px] font-bold text-white/75 mb-1">
+                    {isJa ? '季節:' : 'Season:'}
+                  </div>
                   <select
                     value={config.season}
                     onChange={(e) =>
@@ -2082,11 +2174,11 @@ export function DynamicWorldWallpaper({
                     }
                     className="w-full bg-black/60 border border-white/15 rounded-lg px-2 py-1 text-[11px] text-white outline-none"
                   >
-                    <option value="auto">自動 (現在の月)</option>
-                    <option value="spring">🌸 春 (桜)</option>
-                    <option value="summer">🌿 夏 (新緑)</option>
-                    <option value="autumn">🍁 秋 (紅葉)</option>
-                    <option value="winter">❄️ 冬 (銀世界)</option>
+                    <option value="auto">{isJa ? '自動（現在の月）' : 'Auto (Current Month)'}</option>
+                    <option value="spring">{isJa ? '🌸 春（桜）' : '🌸 Spring'}</option>
+                    <option value="summer">{isJa ? '🌿 夏（新緑）' : '🌿 Summer'}</option>
+                    <option value="autumn">{isJa ? '🍁 秋（紅葉）' : '🍁 Autumn'}</option>
+                    <option value="winter">{isJa ? '❄️ 冬（銀世界）' : '❄️ Winter'}</option>
                   </select>
                 </div>
               </div>
@@ -2094,7 +2186,9 @@ export function DynamicWorldWallpaper({
               {/* 6. Audio-Reactive Beat Sync Toggle */}
               <div className="flex items-center justify-between pt-1.5 border-t border-white/10 text-[10px]">
                 <span className="text-white/80 font-bold">
-                  🎵 音楽ビート連動 (再生中に夜空・街明かりが脈動)
+                  {isJa
+                    ? '🎵 音楽ビート連動（再生中に夜空・街明かりが脈動）'
+                    : '🎵 Audio-Reactive Skyline Pulse'}
                 </span>
                 <button
                   type="button"

@@ -64,11 +64,12 @@ export function DesktopOverlaySuite() {
     snapAllWindows5050,
     theme,
     setTheme,
-    themeMode,
     setThemeMode,
     addDeskNote,
     resolvedAccentHex,
+    language,
   } = useOS();
+  const isJa = language === 'ja';
 
   // ============================================================================
   // 1. SPOTLIGHT COMMAND PALETTE (Ctrl + K / Alt + Space)
@@ -137,13 +138,24 @@ export function DesktopOverlaySuite() {
     if (parsedTimerSeconds) {
       const mins = Math.floor(parsedTimerSeconds / 60);
       const secs = parsedTimerSeconds % 60;
-      const label =
-        mins > 0 && secs > 0 ? `${mins}分${secs}秒` : mins > 0 ? `${mins}分` : `${secs}秒`;
+      const label = isJa
+        ? mins > 0 && secs > 0
+          ? `${mins}分${secs}秒`
+          : mins > 0
+          ? `${mins}分`
+          : `${secs}秒`
+        : mins > 0 && secs > 0
+        ? `${mins}m ${secs}s`
+        : mins > 0
+        ? `${mins}m`
+        : `${secs}s`;
       list.push({
         id: `cmd-timer-${parsedTimerSeconds}`,
-        category: 'タイマー即時開始',
-        title: `⏱ ${label}タイマーを開始`,
-        subtitle: 'Clockアプリのカウントダウンと上部タイマーピルを即時起動します',
+        category: isJa ? 'タイマー即時開始' : 'Quick Timer',
+        title: isJa ? `⏱ ${label}タイマーを開始` : `⏱ Start ${label} Timer`,
+        subtitle: isJa
+          ? '時計アプリのカウントダウンと上部タイマーピルを即時起動します'
+          : 'Starts countdown in Clock and the top timer pill',
         icon: 'Clock',
         run: () => {
           openApp('clock', { payload: { tab: 'timer' } });
@@ -169,27 +181,33 @@ export function DesktopOverlaySuite() {
     }[] = [
       {
         id: 'app-synth',
-        category: 'アプリ起動',
-        title: 'Glassium Music (音楽・Apple Music歌詞・Singカラオケ)',
-        subtitle: 'フル尺再生・同期歌詞・ボーカル音量調整・イコライザー',
+        category: isJa ? 'アプリ起動' : 'Launch App',
+        title: isJa ? 'Glassium ミュージック' : 'Glassium Music',
+        subtitle: isJa
+          ? 'フル尺再生・同期歌詞・ボーカル音量調整・イコライザー'
+          : 'Full-length streaming, synced lyrics, vocal control & EQ',
         icon: 'Music',
         keywords: 'music synth song karaoke lyrics 音楽 歌詞 カラオケ',
         run: () => openApp('synth'),
       },
       {
         id: 'app-garageband',
-        category: 'アプリ起動',
-        title: 'GarageBand Studio (作曲・Musicアプリ書き出し)',
-        subtitle: 'ピアノ・ドラム・ギターのマルチトラック録音＆1クリック書き出し',
+        category: isJa ? 'アプリ起動' : 'Launch App',
+        title: isJa ? 'GarageBand スタジオ' : 'GarageBand Studio',
+        subtitle: isJa
+          ? 'ピアノ・ドラム・ギターのマルチトラック録音＆書き出し'
+          : 'Multi-track piano, drums & guitar recording studio',
         icon: 'Piano',
         keywords: 'garageband daw piano drum guitar 作曲 ピアノ ドラム ギター 録音',
         run: () => openApp('garageband'),
       },
       {
         id: 'app-clock-timer',
-        category: 'タイマー・時計',
-        title: '3分タイマーをすぐ開始',
-        subtitle: '上部タイマーピル＆円形プログレスバーで3分カウントダウン',
+        category: isJa ? 'タイマー・時計' : 'Timer & Clock',
+        title: isJa ? '3分タイマーをすぐ開始' : 'Start 3-Minute Timer',
+        subtitle: isJa
+          ? '上部タイマーピル＆円形プログレスバーで3分カウントダウン'
+          : '3-minute countdown in top timer pill & ring progress',
         icon: 'Clock',
         keywords: 'timer 3分 タイマー 時計 カウントダウン',
         run: () => {
@@ -205,18 +223,22 @@ export function DesktopOverlaySuite() {
       },
       {
         id: 'app-weather',
-        category: 'アプリ起動',
-        title: '天気 & 雨雲レーダー (Weather)',
-        subtitle: '都市検索・積雪・リアルタイム気象データとライブ壁紙連携',
+        category: isJa ? 'アプリ起動' : 'Launch App',
+        title: isJa ? '天気・雨雲レーダー' : 'Weather & Radar',
+        subtitle: isJa
+          ? '都市検索・積雪・リアルタイム気象データとライブ壁紙連携'
+          : 'City search, live forecasts, radar & dynamic wallpaper sync',
         icon: 'CloudSun',
         keywords: 'weather rain snow 天気 雨 雪 気温',
         run: () => openApp('weather'),
       },
       {
         id: 'theme-dynamic-dark',
-        category: '背景・外観モード',
-        title: '背景色を「動的 (黒＋背景色ブレンド)」に切り替え',
-        subtitle: 'ダークモードの黒にライブ壁紙の色が溶け込む動的サーフェス',
+        category: isJa ? '背景・外観モード' : 'Appearance',
+        title: isJa ? '背景色を「動的ダーク」に切り替え' : 'Switch Surface to Dynamic Dark',
+        subtitle: isJa
+          ? 'ダークモードの黒にライブ壁紙の色が溶け込む動的サーフェス'
+          : 'Blends dark glass surfaces with active wallpaper hues',
         icon: 'Sparkles',
         keywords: 'dynamic dark theme 背景 動的 ダーク 黒',
         run: () => {
@@ -226,9 +248,11 @@ export function DesktopOverlaySuite() {
       },
       {
         id: 'theme-dynamic-light',
-        category: '背景・外観モード',
-        title: '背景色を「動的 (白＋背景色ほんのりブレンド)」に切り替え',
-        subtitle: 'ライトモードの白に壁紙の色が上品に混ざる動的サーフェス',
+        category: isJa ? '背景・外観モード' : 'Appearance',
+        title: isJa ? '背景色を「動的ライト」に切り替え' : 'Switch Surface to Dynamic Light',
+        subtitle: isJa
+          ? 'ライトモードの白に壁紙の色が上品に混ざる動的サーフェス'
+          : 'Blends bright glass surfaces with active wallpaper hues',
         icon: 'Sun',
         keywords: 'dynamic light theme 背景 動的 ライト 白',
         run: () => {
@@ -238,9 +262,11 @@ export function DesktopOverlaySuite() {
       },
       {
         id: 'pip-open',
-        category: 'マルチタスク',
-        title: 'PiP ミニ動画プレイヤー (常に最前面) を起動',
-        subtitle: '作業しながらMVや動画をデスクトップの隅で再生',
+        category: isJa ? 'マルチタスク' : 'Multitasking',
+        title: isJa ? 'ミニ動画プレイヤーを起動' : 'Launch Mini Video Player',
+        subtitle: isJa
+          ? '作業しながらMVや動画をデスクトップの隅で最前面再生'
+          : 'Always-on-top picture-in-picture video overlay',
         icon: 'Tv',
         keywords: 'pip video mv 動画 小窓 ミニプレイヤー',
         run: () => {
@@ -249,39 +275,47 @@ export function DesktopOverlaySuite() {
       },
       {
         id: 'desk-note-add',
-        category: 'マルチタスク',
-        title: 'デスクトップに付箋メモを追加',
-        subtitle: 'ドラッグ移動＆カラー変更できるフローティング付箋',
+        category: isJa ? 'マルチタスク' : 'Multitasking',
+        title: isJa ? 'デスクトップに付箋メモを追加' : 'Add Desktop Sticky Note',
+        subtitle: isJa
+          ? 'ドラッグ移動＆カラー変更できるフローティング付箋'
+          : 'Draggable sticky note with customizable color',
         icon: 'FileText',
         keywords: 'note sticky memo 付箋 メモ',
         run: () => addDeskNote(),
       },
       {
         id: 'win-snap-5050',
-        category: 'ウィンドウ整理',
-        title: '開いているウィンドウを左右50:50に並べてタイル保存',
-        subtitle: 'ワンクリックで左右分割＆タイルグループに記憶',
+        category: isJa ? 'ウィンドウ整理' : 'Window Layout',
+        title: isJa ? 'ウィンドウを左右50:50に並べて保存' : 'Snap Windows 50:50 & Save Group',
+        subtitle: isJa
+          ? 'ワンクリックで左右分割＆タイルグループに記憶'
+          : 'Split active windows side by side and save tile layout',
         icon: 'Columns',
         keywords: 'snap tile window ウィンドウ 分割 左右 タイル',
         run: () => {
           snapAllWindows5050();
-          setTimeout(() => saveCurrentWindowsAsTileGroup('左右50:50分割セット'), 150);
+          setTimeout(() => saveCurrentWindowsAsTileGroup(isJa ? '左右50:50分割セット' : '50:50 Split Layout'), 150);
         },
       },
       {
         id: 'app-settings',
-        category: 'アプリ起動',
-        title: 'OS設定 (Settings)',
-        subtitle: '動的背景ブレンド・アクセントカラー・季節のライブ壁紙設定',
+        category: isJa ? 'アプリ起動' : 'Launch App',
+        title: isJa ? 'OS設定' : 'Settings',
+        subtitle: isJa
+          ? '動的背景ブレンド・アクセントカラー・季節のライブ壁紙設定'
+          : 'Appearance, dynamic tint, wallpapers & system settings',
         icon: 'Settings',
         keywords: 'settings 設定 壁紙 テーマ',
         run: () => openApp('settings'),
       },
       {
         id: 'app-browser',
-        category: 'アプリ起動',
-        title: 'Glassium Browser (プロキシ対応ブラウザ)',
-        subtitle: 'Webブラウジングとプロキシ検索',
+        category: isJa ? 'アプリ起動' : 'Launch App',
+        title: isJa ? 'ブラウザ' : 'Browser',
+        subtitle: isJa
+          ? 'Webブラウジングとプロキシ検索'
+          : 'Web browsing & proxy navigation',
         icon: 'Globe',
         keywords: 'browser web ブラウザ 検索',
         run: () => openApp('browser'),
@@ -302,9 +336,13 @@ export function DesktopOverlaySuite() {
     if (q.length >= 2) {
       list.push({
         id: `play-song-query-${q}`,
-        category: 'Music 楽曲検索・即時再生',
-        title: `🎵 「${spotlightQuery.trim()}」をMusicアプリで検索して再生`,
-        subtitle: 'Glassium Grooveを開いて該当楽曲をストリーミング再生します',
+        category: isJa ? '楽曲検索・即時再生' : 'Music Search',
+        title: isJa
+          ? `🎵 「${spotlightQuery.trim()}」をミュージックで検索して再生`
+          : `🎵 Search & Play "${spotlightQuery.trim()}" in Music`,
+        subtitle: isJa
+          ? 'ミュージックアプリを開いて該当楽曲を再生します'
+          : 'Opens Glassium Music and streams matching track',
         icon: 'Music',
         run: () => {
           openApp('synth');
@@ -328,6 +366,7 @@ export function DesktopOverlaySuite() {
     setThemeMode,
     addDeskNote,
     snapAllWindows5050,
+    isJa,
   ]);
 
   // ============================================================================
@@ -529,7 +568,11 @@ export function DesktopOverlaySuite() {
                       setSpotlightOpen(false);
                     }
                   }}
-                  placeholder="アプリ起動、曲名再生、「3分タイマー」、動的テーマ切替、PiP動画..."
+                  placeholder={
+                    isJa
+                      ? 'アプリ起動、曲名再生、「3分タイマー」、動的テーマ切替...'
+                      : 'Launch apps, play music, "3m timer", switch themes...'
+                  }
                   className="flex-1 bg-transparent text-sm sm:text-base text-white placeholder:text-white/45 outline-none"
                 />
                 <span className="px-2 py-0.5 rounded bg-white/10 text-[10px] font-mono text-white/65">
@@ -540,13 +583,13 @@ export function DesktopOverlaySuite() {
               {/* Quick Filter / Mode Chips */}
               <div className="px-4 py-2 bg-slate-900/50 border-b border-white/10 flex flex-wrap items-center justify-between gap-2 text-[11px]">
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-white/50 font-mono">クイック操作:</span>
+                  <span className="text-white/50 font-mono">{isJa ? 'クイック操作:' : 'Quick:'}</span>
                   <button
                     type="button"
-                    onClick={() => setSpotlightQuery('3分タイマー')}
+                    onClick={() => setSpotlightQuery(isJa ? '3分タイマー' : '3m timer')}
                     className="px-2 py-0.5 rounded-md bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/30 text-cyan-200 font-semibold cursor-pointer"
                   >
-                    ⏱ 3分タイマー
+                    {isJa ? '⏱ 3分タイマー' : '⏱ 3m Timer'}
                   </button>
                   <button
                     type="button"
@@ -557,7 +600,7 @@ export function DesktopOverlaySuite() {
                     }}
                     className="px-2 py-0.5 rounded-md bg-violet-500/20 hover:bg-violet-500/35 border border-violet-400/30 text-violet-200 font-semibold cursor-pointer"
                   >
-                    🎨 動的 (黒＋背景色)
+                    {isJa ? '🎨 動的ダーク' : '🎨 Dynamic Dark'}
                   </button>
                   <button
                     type="button"
@@ -568,7 +611,7 @@ export function DesktopOverlaySuite() {
                     }}
                     className="px-2 py-0.5 rounded-md bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/30 text-amber-200 font-semibold cursor-pointer"
                   >
-                    ☀️ 動的 (白＋背景色)
+                    {isJa ? '☀️ 動的ライト' : '☀️ Dynamic Light'}
                   </button>
                   <button
                     type="button"
@@ -578,11 +621,13 @@ export function DesktopOverlaySuite() {
                     }}
                     className="px-2 py-0.5 rounded-md bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/30 text-rose-200 font-semibold cursor-pointer"
                   >
-                    📺 PiP 小窓動画
+                    {isJa ? '📺 小窓動画' : '📺 Mini Video'}
                   </button>
                 </div>
                 <span className="text-[10px] text-white/45 font-mono">
-                  現在: {theme === 'light' ? 'ライト' : 'ダーク'} / {themeMode}
+                  {isJa
+                    ? `現在: ${theme === 'light' ? 'ライト' : 'ダーク'}`
+                    : `Current: ${theme === 'light' ? 'Light' : 'Dark'}`}
                 </span>
               </div>
 
@@ -659,10 +704,12 @@ export function DesktopOverlaySuite() {
                 <Icon name="Columns" size={16} className="text-cyan-400" />
                 <div>
                   <div className="text-xs font-bold text-white">
-                    タイルグループ記憶 ＆ 一括最小化・復元
+                    {isJa ? 'タイルグループ記憶 ＆ 一括最小化・復元' : 'Tile Groups & Batch Minimize / Restore'}
                   </div>
                   <div className="text-[10px] text-white/55">
-                    複数ウィンドウの配置をセット保存し、1クリックで最小化・復元できます
+                    {isJa
+                      ? '複数ウィンドウの配置をセット保存し、1クリックで最小化・復元できます'
+                      : 'Save window layouts and minimize or restore them in one click'}
                   </div>
                 </div>
               </div>
@@ -681,12 +728,12 @@ export function DesktopOverlaySuite() {
                 type="button"
                 onClick={() => {
                   snapAllWindows5050();
-                  setTimeout(() => saveCurrentWindowsAsTileGroup('左右50:50分割ペア'), 150);
+                  setTimeout(() => saveCurrentWindowsAsTileGroup(isJa ? '左右50:50分割ペア' : '50:50 Split Pair'), 150);
                 }}
                 className="px-3 py-2 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/35 text-cyan-200 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition"
               >
                 <Icon name="Columns" size={14} />
-                <span>左右分割して保存</span>
+                <span>{isJa ? '左右分割して保存' : 'Split 50:50 & Save'}</span>
               </button>
               <button
                 type="button"
@@ -695,7 +742,7 @@ export function DesktopOverlaySuite() {
                 className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition disabled:opacity-40"
               >
                 <Icon name="Plus" size={14} />
-                <span>現在の配置を記憶</span>
+                <span>{isJa ? '現在の配置を記憶' : 'Save Current Layout'}</span>
               </button>
             </div>
 
@@ -705,7 +752,11 @@ export function DesktopOverlaySuite() {
                 onClick={minimizeAllVisibleWindows}
                 className="w-full mb-3 px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/30 text-amber-200 text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition"
               >
-                <span>現在表示中の {visibleWindows.length} ウィンドウを一括最小化</span>
+                <span>
+                  {isJa
+                    ? `現在表示中の ${visibleWindows.length} ウィンドウを一括最小化`
+                    : `Minimize All ${visibleWindows.length} Visible Windows`}
+                </span>
               </button>
             )}
 
@@ -713,9 +764,19 @@ export function DesktopOverlaySuite() {
             <div className="space-y-2 max-h-52 overflow-y-auto pr-0.5">
               {tileGroups.length === 0 ? (
                 <div className="text-center py-5 text-[11px] text-white/45 border border-dashed border-white/15 rounded-xl">
-                  保存されたタイルグループはまだありません。
-                  <br />
-                  「左右分割して保存」または「現在の配置を記憶」を押すと登録されます。
+                  {isJa ? (
+                    <>
+                      保存されたタイルグループはまだありません。
+                      <br />
+                      「左右分割して保存」または「現在の配置を記憶」を押すと登録されます。
+                    </>
+                  ) : (
+                    <>
+                      No saved tile groups yet.
+                      <br />
+                      Click &quot;Split 50:50 &amp; Save&quot; or &quot;Save Current Layout&quot; to register one.
+                    </>
+                  )}
                 </div>
               ) : (
                 tileGroups.map((grp) => (
@@ -726,7 +787,9 @@ export function DesktopOverlaySuite() {
                     <div className="min-w-0">
                       <div className="text-xs font-bold text-white truncate">{grp.name}</div>
                       <div className="text-[10px] text-white/50 font-mono">
-                        {grp.items.length} ウィンドウ · {grp.createdAt} 保存
+                        {isJa
+                          ? `${grp.items.length} ウィンドウ · ${grp.createdAt} 保存`
+                          : `${grp.items.length} windows · Saved ${grp.createdAt}`}
                       </div>
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
@@ -735,14 +798,14 @@ export function DesktopOverlaySuite() {
                         onClick={() => restoreTileGroup(grp)}
                         className="px-2.5 py-1 rounded-lg bg-cyan-400 text-slate-950 text-[10px] font-black hover:bg-cyan-300 cursor-pointer"
                       >
-                        一括復元
+                        {isJa ? '一括復元' : 'Restore'}
                       </button>
                       <button
                         type="button"
                         onClick={() => minimizeTileGroup(grp)}
                         className="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white/85 text-[10px] font-bold cursor-pointer"
                       >
-                        最小化
+                        {isJa ? '最小化' : 'Minimize'}
                       </button>
                       <button
                         type="button"
@@ -750,7 +813,7 @@ export function DesktopOverlaySuite() {
                           setTileGroups((prev) => prev.filter((item) => item.id !== grp.id))
                         }
                         className="w-6 h-6 rounded-lg hover:bg-rose-500/30 text-white/50 hover:text-rose-200 flex items-center justify-center cursor-pointer"
-                        title="削除"
+                        title={isJa ? '削除' : 'Delete'}
                       >
                         <Icon name="X" size={12} />
                       </button>
@@ -805,7 +868,7 @@ export function DesktopOverlaySuite() {
                     if (found) setPipMedia(found);
                   }}
                   className="bg-white/10 border border-white/15 rounded px-1.5 py-0.5 text-[10px] text-white outline-none max-w-[105px]"
-                  title="チャンネル切替"
+                  title={isJa ? 'チャンネル切替' : 'Switch Channel'}
                 >
                   {DEFAULT_PIP_PRESETS.map((p) => (
                     <option
@@ -821,15 +884,15 @@ export function DesktopOverlaySuite() {
                   type="button"
                   onClick={() => setPipLarge((v) => !v)}
                   className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[10px] font-bold text-white cursor-pointer"
-                  title="サイズ切替"
+                  title={isJa ? 'サイズ切替' : 'Toggle Size'}
                 >
-                  {pipLarge ? '小' : '大'}
+                  {isJa ? (pipLarge ? '小' : '大') : pipLarge ? 'S' : 'L'}
                 </button>
                 <button
                   type="button"
                   onClick={() => setPipMedia(null)}
                   className="w-5 h-5 rounded hover:bg-rose-500/80 text-white/70 hover:text-white flex items-center justify-center cursor-pointer"
-                  title="PiPを閉じる"
+                  title={isJa ? '閉じる' : 'Close'}
                 >
                   <Icon name="X" size={12} />
                 </button>

@@ -20,17 +20,26 @@ const INITIAL_ALARMS: AlarmItem[] = [
   { id: 'alarm-3', time: '23:30', label: 'Sleep Reminder', enabled: false, days: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu'], sound: 'cosmic' },
 ];
 
-const WORLD_CITIES = [
-  { city: 'Tokyo', country: 'Japan', timeZone: 'Asia/Tokyo' },
-  { city: 'New York', country: 'United States', timeZone: 'America/New_York' },
-  { city: 'London', country: 'United Kingdom', timeZone: 'Europe/London' },
-  { city: 'Paris', country: 'France', timeZone: 'Europe/Paris' },
-  { city: 'San Francisco', country: 'United States', timeZone: 'America/Los_Angeles' },
-  { city: 'Sydney', country: 'Australia', timeZone: 'Australia/Sydney' },
+interface WorldCityDef {
+  city: string;
+  cityJa: string;
+  country: string;
+  countryJa: string;
+  timeZone: string;
+}
+
+const WORLD_CITIES: WorldCityDef[] = [
+  { city: 'Tokyo', cityJa: '東京', country: 'Japan', countryJa: '日本', timeZone: 'Asia/Tokyo' },
+  { city: 'New York', cityJa: 'ニューヨーク', country: 'United States', countryJa: 'アメリカ', timeZone: 'America/New_York' },
+  { city: 'London', cityJa: 'ロンドン', country: 'United Kingdom', countryJa: 'イギリス', timeZone: 'Europe/London' },
+  { city: 'Paris', cityJa: 'パリ', country: 'France', countryJa: 'フランス', timeZone: 'Europe/Paris' },
+  { city: 'San Francisco', cityJa: 'サンフランシスコ', country: 'United States', countryJa: 'アメリカ', timeZone: 'America/Los_Angeles' },
+  { city: 'Sydney', cityJa: 'シドニー', country: 'Australia', countryJa: 'オーストラリア', timeZone: 'Australia/Sydney' },
 ];
 
 export function ClockApp({ initialTab }: { initialTab?: string }) {
-  const { playSound, addNotification, triggerDynamicIsland } = useOS();
+  const { playSound, addNotification, triggerDynamicIsland, language } = useOS();
+  const isJa = language === 'ja';
   const [activeTab, setActiveTab] = useState<Tab>(() => {
     if (initialTab === 'pomodoro') return 'pomodoro';
     if (initialTab === 'timer') return 'timer';
@@ -103,7 +112,7 @@ export function ClockApp({ initialTab }: { initialTab?: string }) {
   });
 
   const [newAlarmTime, setNewAlarmTime] = useState('08:00');
-  const [newAlarmLabel, setNewAlarmLabel] = useState('New Alarm');
+  const [newAlarmLabel, setNewAlarmLabel] = useState(() => (isJa ? '新しいアラーム' : 'New Alarm'));
   const [newAlarmSound, setNewAlarmSound] = useState<'chime' | 'pulse' | 'cosmic' | 'radar'>('chime');
   const [isAddingAlarm, setIsAddingAlarm] = useState(false);
 
@@ -124,15 +133,15 @@ export function ClockApp({ initialTab }: { initialTab?: string }) {
         if (a.enabled && a.time === currentHM) {
           playAlarmSound(a.sound);
           addNotification({
-            title: `Alarm: ${a.label}`,
-            message: `${a.time}になりました。`,
+            title: isJa ? `アラーム: ${a.label}` : `Alarm: ${a.label}`,
+            message: isJa ? `${a.time} になりました。` : `It is now ${a.time}.`,
             icon: 'AlarmClock',
           });
-          triggerDynamicIsland(a.label, `Alarm ${a.time}`, 'AlarmClock');
+          triggerDynamicIsland(a.label, isJa ? `アラーム ${a.time}` : `Alarm ${a.time}`, 'AlarmClock');
         }
       });
     }
-  }, [now, alarms, addNotification, triggerDynamicIsland]);
+  }, [now, alarms, addNotification, triggerDynamicIsland, isJa]);
 
   const toggleAlarm = (id: string) => {
     playSound('click');
@@ -150,14 +159,18 @@ export function ClockApp({ initialTab }: { initialTab?: string }) {
     const newAlarm: AlarmItem = {
       id: `alarm-${Date.now()}`,
       time: newAlarmTime,
-      label: newAlarmLabel || 'Alarm',
+      label: newAlarmLabel || (isJa ? 'アラーム' : 'Alarm'),
       enabled: true,
       days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'],
       sound: newAlarmSound,
     };
     setAlarms((prev) => [...prev, newAlarm]);
     setIsAddingAlarm(false);
-    triggerDynamicIsland(newAlarm.label, `Alarm set for ${newAlarm.time}`, 'AlarmClock');
+    triggerDynamicIsland(
+      newAlarm.label,
+      isJa ? `${newAlarm.time} にアラーム設定` : `Alarm set for ${newAlarm.time}`,
+      'AlarmClock'
+    );
   };
 
   const [swRunning, setSwRunning] = useState(false);
@@ -241,11 +254,11 @@ export function ClockApp({ initialTab }: { initialTab?: string }) {
             setTimerRunning(false);
             playAlarmSound('chime');
             addNotification({
-              title: 'Timer Finished',
-              message: 'カウントダウンが終了しました。',
+              title: isJa ? 'タイマー終了' : 'Timer Finished',
+              message: isJa ? 'カウントダウンが終了しました。' : 'Countdown completed.',
               icon: 'Timer',
             });
-            triggerDynamicIsland('Timer Completed', '00:00:00', 'Timer');
+            triggerDynamicIsland(isJa ? 'タイマー終了' : 'Timer Completed', '00:00:00', 'Timer');
             return 0;
           }
           return prev - dtSec;
@@ -257,7 +270,7 @@ export function ClockApp({ initialTab }: { initialTab?: string }) {
     return () => {
       if (timerIntervalRef.current) clearInterval(timerIntervalRef.current);
     };
-  }, [timerRunning, addNotification, triggerDynamicIsland]);
+  }, [timerRunning, addNotification, triggerDynamicIsland, isJa]);
 
   const setTimerPreset = (secs: number) => {
     const safeSecs = Math.max(1, Math.min(999 * 60, secs));
@@ -361,11 +374,11 @@ export function ClockApp({ initialTab }: { initialTab?: string }) {
   }, [timerRunning, timerRemaining, timerDuration, remainingPercent, progressPercent, isLowTime]);
 
   const TABS: { id: Tab; label: string; icon: string }[] = [
-    { id: 'clock', label: '世界時計', icon: 'Globe' },
-    { id: 'timer', label: '長時間タイマー (25分超対応)', icon: 'Clock' },
-    { id: 'alarm', label: 'アラーム', icon: 'Bell' },
-    { id: 'stopwatch', label: 'ストップウォッチ', icon: 'Activity' },
-    { id: 'pomodoro', label: 'ポモドーロ集中', icon: 'Sparkles' },
+    { id: 'clock', label: isJa ? '世界時計' : 'World Clock', icon: 'Globe' },
+    { id: 'timer', label: isJa ? '長時間タイマー' : 'Extended Timer', icon: 'Clock' },
+    { id: 'alarm', label: isJa ? 'アラーム' : 'Alarms', icon: 'Bell' },
+    { id: 'stopwatch', label: isJa ? 'ストップウォッチ' : 'Stopwatch', icon: 'Activity' },
+    { id: 'pomodoro', label: isJa ? 'ポモドーロ集中' : 'Pomodoro', icon: 'Sparkles' },
   ];
 
   // Analog clock angles
@@ -382,9 +395,13 @@ export function ClockApp({ initialTab }: { initialTab?: string }) {
             <Icon name="Clock" size={17} />
           </div>
           <div>
-            <div className="text-xs font-black tracking-wide">GLASSIUM CHRONO STUDIO</div>
+            <div className="text-xs font-black tracking-wide">
+              {isJa ? 'GLASSIUM クロノスタジオ' : 'GLASSIUM CHRONO STUDIO'}
+            </div>
             <div className="text-[10px] text-cyan-300/80 font-mono">
-              World Clock · Extended Timer (Up to 999m) · Alarms · Stopwatch
+              {isJa
+                ? '世界時計 · 長時間タイマー (最大999分) · アラーム · ストップウォッチ'
+                : 'World Clock · Extended Timer (Up to 999m) · Alarms · Stopwatch'}
             </div>
           </div>
         </div>
@@ -470,7 +487,11 @@ export function ClockApp({ initialTab }: { initialTab?: string }) {
                   : 'bg-white/10 text-white/60'
               }`}
             >
-              {timerRunning ? (isLowTime ? '残りわずか' : 'タイマー稼働中') : 'タイマー待機'}
+              {timerRunning
+                ? isLowTime
+                  ? isJa ? '残りわずか' : 'LOW TIME'
+                  : isJa ? 'タイマー稼働中' : 'RUNNING'
+                : isJa ? 'タイマー待機' : 'STANDBY'}
             </span>
             <span
               className={`text-base sm:text-lg font-black font-mono tabular-nums tracking-tight ${
@@ -499,21 +520,21 @@ export function ClockApp({ initialTab }: { initialTab?: string }) {
                   : 'bg-cyan-400 text-slate-950 hover:bg-cyan-300'
               }`}
             >
-              {timerRunning ? '一時停止' : '開始'}
+              {timerRunning ? (isJa ? '一時停止' : 'Pause') : isJa ? '開始' : 'Start'}
             </button>
             <button
               type="button"
               onClick={() => adjustTimerSeconds(60)}
               className="px-2 py-1 rounded-full bg-white/10 hover:bg-white/20 text-[10px] font-mono font-bold text-white/90 transition cursor-pointer"
-              title="1分追加"
+              title={isJa ? '1分追加' : 'Add 1 minute'}
             >
-              +1分
+              {isJa ? '+1分' : '+1m'}
             </button>
             <button
               type="button"
               onClick={() => setTimerPreset(timerDuration)}
               className="p-1 rounded-full bg-white/10 hover:bg-white/20 text-white/75 hover:text-white transition cursor-pointer"
-              title="リセット"
+              title={isJa ? 'リセット' : 'Reset'}
             >
               <Icon name="RotateCcw" size={12} />
             </button>
@@ -575,17 +596,17 @@ export function ClockApp({ initialTab }: { initialTab?: string }) {
                   <div>
                     <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-cyan-500/20 border border-cyan-400/30 text-[10px] font-mono text-cyan-300 uppercase">
                       <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-ping" />
-                      <span>LOCAL STANDARD TIME</span>
+                      <span>{isJa ? '現地標準時刻' : 'LOCAL STANDARD TIME'}</span>
                     </div>
                     <div className="text-4xl sm:text-6xl font-black tracking-tight text-white mt-2 tabular-nums font-mono">
-                      {now.toLocaleTimeString('ja-JP', {
+                      {now.toLocaleTimeString(isJa ? 'ja-JP' : 'en-US', {
                         hour: '2-digit',
                         minute: '2-digit',
                         second: '2-digit',
                       })}
                     </div>
                     <div className="text-xs text-white/65 mt-1 font-medium">
-                      {now.toLocaleDateString('ja-JP', {
+                      {now.toLocaleDateString(isJa ? 'ja-JP' : 'en-US', {
                         weekday: 'long',
                         year: 'numeric',
                         month: 'long',
@@ -602,7 +623,7 @@ export function ClockApp({ initialTab }: { initialTab?: string }) {
                     className="px-4 py-2.5 rounded-2xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-black text-xs shadow-lg transition cursor-pointer flex items-center gap-1.5"
                   >
                     <Icon name="Clock" size={14} />
-                    <span>長時間タイマーを開く</span>
+                    <span>{isJa ? '長時間タイマーを開く' : 'Open Extended Timer'}</span>
                   </button>
                   <button
                     type="button"
@@ -610,7 +631,11 @@ export function ClockApp({ initialTab }: { initialTab?: string }) {
                     className="px-4 py-2.5 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 text-white font-bold text-xs transition cursor-pointer flex items-center gap-1.5"
                   >
                     <Icon name="Bell" size={14} />
-                    <span>アラーム設定 ({alarms.filter((a) => a.enabled).length}件ON)</span>
+                    <span>
+                      {isJa
+                        ? `アラーム設定 (${alarms.filter((a) => a.enabled).length}件ON)`
+                        : `Alarms (${alarms.filter((a) => a.enabled).length} ON)`}
+                    </span>
                   </button>
                 </div>
               </div>
@@ -619,17 +644,17 @@ export function ClockApp({ initialTab }: { initialTab?: string }) {
               <div>
                 <div className="text-xs font-bold text-cyan-300 uppercase tracking-wider mb-3 flex items-center gap-2">
                   <Icon name="Globe" size={14} />
-                  <span>世界の主要都市 (World Clock Grid)</span>
+                  <span>{isJa ? '世界の主要都市' : 'World Clock Grid'}</span>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
                   {WORLD_CITIES.map((c) => {
-                    const cityTime = now.toLocaleTimeString('ja-JP', {
+                    const cityTime = now.toLocaleTimeString(isJa ? 'ja-JP' : 'en-US', {
                       timeZone: c.timeZone,
                       hour: '2-digit',
                       minute: '2-digit',
                       second: '2-digit',
                     });
-                    const cityDate = now.toLocaleDateString('ja-JP', {
+                    const cityDate = now.toLocaleDateString(isJa ? 'ja-JP' : 'en-US', {
                       timeZone: c.timeZone,
                       month: 'short',
                       day: 'numeric',
@@ -641,8 +666,8 @@ export function ClockApp({ initialTab }: { initialTab?: string }) {
                         className="p-4 rounded-2xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 transition flex items-center justify-between"
                       >
                         <div>
-                          <div className="font-bold text-white text-sm">{c.city}</div>
-                          <div className="text-[11px] text-white/50">{c.country}</div>
+                          <div className="font-bold text-white text-sm">{isJa ? c.cityJa : c.city}</div>
+                          <div className="text-[11px] text-white/50">{isJa ? c.countryJa : c.country}</div>
                           <div className="text-[10px] text-cyan-300/80 font-mono mt-1">{cityDate}</div>
                         </div>
                         <div className="text-2xl font-black font-mono text-white tabular-nums">
@@ -660,8 +685,12 @@ export function ClockApp({ initialTab }: { initialTab?: string }) {
             <div className="max-w-3xl mx-auto space-y-5">
               <div className="flex items-center justify-between p-4 rounded-2xl bg-white/[0.04] border border-white/10">
                 <div>
-                  <div className="text-sm font-black">アラーム管理</div>
-                  <div className="text-xs text-white/55">指定した時刻にサウンドとデスクトップ通知でお知らせします</div>
+                  <div className="text-sm font-black">{isJa ? 'アラーム管理' : 'Alarm Manager'}</div>
+                  <div className="text-xs text-white/55">
+                    {isJa
+                      ? '指定した時刻にサウンドとデスクトップ通知でお知らせします'
+                      : 'Alerts you with sound and desktop notifications at scheduled times'}
+                  </div>
                 </div>
                 <button
                   type="button"
@@ -669,7 +698,7 @@ export function ClockApp({ initialTab }: { initialTab?: string }) {
                   className="px-4 py-2 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 text-xs font-black flex items-center gap-1.5 cursor-pointer"
                 >
                   <Icon name="Plus" size={14} />
-                  <span>新規アラーム追加</span>
+                  <span>{isJa ? '新規アラーム追加' : 'Add Alarm'}</span>
                 </button>
               </div>
 
@@ -677,7 +706,9 @@ export function ClockApp({ initialTab }: { initialTab?: string }) {
                 <div className="p-5 rounded-3xl bg-white/[0.06] border border-cyan-400/40 space-y-4">
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                     <div>
-                      <label className="text-[11px] text-white/60 block mb-1 font-bold">時刻 (24h)</label>
+                      <label className="text-[11px] text-white/60 block mb-1 font-bold">
+                        {isJa ? '時刻' : 'Time (24h)'}
+                      </label>
                       <input
                         type="time"
                         value={newAlarmTime}
@@ -686,17 +717,21 @@ export function ClockApp({ initialTab }: { initialTab?: string }) {
                       />
                     </div>
                     <div>
-                      <label className="text-[11px] text-white/60 block mb-1 font-bold">ラベル</label>
+                      <label className="text-[11px] text-white/60 block mb-1 font-bold">
+                        {isJa ? 'ラベル' : 'Label'}
+                      </label>
                       <input
                         type="text"
                         value={newAlarmLabel}
                         onChange={(e) => setNewAlarmLabel(e.target.value)}
-                        placeholder="アラーム名"
+                        placeholder={isJa ? 'アラーム名' : 'Alarm name'}
                         className="w-full px-3 py-2 rounded-xl bg-black/50 border border-white/15 text-white text-sm outline-none focus:border-cyan-400"
                       />
                     </div>
                     <div>
-                      <label className="text-[11px] text-white/60 block mb-1 font-bold">サウンド</label>
+                      <label className="text-[11px] text-white/60 block mb-1 font-bold">
+                        {isJa ? 'サウンド' : 'Sound'}
+                      </label>
                       <div className="flex gap-2 items-center">
                         <select
                           value={newAlarmSound}
@@ -712,7 +747,7 @@ export function ClockApp({ initialTab }: { initialTab?: string }) {
                           type="button"
                           onClick={() => playAlarmSound(newAlarmSound)}
                           className="p-2 rounded-xl bg-white/10 text-cyan-300 hover:bg-white/20"
-                          title="試聴"
+                          title={isJa ? '試聴' : 'Preview'}
                         >
                           <Icon name="Volume2" size={15} />
                         </button>
@@ -726,14 +761,14 @@ export function ClockApp({ initialTab }: { initialTab?: string }) {
                       onClick={() => setIsAddingAlarm(false)}
                       className="px-4 py-1.5 rounded-xl bg-white/10 text-xs text-white/75 hover:text-white"
                     >
-                      キャンセル
+                      {isJa ? 'キャンセル' : 'Cancel'}
                     </button>
                     <button
                       type="button"
                       onClick={addAlarm}
                       className="px-5 py-1.5 rounded-xl bg-cyan-400 text-slate-950 text-xs font-black"
                     >
-                      保存する
+                      {isJa ? '保存する' : 'Save'}
                     </button>
                   </div>
                 </div>
@@ -767,7 +802,7 @@ export function ClockApp({ initialTab }: { initialTab?: string }) {
                           {alarm.time}
                         </div>
                         <div className="text-xs text-white/60 mt-0.5">
-                          {alarm.label} · サウンド: {alarm.sound}
+                          {alarm.label} · {isJa ? `サウンド: ${alarm.sound}` : `Sound: ${alarm.sound}`}
                         </div>
                       </div>
                     </div>
@@ -777,7 +812,7 @@ export function ClockApp({ initialTab }: { initialTab?: string }) {
                         type="button"
                         onClick={() => playAlarmSound(alarm.sound)}
                         className="p-2 rounded-xl bg-white/5 hover:bg-white/15 text-white/70 hover:text-white transition"
-                        title="テスト再生"
+                        title={isJa ? 'テスト再生' : 'Test Sound'}
                       >
                         <Icon name="Volume2" size={15} />
                       </button>
@@ -785,7 +820,7 @@ export function ClockApp({ initialTab }: { initialTab?: string }) {
                         type="button"
                         onClick={() => deleteAlarm(alarm.id)}
                         className="p-2 rounded-xl bg-white/5 hover:bg-rose-500/20 text-white/70 hover:text-rose-400 transition"
-                        title="削除"
+                        title={isJa ? '削除' : 'Delete'}
                       >
                         <Icon name="Trash2" size={15} />
                       </button>
@@ -800,7 +835,7 @@ export function ClockApp({ initialTab }: { initialTab?: string }) {
             <div className="max-w-xl mx-auto flex flex-col items-center justify-center space-y-6 py-4">
               <div className="p-8 rounded-3xl bg-white/[0.04] border border-white/15 shadow-2xl w-full text-center">
                 <div className="text-[11px] font-mono text-cyan-300 uppercase tracking-widest mb-2">
-                  HIGH PRECISION CHRONOGRAPH
+                  {isJa ? '高精度クロノグラフ' : 'HIGH PRECISION CHRONOGRAPH'}
                 </div>
                 <div className="text-6xl font-black font-mono tracking-tight text-white tabular-nums">
                   {formatStopwatch(swTime)}
@@ -812,7 +847,7 @@ export function ClockApp({ initialTab }: { initialTab?: string }) {
                     onClick={resetStopwatch}
                     className="px-5 py-2.5 rounded-2xl bg-white/10 hover:bg-white/15 text-xs font-bold text-white"
                   >
-                    リセット
+                    {isJa ? 'リセット' : 'Reset'}
                   </button>
 
                   <button
@@ -825,7 +860,7 @@ export function ClockApp({ initialTab }: { initialTab?: string }) {
                       swRunning ? 'bg-rose-500 text-white' : 'bg-cyan-400 text-slate-950'
                     }`}
                   >
-                    {swRunning ? '一時停止' : 'スタート'}
+                    {swRunning ? (isJa ? '一時停止' : 'Pause') : isJa ? 'スタート' : 'Start'}
                   </button>
 
                   <button
@@ -834,7 +869,7 @@ export function ClockApp({ initialTab }: { initialTab?: string }) {
                     disabled={!swRunning}
                     className="px-5 py-2.5 rounded-2xl bg-white/10 hover:bg-white/15 text-xs font-bold text-white disabled:opacity-30"
                   >
-                    ラップ記録
+                    {isJa ? 'ラップ記録' : 'Lap'}
                   </button>
                 </div>
               </div>
@@ -843,7 +878,7 @@ export function ClockApp({ initialTab }: { initialTab?: string }) {
                 <div className="w-full rounded-2xl bg-white/[0.04] border border-white/10 p-4 max-h-60 overflow-y-auto divide-y divide-white/10">
                   {laps.map((lap) => (
                     <div key={lap.id} className="flex items-center justify-between py-2.5 text-xs font-mono">
-                      <span className="text-white/60 font-bold">Lap #{lap.id}</span>
+                      <span className="text-white/60 font-bold">{isJa ? `ラップ #${lap.id}` : `Lap #${lap.id}`}</span>
                       <span className="text-cyan-300">+{formatStopwatch(lap.delta)}</span>
                       <span className="text-white font-bold">{formatStopwatch(lap.time)}</span>
                     </div>
@@ -931,9 +966,9 @@ export function ClockApp({ initialTab }: { initialTab?: string }) {
                     >
                       {timerRunning
                         ? isLowTime
-                          ? 'LOW TIME WARNING'
-                          : 'COUNTDOWN ACTIVE'
-                        : 'EXTENDED TIMER'}
+                          ? isJa ? '残り時間わずか' : 'LOW TIME WARNING'
+                          : isJa ? 'カウントダウン中' : 'COUNTDOWN ACTIVE'
+                        : isJa ? '長時間タイマー' : 'EXTENDED TIMER'}
                     </span>
                     <div
                       className={`text-4xl sm:text-5xl font-black font-mono tracking-tight tabular-nums mt-1 transition-colors duration-300 ${
@@ -945,7 +980,9 @@ export function ClockApp({ initialTab }: { initialTab?: string }) {
                       {formatTimer(timerRemaining)}
                     </div>
                     <span className="text-[11px] text-white/50 font-mono mt-1">
-                      合計設定: {Math.round(timerDuration / 60)}分 ({formatTimer(timerDuration)})
+                      {isJa
+                        ? `合計設定: ${Math.round(timerDuration / 60)}分 (${formatTimer(timerDuration)})`
+                        : `Total: ${Math.round(timerDuration / 60)}m (${formatTimer(timerDuration)})`}
                     </span>
                   </div>
                 </div>
@@ -953,14 +990,14 @@ export function ClockApp({ initialTab }: { initialTab?: string }) {
                 {/* Quick +/- Time Adjustment Buttons (Works even above 25 minutes!) */}
                 <div className="flex flex-wrap items-center justify-center gap-1.5">
                   {[
-                    { label: '+1分', delta: 60 },
-                    { label: '+5分', delta: 300 },
-                    { label: '+10分', delta: 600 },
-                    { label: '+30分', delta: 1800 },
-                    { label: '+60分', delta: 3600 },
+                    { label: isJa ? '+1分' : '+1m', delta: 60 },
+                    { label: isJa ? '+5分' : '+5m', delta: 300 },
+                    { label: isJa ? '+10分' : '+10m', delta: 600 },
+                    { label: isJa ? '+30分' : '+30m', delta: 1800 },
+                    { label: isJa ? '+60分' : '+60m', delta: 3600 },
                   ].map((btn) => (
                     <button
-                      key={btn.label}
+                      key={btn.delta}
                       type="button"
                       onClick={() => adjustTimerSeconds(btn.delta)}
                       className="px-2.5 py-1 rounded-xl bg-white/10 hover:bg-cyan-400/25 border border-white/10 text-[11px] font-mono font-bold text-cyan-200 transition cursor-pointer"
@@ -977,7 +1014,7 @@ export function ClockApp({ initialTab }: { initialTab?: string }) {
                     onClick={() => setTimerPreset(timerDuration)}
                     className="px-5 py-2.5 rounded-2xl bg-white/10 hover:bg-white/15 text-xs font-bold text-white cursor-pointer"
                   >
-                    リセット
+                    {isJa ? 'リセット' : 'Reset'}
                   </button>
 
                   <button
@@ -992,7 +1029,7 @@ export function ClockApp({ initialTab }: { initialTab?: string }) {
                         : 'bg-cyan-400 hover:bg-cyan-300 text-slate-950'
                     }`}
                   >
-                    {timerRunning ? '一時停止' : 'タイマー開始'}
+                    {timerRunning ? (isJa ? '一時停止' : 'Pause') : isJa ? 'タイマー開始' : 'Start Timer'}
                   </button>
                 </div>
               </div>
@@ -1002,24 +1039,26 @@ export function ClockApp({ initialTab }: { initialTab?: string }) {
                 <div className="p-5 rounded-3xl bg-white/[0.04] border border-white/15 space-y-3">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-black text-cyan-300">
-                      ⚡ ワンタッチ時間プリセット (25分以上・最大3時間まで対応)
+                      {isJa ? '⚡ ワンタッチ時間プリセット (最大3時間)' : '⚡ One-Touch Presets (Up to 3h)'}
                     </span>
-                    <span className="text-[10px] font-mono text-white/50">1分 〜 180分</span>
+                    <span className="text-[10px] font-mono text-white/50">
+                      {isJa ? '1分 〜 180分' : '1m – 180m'}
+                    </span>
                   </div>
                   <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
                     {[
-                      { label: '3分', s: 3 * 60 },
-                      { label: '5分', s: 5 * 60 },
-                      { label: '10分', s: 10 * 60 },
-                      { label: '15分', s: 15 * 60 },
-                      { label: '25分', s: 25 * 60 },
-                      { label: '30分', s: 30 * 60 },
-                      { label: '45分', s: 45 * 60 },
-                      { label: '60分 (1h)', s: 60 * 60 },
-                      { label: '90分 (1.5h)', s: 90 * 60 },
-                      { label: '120分 (2h)', s: 120 * 60 },
-                      { label: '150分 (2.5h)', s: 150 * 60 },
-                      { label: '180分 (3h)', s: 180 * 60 },
+                      { label: isJa ? '3分' : '3m', s: 3 * 60 },
+                      { label: isJa ? '5分' : '5m', s: 5 * 60 },
+                      { label: isJa ? '10分' : '10m', s: 10 * 60 },
+                      { label: isJa ? '15分' : '15m', s: 15 * 60 },
+                      { label: isJa ? '25分' : '25m', s: 25 * 60 },
+                      { label: isJa ? '30分' : '30m', s: 30 * 60 },
+                      { label: isJa ? '45分' : '45m', s: 45 * 60 },
+                      { label: isJa ? '60分' : '1h', s: 60 * 60 },
+                      { label: isJa ? '90分' : '1.5h', s: 90 * 60 },
+                      { label: isJa ? '120分' : '2h', s: 120 * 60 },
+                      { label: isJa ? '150分' : '2.5h', s: 150 * 60 },
+                      { label: isJa ? '180分' : '3h', s: 180 * 60 },
                     ].map((p) => (
                       <button
                         key={p.s}
@@ -1043,13 +1082,19 @@ export function ClockApp({ initialTab }: { initialTab?: string }) {
                   className="p-5 rounded-3xl bg-white/[0.04] border border-white/15 space-y-3"
                 >
                   <div className="text-xs font-black text-white flex items-center justify-between">
-                    <span>🎛️ 自由時間指定 (25分超・最大999分まで自由設定)</span>
-                    <span className="text-[10px] font-mono text-cyan-300">CUSTOM H:M:S</span>
+                    <span>
+                      {isJa ? '🎛️ 自由時間指定 (最大999分)' : '🎛️ Custom Duration (Up to 999m)'}
+                    </span>
+                    <span className="text-[10px] font-mono text-cyan-300">
+                      {isJa ? '時:分:秒' : 'H:M:S'}
+                    </span>
                   </div>
 
                   <div className="grid grid-cols-3 gap-2.5">
                     <div>
-                      <label className="block text-[10px] text-white/60 mb-1">時間 (Hours)</label>
+                      <label className="block text-[10px] text-white/60 mb-1">
+                        {isJa ? '時間' : 'Hours'}
+                      </label>
                       <input
                         type="number"
                         min={0}
@@ -1060,7 +1105,9 @@ export function ClockApp({ initialTab }: { initialTab?: string }) {
                       />
                     </div>
                     <div>
-                      <label className="block text-[10px] text-white/60 mb-1">分 (0〜999分)</label>
+                      <label className="block text-[10px] text-white/60 mb-1">
+                        {isJa ? '分 (0〜999)' : 'Minutes (0–999)'}
+                      </label>
                       <input
                         type="number"
                         min={0}
@@ -1071,7 +1118,9 @@ export function ClockApp({ initialTab }: { initialTab?: string }) {
                       />
                     </div>
                     <div>
-                      <label className="block text-[10px] text-white/60 mb-1">秒 (0〜59秒)</label>
+                      <label className="block text-[10px] text-white/60 mb-1">
+                        {isJa ? '秒 (0〜59)' : 'Seconds (0–59)'}
+                      </label>
                       <input
                         type="number"
                         min={0}
@@ -1087,7 +1136,7 @@ export function ClockApp({ initialTab }: { initialTab?: string }) {
                     type="submit"
                     className="w-full py-2.5 rounded-xl bg-gradient-to-r from-cyan-400 to-sky-400 hover:brightness-110 text-slate-950 font-black text-xs shadow-md transition cursor-pointer"
                   >
-                    この時間をタイマーにセットする
+                    {isJa ? 'この時間をタイマーにセットする' : 'Set Timer Duration'}
                   </button>
                 </form>
               </div>

@@ -1,5 +1,5 @@
-import React, { useRef, useState, useEffect, ReactNode } from 'react';
-import { WindowState, AppId } from './types';
+import React, { Component, useRef, useState, useEffect, ReactNode } from 'react';
+import { WindowState, AppId, OSLanguage, getLocalizedAppTitle } from './types';
 import { useOS } from './OSContext';
 import { Icon } from './Icon';
 
@@ -9,31 +9,85 @@ interface Props {
   children: ReactNode;
 }
 
+interface BoundaryProps {
+  appId: AppId;
+  title: string;
+  language: OSLanguage;
+  onClose: () => void;
+  children: ReactNode;
+}
+
+interface BoundaryState {
+  hasError: boolean;
+  message: string;
+}
+
+class WindowAppErrorBoundary extends Component<BoundaryProps, BoundaryState> {
+  state: BoundaryState = { hasError: false, message: '' };
+
+  static getDerivedStateFromError(error: Error): BoundaryState {
+    return {
+      hasError: true,
+      message: error?.message || 'Unexpected application error.',
+    };
+  }
+
+  componentDidCatch(error: Error) {
+    console.warn(`[WindowAppErrorBoundary:${this.props.appId}]`, error);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      const isJa = this.props.language === 'ja';
+      return (
+        <div className="h-full w-full flex items-center justify-center p-6 bg-slate-950/90 text-white select-none">
+          <div className="max-w-md w-full rounded-2xl border border-white/15 bg-white/[0.06] backdrop-blur-xl p-6 space-y-4 shadow-2xl">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-rose-500/20 border border-rose-400/35 flex items-center justify-center text-rose-300 shrink-0">
+                <span className="material-symbols-rounded text-[22px]">warning</span>
+              </div>
+              <div className="min-w-0">
+                <div className="text-sm font-bold truncate">
+                  {isJa
+                    ? `${this.props.title} の描画中にエラーが発生しました`
+                    : `An error occurred while rendering ${this.props.title}`}
+                </div>
+                <div className="text-[11px] text-white/60">
+                  {isJa
+                    ? 'OS全体は正常に稼働しています'
+                    : 'The rest of the OS continues running normally'}
+                </div>
+              </div>
+            </div>
+            <div className="p-3 rounded-xl bg-black/40 border border-white/10 text-[11px] font-mono text-rose-200/90 break-words max-h-28 overflow-y-auto">
+              {this.state.message}
+            </div>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={this.props.onClose}
+                className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-semibold transition cursor-pointer"
+              >
+                {isJa ? 'ウィンドウを閉じる' : 'Close Window'}
+              </button>
+              <button
+                type="button"
+                onClick={() => this.setState({ hasError: false, message: '' })}
+                className="px-4 py-2 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 text-xs font-bold transition cursor-pointer"
+              >
+                {isJa ? '再読み込み' : 'Reload'}
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 const MIN_W = 320;
 const MIN_H = 220;
-
-const APP_JA_SUBTITLES: Partial<Record<AppId, string>> = {
-  explorer: 'ファイル',
-  browser: 'ブラウザ',
-  terminal: 'ターミナル',
-  settings: '設定',
-  notepad: 'メモ帳',
-  game: 'ゲーム',
-  appstore: 'ストア',
-  calculator: '電卓',
-  taskmanager: 'タスク管理',
-  sysmon: 'システム監視',
-  calendar: 'カレンダー',
-  synth: '音楽',
-  chat: 'クラウドチャット',
-  entertainment: 'エンタメ',
-  glassblox: 'Glassblox Webランナー',
-  weather: '天気',
-  clock: '時計',
-  ai: 'AIアシスタント',
-  studio: '開発環境',
-  retrocade: 'レトロゲーム',
-};
 
 type ResizeDir = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
 
@@ -66,6 +120,8 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
 
   const isMobileClient = Boolean(isMobileFromOS || shellMode === 'android' || shellMode === 'ios');
 
+  const isJa = language === 'ja';
+  const displayTitle = getLocalizedAppTitle(win.appId, language, win.title);
   const isLight = theme === 'light';
   const isFocused = getTopWindowId() === win.id;
   const [dragging, setDragging] = useState(false);
@@ -574,14 +630,7 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
                   isLight ? 'text-slate-900' : 'text-white/95'
                 }`}
               >
-                {win.title}
-                {language === 'ja' &&
-                  APP_JA_SUBTITLES[win.appId as AppId] &&
-                  !win.title.includes(APP_JA_SUBTITLES[win.appId as AppId]!) && (
-                    <span className={`ml-1.5 font-normal ${isLight ? 'text-slate-500' : 'text-white/50'}`}>
-                      ({APP_JA_SUBTITLES[win.appId as AppId]})
-                    </span>
-                  )}
+                {displayTitle}
               </span>
             </div>
           )}
@@ -595,7 +644,7 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
                   isLight ? 'text-slate-800' : 'text-white/90'
                 }`}
               >
-                {win.title}
+                {displayTitle}
               </span>
             </div>
           )}
@@ -693,7 +742,7 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
                   minimizeWindow(win.id);
                 }}
                 aria-label="Minimize"
-                title="最小化 (進行状況を保存)"
+                title={isJa ? '最小化' : 'Minimize'}
                 className="win-caption-btn"
               >
                 <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
@@ -713,7 +762,7 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
                     toggleMaximize(win.id);
                   }}
                   aria-label="Maximize"
-                  title="Maximize / Snap Layouts"
+                  title={isJa ? '最大化 / スナップ' : 'Maximize / Snap Layouts'}
                   className="win-caption-btn"
                 >
                   {win.maximized ? (
@@ -739,7 +788,7 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
                     }`}
                   >
                     <div className="flex items-center justify-between text-[10px] font-medium opacity-60">
-                      <span>Snap Layouts</span>
+                      <span>{isJa ? 'スナップレイアウト' : 'Snap Layouts'}</span>
                       <span>GlassiumOS 5</span>
                     </div>
                     <div className="grid grid-cols-3 gap-2">
@@ -829,7 +878,7 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
                   closeWindow(win.id);
                 }}
                 aria-label="Close"
-                title="閉じる (進行状況をリセットして終了)"
+                title={isJa ? '閉じる' : 'Close'}
                 className="win-caption-close"
               >
                 <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
@@ -851,7 +900,14 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
           style={{ backgroundColor: 'var(--os-surface)' }}
           className={`window-body-shell-${shellMode} relative flex-1 overflow-hidden transition-colors duration-200`}
         >
-          {children}
+          <WindowAppErrorBoundary
+            appId={win.appId}
+            title={displayTitle}
+            language={language}
+            onClose={() => closeWindow(win.id)}
+          >
+            {children}
+          </WindowAppErrorBoundary>
         </div>
       </div>
     </>

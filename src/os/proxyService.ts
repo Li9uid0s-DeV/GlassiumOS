@@ -1,4 +1,9 @@
-import { backendFetch, resolveBackendUrl } from './backendConfig';
+import {
+  backendFetch,
+  getBackendBaseUrl,
+  getBackendWsBaseUrl,
+  resolveBackendUrl,
+} from './backendConfig';
 
 // -------------------------------------------------------------------------
 // LiquidOS Proxy Engine Service (Scramjet & Ultraviolet) & Monochrome Music
@@ -76,8 +81,16 @@ export function encodeUltravioletRaw(url: string): string {
   );
 }
 
-export const DEFAULT_WISP_URL = 'wss://glassiumos-backend-2.onrender.com/wisp/';
-export const DEFAULT_BARE_URL = 'https://glassiumos-backend-2.onrender.com/bare/';
+export function getDefaultWispUrl(): string {
+  return `${getBackendWsBaseUrl()}/wisp/`;
+}
+
+export function getDefaultBareUrl(): string {
+  return `${getBackendBaseUrl()}/bare/`;
+}
+
+export const DEFAULT_WISP_URL = getDefaultWispUrl();
+export const DEFAULT_BARE_URL = getDefaultBareUrl();
 
 interface UvGlobalConfig {
   prefix?: string;
@@ -229,14 +242,16 @@ export function decodeScramjet(encodedString: string): string {
 export interface WispServerPreset {
   id: string;
   name: string;
+  nameJa?: string;
   wispUrl: string;
   region: string;
   protocol: string;
   description: string;
+  descriptionEn?: string;
 }
 
 export const WISP_FALLBACK_ORDER: string[] = [
-  'wss://glassiumos-backend-2.onrender.com/wisp/',
+  getDefaultWispUrl(),
   'wss://wisp.mercurywork.shop/',
   'wss://anura.pro/',
 ];
@@ -245,10 +260,11 @@ export const WISP_SERVER_PRESETS: WispServerPreset[] = [
   {
     id: 'wisp-glassium-render',
     name: 'GlassiumOS Official Server (Render)',
-    wispUrl: 'wss://glassiumos-backend-2.onrender.com/wisp/',
+    wispUrl: getDefaultWispUrl(),
     region: 'GlassiumOS Dedicated Cloud',
     protocol: 'Wisp v1 + Bare v3 + Epoxy',
-    description: 'GlassiumOS専用のRender常時接続サーバー (Wisp / Bare / Ultraviolet / Scramjet 直結)',
+    description: 'GlassiumOS専用のRender接続サーバー (Wisp / Bare / Ultraviolet / Scramjet 直結)',
+    descriptionEn: 'Dedicated GlassiumOS Render server (Wisp / Bare / Ultraviolet / Scramjet)',
   },
   {
     id: 'wisp-mercury',
@@ -257,6 +273,7 @@ export const WISP_SERVER_PRESETS: WispServerPreset[] = [
     region: 'US / Global Anycast',
     protocol: 'Wisp v1 Multiplex (TCP/UDP)',
     description: 'Mercury Workshop公式プロトコル準拠のWispマルチプレックスサーバー',
+    descriptionEn: 'Official Mercury Workshop Wisp v1 multiplexing server',
   },
   {
     id: 'wisp-anura',
@@ -265,14 +282,17 @@ export const WISP_SERVER_PRESETS: WispServerPreset[] = [
     region: 'North America',
     protocol: 'Wisp v1 + Bare-Mux',
     description: 'Ultraviolet / Scramjet 向け高速Wisp WebSocketストリームサーバー',
+    descriptionEn: 'High-speed Wisp WebSocket stream cluster for Ultraviolet / Scramjet',
   },
   {
     id: 'wisp-local-bridge',
-    name: 'Local Wisp Hybrid Bridge (/api/wisp · ローカル開発環境用)',
+    name: 'Local Wisp Hybrid Bridge (/api/wisp)',
+    nameJa: 'ローカル Wisp ハイブリッドブリッジ (/api/wisp)',
     wispUrl: 'wss://localhost/api/wisp',
     region: 'Local Dev Bridge',
     protocol: 'Wisp v1 + HTTP/2 Binary Tunnel',
     description: 'ローカル開発サーバー (localhost) と直結し、バイナリ・JS・CSS・音声を中継します',
+    descriptionEn: 'Connects directly to localhost dev server to relay binary, JS, CSS, and audio',
   },
 ];
 
@@ -385,8 +405,8 @@ export interface BareMuxTransportStatus {
 }
 
 export async function ensureBareMuxTransport(
-  wispUrl: string = DEFAULT_WISP_URL,
-  bareUrl: string = DEFAULT_BARE_URL,
+  wispUrl: string = getDefaultWispUrl(),
+  bareUrl: string = getDefaultBareUrl(),
   forceRefresh = false
 ): Promise<BareMuxTransportStatus> {
   const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -524,7 +544,7 @@ export function configureServiceWorkerWisp(
   wispServer: string,
   engine: ProxyEngine,
   relayNode: ProxyRelayNodeId = 'auto',
-  bareServer: string = DEFAULT_BARE_URL
+  bareServer: string = getDefaultBareUrl()
 ): void {
   if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
   const payload = {
@@ -549,6 +569,7 @@ export async function testWispServerConnection(
   wispUrl: string
 ): Promise<{ ok: boolean; latencyMs: number; mode: string }> {
   const t0 = performance.now();
+  const activeBareUrl = getDefaultBareUrl();
 
   if (await testWispWebSocketHandshake(wispUrl, 4000)) {
     return {
@@ -560,14 +581,14 @@ export async function testWispServerConnection(
 
   // Fallback check: Render Bare endpoint
   try {
-    const bareRes = await fetch(DEFAULT_BARE_URL, {
+    const bareRes = await fetch(activeBareUrl, {
       signal: AbortSignal.timeout(4000),
     });
     if (bareRes.ok) {
       return {
         ok: true,
         latencyMs: Math.max(8, Math.round(performance.now() - t0)),
-        mode: 'Bare v3 Fallback (' + DEFAULT_BARE_URL + ')',
+        mode: 'Bare v3 Fallback (' + activeBareUrl + ')',
       };
     }
   } catch {
@@ -1766,6 +1787,7 @@ export interface ProxyRelayServerInfo {
   endpointLabel: string;
   region: string;
   description: string;
+  descriptionEn?: string;
 }
 
 export const PROXY_RELAY_SERVERS: ProxyRelayServerInfo[] = [
@@ -1775,6 +1797,7 @@ export const PROXY_RELAY_SERVERS: ProxyRelayServerInfo[] = [
     endpointLabel: 'Wisp v1 + UV/Scramjet SW + Multi-Node',
     region: 'Global Wisp Edge',
     description: 'Wisp v1 マルチプレックスと Service Worker (Ultraviolet / Scramjet) を最優先で使用します',
+    descriptionEn: 'Prioritizes Wisp v1 multiplex and Service Worker (Ultraviolet / Scramjet)',
   },
   {
     id: 'wisp-mux',
@@ -1782,6 +1805,7 @@ export const PROXY_RELAY_SERVERS: ProxyRelayServerInfo[] = [
     endpointLabel: 'wss://wisp.mercurywork.shop/ + /api/wisp',
     region: 'Wisp v1 Stream',
     description: 'Wisp v1 WebSocket プロトコルとバイナリストリームトンネルで SPA・音声・API を完全中継',
+    descriptionEn: 'Relays SPAs, audio, and APIs over Wisp v1 WebSocket binary stream tunnels',
   },
   {
     id: 'sw-tunnel',
@@ -1789,6 +1813,7 @@ export const PROXY_RELAY_SERVERS: ProxyRelayServerInfo[] = [
     endpointLabel: '/uv/service/* & /scramjet/* (Client SW)',
     region: 'In-Browser SW',
     description: 'ブラウザ内 Service Worker で DOM/fetch/XHR をフックして直接ルーティングします',
+    descriptionEn: 'Hooks DOM/fetch/XHR in-browser via Service Worker for direct routing',
   },
   {
     id: 'allorigins',
@@ -1796,6 +1821,7 @@ export const PROXY_RELAY_SERVERS: ProxyRelayServerInfo[] = [
     endpointLabel: 'https://api.allorigins.win',
     region: 'US / Cloudflare',
     description: 'JSONエンベロープ経由でCORS制限や403/404を回避してHTML・APIを取得します',
+    descriptionEn: 'Fetches HTML and APIs via JSON envelope bypassing CORS restrictions',
   },
   {
     id: 'codetabs',
@@ -1803,6 +1829,7 @@ export const PROXY_RELAY_SERVERS: ProxyRelayServerInfo[] = [
     endpointLabel: 'https://api.codetabs.com/v1/proxy',
     region: 'EU / Global',
     description: '高速HTML/APIリレーサーバー。外部Webサイトや楽曲APIの中継に最適',
+    descriptionEn: 'Fast HTML/API relay server ideal for external sites and music APIs',
   },
   {
     id: 'corsproxy',
@@ -1810,6 +1837,7 @@ export const PROXY_RELAY_SERVERS: ProxyRelayServerInfo[] = [
     endpointLabel: 'https://corsproxy.io',
     region: 'Anycast Edge',
     description: 'エッジキャッシュ対応のプロキシノード',
+    descriptionEn: 'Edge-cached CORS proxy node',
   },
   {
     id: 'gcs-gateway',
@@ -1817,6 +1845,7 @@ export const PROXY_RELAY_SERVERS: ProxyRelayServerInfo[] = [
     endpointLabel: 'https://storage.googleapis.com',
     region: 'Google Cloud',
     description: 'storage.googleapis.com 上のバケット・静的アプリ・アセットへの直接接続とサンドボックス展開',
+    descriptionEn: 'Direct sandboxed access to buckets, static apps, and assets on storage.googleapis.com',
   },
   {
     id: 'local-api',
@@ -1824,6 +1853,7 @@ export const PROXY_RELAY_SERVERS: ProxyRelayServerInfo[] = [
     endpointLabel: './api/proxy',
     region: 'Local Node',
     description: 'Node.jsバックエンド稼働環境用のローカルプロキシエンドポイント',
+    descriptionEn: 'Local proxy endpoint for Node.js backend environments',
   },
 ];
 

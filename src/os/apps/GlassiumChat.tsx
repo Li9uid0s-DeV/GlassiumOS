@@ -47,7 +47,8 @@ const RTC_CONFIG: RTCConfiguration = {
 };
 
 export default function GlassiumChatApp() {
-  const { user, openApp } = useOS();
+  const { user, openApp, language } = useOS();
+  const isJa = language === 'ja';
   const [authUid, setAuthUid] = useState<string | null>(() => auth.currentUser?.uid || null);
   const [activeChannel, setActiveChannel] = useState<'general' | 'random' | 'links' | 'voice' | 'video'>('general');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -107,12 +108,12 @@ export default function GlassiumChatApp() {
       },
       (err) => {
         console.warn('Firestore chat sync warning:', err);
-        setChatError('リアルタイム同期の接続を確認してください');
+        setChatError(isJa ? 'リアルタイム同期の接続を確認してください' : 'Check real-time sync connection');
       }
     );
     return () => unsubscribe();
     void path;
-  }, [activeChannel, authUid, isTextChannel]);
+  }, [activeChannel, authUid, isJa, isTextChannel]);
 
   const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -435,14 +436,14 @@ export default function GlassiumChatApp() {
                 authUid ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'
               }`}
             >
-              {authUid ? 'Cloud Sync' : 'Guest Lock'}
+              {authUid ? (isJa ? 'クラウド同期' : 'Cloud Sync') : isJa ? 'ゲスト制限' : 'Guest Lock'}
             </span>
           </div>
 
           <div className="p-3 space-y-4">
             <div>
               <div className="text-[10px] font-bold text-white/50 uppercase tracking-widest px-2 mb-1.5">
-                Text Channels
+                {isJa ? 'テキストチャンネル' : 'Text Channels'}
               </div>
               <div className="space-y-1">
                 {[
@@ -472,12 +473,12 @@ export default function GlassiumChatApp() {
 
             <div>
               <div className="text-[10px] font-bold text-white/50 uppercase tracking-widest px-2 mb-1.5">
-                Voice & Video Rooms
+                {isJa ? 'ボイス・ビデオ' : 'Voice & Video Rooms'}
               </div>
               <div className="space-y-1">
                 {[
-                  { id: 'voice' as const, name: '🔊 General Voice', icon: 'Volume2' },
-                  { id: 'video' as const, name: '📹 Video Lounge', icon: 'Video' },
+                  { id: 'voice' as const, name: isJa ? '一般ボイス' : 'General Voice', icon: 'Volume2' },
+                  { id: 'video' as const, name: isJa ? 'ビデオラウンジ' : 'Video Lounge', icon: 'Video' },
                 ].map((ch) => (
                   <button
                     key={ch.id}
@@ -508,9 +509,15 @@ export default function GlassiumChatApp() {
               {user?.name?.[0] || 'U'}
             </div>
             <div className="truncate">
-              <div className="text-xs font-bold truncate">{user?.name || 'Guest User'}</div>
+              <div className="text-xs font-bold truncate">{user?.name || (isJa ? 'ゲスト' : 'Guest User')}</div>
               <div className={`text-[10px] font-mono ${authUid ? 'text-emerald-400' : 'text-amber-300'}`}>
-                {authUid ? 'Authenticated' : 'Guest Mode (Read-Only)'}
+                {authUid
+                  ? isJa
+                    ? '認証済み'
+                    : 'Authenticated'
+                  : isJa
+                    ? 'ゲストモード（閲覧専用）'
+                    : 'Guest Mode (Read-Only)'}
               </div>
             </div>
           </div>
@@ -525,10 +532,13 @@ export default function GlassiumChatApp() {
               <Icon name="Lock" size={28} />
             </div>
             <div className="space-y-1 max-w-md">
-              <h2 className="text-base font-bold text-white">クラウドログインが必要です</h2>
+              <h2 className="text-base font-bold text-white">
+                {isJa ? 'クラウドログインが必要です' : 'Cloud Login Required'}
+              </h2>
               <p className="text-xs text-white/65 leading-relaxed">
-                Glassium Chat のリアルタイムメッセージおよび WebRTC ボイス・ビデオ通話ルームは、
-                Google (Gmail) またはメールアドレスでログインしたアカウント専用機能です。
+                {isJa
+                  ? 'Glassium Chat のリアルタイムメッセージおよび WebRTC ボイス・ビデオ通話ルームは、Google またはメールアドレスでログインしたアカウント専用機能です。'
+                  : 'Real-time messages and WebRTC voice/video rooms require signing in with a Google or email account.'}
               </p>
             </div>
             <button
@@ -536,7 +546,7 @@ export default function GlassiumChatApp() {
               onClick={() => window.dispatchEvent(new CustomEvent('open-glassium-setup'))}
               className="px-5 py-2.5 rounded-2xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-black text-xs shadow-lg transition cursor-pointer"
             >
-              ログイン画面を開く
+              {isJa ? 'ログイン画面を開く' : 'Open Sign In'}
             </button>
           </div>
         ) : isTextChannel ? (
@@ -545,7 +555,9 @@ export default function GlassiumChatApp() {
               <div className="flex items-center gap-2 font-bold text-sm">
                 <Icon name="Hash" size={18} className="text-cyan-400" />
                 <span>{activeChannel}</span>
-                <span className="text-xs text-white/40 font-normal">| Firestore Real-Time Sync</span>
+                <span className="text-xs text-white/40 font-normal">
+                  | {isJa ? 'Firestore リアルタイム同期' : 'Firestore Real-Time Sync'}
+                </span>
               </div>
               {chatError && <span className="text-[11px] text-amber-300">{chatError}</span>}
             </div>
@@ -553,7 +565,9 @@ export default function GlassiumChatApp() {
             <div className="flex-1 overflow-y-auto p-6 space-y-4">
               {messages.length === 0 ? (
                 <div className="text-center py-16 text-white/40 text-xs">
-                  #{activeChannel} にはまだメッセージがありません。最初のメッセージを送信しましょう！
+                  {isJa
+                    ? `#${activeChannel} にはまだメッセージがありません。最初のメッセージを送信しましょう。`
+                    : `No messages in #${activeChannel} yet. Send the first message!`}
                 </div>
               ) : (
                 messages.map((m) => (
@@ -584,7 +598,7 @@ export default function GlassiumChatApp() {
                   type="text"
                   value={inputText}
                   onChange={(e) => setInputText(e.target.value)}
-                  placeholder={`Message #${activeChannel}...`}
+                  placeholder={isJa ? `#${activeChannel} へメッセージを送信...` : `Message #${activeChannel}...`}
                   className="flex-1 bg-transparent text-xs text-white outline-none placeholder:text-white/40"
                 />
                 <button
@@ -603,10 +617,18 @@ export default function GlassiumChatApp() {
             <div className="flex items-center justify-between pb-4 border-b border-white/10 mb-6">
               <div>
                 <h2 className="text-lg font-bold text-purple-300">
-                  {activeChannel === 'video' ? '📹 Video Lounge' : '🔊 General Voice'}
+                  {activeChannel === 'video'
+                    ? isJa
+                      ? 'ビデオラウンジ'
+                      : 'Video Lounge'
+                    : isJa
+                      ? '一般ボイス'
+                      : 'General Voice'}
                 </h2>
                 <p className="text-xs text-white/60">
-                  WebRTC P2P ({Object.keys(remoteStreams).length + (isVoiceConnected ? 1 : 0)} 参加中 · Google STUN & Firestore Signaling)
+                  {isJa
+                    ? `WebRTC P2P (${Object.keys(remoteStreams).length + (isVoiceConnected ? 1 : 0)}人参加中)`
+                    : `WebRTC P2P (${Object.keys(remoteStreams).length + (isVoiceConnected ? 1 : 0)} connected · STUN & Signaling)`}
                 </p>
               </div>
               <button
@@ -617,7 +639,15 @@ export default function GlassiumChatApp() {
                 }`}
               >
                 <Icon name={isVoiceConnected ? 'XCircle' : 'Mic'} size={16} />
-                <span>{isVoiceConnected ? '退出する' : '通話に参加'}</span>
+                <span>
+                  {isVoiceConnected
+                    ? isJa
+                      ? '退出する'
+                      : 'Leave'
+                    : isJa
+                      ? '通話に参加'
+                      : 'Join Voice'}
+                </span>
               </button>
             </div>
 
@@ -644,7 +674,7 @@ export default function GlassiumChatApp() {
                 )}
                 <div className="absolute bottom-3 left-3 z-10 px-3 py-1 rounded-xl bg-black/60 backdrop-blur-md text-xs font-bold flex items-center gap-2">
                   <span className={`w-2.5 h-2.5 rounded-full ${isVoiceConnected ? 'bg-emerald-400 animate-ping' : 'bg-rose-400'}`} />
-                  <span>{user?.name || 'You'} (Local)</span>
+                  <span>{user?.name || (isJa ? '自分' : 'You')}</span>
                 </div>
               </div>
 
@@ -661,7 +691,7 @@ export default function GlassiumChatApp() {
                       className="w-full h-full object-cover"
                     />
                     <div className="absolute bottom-3 left-3 px-3 py-1 rounded-xl bg-black/60 backdrop-blur-md text-xs font-bold">
-                      {info?.name || 'Remote User'}
+                      {info?.name || (isJa ? '参加者' : 'Remote User')}
                     </div>
                   </div>
                 );
@@ -677,11 +707,11 @@ export default function GlassiumChatApp() {
                 {!isScreenSharing && (
                   <div className="text-center text-white/40 text-xs space-y-2">
                     <Icon name="Monitor" size={32} className="mx-auto text-white/30" />
-                    <div>画面共有はまだ開始されていません</div>
+                    <div>{isJa ? '画面共有はまだ開始されていません' : 'No active screen share'}</div>
                   </div>
                 )}
                 <div className="absolute bottom-3 left-3 z-10 px-3 py-1 rounded-xl bg-black/60 backdrop-blur-md text-xs font-bold">
-                  Screen Share
+                  {isJa ? '画面共有' : 'Screen Share'}
                 </div>
               </div>
             </div>
@@ -694,7 +724,7 @@ export default function GlassiumChatApp() {
                   className={`p-3 rounded-2xl transition cursor-pointer ${
                     isMuted ? 'bg-rose-500 text-white' : 'bg-white/10 hover:bg-white/20 text-white'
                   }`}
-                  title={isMuted ? 'マイクON' : 'ミュート'}
+                  title={isMuted ? (isJa ? 'マイクON' : 'Unmute Mic') : isJa ? 'ミュート' : 'Mute Mic'}
                 >
                   <Icon name={isMuted ? 'VolumeX' : 'Mic'} size={18} />
                 </button>
@@ -704,7 +734,7 @@ export default function GlassiumChatApp() {
                   className={`p-3 rounded-2xl transition cursor-pointer ${
                     !isCamOn ? 'bg-rose-500 text-white' : 'bg-white/10 hover:bg-white/20 text-white'
                   }`}
-                  title={isCamOn ? 'カメラOFF' : 'カメラON'}
+                  title={isCamOn ? (isJa ? 'カメラOFF' : 'Turn Camera Off') : isJa ? 'カメラON' : 'Turn Camera On'}
                 >
                   <Icon name={isCamOn ? 'Camera' : 'EyeOff'} size={18} />
                 </button>
@@ -714,7 +744,7 @@ export default function GlassiumChatApp() {
                   className={`p-3 rounded-2xl transition cursor-pointer ${
                     isScreenSharing ? 'bg-cyan-500 text-slate-950' : 'bg-white/10 hover:bg-white/20 text-white'
                   }`}
-                  title="画面共有"
+                  title={isJa ? '画面共有' : 'Share Screen'}
                 >
                   <Icon name="Monitor" size={18} />
                 </button>

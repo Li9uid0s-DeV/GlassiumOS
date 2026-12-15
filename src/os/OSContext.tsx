@@ -36,11 +36,18 @@ import {
   SleepBackground,
   ClockPosition,
   OSLanguage,
+  getLocalizedAppTitle,
 } from './types';
 import { VirtualFolder, getInitialFileSystem, VirtualNode } from './fileSystem';
 import { WALLPAPERS } from './wallpapers';
 import { soundService } from './soundService';
 import { getCachedBingWallpapers, getDesktopBingIndex } from './bingWallpaperService';
+import {
+  checkForOtaUpdate,
+  CURRENT_OS_VERSION,
+  LS_OTA_UPDATED_FLAG_KEY,
+  OtaCheckResult,
+} from './otaUpdateService';
 
 export interface DeskStickyNote {
   id: string;
@@ -221,7 +228,11 @@ export interface OSContextValue {
 
   // Dynamic Island
   dynamicIslandEvent: { title: string; subtitle?: string; icon?: string } | null;
-  triggerDynamicIsland: (title: string, subtitle?: string, icon?: string) => void;
+  triggerDynamicIsland: (title: string, subtitle?: string, icon?: string, durationMs?: number) => void;
+
+  // OTA Update Status
+  otaStatus: OtaCheckResult | null;
+  refreshOtaStatus: () => Promise<OtaCheckResult>;
 
   liteMode: boolean;
   setLiteMode: (v: boolean) => void;
@@ -353,46 +364,46 @@ const APP_DEFAULTS: Record<AppId, { title: string; icon: string; width: number; 
   ai: { title: 'AI Assistant', icon: 'Sparkles', width: 860, height: 600 },
   studio: { title: 'Glassium Studio', icon: 'studio', width: 900, height: 620 },
   retrocade: { title: 'RetroCade', icon: 'Gamepad2', width: 880, height: 600 },
-  paint: { title: 'Spect Studio (お絵かき)', icon: 'paint', width: 820, height: 560 },
-  pomodoro: { title: 'Pomodoro Timer (集中タイマー)', icon: 'Clock', width: 520, height: 440 },
-  unitconverter: { title: 'Unit Converter (単位変換)', icon: 'SlidersHorizontal', width: 620, height: 480 },
-  colorpicker: { title: 'Color Studio (カラーピッカー)', icon: 'Palette', width: 560, height: 460 },
-  passgen: { title: 'Password Generator (パスワード生成)', icon: 'Key', width: 540, height: 440 },
-  qrcode: { title: 'QR Matrix Studio (QRコード作成)', icon: 'Grid3x3', width: 500, height: 480 },
-  jsonformat: { title: 'JSON Formatter (JSON整形)', icon: 'Code2', width: 720, height: 500 },
-  regex: { title: 'Regex Tester (正規表現テスト)', icon: 'Search', width: 680, height: 480 },
-  markdown: { title: 'Markdown Reader (MDビューア)', icon: 'FileText', width: 780, height: 520 },
-  kanban: { title: 'Kanban Board (カンバン管理)', icon: 'LayoutGrid', width: 840, height: 540 },
-  habit: { title: 'Habit Tracker (習慣トラッカー)', icon: 'CheckCircle2', width: 700, height: 460 },
-  expense: { title: 'Expense Ledger (家計簿・収支)', icon: 'Calculator', width: 620, height: 480 },
-  bmi: { title: 'Health & BMI (健康・BMI計算)', icon: 'Activity', width: 540, height: 440 },
-  worldclock: { title: 'World Clock Hub (世界時計)', icon: 'Globe', width: 580, height: 480 },
-  morse: { title: 'Morse & Cipher (モールス変換)', icon: 'Zap', width: 560, height: 420 },
-  base64: { title: 'Base64 & URL Tool (エンコーダー)', icon: 'Code2', width: 640, height: 480 },
-  diff: { title: 'Text Diff Viewer (差分比較)', icon: 'Layers', width: 760, height: 520 },
-  wordcount: { title: 'Word Analyzer (文字数カウント)', icon: 'FileText', width: 660, height: 480 },
-  flashcards: { title: 'Flashcards Deck (暗記カード)', icon: 'BookOpen', width: 600, height: 460 },
-  whiteboard: { title: 'Idea Board (アイデア付箋)', icon: 'PenTool', width: 740, height: 500 },
-  drumpad: { title: '808 Drum Pad (ドラムパッド)', icon: 'Music', width: 520, height: 480 },
-  tuner: { title: 'Frequency Synth (周波数ジェネレータ)', icon: 'Volume2', width: 520, height: 440 },
-  minesweeper: { title: 'Cyber Minesweeper (マインスイーパー)', icon: 'Gamepad2', width: 480, height: 500 },
-  tictactoe: { title: 'Tic-Tac-Toe AI (〇×ゲーム)', icon: 'Grid3x3', width: 460, height: 460 },
-  memory: { title: 'Memory Match (神経衰弱)', icon: 'Sparkles', width: 480, height: 480 },
-  typing: { title: 'Typing Trainer (タイピング練習)', icon: 'SquareTerminal', width: 680, height: 440 },
-  sudoku: { title: 'Mini Sudoku (ナンプレパズル)', icon: 'Grid3x3', width: 480, height: 460 },
-  periodic: { title: 'Glassium Elements (元素周期表)', icon: 'Sparkles', width: 720, height: 500 },
-  dictionary: { title: 'Glassium Lexicon (IT・用語辞典)', icon: 'BookOpen', width: 640, height: 480 },
-  sysinfo: { title: 'Glassium Diagnostics (システム診断)', icon: 'Cpu', width: 620, height: 480 },
-  sonicstudio: { title: 'Glassium Sonic 3D (立体音響 & システムEQ)', icon: 'sonicstudio', width: 920, height: 620 },
-  glassexcel: { title: 'Glassium Sheet (Excel 表計算)', icon: 'glassexcel', width: 960, height: 640 },
-  glassppt: { title: 'Glassium Stage (PowerPoint スライド)', icon: 'glassppt', width: 980, height: 640 },
-  glassnote: { title: 'Glassium Note (OneNote デジタルノート)', icon: 'glassnote', width: 940, height: 620 },
+  paint: { title: 'Spect Studio', icon: 'paint', width: 820, height: 560 },
+  pomodoro: { title: 'Pomodoro Timer', icon: 'Clock', width: 520, height: 440 },
+  unitconverter: { title: 'Unit Converter', icon: 'SlidersHorizontal', width: 620, height: 480 },
+  colorpicker: { title: 'Color Studio', icon: 'Palette', width: 560, height: 460 },
+  passgen: { title: 'Password Generator', icon: 'Key', width: 540, height: 440 },
+  qrcode: { title: 'QR Matrix Studio', icon: 'Grid3x3', width: 500, height: 480 },
+  jsonformat: { title: 'JSON Formatter', icon: 'Code2', width: 720, height: 500 },
+  regex: { title: 'Regex Tester', icon: 'Search', width: 680, height: 480 },
+  markdown: { title: 'Markdown Reader', icon: 'FileText', width: 780, height: 520 },
+  kanban: { title: 'Kanban Board', icon: 'LayoutGrid', width: 840, height: 540 },
+  habit: { title: 'Habit Tracker', icon: 'CheckCircle2', width: 700, height: 460 },
+  expense: { title: 'Expense Ledger', icon: 'Calculator', width: 620, height: 480 },
+  bmi: { title: 'Health & BMI', icon: 'Activity', width: 540, height: 440 },
+  worldclock: { title: 'World Clock Hub', icon: 'Globe', width: 580, height: 480 },
+  morse: { title: 'Morse & Cipher', icon: 'Zap', width: 560, height: 420 },
+  base64: { title: 'Base64 & URL Tool', icon: 'Code2', width: 640, height: 480 },
+  diff: { title: 'Text Diff Viewer', icon: 'Layers', width: 760, height: 520 },
+  wordcount: { title: 'Word Analyzer', icon: 'FileText', width: 660, height: 480 },
+  flashcards: { title: 'Flashcards Deck', icon: 'BookOpen', width: 600, height: 460 },
+  whiteboard: { title: 'Idea Board', icon: 'PenTool', width: 740, height: 500 },
+  drumpad: { title: '808 Drum Pad', icon: 'Music', width: 520, height: 480 },
+  tuner: { title: 'Frequency Synth', icon: 'Volume2', width: 520, height: 440 },
+  minesweeper: { title: 'Cyber Minesweeper', icon: 'Gamepad2', width: 480, height: 500 },
+  tictactoe: { title: 'Tic-Tac-Toe AI', icon: 'Grid3x3', width: 460, height: 460 },
+  memory: { title: 'Memory Match', icon: 'Sparkles', width: 480, height: 480 },
+  typing: { title: 'Typing Trainer', icon: 'SquareTerminal', width: 680, height: 440 },
+  sudoku: { title: 'Mini Sudoku', icon: 'Grid3x3', width: 480, height: 460 },
+  periodic: { title: 'Glassium Elements', icon: 'Sparkles', width: 720, height: 500 },
+  dictionary: { title: 'Glassium Lexicon', icon: 'BookOpen', width: 640, height: 480 },
+  sysinfo: { title: 'Glassium Diagnostics', icon: 'Cpu', width: 620, height: 480 },
+  sonicstudio: { title: 'Glassium Sonic 3D', icon: 'sonicstudio', width: 920, height: 620 },
+  glassexcel: { title: 'Glassium Sheet', icon: 'glassexcel', width: 960, height: 640 },
+  glassppt: { title: 'Glassium Stage', icon: 'glassppt', width: 980, height: 640 },
+  glassnote: { title: 'Glassium Note', icon: 'glassnote', width: 940, height: 620 },
   tsxrunner: { title: 'Glassium TSX Studio', icon: 'tsxrunner', width: 900, height: 600 },
   garageband: { title: 'GarageBand Studio', icon: 'garageband', width: 1040, height: 680 },
 };
 
 const INITIAL_TASKS: CalendarTask[] = [
-  { id: 'task-1', title: 'Review GlassiumOS 5 u4 UI Guidelines', date: '2026-08-27', time: '14:00', category: 'system', completed: true, priority: 'high' },
+  { id: 'task-1', title: 'Review GlassiumOS 5 u5 UI Guidelines', date: '2026-08-27', time: '14:00', category: 'system', completed: true, priority: 'high' },
   { id: 'task-2', title: 'Update Liquid Glass Refraction Presets', date: '2026-08-27', time: '16:30', category: 'work', completed: false, priority: 'medium' },
   { id: 'task-3', title: 'Prepare Release Documentation', date: '2026-08-28', time: '11:00', category: 'personal', completed: false, priority: 'low' },
 ];
@@ -789,12 +800,12 @@ export function OSProvider({ children }: { children: ReactNode }) {
   const [dynamicIslandEvent, setDynamicIslandEvent] = useState<{ title: string; subtitle?: string; icon?: string } | null>(null);
   const dynamicIslandTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const triggerDynamicIsland = useCallback((title: string, subtitle?: string, icon?: string) => {
+  const triggerDynamicIsland = useCallback((title: string, subtitle?: string, icon?: string, durationMs = 4500) => {
     setDynamicIslandEvent({ title, subtitle, icon });
     if (dynamicIslandTimer.current) clearTimeout(dynamicIslandTimer.current);
     dynamicIslandTimer.current = setTimeout(() => {
       setDynamicIslandEvent(null);
-    }, 4000);
+    }, durationMs);
   }, []);
 
   // Android Quick Settings & Mobile Controls
@@ -840,8 +851,8 @@ export function OSProvider({ children }: { children: ReactNode }) {
   const [notifications, setNotifications] = useState<NotificationItem[]>(() => [
     {
       id: 'notif-welcome',
-      title: 'GlassiumOS 5 u4',
-      message: 'GlassiumOS 5 u4 (GlasispectUI) desktop environment is ready.',
+      title: 'GlassiumOS 5 u5',
+      message: 'GlassiumOS 5 u5 (GlasispectUI) desktop environment is ready.',
       time: 'Just now',
       app: 'System',
       icon: 'Shield',
@@ -878,6 +889,69 @@ export function OSProvider({ children }: { children: ReactNode }) {
   const clearNotifications = useCallback(() => {
     setNotifications([]);
   }, []);
+
+  // OTA System Update check & Super Island / Notification Center alerts
+  const [otaStatus, setOtaStatus] = useState<OtaCheckResult | null>(null);
+  const otaNotifiedRef = useRef<boolean>(false);
+
+  const refreshOtaStatus = useCallback(async () => {
+    const result = await checkForOtaUpdate();
+    setOtaStatus(result);
+    return result;
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const isJaStartup = language === 'ja';
+
+    try {
+      if (localStorage.getItem(LS_OTA_UPDATED_FLAG_KEY) === 'true') {
+        localStorage.removeItem(LS_OTA_UPDATED_FLAG_KEY);
+        addNotification({
+          title: isJaStartup ? 'アップデート完了' : 'Update Complete',
+          message: isJaStartup
+            ? `GlassiumOS 5 u5 (v${CURRENT_OS_VERSION}) の適用が完了しました。`
+            : `Updated cleanly to GlassiumOS 5 u5 (v${CURRENT_OS_VERSION}).`,
+          time: isJaStartup ? 'たった今' : 'Just now',
+          app: isJaStartup ? 'システム' : 'System',
+          icon: 'CheckCircle2',
+        });
+      }
+    } catch {
+      // ignore
+    }
+
+    const timer = window.setTimeout(async () => {
+      const result = await checkForOtaUpdate();
+      if (cancelled) return;
+      setOtaStatus(result);
+      if (result.updateAvailable && !otaNotifiedRef.current) {
+        otaNotifiedRef.current = true;
+        const targetVer = result.remote?.version || CURRENT_OS_VERSION;
+        const targetBuild = result.remote?.build ?? result.currentBuild;
+        const alertTitle = isJaStartup
+          ? '新しいシステムアップデートが利用可能です'
+          : 'A new system update is available';
+        const alertSubtitle = `v${targetVer} · Build ${targetBuild}`;
+        triggerDynamicIsland(alertTitle, alertSubtitle, 'Download', 8500);
+        addNotification({
+          title: alertTitle,
+          message: isJaStartup
+            ? `GlassiumOS v${targetVer} (Build ${targetBuild}) が利用可能です。設定の「システムアップデート」から今すぐ再起動して適用できます。`
+            : `GlassiumOS v${targetVer} (Build ${targetBuild}) is ready. Open System Update in Settings to restart and apply.`,
+          time: isJaStartup ? 'たった今' : 'Just now',
+          app: isJaStartup ? 'システム' : 'System',
+          appId: 'settings',
+          icon: 'Download',
+        });
+      }
+    }, 1200);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [addNotification, language, triggerDynamicIsland]);
 
   // System Flyouts State
   const [widgetsOpen, setWidgetsOpen] = useState(false);
@@ -1977,11 +2051,11 @@ export function OSProvider({ children }: { children: ReactNode }) {
     const nextNum = desktopsRef.current.length + 1;
     const newDesk: VirtualDesktop = {
       id: `desk-${Date.now()}`,
-      name: `デスクトップ ${nextNum}`,
+      name: language === 'ja' ? `デスクトップ ${nextNum}` : `Desktop ${nextNum}`,
     };
     setDesktops((prev) => [...prev, newDesk]);
     setActiveDesktopId(newDesk.id);
-  }, [playSound]);
+  }, [playSound, language]);
 
   const removeDesktop = useCallback((id: string) => {
     playSound('click');
@@ -2011,13 +2085,13 @@ export function OSProvider({ children }: { children: ReactNode }) {
       ...prev,
       {
         id: `note-${Date.now()}`,
-        text: 'デスクメモをここに入力...',
+        text: language === 'ja' ? 'デスクメモをここに入力...' : 'Write a desk note...',
         color: colors[prev.length % colors.length],
         x: 240 + (prev.length % 5) * 32,
         y: 80 + (prev.length % 5) * 32,
       },
     ]);
-  }, [playSound]);
+  }, [playSound, language]);
 
   const updateDeskNote = useCallback((id: string, patch: Partial<DeskStickyNote>) => {
     setDeskNotes((prev) => prev.map((n) => (n.id === id ? { ...n, ...patch } : n)));
@@ -2082,7 +2156,7 @@ export function OSProvider({ children }: { children: ReactNode }) {
         const win: WindowState = {
           id,
           appId,
-          title: opts?.title ?? def.title,
+          title: opts?.title ?? getLocalizedAppTitle(appId, language, def.title),
           icon: opts?.icon ?? def.icon,
           x,
           y,
@@ -2098,7 +2172,7 @@ export function OSProvider({ children }: { children: ReactNode }) {
         return [...ws, win];
       });
     },
-    [activeDesktopId, playSound]
+    [activeDesktopId, playSound, language]
   );
 
   const launchInstalledApp = useCallback(
@@ -2692,6 +2766,8 @@ export function OSProvider({ children }: { children: ReactNode }) {
     setBrightness,
     dynamicIslandEvent,
     triggerDynamicIsland,
+    otaStatus,
+    refreshOtaStatus,
     liteMode,
     setLiteMode,
     taskbarAlign,

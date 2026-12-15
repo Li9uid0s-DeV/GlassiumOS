@@ -30,7 +30,9 @@ interface CalendarWeatherState {
 }
 
 const WEEKDAYS_JA = ['日', '月', '火', '水', '木', '金', '土'] as const;
-const RELATIVE_DAY_LABELS = ['明日', '明後日', '3日後'] as const;
+const WEEKDAYS_EN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
+const RELATIVE_DAY_LABELS_JA = ['明日', '明後日', '3日後'] as const;
+const RELATIVE_DAY_LABELS_EN = ['Tomorrow', 'In 2 Days', 'In 3 Days'] as const;
 
 function toSafeInt(value: unknown, fallback: number): number {
   if (value === null || value === undefined || value === '') return fallback;
@@ -64,66 +66,77 @@ function formatLocalIsoDate(date: Date): string {
   return `${y}-${m}-${d}`;
 }
 
-function formatForecastDayLabel(rawDate: unknown, dayOffset: number): { dayLabel: string; dateStr: string } {
-  const baseLabel = RELATIVE_DAY_LABELS[dayOffset - 1] || `${dayOffset}日後`;
+function formatForecastDayLabel(
+  rawDate: unknown,
+  dayOffset: number,
+  isJa: boolean
+): { dayLabel: string; dateStr: string } {
+  const baseLabel = isJa
+    ? RELATIVE_DAY_LABELS_JA[dayOffset - 1] || `${dayOffset}日後`
+    : RELATIVE_DAY_LABELS_EN[dayOffset - 1] || `In ${dayOffset} Days`;
   const dateObj = parseLocalDate(rawDate, dayOffset);
-  const weekday = WEEKDAYS_JA[dateObj.getDay()] ?? '月';
+  const weekday = (isJa ? WEEKDAYS_JA : WEEKDAYS_EN)[dateObj.getDay()] ?? (isJa ? '月' : 'Mon');
   return {
     dayLabel: `${baseLabel} (${weekday})`,
     dateStr: formatLocalIsoDate(dateObj),
   };
 }
 
-function getWeatherConditionMeta(rawCode: unknown): { condition: string; icon: string } {
+function getWeatherConditionMeta(rawCode: unknown, isJa: boolean): { condition: string; icon: string } {
   const code = toSafeInt(rawCode, -1);
-  if (code === 0) return { condition: '快晴', icon: 'Sun' };
-  if (code === 1) return { condition: '晴れ', icon: 'Sun' };
-  if (code === 2) return { condition: '晴れ / 一部曇り', icon: 'CloudSun' };
-  if (code === 3) return { condition: '曇り', icon: 'Cloud' };
-  if (code === 45 || code === 48) return { condition: '霧', icon: 'CloudFog' };
-  if (code >= 51 && code <= 57) return { condition: '霧雨', icon: 'CloudDrizzle' };
+  if (code === 0) return { condition: isJa ? '快晴' : 'Clear Sky', icon: 'Sun' };
+  if (code === 1) return { condition: isJa ? '晴れ' : 'Mostly Clear', icon: 'Sun' };
+  if (code === 2) return { condition: isJa ? '晴れ / 一部曇り' : 'Partly Cloudy', icon: 'CloudSun' };
+  if (code === 3) return { condition: isJa ? '曇り' : 'Cloudy', icon: 'Cloud' };
+  if (code === 45 || code === 48) return { condition: isJa ? '霧' : 'Fog', icon: 'CloudFog' };
+  if (code >= 51 && code <= 57) return { condition: isJa ? '霧雨' : 'Drizzle', icon: 'CloudDrizzle' };
   if ((code >= 61 && code <= 67) || (code >= 80 && code <= 82)) {
-    return { condition: '雨', icon: 'CloudRain' };
+    return { condition: isJa ? '雨' : 'Rain', icon: 'CloudRain' };
   }
   if ((code >= 71 && code <= 77) || code === 85 || code === 86) {
-    return { condition: '雪', icon: 'Snowflake' };
+    return { condition: isJa ? '雪' : 'Snow', icon: 'Snowflake' };
   }
-  if (code >= 95 && code <= 99) return { condition: '雷雨', icon: 'CloudLightning' };
-  return { condition: '晴れ / 曇り', icon: 'CloudSun' };
+  if (code >= 95 && code <= 99) return { condition: isJa ? '雷雨' : 'Thunderstorm', icon: 'CloudLightning' };
+  return { condition: isJa ? '晴れ / 曇り' : 'Partly Cloudy', icon: 'CloudSun' };
 }
 
-function getConditionMetaFromText(rawCondition: unknown, fallbackCode?: unknown): { condition: string; icon: string } {
+function getConditionMetaFromText(
+  rawCondition: unknown,
+  fallbackCode: unknown,
+  isJa: boolean
+): { condition: string; icon: string } {
   if (typeof rawCondition !== 'string' || !rawCondition.trim()) {
-    return getWeatherConditionMeta(fallbackCode);
+    return getWeatherConditionMeta(fallbackCode, isJa);
   }
   const text = rawCondition.trim();
-  if (text.includes('雷')) return { condition: text, icon: 'CloudLightning' };
-  if (text.includes('雪') || text.includes('吹雪')) return { condition: text, icon: 'Snowflake' };
-  if (text.includes('霧雨')) return { condition: text, icon: 'CloudDrizzle' };
-  if (text.includes('雨')) return { condition: text, icon: 'CloudRain' };
-  if (text.includes('霧')) return { condition: text, icon: 'CloudFog' };
-  if (text.includes('快晴')) return { condition: text, icon: 'Sun' };
-  if (text.includes('晴') && text.includes('曇')) return { condition: text, icon: 'CloudSun' };
-  if (text.includes('曇')) return { condition: text, icon: 'Cloud' };
-  if (text.includes('晴')) return { condition: text, icon: 'Sun' };
-  return getWeatherConditionMeta(fallbackCode);
+  const lower = text.toLowerCase();
+  if (text.includes('雷') || lower.includes('thunder')) return { condition: isJa ? '雷雨' : 'Thunderstorm', icon: 'CloudLightning' };
+  if (text.includes('雪') || text.includes('吹雪') || lower.includes('snow')) return { condition: isJa ? '雪' : 'Snow', icon: 'Snowflake' };
+  if (text.includes('霧雨') || lower.includes('drizzle')) return { condition: isJa ? '霧雨' : 'Drizzle', icon: 'CloudDrizzle' };
+  if (text.includes('雨') || lower.includes('rain')) return { condition: isJa ? '雨' : 'Rain', icon: 'CloudRain' };
+  if (text.includes('霧') || lower.includes('fog')) return { condition: isJa ? '霧' : 'Fog', icon: 'CloudFog' };
+  if (text.includes('快晴') || lower === 'clear') return { condition: isJa ? '快晴' : 'Clear Sky', icon: 'Sun' };
+  if ((text.includes('晴') && text.includes('曇')) || lower.includes('partly')) return { condition: isJa ? '晴れ / 一部曇り' : 'Partly Cloudy', icon: 'CloudSun' };
+  if (text.includes('曇') || lower.includes('cloud')) return { condition: isJa ? '曇り' : 'Cloudy', icon: 'Cloud' };
+  if (text.includes('晴') || lower.includes('sun') || lower.includes('clear')) return { condition: isJa ? '晴れ' : 'Clear', icon: 'Sun' };
+  return getWeatherConditionMeta(fallbackCode, isJa);
 }
 
-function buildDefaultForecastDays(baseTemp = 21): ForecastDay[] {
+function buildDefaultForecastDays(baseTemp = 21, isJa = true): ForecastDay[] {
   const presets = [
-    { condition: '快晴', iconName: 'Sun', highOffset: 2, lowOffset: -6 },
-    { condition: '晴れ時々曇り', iconName: 'CloudSun', highOffset: 1, lowOffset: -7 },
-    { condition: '一時雨', iconName: 'CloudRain', highOffset: -1, lowOffset: -8 },
+    { condJa: '快晴', condEn: 'Clear Sky', iconName: 'Sun', highOffset: 2, lowOffset: -6 },
+    { condJa: '晴れ時々曇り', condEn: 'Partly Cloudy', iconName: 'CloudSun', highOffset: 1, lowOffset: -7 },
+    { condJa: '一時雨', condEn: 'Showers', iconName: 'CloudRain', highOffset: -1, lowOffset: -8 },
   ];
   return presets.map((preset, idx) => {
     const dayOffset = idx + 1;
-    const { dayLabel, dateStr } = formatForecastDayLabel(undefined, dayOffset);
+    const { dayLabel, dateStr } = formatForecastDayLabel(undefined, dayOffset, isJa);
     const high = baseTemp + preset.highOffset;
     const low = Math.min(high - 2, baseTemp + preset.lowOffset);
     return {
       dayLabel,
       dateStr,
-      condition: preset.condition,
+      condition: isJa ? preset.condJa : preset.condEn,
       iconName: preset.iconName,
       high,
       low,
@@ -131,20 +144,28 @@ function buildDefaultForecastDays(baseTemp = 21): ForecastDay[] {
   });
 }
 
-function buildDefaultCalendarWeather(city = '東京 (Tokyo)', errorMsg?: string): CalendarWeatherState {
+function buildDefaultCalendarWeather(
+  city?: string,
+  errorMsg?: string,
+  isJa = true
+): CalendarWeatherState {
   const defaultTemp = 21;
+  const defaultCity = isJa ? '東京' : 'Tokyo';
   return {
-    city: city || '東京 (Tokyo)',
+    city: city || defaultCity,
     currentTemp: defaultTemp,
-    condition: '晴れ / 一部曇り',
+    condition: isJa ? '晴れ / 一部曇り' : 'Partly Cloudy',
     iconName: 'CloudSun',
     high: 24,
     low: 15,
     humidity: 50,
-    forecast: buildDefaultForecastDays(defaultTemp),
+    forecast: buildDefaultForecastDays(defaultTemp, isJa),
     loading: false,
     isFallback: Boolean(errorMsg),
-    lastUpdated: new Date().toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' }),
+    lastUpdated: new Date().toLocaleTimeString(isJa ? 'ja-JP' : 'en-US', {
+      hour: '2-digit',
+      minute: '2-digit',
+    }),
     error: errorMsg,
   };
 }
@@ -186,17 +207,22 @@ interface RawWeatherApiPayload {
   current_weather?: RawOpenMeteoCurrent;
 }
 
-function mapWeatherApiPayload(raw: unknown, fallbackCity: string): CalendarWeatherState | null {
+function mapWeatherApiPayload(
+  raw: unknown,
+  fallbackCity: string,
+  isJa: boolean
+): CalendarWeatherState | null {
   if (!raw || typeof raw !== 'object') {
     return null;
   }
   const payload = raw as RawWeatherApiPayload;
+  const defaultCity = isJa ? '東京' : 'Tokyo';
 
   // Case 1: Server-side /api/weather format ({ temp, humidity, condition, high, low, daily: [...] })
   if (typeof payload.temp === 'number' || Array.isArray(payload.daily)) {
     const curT = toSafeInt(payload.temp, 21);
     const curHum = Math.max(0, Math.min(100, toSafeInt(payload.humidity, 50)));
-    const curMeta = getConditionMetaFromText(payload.condition, payload.weather_code);
+    const curMeta = getConditionMetaFromText(payload.condition, payload.weather_code, isJa);
     const dailyArr: RawServerDailyEntry[] = Array.isArray(payload.daily) ? payload.daily : [];
 
     const rawHigh = toSafeInt(payload.high ?? dailyArr[0]?.high, curT + 3);
@@ -204,14 +230,14 @@ function mapWeatherApiPayload(raw: unknown, fallbackCity: string): CalendarWeath
     const todayHigh = Math.max(rawHigh, rawLow);
     const todayLow = Math.min(rawHigh, rawLow);
 
-    const defaults = buildDefaultForecastDays(curT);
+    const defaults = buildDefaultForecastDays(curT, isJa);
     const forecastList: ForecastDay[] = [1, 2, 3].map((dayOffset, idx) => {
       const item = dailyArr[dayOffset];
       if (!item || typeof item !== 'object') {
         return defaults[idx];
       }
-      const { dayLabel, dateStr } = formatForecastDayLabel(item.date, dayOffset);
-      const meta = getConditionMetaFromText(item.condition, item.weather_code);
+      const { dayLabel, dateStr } = formatForecastDayLabel(item.date, dayOffset, isJa);
+      const meta = getConditionMetaFromText(item.condition, item.weather_code, isJa);
       const itemHigh = toSafeInt(item.high, defaults[idx].high);
       const itemLow = toSafeInt(item.low, defaults[idx].low);
       return {
@@ -225,7 +251,7 @@ function mapWeatherApiPayload(raw: unknown, fallbackCity: string): CalendarWeath
     });
 
     return {
-      city: fallbackCity || payload.location?.name || '東京 (Tokyo)',
+      city: fallbackCity || payload.location?.name || defaultCity,
       currentTemp: curT,
       condition: curMeta.condition,
       iconName: curMeta.icon,
@@ -235,7 +261,10 @@ function mapWeatherApiPayload(raw: unknown, fallbackCity: string): CalendarWeath
       forecast: forecastList,
       loading: false,
       isFallback: false,
-      lastUpdated: new Date().toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' }),
+      lastUpdated: new Date().toLocaleTimeString(isJa ? 'ja-JP' : 'en-US', {
+        hour: '2-digit',
+        minute: '2-digit',
+      }),
     };
   }
 
@@ -251,7 +280,7 @@ function mapWeatherApiPayload(raw: unknown, fallbackCity: string): CalendarWeath
   }
 
   const rawCode = currentObj?.weather_code ?? currentObj?.weathercode ?? legacyCurrentObj?.weathercode ?? 0;
-  const curMeta = getWeatherConditionMeta(rawCode);
+  const curMeta = getWeatherConditionMeta(rawCode, isJa);
   const curT = toSafeInt(currentObj?.temperature_2m ?? legacyCurrentObj?.temperature, 21);
   const curHum = Math.max(0, Math.min(100, toSafeInt(currentObj?.relative_humidity_2m, 50)));
 
@@ -269,15 +298,15 @@ function mapWeatherApiPayload(raw: unknown, fallbackCity: string): CalendarWeath
   const todayHigh = Math.max(rawTodayHigh, rawTodayLow);
   const todayLow = Math.min(rawTodayHigh, rawTodayLow);
 
-  const defaults = buildDefaultForecastDays(curT);
+  const defaults = buildDefaultForecastDays(curT, isJa);
   const forecastList: ForecastDay[] = [1, 2, 3].map((dayOffset, idx) => {
     const hasDailyEntry =
       dayOffset < dailyCodes.length || dayOffset < dailyMax.length || dayOffset < dailyMin.length;
     if (!hasDailyEntry) {
       return defaults[idx];
     }
-    const meta = getWeatherConditionMeta(dailyCodes[dayOffset] ?? rawCode);
-    const { dayLabel, dateStr } = formatForecastDayLabel(dailyDates[dayOffset], dayOffset);
+    const meta = getWeatherConditionMeta(dailyCodes[dayOffset] ?? rawCode, isJa);
+    const { dayLabel, dateStr } = formatForecastDayLabel(dailyDates[dayOffset], dayOffset, isJa);
     const hi = toSafeInt(dailyMax[dayOffset], defaults[idx].high);
     const lo = toSafeInt(dailyMin[dayOffset], defaults[idx].low);
     return {
@@ -291,7 +320,7 @@ function mapWeatherApiPayload(raw: unknown, fallbackCity: string): CalendarWeath
   });
 
   return {
-    city: fallbackCity || '東京 (Tokyo)',
+    city: fallbackCity || defaultCity,
     currentTemp: curT,
     condition: curMeta.condition,
     iconName: curMeta.icon,
@@ -301,12 +330,17 @@ function mapWeatherApiPayload(raw: unknown, fallbackCity: string): CalendarWeath
     forecast: forecastList,
     loading: false,
     isFallback: false,
-    lastUpdated: new Date().toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' }),
+    lastUpdated: new Date().toLocaleTimeString(isJa ? 'ja-JP' : 'en-US', {
+      hour: '2-digit',
+      minute: '2-digit',
+    }),
   };
 }
 
 export function CalendarApp({ initialTab }: { initialTab?: string }) {
-  const { calendarTasks, addTask, toggleTask, deleteTask } = useOS();
+  const { calendarTasks, addTask, toggleTask, deleteTask, language } = useOS();
+  const isJa = language === 'ja';
+
   const [activeTab, setActiveTab] = useState<CalTab>(() => {
     if (initialTab === 'kanban' || initialTab === 'habit' || initialTab === 'whiteboard') {
       return initialTab;
@@ -320,109 +354,118 @@ export function CalendarApp({ initialTab }: { initialTab?: string }) {
 
   // Weather Widget State for Calendar Dashboard
   const [weather, setWeather] = useState<CalendarWeatherState>(() =>
-    buildDefaultCalendarWeather('東京 (Tokyo)')
+    buildDefaultCalendarWeather(isJa ? '東京' : 'Tokyo', undefined, isJa)
   );
 
   const [coords, setCoords] = useState<{ lat: number; lon: number }>({ lat: 35.6762, lon: 139.6503 });
   const [showExtendedMap, setShowExtendedMap] = useState(false);
 
-  const fetchCalendarWeather = useCallback(async (lat = 35.6762, lon = 139.6503, locName = '東京 (Tokyo)') => {
-    const safeLat = Number.isFinite(Number(lat)) ? Number(lat) : 35.6762;
-    const safeLon = Number.isFinite(Number(lon)) ? Number(lon) : 139.6503;
-    const safeCity = locName?.trim() || '東京 (Tokyo)';
+  const fetchCalendarWeather = useCallback(
+    async (lat = 35.6762, lon = 139.6503, locName?: string) => {
+      const safeLat = Number.isFinite(Number(lat)) ? Number(lat) : 35.6762;
+      const safeLon = Number.isFinite(Number(lon)) ? Number(lon) : 139.6503;
+      const safeCity = locName?.trim() || (isJa ? '東京' : 'Tokyo');
 
-    setCoords({ lat: safeLat, lon: safeLon });
-    setWeather((prev) => ({
-      ...(prev.forecast?.length === 3 ? prev : buildDefaultCalendarWeather(safeCity)),
-      city: safeCity,
-      loading: true,
-      error: undefined,
-    }));
+      setCoords({ lat: safeLat, lon: safeLon });
+      setWeather((prev) => ({
+        ...(prev.forecast?.length === 3 ? prev : buildDefaultCalendarWeather(safeCity, undefined, isJa)),
+        city: safeCity,
+        loading: true,
+        error: undefined,
+      }));
 
-    const errors: string[] = [];
+      const errors: string[] = [];
 
-    // 1. Try server-side /api/weather proxy/cache first
-    try {
-      const apiRes = await fetch(
-        `/api/weather?lat=${encodeURIComponent(safeLat)}&lon=${encodeURIComponent(safeLon)}&name=${encodeURIComponent(safeCity)}`,
-        { signal: AbortSignal.timeout(5000) }
-      );
-      if (apiRes.ok) {
-        const contentType = apiRes.headers.get('content-type') || '';
-        if (contentType.includes('json')) {
-          const apiData = await apiRes.json();
-          const mapped = mapWeatherApiPayload(apiData, safeCity);
-          if (mapped) {
-            setWeather(mapped);
-            return;
+      // 1. Try server-side /api/weather proxy/cache first
+      try {
+        const apiRes = await fetch(
+          `/api/weather?lat=${encodeURIComponent(safeLat)}&lon=${encodeURIComponent(safeLon)}&name=${encodeURIComponent(safeCity)}`,
+          { signal: AbortSignal.timeout(5000) }
+        );
+        if (apiRes.ok) {
+          const contentType = apiRes.headers.get('content-type') || '';
+          if (contentType.includes('json')) {
+            const apiData = await apiRes.json();
+            const mapped = mapWeatherApiPayload(apiData, safeCity, isJa);
+            if (mapped) {
+              setWeather(mapped);
+              return;
+            }
+            errors.push('/api/weather returned unmappable JSON structure');
+          } else {
+            errors.push(`/api/weather returned non-JSON content-type (${contentType || 'unknown'})`);
           }
-          errors.push('/api/weather returned unmappable JSON structure');
         } else {
-          errors.push(`/api/weather returned non-JSON content-type (${contentType || 'unknown'})`);
+          errors.push(`/api/weather HTTP ${apiRes.status}`);
         }
-      } else {
-        errors.push(`/api/weather HTTP ${apiRes.status}`);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        errors.push(`/api/weather fetch error: ${msg}`);
       }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      errors.push(`/api/weather fetch error: ${msg}`);
-    }
 
-    // 2. Fallback to direct Open-Meteo forecast API
-    try {
-      const openMeteoUrl = `https://api.open-meteo.com/v1/forecast?latitude=${encodeURIComponent(safeLat)}&longitude=${encodeURIComponent(safeLon)}&current=temperature_2m,relative_humidity_2m,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=4`;
-      const res = await fetch(openMeteoUrl, { signal: AbortSignal.timeout(6000) });
-      if (res.ok) {
-        const data = await res.json();
-        if (data?.error) {
-          errors.push(`Open-Meteo API error: ${data.reason || 'unknown reason'}`);
-        } else {
-          const mapped = mapWeatherApiPayload(data, safeCity);
-          if (mapped) {
-            setWeather(mapped);
-            return;
+      // 2. Fallback to direct Open-Meteo forecast API
+      try {
+        const openMeteoUrl = `https://api.open-meteo.com/v1/forecast?latitude=${encodeURIComponent(safeLat)}&longitude=${encodeURIComponent(safeLon)}&current=temperature_2m,relative_humidity_2m,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=4`;
+        const res = await fetch(openMeteoUrl, { signal: AbortSignal.timeout(6000) });
+        if (res.ok) {
+          const data = await res.json();
+          if (data?.error) {
+            errors.push(`Open-Meteo API error: ${data.reason || 'unknown reason'}`);
+          } else {
+            const mapped = mapWeatherApiPayload(data, safeCity, isJa);
+            if (mapped) {
+              setWeather(mapped);
+              return;
+            }
+            errors.push('Open-Meteo payload missing current/daily weather fields');
           }
-          errors.push('Open-Meteo payload missing current/daily weather fields');
+        } else {
+          errors.push(`Open-Meteo HTTP ${res.status}`);
         }
-      } else {
-        errors.push(`Open-Meteo HTTP ${res.status}`);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        errors.push(`Open-Meteo fetch error: ${msg}`);
       }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      errors.push(`Open-Meteo fetch error: ${msg}`);
-    }
 
-    // 3. Log diagnostic details and guarantee a valid, non-broken default weather state
-    const combinedError = errors.join(' | ') || 'Unknown weather API error';
-    console.warn(`[CalendarApp] 天気APIの取得・マッピングに失敗したためデフォルト表示にフォールバックします (${safeCity}): ${combinedError}`);
+      // 3. Log diagnostic details and guarantee a valid, non-broken default weather state
+      const combinedError = errors.join(' | ') || 'Unknown weather API error';
+      console.warn(`[CalendarApp] Weather API fallback (${safeCity}): ${combinedError}`);
 
-    setWeather((prev) => {
-      if (
-        prev &&
-        !prev.isFallback &&
-        Number.isFinite(prev.currentTemp) &&
-        Array.isArray(prev.forecast) &&
-        prev.forecast.length === 3
-      ) {
-        return {
-          ...prev,
-          city: safeCity,
-          loading: false,
-          isFallback: true,
-          error: '通信エラーのためキャッシュまたは標準予測を表示中',
-        };
-      }
-      return buildDefaultCalendarWeather(safeCity, 'オフライン・標準予測表示中');
-    });
-  }, []);
+      setWeather((prev) => {
+        if (
+          prev &&
+          !prev.isFallback &&
+          Number.isFinite(prev.currentTemp) &&
+          Array.isArray(prev.forecast) &&
+          prev.forecast.length === 3
+        ) {
+          return {
+            ...prev,
+            city: safeCity,
+            loading: false,
+            isFallback: true,
+            error: isJa
+              ? '通信エラーのためキャッシュまたは標準予測を表示中'
+              : 'Showing cached or standard forecast due to network error',
+          };
+        }
+        return buildDefaultCalendarWeather(
+          safeCity,
+          isJa ? 'オフライン・標準予測表示中' : 'Offline · Standard Forecast',
+          isJa
+        );
+      });
+    },
+    [isJa]
+  );
 
-  // Request user location on mount
+  // Request user location on mount (and refresh localization on language switch)
   useEffect(() => {
     if (typeof navigator !== 'undefined' && 'geolocation' in navigator) {
       navigator.geolocation.getCurrentPosition(
         async (pos) => {
           const { latitude, longitude } = pos.coords;
-          let detectedCity = '現在地 (Local)';
+          let detectedCity = isJa ? '現在地' : 'Current Location';
           try {
             const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
             if (tz) {
@@ -435,14 +478,14 @@ export function CalendarApp({ initialTab }: { initialTab?: string }) {
           fetchCalendarWeather(latitude, longitude, detectedCity);
         },
         () => {
-          fetchCalendarWeather(35.6762, 139.6503, '東京 (Tokyo)');
+          fetchCalendarWeather(35.6762, 139.6503, isJa ? '東京' : 'Tokyo');
         },
         { timeout: 4500, enableHighAccuracy: false }
       );
     } else {
-      fetchCalendarWeather(35.6762, 139.6503, '東京 (Tokyo)');
+      fetchCalendarWeather(35.6762, 139.6503, isJa ? '東京' : 'Tokyo');
     }
-  }, [fetchCalendarWeather]);
+  }, [fetchCalendarWeather, isJa]);
 
   useEffect(() => {
     if (initialTab === 'kanban' || initialTab === 'habit' || initialTab === 'whiteboard') {
@@ -457,7 +500,10 @@ export function CalendarApp({ initialTab }: { initialTab?: string }) {
   const daysInMonth = new Date(year, month + 1, 0).getDate();
   const firstDayIndex = new Date(year, month, 1).getDay();
 
-  const monthName = today.toLocaleDateString('default', { month: 'long', year: 'numeric' });
+  const monthName = today.toLocaleDateString(isJa ? 'ja-JP' : 'en-US', {
+    month: 'long',
+    year: 'numeric',
+  });
 
   const handleCreateTask = (e: React.FormEvent) => {
     e.preventDefault();
@@ -476,11 +522,22 @@ export function CalendarApp({ initialTab }: { initialTab?: string }) {
   const tasksForSelectedDate = calendarTasks.filter((t) => t.date === selectedDate);
 
   const TABS: { id: CalTab; label: string }[] = [
-    { id: 'agenda', label: 'カレンダー予定' },
-    { id: 'kanban', label: 'カンバン管理 (AI分解)' },
-    { id: 'habit', label: '習慣トラッカー' },
-    { id: 'whiteboard', label: 'アイデアメモ' },
+    { id: 'agenda', label: isJa ? 'カレンダー予定' : 'Agenda' },
+    { id: 'kanban', label: isJa ? 'カンバン管理' : 'Kanban Board' },
+    { id: 'habit', label: isJa ? '習慣トラッカー' : 'Habit Tracker' },
+    { id: 'whiteboard', label: isJa ? 'アイデアメモ' : 'Idea Board' },
   ];
+
+  const categoryLabels: Record<'system' | 'work' | 'personal', string> = isJa
+    ? { system: 'システム', work: '仕事', personal: '個人' }
+    : { system: 'System', work: 'Work', personal: 'Personal' };
+
+  const priorityLabels: Record<'low' | 'medium' | 'high', string> = isJa
+    ? { low: '低', medium: '中', high: '高' }
+    : { low: 'Low', medium: 'Medium', high: 'High' };
+
+  const weekdayHeaders = isJa ? ['日', '月', '火', '水', '木', '金', '土'] : ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
+  const defaultCityLabel = isJa ? '東京' : 'Tokyo';
 
   return (
     <div className="flex flex-col h-full w-full bg-slate-950 text-white select-none overflow-hidden">
@@ -523,11 +580,11 @@ export function CalendarApp({ initialTab }: { initialTab?: string }) {
                   <Icon name="Calendar" size={16} className="text-cyan-400" />
                   <h2 className="text-sm font-semibold">{monthName}</h2>
                 </div>
-                <span className="text-[11px] text-cyan-300 font-mono">Today</span>
+                <span className="text-[11px] text-cyan-300 font-mono">{isJa ? '今日' : 'Today'}</span>
               </div>
 
               <div className="grid grid-cols-7 text-center text-[10px] text-white/40 mb-1 font-semibold uppercase">
-                {['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'].map((d) => (
+                {weekdayHeaders.map((d) => (
                   <div key={d}>{d}</div>
                 ))}
               </div>
@@ -572,11 +629,11 @@ export function CalendarApp({ initialTab }: { initialTab?: string }) {
 
             <div className="pt-3 border-t border-white/10 space-y-1 text-xs">
               <div className="flex justify-between items-center text-white/70">
-                <span>全タスク数</span>
+                <span>{isJa ? '全タスク数' : 'Total Tasks'}</span>
                 <span className="font-mono text-cyan-300">{calendarTasks.length}</span>
               </div>
               <div className="flex justify-between items-center text-white/50 text-[11px]">
-                <span>完了済み</span>
+                <span>{isJa ? '完了済み' : 'Completed'}</span>
                 <span className="font-mono text-emerald-400">{calendarTasks.filter((t) => t.completed).length}</span>
               </div>
             </div>
@@ -589,23 +646,28 @@ export function CalendarApp({ initialTab }: { initialTab?: string }) {
               <div className="absolute -right-8 -top-8 w-32 h-32 rounded-full bg-cyan-500/15 blur-2xl pointer-events-none" />
               <div className="absolute -left-8 -bottom-8 w-28 h-28 rounded-full bg-indigo-500/10 blur-xl pointer-events-none" />
 
-              {/* Widget Header: Location, View Extended Map & Reload */}
+              {/* Widget Header: Location, Extended Map & Reload */}
               <div className="flex flex-wrap items-center justify-between gap-2 mb-3 pb-2 border-b border-white/10 relative z-10">
                 <div className="flex flex-wrap items-center gap-2">
                   <Icon name="MapPin" size={15} className="text-cyan-400 shrink-0" fluent={false} />
                   <span className="text-xs font-semibold text-white tracking-wide">
-                    {weather.city || '東京 (Tokyo)'}
+                    {weather.city || defaultCityLabel}
                   </span>
                   <span className="px-2 py-0.5 rounded-full text-[10px] bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 font-medium">
-                    {weather.condition || '晴れ / 曇り'}
+                    {weather.condition || (isJa ? '晴れ / 曇り' : 'Partly Cloudy')}
                   </span>
                   {weather.isFallback && (
                     <span
                       className="px-2 py-0.5 rounded-full text-[10px] bg-amber-500/20 text-amber-300 border border-amber-500/30 font-medium flex items-center gap-1"
-                      title={weather.error || '天気APIへの接続に失敗したため標準予測データを表示しています'}
+                      title={
+                        weather.error ||
+                        (isJa
+                          ? '天気APIへの接続に失敗したため標準予測データを表示しています'
+                          : 'Showing standard forecast due to weather API connection error')
+                      }
                     >
                       <Icon name="AlertCircle" size={11} fluent={false} />
-                      <span>{weather.error || '標準予測表示中'}</span>
+                      <span>{weather.error || (isJa ? '標準予測表示中' : 'Standard Forecast')}</span>
                     </span>
                   )}
                 </div>
@@ -614,24 +676,29 @@ export function CalendarApp({ initialTab }: { initialTab?: string }) {
                     type="button"
                     onClick={() => setShowExtendedMap(true)}
                     className="px-2.5 py-1 rounded-lg bg-gradient-to-r from-cyan-500/25 to-blue-500/25 hover:from-cyan-500/40 hover:to-blue-500/40 text-cyan-200 border border-cyan-400/40 text-[11px] font-medium flex items-center gap-1.5 transition shadow-sm"
-                    title="48時間降水予測インタラクティブマップを開く"
+                    title={isJa ? '48時間降水予測インタラクティブマップを開く' : 'Open 48-hour precipitation forecast map'}
                   >
                     <Icon name="Map" size={13} fluent={false} />
-                    <span>View Extended Map</span>
+                    <span>{isJa ? '降水予測マップ' : 'View Extended Map'}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => {
                       if (typeof navigator !== 'undefined' && 'geolocation' in navigator) {
                         navigator.geolocation.getCurrentPosition(
-                          (pos) => fetchCalendarWeather(pos.coords.latitude, pos.coords.longitude, '現在地 (GPS)'),
-                          () => fetchCalendarWeather(35.6762, 139.6503, '東京 (Tokyo)')
+                          (pos) =>
+                            fetchCalendarWeather(
+                              pos.coords.latitude,
+                              pos.coords.longitude,
+                              isJa ? '現在地' : 'Current Location'
+                            ),
+                          () => fetchCalendarWeather(35.6762, 139.6503, defaultCityLabel)
                         );
                       } else {
-                        fetchCalendarWeather(35.6762, 139.6503, '東京 (Tokyo)');
+                        fetchCalendarWeather(35.6762, 139.6503, defaultCityLabel);
                       }
                     }}
-                    title="天気を再取得"
+                    title={isJa ? '天気を再取得' : 'Refresh Weather'}
                     className="flex items-center gap-1 text-[11px] text-white/60 hover:text-cyan-300 transition"
                   >
                     <Icon
@@ -640,7 +707,7 @@ export function CalendarApp({ initialTab }: { initialTab?: string }) {
                       fluent={false}
                       className={weather.loading ? 'animate-spin text-cyan-400' : ''}
                     />
-                    <span className="hidden sm:inline">更新</span>
+                    <span className="hidden sm:inline">{isJa ? '更新' : 'Refresh'}</span>
                   </button>
                 </div>
               </div>
@@ -660,11 +727,15 @@ export function CalendarApp({ initialTab }: { initialTab?: string }) {
                       <span className="text-xs font-medium text-white/60">C</span>
                     </div>
                     <div className="text-[11px] text-white/60 flex items-center gap-2 mt-0.5">
-                      <span className="text-rose-300 font-medium">最高 {toSafeInt(weather.high, 24)}°</span>
+                      <span className="text-rose-300 font-medium">
+                        {isJa ? `最高 ${toSafeInt(weather.high, 24)}°` : `H ${toSafeInt(weather.high, 24)}°`}
+                      </span>
                       <span>·</span>
-                      <span className="text-sky-300 font-medium">最低 {toSafeInt(weather.low, 15)}°</span>
+                      <span className="text-sky-300 font-medium">
+                        {isJa ? `最低 ${toSafeInt(weather.low, 15)}°` : `L ${toSafeInt(weather.low, 15)}°`}
+                      </span>
                       <span>·</span>
-                      <span>湿度 {toSafeInt(weather.humidity, 50)}%</span>
+                      <span>{isJa ? `湿度 ${toSafeInt(weather.humidity, 50)}%` : `Humidity ${toSafeInt(weather.humidity, 50)}%`}</span>
                     </div>
                   </div>
                 </div>
@@ -673,14 +744,17 @@ export function CalendarApp({ initialTab }: { initialTab?: string }) {
                 <div className="md:col-span-7 grid grid-cols-3 gap-2">
                   {(Array.isArray(weather.forecast) && weather.forecast.length === 3
                     ? weather.forecast
-                    : buildDefaultForecastDays(toSafeInt(weather.currentTemp, 21))
+                    : buildDefaultForecastDays(toSafeInt(weather.currentTemp, 21), isJa)
                   ).map((day, idx) => (
                     <div
                       key={`${day.dateStr}-${idx}`}
                       className="p-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 flex flex-col items-center justify-between text-center transition"
                     >
                       <span className="text-[10px] text-white/70 font-medium truncate w-full">
-                        {day.dayLabel || RELATIVE_DAY_LABELS[idx] || `${idx + 1}日後`}
+                        {day.dayLabel ||
+                          (isJa
+                            ? RELATIVE_DAY_LABELS_JA[idx] || `${idx + 1}日後`
+                            : RELATIVE_DAY_LABELS_EN[idx] || `In ${idx + 1} Days`)}
                       </span>
                       <div className="my-1 text-cyan-300">
                         <Icon name={day.iconName || 'CloudSun'} size={18} fluent={false} />
@@ -690,7 +764,7 @@ export function CalendarApp({ initialTab }: { initialTab?: string }) {
                         <span className="text-white/40 font-normal">/ {toSafeInt(day.low, 14)}°</span>
                       </div>
                       <span className="text-[9px] text-white/50 truncate w-full mt-0.5">
-                        {day.condition || '晴れ'}
+                        {day.condition || (isJa ? '晴れ' : 'Clear')}
                       </span>
                     </div>
                   ))}
@@ -699,7 +773,9 @@ export function CalendarApp({ initialTab }: { initialTab?: string }) {
             </div>
 
             <div className="mb-4 pb-2 border-b border-white/10">
-              <h3 className="text-sm font-semibold text-white">{selectedDate} の予定</h3>
+              <h3 className="text-sm font-semibold text-white">
+                {isJa ? `${selectedDate} の予定` : `Tasks for ${selectedDate}`}
+              </h3>
             </div>
 
             <form onSubmit={handleCreateTask} className="pb-4 mb-4 border-b border-white/10 flex flex-col gap-3">
@@ -708,41 +784,41 @@ export function CalendarApp({ initialTab }: { initialTab?: string }) {
                   type="text"
                   value={newTitle}
                   onChange={(e) => setNewTitle(e.target.value)}
-                  placeholder="新しい予定を追加..."
+                  placeholder={isJa ? '新しい予定を追加...' : 'Add a new task...'}
                   className="flex-1 bg-transparent border-b border-white/20 py-2 text-xs text-white placeholder-white/40 focus:outline-none focus:border-cyan-400"
                 />
                 <button
                   type="submit"
                   className="px-4 py-1.5 bg-cyan-500 text-slate-950 text-xs font-semibold transition"
                 >
-                  追加
+                  {isJa ? '追加' : 'Add'}
                 </button>
               </div>
 
               <div className="flex items-center gap-6 text-xs text-white/60">
                 <div className="flex items-center gap-2">
-                  <span>カテゴリ:</span>
+                  <span>{isJa ? 'カテゴリ:' : 'Category:'}</span>
                   <select
                     value={newCategory}
                     onChange={(e) => setNewCategory(e.target.value as 'system' | 'work' | 'personal')}
                     className="bg-slate-900 border-b border-white/20 py-1 text-white text-xs focus:outline-none"
                   >
-                    <option value="system">System</option>
-                    <option value="work">Work</option>
-                    <option value="personal">Personal</option>
+                    <option value="system">{categoryLabels.system}</option>
+                    <option value="work">{categoryLabels.work}</option>
+                    <option value="personal">{categoryLabels.personal}</option>
                   </select>
                 </div>
 
                 <div className="flex items-center gap-2">
-                  <span>優先度:</span>
+                  <span>{isJa ? '優先度:' : 'Priority:'}</span>
                   <select
                     value={newPriority}
                     onChange={(e) => setNewPriority(e.target.value as 'low' | 'medium' | 'high')}
                     className="bg-slate-900 border-b border-white/20 py-1 text-white text-xs focus:outline-none"
                   >
-                    <option value="low">Low</option>
-                    <option value="medium">Medium</option>
-                    <option value="high">High</option>
+                    <option value="low">{priorityLabels.low}</option>
+                    <option value="medium">{priorityLabels.medium}</option>
+                    <option value="high">{priorityLabels.high}</option>
                   </select>
                 </div>
               </div>
@@ -751,7 +827,7 @@ export function CalendarApp({ initialTab }: { initialTab?: string }) {
             <div className="flex-1">
               {tasksForSelectedDate.length === 0 ? (
                 <div className="py-12 text-center text-white/40 text-xs">
-                  この日の予定はありません
+                  {isJa ? 'この日の予定はありません' : 'No tasks scheduled for this date'}
                 </div>
               ) : (
                 <div className="divide-y divide-white/10 border-b border-white/10">
@@ -779,9 +855,9 @@ export function CalendarApp({ initialTab }: { initialTab?: string }) {
                             {task.title}
                           </div>
                           <div className="flex items-center gap-2 mt-0.5 text-[10px] font-mono text-white/45">
-                            <span>{task.category}</span>
+                            <span>{categoryLabels[task.category]}</span>
                             <span>·</span>
-                            <span>{task.priority}</span>
+                            <span>{priorityLabels[task.priority]}</span>
                           </div>
                         </div>
                       </div>
@@ -811,13 +887,15 @@ export function CalendarApp({ initialTab }: { initialTab?: string }) {
                 <Icon name="Umbrella" size={18} className="text-cyan-400 shrink-0" fluent={false} />
                 <div>
                   <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                    Open-Meteo 48時間降水予測マップ
+                    {isJa ? 'Open-Meteo 48時間降水予測マップ' : 'Open-Meteo 48-Hour Precipitation Map'}
                     <span className="px-2 py-0.5 rounded text-[10px] bg-cyan-500/20 text-cyan-300 font-mono">
                       {weather.city} ({coords.lat.toFixed(2)}, {coords.lon.toFixed(2)})
                     </span>
                   </h3>
                   <p className="text-[11px] text-white/50">
-                    Open-Meteo API リアルタイム48時間アワーリー降水量・降水確率・レーダー予測
+                    {isJa
+                      ? 'Open-Meteo リアルタイム48時間アワーリー降水量・降水確率・レーダー予測'
+                      : 'Open-Meteo live 48-hour hourly precipitation & radar timeline'}
                   </p>
                 </div>
               </div>
@@ -825,7 +903,7 @@ export function CalendarApp({ initialTab }: { initialTab?: string }) {
                 type="button"
                 onClick={() => setShowExtendedMap(false)}
                 className="w-8 h-8 rounded-lg bg-white/10 hover:bg-rose-500 text-white/80 hover:text-white flex items-center justify-center transition"
-                title="閉じる"
+                title={isJa ? '閉じる' : 'Close'}
               >
                 <Icon name="X" size={16} fluent={false} />
               </button>
@@ -857,7 +935,7 @@ export function CalendarApp({ initialTab }: { initialTab?: string }) {
   <div id="map"></div>
   <div class="hud">
     <div class="info-row">
-      <span id="time-label">48時間降水予測タイムライン</span>
+      <span id="time-label">${isJa ? '48時間降水予測タイムライン' : '48-Hour Precipitation Timeline'}</span>
       <span id="precip-val" style="color: #38bdf8;">0.0 mm/h</span>
     </div>
     <div class="bar-container" id="chart"></div>
@@ -865,7 +943,9 @@ export function CalendarApp({ initialTab }: { initialTab?: string }) {
   <script>
     const lat = ${Number.isFinite(coords.lat) ? coords.lat : 35.6762};
     const lon = ${Number.isFinite(coords.lon) ? coords.lon : 139.6503};
-    const cityName = ${JSON.stringify(weather.city || '東京 (Tokyo)')};
+    const cityName = ${JSON.stringify(weather.city || defaultCityLabel)};
+    const stationLabel = ${JSON.stringify(isJa ? '降水観測ステーション' : 'Precipitation Station')};
+    const stdSuffix = ${JSON.stringify(isJa ? ' (標準予測)' : ' (Standard Forecast)')};
     try {
       const map = L.map('map', { zoomControl: false }).setView([lat, lon], 8);
       L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
@@ -878,7 +958,7 @@ export function CalendarApp({ initialTab }: { initialTab?: string }) {
         color: '#06b6d4',
         fillColor: '#38bdf8',
         fillOpacity: 0.8
-      }).addTo(map).bindPopup('<b>' + cityName + '</b><br>降水観測ステーション').openPopup();
+      }).addTo(map).bindPopup('<b>' + cityName + '</b><br>' + stationLabel).openPopup();
     } catch (mapErr) {
       console.warn('[CalendarApp Map] Leaflet initialization error:', mapErr);
     }
@@ -916,7 +996,7 @@ export function CalendarApp({ initialTab }: { initialTab?: string }) {
       const precip = [];
       for (let i = 0; i < 48; i++) {
         const d = new Date(now.getTime() + i * 3600 * 1000);
-        times.push(d.toISOString().slice(0, 16) + ' (標準予測)');
+        times.push(d.toISOString().slice(0, 16) + stdSuffix);
         precip.push(i % 9 === 0 ? 0.4 : 0.0);
       }
       renderBars(times, precip);

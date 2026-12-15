@@ -12,7 +12,7 @@ interface Message {
 
 const STORAGE_KEY = 'glasis_ai_assistant_messages_v1';
 
-const DEFAULT_WELCOME_MESSAGES: Message[] = [
+const DEFAULT_WELCOME_MESSAGES_JA: Message[] = [
   {
     id: 'msg-welcome',
     sender: 'assistant',
@@ -21,12 +21,29 @@ const DEFAULT_WELCOME_MESSAGES: Message[] = [
   },
 ];
 
-const TEMPLATES = [
+const DEFAULT_WELCOME_MESSAGES_EN: Message[] = [
+  {
+    id: 'msg-welcome',
+    sender: 'assistant',
+    text: 'Hello! I am your AI assistant. Ask questions, debug code, crunch numbers, or draft text anytime. You can also filter past messages using the search bar at the top.',
+    timestamp: Date.now(),
+  },
+];
+
+const TEMPLATES_JA = [
   { label: 'ブラックホールとは？', prompt: 'ブラックホールとは何か、わかりやすく教えて' },
   { label: '量子コンピュータとは', prompt: '量子コンピュータについて教えて' },
   { label: 'Reactコード作成', prompt: 'ReactとTypeScriptでカウンターコンポーネントを書いて' },
   { label: '集中力を高める方法', prompt: '勉強や仕事の集中力を高めるコツを教えて' },
   { label: 'アルゴリズム解説', prompt: 'ダイクストラ法のアルゴリズムをわかりやすく解説して' },
+];
+
+const TEMPLATES_EN = [
+  { label: 'What is a black hole?', prompt: 'Explain black holes clearly.' },
+  { label: 'Quantum computing', prompt: 'Explain how quantum computers work.' },
+  { label: 'Write React code', prompt: 'Write a counter component in React and TypeScript.' },
+  { label: 'Focus tips', prompt: 'Share practical tips for staying focused while studying or working.' },
+  { label: 'Algorithm guide', prompt: 'Explain Dijkstra’s algorithm step by step.' },
 ];
 
 function highlightMatchedText(text: string, query: string) {
@@ -49,7 +66,8 @@ function highlightMatchedText(text: string, query: string) {
 }
 
 export function AIAssistantApp() {
-  const { playSound } = useOS();
+  const { playSound, language } = useOS();
+  const isJa = language === 'ja';
 
   const [messages, setMessages] = useState<Message[]>(() => {
     try {
@@ -63,7 +81,7 @@ export function AIAssistantApp() {
     } catch {
       // ignore
     }
-    return DEFAULT_WELCOME_MESSAGES;
+    return isJa ? DEFAULT_WELCOME_MESSAGES_JA : DEFAULT_WELCOME_MESSAGES_EN;
   });
 
   const [input, setInput] = useState('');
@@ -124,7 +142,7 @@ export function AIAssistantApp() {
       const assistantMsg: Message = {
         id: `msg-${Date.now() + 1}`,
         sender: 'assistant',
-        text: data.reply || '応答を取得しました。',
+        text: data.reply || (isJa ? '応答を取得しました。' : 'Response received.'),
         timestamp: Date.now(),
       };
 
@@ -135,7 +153,9 @@ export function AIAssistantApp() {
         {
           id: `msg-${Date.now() + 1}`,
           sender: 'assistant',
-          text: '回答を生成しました。続けてご質問があれば入力してください。',
+          text: isJa
+            ? '回答を生成しました。続けてご質問があれば入力してください。'
+            : 'Response generated. Feel free to ask a follow-up question.',
           timestamp: Date.now(),
         },
       ]);
@@ -151,7 +171,9 @@ export function AIAssistantApp() {
       {
         id: 'msg-welcome',
         sender: 'assistant',
-        text: 'チャット履歴をクリアしました。何でもお気軽にお尋ねください。',
+        text: isJa
+          ? 'チャット履歴をクリアしました。何でもお気軽にお尋ねください。'
+          : 'Chat history cleared. Ask me anything whenever you are ready.',
         timestamp: Date.now(),
       },
     ]);
@@ -175,10 +197,10 @@ export function AIAssistantApp() {
           </div>
           <div>
             <span className="text-sm font-semibold text-white block leading-tight">
-              AI アシスタント
+              {isJa ? 'AI アシスタント' : 'AI Assistant'}
             </span>
             <span className="text-[10px] text-white/45 font-mono">
-              全 {messages.length} 件のメッセージ
+              {isJa ? `全 ${messages.length} 件のメッセージ` : `${messages.length} messages`}
             </span>
           </div>
         </div>
@@ -191,13 +213,13 @@ export function AIAssistantApp() {
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="過去のチャットメッセージを検索..."
+              placeholder={isJa ? '過去のチャットメッセージを検索...' : 'Search chat history...'}
               className="flex-1 bg-transparent text-xs text-white placeholder-white/40 outline-none"
-              aria-label="チャット履歴を検索"
+              aria-label={isJa ? 'チャット履歴を検索' : 'Search chat history'}
             />
             {searchQuery.trim() !== '' && (
               <span className="px-1.5 py-0.5 rounded-md bg-sky-500/20 border border-sky-400/30 text-[10px] font-mono text-sky-200 shrink-0">
-                {filteredMessages.length}件一致
+                {isJa ? `${filteredMessages.length}件一致` : `${filteredMessages.length} found`}
               </span>
             )}
             {searchQuery && (
@@ -205,7 +227,7 @@ export function AIAssistantApp() {
                 type="button"
                 onClick={() => setSearchQuery('')}
                 className="text-white/50 hover:text-white p-0.5 rounded transition cursor-pointer"
-                title="検索をクリア"
+                title={isJa ? '検索をクリア' : 'Clear search'}
               >
                 <Icon name="X" size={13} />
               </button>
@@ -216,8 +238,8 @@ export function AIAssistantApp() {
           <div className="hidden sm:flex items-center rounded-xl bg-white/[0.04] p-0.5 border border-white/10 shrink-0">
             {(
               [
-                { id: 'all', label: 'すべて' },
-                { id: 'user', label: '自分' },
+                { id: 'all', label: isJa ? 'すべて' : 'All' },
+                { id: 'user', label: isJa ? '自分' : 'You' },
                 { id: 'assistant', label: 'AI' },
               ] as const
             ).map((f) => (
@@ -240,7 +262,7 @@ export function AIAssistantApp() {
         <button
           onClick={clearChat}
           className="p-2 rounded-xl glass-jelly text-white/70 hover:text-white shrink-0 cursor-pointer"
-          title="履歴をクリア"
+          title={isJa ? '履歴をクリア' : 'Clear history'}
         >
           <Icon name="Trash2" size={14} />
         </button>
@@ -248,7 +270,7 @@ export function AIAssistantApp() {
 
       {/* Quick Chips */}
       <div className="px-4 py-2.5 border-b border-white/[0.05] flex items-center gap-2 overflow-x-auto scrollbar-none shrink-0">
-        {TEMPLATES.map((t, idx) => (
+        {(isJa ? TEMPLATES_JA : TEMPLATES_EN).map((t, idx) => (
           <button
             key={idx}
             onClick={() => handleSend(t.prompt)}
@@ -268,10 +290,14 @@ export function AIAssistantApp() {
             </div>
             <div className="space-y-1">
               <div className="text-sm font-semibold text-white/90">
-                「{searchQuery}」に一致するメッセージが見つかりません
+                {isJa
+                  ? `「${searchQuery}」に一致するメッセージが見つかりません`
+                  : `No messages matching "${searchQuery}"`}
               </div>
               <div className="text-xs text-white/50">
-                別のキーワードを試すか、検索フィルターを解除してください。
+                {isJa
+                  ? '別のキーワードを試すか、検索フィルターを解除してください。'
+                  : 'Try a different keyword or reset the search filters.'}
               </div>
             </div>
             <button
@@ -282,7 +308,7 @@ export function AIAssistantApp() {
               }}
               className="px-3.5 py-1.5 rounded-xl glass-jelly text-xs text-sky-300 hover:text-white font-semibold cursor-pointer"
             >
-              検索フィルターをリセット
+              {isJa ? '検索フィルターをリセット' : 'Reset Search Filters'}
             </button>
           </div>
         ) : (
@@ -327,7 +353,7 @@ export function AIAssistantApp() {
             </div>
             <div className="px-4 py-3 rounded-2xl glass-panel flex items-center gap-2 text-xs text-white/80">
               <span className="w-1.5 h-1.5 rounded-full bg-sky-400" />
-              <span>考え中...</span>
+              <span>{isJa ? '考え中...' : 'Thinking...'}</span>
             </div>
           </div>
         )}
@@ -349,7 +375,11 @@ export function AIAssistantApp() {
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder="質問、コード作成、計算、アイデア相談などを入力..."
+              placeholder={
+                isJa
+                  ? '質問、コード作成、計算、アイデア相談などを入力...'
+                  : 'Ask a question, request code, calculate, or brainstorm...'
+              }
               className="flex-1 bg-transparent text-sm text-white placeholder-white/40 outline-none"
             />
           </div>
@@ -360,7 +390,7 @@ export function AIAssistantApp() {
             className="h-10 px-5 rounded-2xl glass-jelly text-white font-semibold text-xs flex items-center gap-1.5 disabled:opacity-40 cursor-pointer"
           >
             <Icon name="Send" size={14} className="text-sky-300" />
-            <span>送信</span>
+            <span>{isJa ? '送信' : 'Send'}</span>
           </button>
         </form>
       </div>

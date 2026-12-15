@@ -9,14 +9,15 @@ interface NotificationCenterProps {
 }
 
 export function NotificationCenter({ isOpen, onClose }: NotificationCenterProps) {
-  const { notifications, clearNotifications, dismissNotification } = useOS();
+  const { notifications, clearNotifications, dismissNotification, openApp, language } = useOS();
+  const isJa = language === 'ja';
   const [dndActive, setDndActive] = useState(false);
   const [nightLight, setNightLight] = useState(false);
   const [spatialAudio, setSpatialAudio] = useState(true);
   const [batterySaver, setBatterySaver] = useState(false);
 
   const now = new Date();
-  const formattedDate = now.toLocaleDateString('en-US', {
+  const formattedDate = now.toLocaleDateString(isJa ? 'ja-JP' : 'en-US', {
     weekday: 'long',
     month: 'short',
     day: 'numeric',
@@ -43,7 +44,9 @@ export function NotificationCenter({ isOpen, onClose }: NotificationCenterProps)
             <div className="flex items-center justify-between border-b border-white/10 pb-3">
               <div className="flex items-center gap-2">
                 <Icon name="Bell" size={16} className="text-sky-400" />
-                <span className="font-semibold text-sm">Notifications & Center</span>
+                <span className="font-semibold text-sm">
+                  {isJa ? '通知センター' : 'Notifications & Center'}
+                </span>
               </div>
               <div className="flex items-center gap-2">
                 {notifications.length > 0 && (
@@ -51,7 +54,7 @@ export function NotificationCenter({ isOpen, onClose }: NotificationCenterProps)
                     onClick={clearNotifications}
                     className="rounded-lg px-2 py-1 text-xs text-white/60 hover:bg-white/10 hover:text-white"
                   >
-                    Clear All
+                    {isJa ? 'すべて消去' : 'Clear All'}
                   </button>
                 )}
                 <button
@@ -68,42 +71,79 @@ export function NotificationCenter({ isOpen, onClose }: NotificationCenterProps)
               {notifications.length === 0 ? (
                 <div className="flex h-40 flex-col items-center justify-center text-center text-white/40">
                   <Icon name="CheckCircle2" size={32} className="mb-2 text-emerald-400/60" />
-                  <span className="text-xs font-medium">No new notifications</span>
-                  <span className="text-[11px] text-white/30">You are all caught up</span>
+                  <span className="text-xs font-medium">
+                    {isJa ? '新しい通知はありません' : 'No new notifications'}
+                  </span>
+                  <span className="text-[11px] text-white/30">
+                    {isJa ? 'すべて確認済みです' : 'You are all caught up'}
+                  </span>
                 </div>
               ) : (
-                notifications.map((n) => (
-                  <motion.div
-                    key={n.id}
-                    layout
-                    initial={{ opacity: 0, y: 10 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, scale: 0.9 }}
-                    className="group relative rounded-xl bg-white/5 p-3 backdrop-blur-md transition-colors hover:bg-white/10"
-                  >
-                    <div className="flex items-start justify-between">
-                      <div className="flex items-center gap-2 text-xs font-medium text-sky-300">
-                        <Icon name={n.icon || 'Bell'} size={14} />
-                        <span>{n.app}</span>
-                        <span className="text-[10px] text-white/40">• {n.time}</span>
+                notifications.map((n) => {
+                  const isUpdateNotif =
+                    n.icon === 'Download' ||
+                    n.title.includes('アップデート') ||
+                    n.title.toLowerCase().includes('update');
+                  return (
+                    <motion.div
+                      key={n.id}
+                      layout
+                      initial={{ opacity: 0, y: 10 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, scale: 0.9 }}
+                      onClick={() => {
+                        if (isUpdateNotif) {
+                          openApp('settings');
+                          window.setTimeout(() => {
+                            window.dispatchEvent(new CustomEvent('glassium-open-system-update'));
+                          }, 80);
+                          onClose();
+                        } else if (n.appId) {
+                          openApp(n.appId);
+                          onClose();
+                        }
+                      }}
+                      className={`group relative rounded-xl bg-white/5 p-3 backdrop-blur-md transition-colors hover:bg-white/10 ${
+                        isUpdateNotif || n.appId ? 'cursor-pointer' : ''
+                      }`}
+                    >
+                      <div className="flex items-start justify-between">
+                        <div className="flex items-center gap-2 text-xs font-medium text-sky-300">
+                          <Icon name={n.icon || 'Bell'} size={14} />
+                          <span>{n.app || (isJa ? 'システム' : 'System')}</span>
+                          {n.time && <span className="text-[10px] text-white/40">• {n.time}</span>}
+                        </div>
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            dismissNotification(n.id);
+                          }}
+                          className="opacity-0 transition-opacity group-hover:opacity-100 rounded p-0.5 text-white/40 hover:bg-white/10 hover:text-white"
+                        >
+                          <Icon name="X" size={12} />
+                        </button>
                       </div>
-                      <button
-                        onClick={() => dismissNotification(n.id)}
-                        className="opacity-0 transition-opacity group-hover:opacity-100 rounded p-0.5 text-white/40 hover:bg-white/10 hover:text-white"
-                      >
-                        <Icon name="X" size={12} />
-                      </button>
-                    </div>
-                    <div className="mt-1 text-xs font-semibold text-white/95">{n.title}</div>
-                    <div className="mt-0.5 text-[11px] text-white/70 leading-relaxed">{n.message}</div>
-                  </motion.div>
-                ))
+                      <div className="mt-1 text-xs font-semibold text-white/95">{n.title}</div>
+                      <div className="mt-0.5 text-[11px] text-white/70 leading-relaxed">{n.message}</div>
+                      {isUpdateNotif && (
+                        <div className="mt-2 flex items-center gap-1.5 text-[10px] font-bold text-cyan-300">
+                          <Icon name="ArrowUpRight" size={12} />
+                          <span>
+                            {isJa ? 'システムアップデート画面を開く →' : 'Open System Update →'}
+                          </span>
+                        </div>
+                      )}
+                    </motion.div>
+                  );
+                })
               )}
             </div>
 
             {/* Quick Actions Matrix */}
             <div className="border-t border-white/10 pt-3">
-              <div className="text-xs font-medium text-white/60 mb-2">Quick Actions</div>
+              <div className="text-xs font-medium text-white/60 mb-2">
+                {isJa ? 'クイックアクション' : 'Quick Actions'}
+              </div>
               <div className="grid grid-cols-2 gap-2">
                 <button
                   onClick={() => setDndActive(!dndActive)}
@@ -115,8 +155,10 @@ export function NotificationCenter({ isOpen, onClose }: NotificationCenterProps)
                 >
                   <Icon name="Moon" size={16} className={dndActive ? 'text-sky-300' : 'text-white/50'} />
                   <div>
-                    <div>Focus Assist</div>
-                    <div className="text-[10px] text-white/40">{dndActive ? 'On' : 'Off'}</div>
+                    <div>{isJa ? '集中モード' : 'Focus Assist'}</div>
+                    <div className="text-[10px] text-white/40">
+                      {dndActive ? (isJa ? 'オン' : 'On') : isJa ? 'オフ' : 'Off'}
+                    </div>
                   </div>
                 </button>
 
@@ -130,8 +172,10 @@ export function NotificationCenter({ isOpen, onClose }: NotificationCenterProps)
                 >
                   <Icon name="Sun" size={16} className={nightLight ? 'text-amber-300' : 'text-white/50'} />
                   <div>
-                    <div>Night Light</div>
-                    <div className="text-[10px] text-white/40">{nightLight ? 'Warm 4000K' : 'Off'}</div>
+                    <div>{isJa ? '夜間モード' : 'Night Light'}</div>
+                    <div className="text-[10px] text-white/40">
+                      {nightLight ? (isJa ? '暖色 4000K' : 'Warm 4000K') : isJa ? 'オフ' : 'Off'}
+                    </div>
                   </div>
                 </button>
 
@@ -145,8 +189,10 @@ export function NotificationCenter({ isOpen, onClose }: NotificationCenterProps)
                 >
                   <Icon name="Headphones" size={16} className={spatialAudio ? 'text-purple-300' : 'text-white/50'} />
                   <div>
-                    <div>Spatial Audio</div>
-                    <div className="text-[10px] text-white/40">{spatialAudio ? 'Dolby Atmos' : 'Stereo'}</div>
+                    <div>{isJa ? '空間オーディオ' : 'Spatial Audio'}</div>
+                    <div className="text-[10px] text-white/40">
+                      {spatialAudio ? (isJa ? '立体音響' : 'Spatial') : isJa ? 'ステレオ' : 'Stereo'}
+                    </div>
                   </div>
                 </button>
 
@@ -160,8 +206,10 @@ export function NotificationCenter({ isOpen, onClose }: NotificationCenterProps)
                 >
                   <Icon name="BatteryCharging" size={16} className={batterySaver ? 'text-emerald-300' : 'text-white/50'} />
                   <div>
-                    <div>Power Mode</div>
-                    <div className="text-[10px] text-white/40">{batterySaver ? 'Efficiency' : 'Balanced'}</div>
+                    <div>{isJa ? '電源モード' : 'Power Mode'}</div>
+                    <div className="text-[10px] text-white/40">
+                      {batterySaver ? (isJa ? '省電力' : 'Efficiency') : isJa ? 'バランス' : 'Balanced'}
+                    </div>
                   </div>
                 </button>
               </div>
@@ -170,7 +218,9 @@ export function NotificationCenter({ isOpen, onClose }: NotificationCenterProps)
             {/* Date Footer */}
             <div className="mt-3 flex items-center justify-between rounded-xl bg-white/5 px-3 py-2 text-xs text-white/70">
               <span className="font-medium">{formattedDate}</span>
-              <span className="text-[11px] text-sky-400 font-mono">100% Charged</span>
+              <span className="text-[11px] text-sky-400 font-mono">
+                {isJa ? '100% 充電済み' : '100% Charged'}
+              </span>
             </div>
           </motion.div>
         </>

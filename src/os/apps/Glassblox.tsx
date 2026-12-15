@@ -138,14 +138,14 @@ const CURATED_ROBLOX_EXPERIENCES: RobloxGameItem[] = [
   },
 ];
 
-const CATEGORIES: { id: string; label: string; query: string }[] = [
-  { id: 'Popular', label: '人気', query: '' },
-  { id: 'Action', label: 'アクション', query: 'Action' },
-  { id: 'Obby', label: 'Obby', query: 'Obby' },
-  { id: 'RPG', label: 'RPG', query: 'RPG' },
-  { id: 'Simulator', label: 'シミュレーター', query: 'Simulator' },
-  { id: 'Horror', label: 'ホラー', query: 'Horror' },
-  { id: 'Favorites', label: 'お気に入り', query: '__favorites__' },
+const CATEGORIES: { id: string; labelJa: string; labelEn: string; query: string }[] = [
+  { id: 'Popular', labelJa: '人気', labelEn: 'Popular', query: '' },
+  { id: 'Action', labelJa: 'アクション', labelEn: 'Action', query: 'Action' },
+  { id: 'Obby', labelJa: 'Obby', labelEn: 'Obby', query: 'Obby' },
+  { id: 'RPG', labelJa: 'RPG', labelEn: 'RPG', query: 'RPG' },
+  { id: 'Simulator', labelJa: 'シミュレーター', labelEn: 'Simulator', query: 'Simulator' },
+  { id: 'Horror', labelJa: 'ホラー', labelEn: 'Horror', query: 'Horror' },
+  { id: 'Favorites', labelJa: 'お気に入り', labelEn: 'Favorites', query: '__favorites__' },
 ];
 
 function formatCompactCount(value?: number): string {
@@ -229,7 +229,8 @@ function GameArtwork({
 }
 
 export function GlassbloxApp() {
-  const { openApp, triggerDynamicIsland } = useOS();
+  const { openApp, triggerDynamicIsland, language } = useOS();
+  const isJa = language === 'ja';
 
   const [rendererBackend, setRendererBackend] = useState<GraphicsBackend>(() => {
     try {
@@ -457,12 +458,12 @@ export function GlassbloxApp() {
           triggerDynamicIsland('Glassblox', `${data.username || 'Player'}`, 'CheckCircle2');
           return;
         }
-        setAuthError(data.error || 'セッションIDが無効です');
+        setAuthError(data.error || (isJa ? 'セッションIDが無効です' : 'Invalid Session ID'));
       } else {
-        setAuthError('セッション確認に失敗しました');
+        setAuthError(isJa ? 'セッション確認に失敗しました' : 'Failed to verify session');
       }
     } catch {
-      setAuthError('バックエンドサーバーに接続できません');
+      setAuthError(isJa ? 'バックエンドサーバーに接続できません' : 'Unable to reach backend server');
     } finally {
       setAuthLoading(false);
     }
@@ -476,7 +477,7 @@ export function GlassbloxApp() {
     });
     setShowProxyLoginFrame(false);
     setShowAuthModal(false);
-    triggerDynamicIsland('Glassblox', 'Proxy ログイン完了', 'ShieldCheck');
+    triggerDynamicIsland('Glassblox', isJa ? 'Proxy ログイン完了' : 'Proxy Login Ready', 'ShieldCheck');
   };
 
   const handleLogoutSession = () => {
@@ -572,7 +573,7 @@ export function GlassbloxApp() {
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="検索"
+              placeholder={isJa ? '検索' : 'Search'}
               className="flex-1 bg-transparent text-xs text-white outline-none placeholder:text-white/40"
             />
             {isSearching && (
@@ -614,7 +615,7 @@ export function GlassbloxApp() {
                 ? 'bg-white text-[#111216] border-white'
                 : 'bg-white/5 border-white/10 text-white/80 hover:bg-white/10'
             }`}
-            title="描画設定"
+            title={isJa ? '描画設定' : 'Graphics Settings'}
           >
             <span className="material-symbols-rounded text-[18px]">tune</span>
           </button>
@@ -642,7 +643,7 @@ export function GlassbloxApp() {
                 type="button"
                 onClick={handleLogoutSession}
                 className="w-8 h-8 rounded-lg bg-white/5 hover:bg-rose-500/20 text-white/60 hover:text-rose-300 flex items-center justify-center transition cursor-pointer"
-                title="ログアウト"
+                title={isJa ? 'ログアウト' : 'Sign Out'}
               >
                 <span className="material-symbols-rounded text-[16px]">logout</span>
               </button>
@@ -654,7 +655,7 @@ export function GlassbloxApp() {
               className="h-8 px-3 rounded-lg bg-white hover:bg-white/90 text-[#111216] text-xs font-bold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap"
             >
               <span className="material-symbols-rounded text-[16px]">login</span>
-              <span>ログイン</span>
+              <span>{isJa ? 'ログイン' : 'Sign In'}</span>
             </button>
           )}
 
@@ -662,7 +663,7 @@ export function GlassbloxApp() {
             type="button"
             onClick={toggleFullscreen}
             className="w-8 h-8 rounded-lg bg-white/5 hover:bg-white/15 border border-white/10 text-white flex items-center justify-center transition cursor-pointer"
-            title={isFullscreen ? '全画面解除' : '全画面'}
+            title={isFullscreen ? (isJa ? '全画面解除' : 'Exit Fullscreen') : isJa ? '全画面' : 'Fullscreen'}
           >
             <span className="material-symbols-rounded text-[17px]">
               {isFullscreen ? 'fullscreen_exit' : 'fullscreen'}
@@ -675,7 +676,9 @@ export function GlassbloxApp() {
       {showSettingsDrawer && (
         <div className="bg-[#191b21] border-b border-white/10 px-5 py-3.5 text-xs grid grid-cols-1 md:grid-cols-3 gap-4 shrink-0">
           <div className="space-y-1.5">
-            <div className="font-semibold text-white/70">グラフィックス API</div>
+            <div className="font-semibold text-white/70">
+              {isJa ? 'グラフィックス API' : 'Graphics API'}
+            </div>
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
@@ -703,7 +706,9 @@ export function GlassbloxApp() {
           </div>
 
           <div className="space-y-1.5">
-            <div className="font-semibold text-white/70">グラフィック品質</div>
+            <div className="font-semibold text-white/70">
+              {isJa ? 'グラフィック品質' : 'Graphics Quality'}
+            </div>
             <div className="flex flex-wrap gap-1.5">
               {(['low', 'medium', 'high', 'ultra'] as RenderQuality[]).map((q) => (
                 <button
@@ -723,7 +728,9 @@ export function GlassbloxApp() {
           </div>
 
           <div className="space-y-1.5">
-            <div className="font-semibold text-white/70">フレームレート上限</div>
+            <div className="font-semibold text-white/70">
+              {isJa ? 'フレームレート上限' : 'Frame Rate Cap'}
+            </div>
             <div className="flex flex-wrap gap-1.5">
               {[30, 60, 120, 0].map((cap) => (
                 <button
@@ -736,7 +743,7 @@ export function GlassbloxApp() {
                       : 'bg-[#111216] border-white/10 text-white/70'
                   }`}
                 >
-                  {cap === 0 ? '無制限' : `${cap} FPS`}
+                  {cap === 0 ? (isJa ? '無制限' : 'Unlimited') : `${cap} FPS`}
                 </button>
               ))}
             </div>
@@ -755,7 +762,7 @@ export function GlassbloxApp() {
                 className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white font-semibold flex items-center gap-1 cursor-pointer shrink-0"
               >
                 <span className="material-symbols-rounded text-[15px]">arrow_back</span>
-                <span>戻る</span>
+                <span>{isJa ? '戻る' : 'Back'}</span>
               </button>
               <span className="font-bold text-white truncate">{runningGame.name}</span>
               <span className="text-[11px] font-mono text-white/50 shrink-0">
@@ -770,7 +777,7 @@ export function GlassbloxApp() {
               }
               className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white/80 text-[11px] cursor-pointer shrink-0"
             >
-              ブラウザで開く
+              {isJa ? 'ブラウザで開く' : 'Open in Browser'}
             </button>
           </div>
 
@@ -795,9 +802,9 @@ export function GlassbloxApp() {
                 className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white flex items-center gap-1 cursor-pointer"
               >
                 <span className="material-symbols-rounded text-[15px]">arrow_back</span>
-                <span>戻る</span>
+                <span>{isJa ? '戻る' : 'Back'}</span>
               </button>
-              <span className="font-semibold">Roblox ログイン</span>
+              <span className="font-semibold">{isJa ? 'Roblox ログイン' : 'Roblox Sign In'}</span>
             </div>
             <button
               type="button"
@@ -805,7 +812,7 @@ export function GlassbloxApp() {
               className="px-3.5 py-1.5 rounded-lg bg-[#00b06f] hover:bg-[#10c984] text-white font-bold text-xs cursor-pointer flex items-center gap-1.5"
             >
               <span className="material-symbols-rounded text-[16px]">check_circle</span>
-              <span>ログイン完了</span>
+              <span>{isJa ? 'ログイン完了' : 'Complete Login'}</span>
             </button>
           </div>
           <iframe
@@ -823,7 +830,9 @@ export function GlassbloxApp() {
               <div className="flex items-center gap-2.5 text-xs">
                 <span className="material-symbols-rounded text-[20px] text-amber-400">key</span>
                 <span className="font-medium text-white/90">
-                  プレイには Session ID の入力または Proxy ログインが必要です
+                  {isJa
+                    ? 'プレイには Session ID の入力または Proxy ログインが必要です'
+                    : 'Enter a Session ID or sign in via Proxy to play'}
                 </span>
               </div>
               <div className="flex items-center gap-2">
@@ -839,7 +848,7 @@ export function GlassbloxApp() {
                   onClick={() => setShowProxyLoginFrame(true)}
                   className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-white font-semibold text-xs cursor-pointer"
                 >
-                  Proxy ログイン
+                  {isJa ? 'Proxy ログイン' : 'Proxy Sign In'}
                 </button>
               </div>
             </div>
@@ -860,7 +869,7 @@ export function GlassbloxApp() {
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="ゲームを検索"
+                placeholder={isJa ? 'ゲームを検索' : 'Search games'}
                 className="flex-1 bg-transparent text-xs text-white outline-none"
               />
             </form>
@@ -882,7 +891,7 @@ export function GlassbloxApp() {
                       : 'bg-[#191b21] text-white/75 hover:bg-white/10 hover:text-white'
                   }`}
                 >
-                  {cat.label}
+                  {isJa ? cat.labelJa : cat.labelEn}
                   {cat.id === 'Favorites' && favoriteGames.length > 0 && ` (${favoriteGames.length})`}
                 </button>
               ))}
@@ -896,12 +905,12 @@ export function GlassbloxApp() {
                 type="text"
                 value={directPlaceId}
                 onChange={(e) => setDirectPlaceId(e.target.value)}
-                placeholder="Place ID で起動"
+                placeholder={isJa ? 'Place ID で起動' : 'Launch by Place ID'}
                 className="flex-1 bg-transparent text-xs text-white outline-none font-mono placeholder:text-white/35 min-w-0"
               />
               <button
                 type="submit"
-                aria-label="起動"
+                aria-label={isJa ? '起動' : 'Launch'}
                 className="w-8 h-7 rounded-lg bg-[#00b06f] hover:bg-[#10c984] text-white flex items-center justify-center cursor-pointer shrink-0"
               >
                 <PlayTriangleIcon className="w-4 h-4" />
@@ -924,7 +933,8 @@ export function GlassbloxApp() {
                       {selectedGame.name}
                     </h2>
                     <div className="text-xs text-white/60 mt-0.5">
-                      作成者: <span className="text-white/85 font-medium">{selectedGame.creatorName}</span>
+                      {isJa ? '作成者:' : 'By'}{' '}
+                      <span className="text-white/85 font-medium">{selectedGame.creatorName}</span>
                     </div>
                   </div>
                   <button
@@ -935,7 +945,7 @@ export function GlassbloxApp() {
                         ? 'bg-amber-400/20 border-amber-400/50 text-amber-300'
                         : 'bg-white/5 border-white/10 text-white/60 hover:text-white'
                     }`}
-                    title="お気に入り"
+                    title={isJa ? 'お気に入り' : 'Favorite'}
                   >
                     <span className="material-symbols-rounded text-[20px]">
                       {selectedIsFav ? 'star' : 'star_outline'}
@@ -952,38 +962,42 @@ export function GlassbloxApp() {
                 {/* Authentic Roblox Stats Grid */}
                 <div className="grid grid-cols-3 gap-2 pt-1">
                   <div className="p-2.5 rounded-xl bg-[#111216] border border-white/5">
-                    <div className="text-[10px] text-white/50">プレイ中</div>
+                    <div className="text-[10px] text-white/50">{isJa ? 'プレイ中' : 'Active'}</div>
                     <div className="text-xs font-bold tabular-nums mt-0.5">
                       {formatCompactCount(selectedGame.playing)}
                     </div>
                   </div>
                   <div className="p-2.5 rounded-xl bg-[#111216] border border-white/5">
-                    <div className="text-[10px] text-white/50">いいね率</div>
+                    <div className="text-[10px] text-white/50">{isJa ? 'いいね率' : 'Rating'}</div>
                     <div className="text-xs font-bold tabular-nums mt-0.5 flex items-center gap-1">
                       <span className="material-symbols-rounded text-[14px] text-emerald-400">thumb_up</span>
                       <span>{selectedRatio !== null ? `${selectedRatio}%` : '—'}</span>
                     </div>
                   </div>
                   <div className="p-2.5 rounded-xl bg-[#111216] border border-white/5">
-                    <div className="text-[10px] text-white/50">訪問数</div>
+                    <div className="text-[10px] text-white/50">{isJa ? '訪問数' : 'Visits'}</div>
                     <div className="text-xs font-bold tabular-nums mt-0.5">
                       {formatCompactCount(selectedGame.visits)}
                     </div>
                   </div>
                   <div className="p-2.5 rounded-xl bg-[#111216] border border-white/5">
-                    <div className="text-[10px] text-white/50">サーバー上限</div>
+                    <div className="text-[10px] text-white/50">{isJa ? 'サーバー上限' : 'Server Size'}</div>
                     <div className="text-xs font-bold tabular-nums mt-0.5">
-                      {selectedGame.maxPlayers ? `${selectedGame.maxPlayers}人` : '—'}
+                      {selectedGame.maxPlayers
+                        ? isJa
+                          ? `${selectedGame.maxPlayers}人`
+                          : `${selectedGame.maxPlayers}`
+                        : '—'}
                     </div>
                   </div>
                   <div className="p-2.5 rounded-xl bg-[#111216] border border-white/5">
-                    <div className="text-[10px] text-white/50">お気に入り</div>
+                    <div className="text-[10px] text-white/50">{isJa ? 'お気に入り' : 'Favorites'}</div>
                     <div className="text-xs font-bold tabular-nums mt-0.5">
                       {formatCompactCount(selectedGame.favoritedCount)}
                     </div>
                   </div>
                   <div className="p-2.5 rounded-xl bg-[#111216] border border-white/5">
-                    <div className="text-[10px] text-white/50">ジャンル</div>
+                    <div className="text-[10px] text-white/50">{isJa ? 'ジャンル' : 'Genre'}</div>
                     <div className="text-xs font-bold truncate mt-0.5">
                       {selectedGame.genre || 'All'}
                     </div>
@@ -1017,7 +1031,7 @@ export function GlassbloxApp() {
               <button
                 type="button"
                 onClick={() => handleLaunchGame(selectedGame)}
-                aria-label="プレイ"
+                aria-label={isJa ? 'プレイ' : 'Play'}
                 title={selectedGame.name}
                 className="w-full h-12 rounded-xl bg-[#00b06f] hover:bg-[#10c984] active:scale-[0.99] text-white flex items-center justify-center transition cursor-pointer shadow-lg shadow-emerald-950/40"
               >
@@ -1030,8 +1044,12 @@ export function GlassbloxApp() {
           {games.length === 0 ? (
             <div className="p-10 rounded-2xl bg-[#191b21] border border-white/10 text-center text-xs text-white/55">
               {activeCategory === 'Favorites'
-                ? 'お気に入りのゲームはまだありません'
-                : '該当するゲームが見つかりませんでした'}
+                ? isJa
+                  ? 'お気に入りのゲームはまだありません'
+                  : 'No favorite games yet'
+                : isJa
+                  ? '該当するゲームが見つかりませんでした'
+                  : 'No matching games found'}
             </div>
           ) : (
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-3.5">
@@ -1059,7 +1077,7 @@ export function GlassbloxApp() {
                           e.stopPropagation();
                           handleLaunchGame(game);
                         }}
-                        aria-label="プレイ"
+                        aria-label={isJa ? 'プレイ' : 'Play'}
                         title={game.name}
                         className="absolute bottom-2 right-2 w-10 h-10 rounded-xl bg-[#00b06f] hover:bg-[#10c984] text-white flex items-center justify-center shadow-lg transition cursor-pointer"
                       >
@@ -1097,7 +1115,9 @@ export function GlassbloxApp() {
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="w-full max-w-md rounded-2xl bg-[#191b21] border border-white/15 p-5 space-y-4 shadow-2xl">
             <div className="flex items-center justify-between border-b border-white/10 pb-3">
-              <div className="font-bold text-sm">Roblox アカウント認証</div>
+              <div className="font-bold text-sm">
+                {isJa ? 'Roblox アカウント認証' : 'Roblox Account Sign In'}
+              </div>
               <button
                 type="button"
                 onClick={() => setShowAuthModal(false)}
@@ -1109,7 +1129,7 @@ export function GlassbloxApp() {
 
             <form onSubmit={handleSubmitSessionId} className="space-y-3">
               <label className="block text-xs font-semibold text-white/80">
-                1. セッションID (.ROBLOSECURITY)
+                {isJa ? '1. セッションID (.ROBLOSECURITY)' : '1. Session ID (.ROBLOSECURITY)'}
               </label>
               <div className="flex items-center gap-2 bg-[#111216] border border-white/15 rounded-xl px-3 py-2 focus-within:border-white/40">
                 <input
@@ -1135,12 +1155,20 @@ export function GlassbloxApp() {
                 disabled={authLoading || !sessionIdInput.trim()}
                 className="w-full py-2.5 rounded-xl bg-white hover:bg-white/90 disabled:opacity-40 text-[#111216] font-bold text-xs cursor-pointer"
               >
-                {authLoading ? '確認中...' : 'Session ID でログイン'}
+                {authLoading
+                  ? isJa
+                    ? '確認中...'
+                    : 'Verifying...'
+                  : isJa
+                    ? 'Session ID でログイン'
+                    : 'Sign In with Session ID'}
               </button>
             </form>
 
             <div className="pt-3 border-t border-white/10 space-y-2">
-              <div className="text-xs font-semibold text-white/80">2. Proxy でログイン</div>
+              <div className="text-xs font-semibold text-white/80">
+                {isJa ? '2. Proxy でログイン' : '2. Sign In via Proxy'}
+              </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <button
                   type="button"
@@ -1151,7 +1179,7 @@ export function GlassbloxApp() {
                   className="py-2.5 px-3 rounded-xl bg-white/10 hover:bg-white/15 text-white font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <span className="material-symbols-rounded text-[16px]">public</span>
-                  <span>アプリ内 Proxy</span>
+                  <span>{isJa ? 'アプリ内 Proxy' : 'In-App Proxy'}</span>
                 </button>
                 <button
                   type="button"
@@ -1162,7 +1190,7 @@ export function GlassbloxApp() {
                   className="py-2.5 px-3 rounded-xl bg-white/10 hover:bg-white/15 text-white font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <span className="material-symbols-rounded text-[16px]">open_in_new</span>
-                  <span>ブラウザで開く</span>
+                  <span>{isJa ? 'ブラウザで開く' : 'Open in Browser'}</span>
                 </button>
               </div>
             </div>

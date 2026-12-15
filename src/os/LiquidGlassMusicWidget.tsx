@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Icon } from './Icon';
+import { useOS } from './OSContext';
 import {
   getMusicState,
   subscribeMusicState,
@@ -23,6 +24,8 @@ export const LiquidGlassMusicWidget: React.FC<LiquidGlassMusicWidgetProps> = ({
   className = '',
   defaultShape = 'capsule',
 }) => {
+  const { language } = useOS();
+  const isJa = language === 'ja';
   const [musicState, setMusicState] = useState<MusicPlayerState | null>(() => getMusicState());
   const [shape, setShape] = useState<LiquidMusicShape>(() => {
     const saved = localStorage.getItem('glassium_music_liquid_shape') as LiquidMusicShape | null;
@@ -71,9 +74,9 @@ export const LiquidGlassMusicWidget: React.FC<LiquidGlassMusicWidgetProps> = ({
             className="absolute bottom-full mb-3 left-1/2 -translate-x-1/2 z-50 p-2.5 rounded-2xl bg-slate-950/90 backdrop-blur-3xl border border-white/20 shadow-2xl flex items-center gap-2"
           >
             {[
-              { id: 'capsule' as const, label: 'カプセル型', icon: 'Disc' },
-              { id: 'vinyl-disc' as const, label: 'レコード型', icon: 'RotateCw' },
-              { id: 'floating-card' as const, label: 'フロート型', icon: 'Layers' },
+              { id: 'capsule' as const, label: isJa ? 'カプセル型' : 'Capsule', icon: 'Disc' },
+              { id: 'vinyl-disc' as const, label: isJa ? 'レコード型' : 'Vinyl Disc', icon: 'RotateCw' },
+              { id: 'floating-card' as const, label: isJa ? 'フロート型' : 'Floating Card', icon: 'Layers' },
             ].map((s) => (
               <button
                 key={s.id}
@@ -131,7 +134,7 @@ export const LiquidGlassMusicWidget: React.FC<LiquidGlassMusicWidgetProps> = ({
                   type="button"
                   onClick={() => setWeatherInPill((w) => (w === 'Sun' ? 'CloudRain' : 'Sun'))}
                   className="liquid-weather-pill-btn flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-[10px] text-white/90 transition cursor-pointer relative"
-                  title="クリックして天気アイコンを切替 (フォーカス時にアニメーション発動)"
+                  title={isJa ? '天気アイコンを切替' : 'Toggle weather icon'}
                 >
                   {weatherInPill === 'Sun' ? (
                     <div className="liquid-weather-icon-sun flex items-center justify-center text-amber-400">
@@ -154,7 +157,7 @@ export const LiquidGlassMusicWidget: React.FC<LiquidGlassMusicWidgetProps> = ({
                   type="button"
                   onClick={() => setShowShapeMenu(!showShapeMenu)}
                   className="p-1 rounded-lg bg-white/10 hover:bg-white/20 text-white/80 hover:text-white transition cursor-pointer"
-                  title="UIの形状を変更"
+                  title={isJa ? '表示スタイルを変更' : 'Change player style'}
                 >
                   <Icon name="Sliders" size={12} />
                 </button>
@@ -185,7 +188,7 @@ export const LiquidGlassMusicWidget: React.FC<LiquidGlassMusicWidgetProps> = ({
               type="button"
               onClick={() => prevMusicTrack()}
               className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/25 flex items-center justify-center text-white transition active:scale-95 cursor-pointer shadow"
-              title="前の曲"
+              title={isJa ? '前の曲' : 'Previous track'}
             >
               <Icon name="SkipBack" size={14} />
             </button>
@@ -194,7 +197,7 @@ export const LiquidGlassMusicWidget: React.FC<LiquidGlassMusicWidgetProps> = ({
               type="button"
               onClick={() => toggleMusicPlay()}
               className="w-10 h-10 rounded-full bg-cyan-400 hover:bg-cyan-300 text-slate-950 flex items-center justify-center font-bold shadow-lg hover:scale-105 active:scale-95 transition cursor-pointer"
-              title={isPlaying ? '一時停止' : '再生'}
+              title={isPlaying ? (isJa ? '一時停止' : 'Pause') : isJa ? '再生' : 'Play'}
             >
               <Icon name={isPlaying ? 'Pause' : 'Play'} size={17} />
             </button>
@@ -203,7 +206,7 @@ export const LiquidGlassMusicWidget: React.FC<LiquidGlassMusicWidgetProps> = ({
               type="button"
               onClick={() => nextMusicTrack()}
               className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/25 flex items-center justify-center text-white transition active:scale-95 cursor-pointer shadow"
-              title="次の曲"
+              title={isJa ? '次の曲' : 'Next track'}
             >
               <Icon name="SkipForward" size={14} />
             </button>
@@ -251,7 +254,7 @@ export const LiquidGlassMusicWidget: React.FC<LiquidGlassMusicWidgetProps> = ({
             <div className="flex items-start justify-between gap-1">
               <div>
                 <div className="text-[10px] font-mono uppercase tracking-widest text-cyan-300 font-bold">
-                  VINYL DISK MODE
+                  {isJa ? 'レコードモード' : 'VINYL DISC MODE'}
                 </div>
                 <div className="font-black text-sm text-white truncate max-w-[170px]">
                   {currentTrack.title}
@@ -265,7 +268,7 @@ export const LiquidGlassMusicWidget: React.FC<LiquidGlassMusicWidgetProps> = ({
                 type="button"
                 onClick={() => setShowShapeMenu(!showShapeMenu)}
                 className="p-1 rounded-lg bg-white/10 hover:bg-white/20 text-white/80 transition cursor-pointer"
-                title="形状を変更"
+                title={isJa ? '表示スタイルを変更' : 'Change player style'}
               >
                 <Icon name="Sliders" size={12} />
               </button>
@@ -277,7 +280,7 @@ export const LiquidGlassMusicWidget: React.FC<LiquidGlassMusicWidgetProps> = ({
                 type="button"
                 onClick={() => prevMusicTrack()}
                 className="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center text-white transition cursor-pointer"
-                title="前の曲"
+                title={isJa ? '前の曲' : 'Previous track'}
               >
                 <Icon name="SkipBack" size={14} />
               </button>
@@ -287,13 +290,13 @@ export const LiquidGlassMusicWidget: React.FC<LiquidGlassMusicWidgetProps> = ({
                 className="px-4 py-1.5 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-black text-xs flex items-center gap-1.5 shadow hover:scale-105 transition cursor-pointer"
               >
                 <Icon name={isPlaying ? 'Pause' : 'Play'} size={14} />
-                <span>{isPlaying ? '一時停止' : '再生'}</span>
+                <span>{isPlaying ? (isJa ? '一時停止' : 'Pause') : isJa ? '再生' : 'Play'}</span>
               </button>
               <button
                 type="button"
                 onClick={() => nextMusicTrack()}
                 className="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center text-white transition cursor-pointer"
-                title="次の曲"
+                title={isJa ? '次の曲' : 'Next track'}
               >
                 <Icon name="SkipForward" size={14} />
               </button>
@@ -329,7 +332,7 @@ export const LiquidGlassMusicWidget: React.FC<LiquidGlassMusicWidgetProps> = ({
                 type="button"
                 onClick={() => setShowShapeMenu(!showShapeMenu)}
                 className="p-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white/80 transition cursor-pointer"
-                title="形状を変更"
+                title={isJa ? '表示スタイルを変更' : 'Change player style'}
               >
                 <Icon name="Sliders" size={12} />
               </button>
@@ -365,7 +368,7 @@ export const LiquidGlassMusicWidget: React.FC<LiquidGlassMusicWidgetProps> = ({
                 type="button"
                 onClick={() => setMusicVolume(Math.max(0, volume - 0.1))}
                 className="p-1 rounded-lg bg-white/10 hover:bg-white/20 text-white/80"
-                title="音量小"
+                title={isJa ? '音量を下げる' : 'Volume down'}
               >
                 <Icon name="Volume1" size={13} />
               </button>
@@ -374,7 +377,7 @@ export const LiquidGlassMusicWidget: React.FC<LiquidGlassMusicWidgetProps> = ({
                 type="button"
                 onClick={() => setMusicVolume(Math.min(1, volume + 0.1))}
                 className="p-1 rounded-lg bg-white/10 hover:bg-white/20 text-white/80"
-                title="音量大"
+                title={isJa ? '音量を上げる' : 'Volume up'}
               >
                 <Icon name="Volume2" size={13} />
               </button>
