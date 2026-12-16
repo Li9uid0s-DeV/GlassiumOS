@@ -8,14 +8,37 @@ const BACKEND_URL_STORAGE_KEY = 'glassium_koyeb_backend_url';
 const OBSOLETE_BACKEND_URLS = ['https://glassiumos-backend-2.onrender.com'];
 export const FALLBACK_BACKEND_URL = 'https://backend-fnys.onrender.com';
 
+export function normalizeBackendBaseUrl(rawUrl: string): string {
+  let trimmed = (rawUrl || '').trim();
+  if (!trimmed) return '';
+  if (!/^https?:\/\//i.test(trimmed)) {
+    const isLocalHost =
+      /^(localhost|127\.0\.0\.1|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/i.test(trimmed);
+    trimmed = `${isLocalHost ? 'http' : 'https'}://${trimmed}`;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    let path = parsed.pathname.replace(/\/+$/, '');
+    path = path.replace(/\/(api\/health|healthz|health|api\/wisp-info|wisp|bare|api)$/i, '');
+    return `${parsed.origin}${path}`;
+  } catch {
+    return trimmed.replace(/\/+$/, '');
+  }
+}
+
 export function isValidBackendUrl(rawUrl: string): boolean {
   if (!rawUrl || typeof rawUrl !== 'string') return false;
   try {
-    const parsed = new URL(rawUrl.trim());
+    const normalized = normalizeBackendBaseUrl(rawUrl);
+    if (!normalized) return false;
+    const parsed = new URL(normalized);
     if (parsed.protocol === 'https:') return true;
     if (
       parsed.protocol === 'http:' &&
-      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
+      (parsed.hostname === 'localhost' ||
+        parsed.hostname === '127.0.0.1' ||
+        parsed.hostname.startsWith('192.168.') ||
+        parsed.hostname.startsWith('10.'))
     ) {
       return true;
     }
@@ -30,7 +53,7 @@ export function getEnvBackendUrl(): string {
     const envUrl = (import.meta as unknown as { env?: Record<string, string> }).env
       ?.VITE_BACKEND_URL;
     if (envUrl && isValidBackendUrl(envUrl)) {
-      return envUrl.trim().replace(/\/+$/, '');
+      return normalizeBackendBaseUrl(envUrl);
     }
   } catch {
     // ignore env access errors
@@ -76,6 +99,7 @@ const DEFAULT_ENGINES = [
   'ultraviolet',
   'scramjet',
   'wisp',
+  'bare',
   'music',
   'entertainment',
   'ai',
@@ -105,7 +129,7 @@ export function getBackendConnectionState(): BackendConnectionState {
 
 function isObsoleteDefaultUrl(url: string): boolean {
   const cleaned = url.trim().replace(/\/+$/, '').toLowerCase();
-  return OBSOLETE_BACKEND_URLS.some((oldUrl) => cleaned === oldUrl);
+  return OBSOLETE_BACKEND_URLS.some((oldUrl) => cleaned.startsWith(oldUrl));
 }
 
 export function getBackendBaseUrl(): string {
@@ -119,7 +143,7 @@ export function getBackendBaseUrl(): string {
         return envDefault;
       }
       if (isValidBackendUrl(saved)) {
-        return saved.trim().replace(/\/+$/, '');
+        return normalizeBackendBaseUrl(saved);
       }
     }
   } catch {
@@ -137,9 +161,12 @@ export function getBackendWsBaseUrl(): string {
 
 export function setBackendBaseUrl(url: string): void {
   if (typeof window === 'undefined') return;
-  const candidate = (url || '').trim();
   const envDefault = getEnvBackendUrl();
-  const cleaned = (isValidBackendUrl(candidate) ? candidate : envDefault).replace(/\/+$/, '');
+  const normalized = normalizeBackendBaseUrl(url || '');
+  const cleaned =
+    normalized && isValidBackendUrl(normalized) && !isObsoleteDefaultUrl(normalized)
+      ? normalized
+      : envDefault;
   try {
     localStorage.setItem(BACKEND_URL_STORAGE_KEY, cleaned);
     window.dispatchEvent(
@@ -150,16 +177,10 @@ export function setBackendBaseUrl(url: string): void {
   }
 }
 
-export function isStaticHostWithoutBackend(): boolean {
+function isKnownStaticHostname(): boolean {
   if (typeof window === 'undefined') return false;
-  if (hasIntegratedLocalServer()) return false;
-  return currentConnectionState.status !== 'connected';
-}
-
-export function hasIntegratedLocalServer(): boolean {
-  if (typeof window === 'undefined') return true;
   const host = window.location.hostname.toLowerCase();
-  if (
+  return (
     host.endsWith('.github.io') ||
     host.includes('script.google.com') ||
     host.includes('googleusercontent.com') ||
@@ -168,16 +189,38 @@ export function hasIntegratedLocalServer(): boolean {
     host.endsWith('.netlify.app') ||
     host.endsWith('.vercel.app') ||
     host.endsWith('.web.app') ||
-    host.endsWith('.firebaseapp.com')
-  ) {
+    host.endsWith('.firebaseapp.com') ||
+    host.endsWith('.workers.dev') ||
+    host.endsWith('.surge.sh') ||
+    host.endsWith('.glitch.me')
+  );
+}
+
+// Tri-state local server verification:
+// null = unverified yet, true = verified same-origin Express /health JSON, false = static host / no local backend
+let localServerVerified: boolean | null =
+  typeof window === 'undefined' ? true : isKnownStaticHostname() ? false : null;
+
+export function hasIntegratedLocalServer(): boolean {
+  if (typeof window === 'undefined') return true;
+  if (isKnownStaticHostname()) {
+    localServerVerified = false;
     return false;
   }
+  // If explicitly verified false (e.g. Render static site returning 404 or SPA HTML), route to remote backend
+  if (localServerVerified === false) return false;
   return true;
+}
+
+export function isStaticHostWithoutBackend(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (hasIntegratedLocalServer() && localServerVerified === true) return false;
+  return currentConnectionState.status !== 'connected';
 }
 
 /**
  * Resolves a relative server path like `/api/music/play?...`, `/api/proxy?...`,
- * `/health`, or `/wisp/` to the active Backend Server full URL on external/custom domain hosts.
+ * `/health`, or `/wisp/` to the active Backend Server full URL on static/custom-domain hosts.
  */
 export function resolveBackendUrl(pathOrUrl: string): string {
   if (!pathOrUrl) return pathOrUrl;
@@ -190,8 +233,14 @@ export function resolveBackendUrl(pathOrUrl: string): string {
     ? pathOrUrl
     : `/${pathOrUrl}`;
 
-  if (
+  const canUseSameOrigin =
     hasIntegratedLocalServer() &&
+    (normalized.startsWith('/uv/service/') ||
+      normalized.startsWith('/scramjet/') ||
+      localServerVerified === true);
+
+  if (
+    canUseSameOrigin &&
     (normalized === '/health' ||
       normalized.startsWith('/api/') ||
       normalized.startsWith('/uv/service/') ||
@@ -225,107 +274,218 @@ const nativeFetch: typeof fetch =
     ? window.fetch.bind(window)
     : fetch;
 
+async function parseJsonHealthResponse(res: Response): Promise<{
+  isBackendJson: boolean;
+  engines: string[];
+}> {
+  const cType = (res.headers.get('content-type') || '').toLowerCase();
+  if (cType.includes('text/html')) {
+    return { isBackendJson: false, engines: [] };
+  }
+  try {
+    const text = await res.clone().text();
+    if (!text || text.trim().startsWith('<')) {
+      return { isBackendJson: false, engines: [] };
+    }
+    const data = JSON.parse(text) as {
+      ok?: boolean;
+      status?: string;
+      service?: string;
+      engines?: unknown[];
+      capabilities?: unknown[];
+    };
+    const looksLikeHealth =
+      Boolean(data) &&
+      (data.ok === true ||
+        data.status === 'online' ||
+        typeof data.service === 'string' ||
+        Array.isArray(data.engines) ||
+        Array.isArray(data.capabilities));
+    const engines = Array.isArray(data?.engines)
+      ? data.engines.map(String)
+      : Array.isArray(data?.capabilities)
+      ? data.capabilities.map(String)
+      : DEFAULT_ENGINES;
+    return { isBackendJson: looksLikeHealth, engines };
+  } catch {
+    return { isBackendJson: false, engines: [] };
+  }
+}
+
+async function probeEndpointGroup(
+  base: string,
+  sameOrigin: boolean,
+  timeoutMs: number
+): Promise<{
+  res: Response | null;
+  healthUrl: string;
+  isJsonHealth: boolean;
+  engines: string[];
+  error?: unknown;
+}> {
+  const paths = ['/health', '/api/health', '/'];
+  let lastRes: Response | null = null;
+  let lastUrl = sameOrigin ? '/health' : `${base}/health`;
+  let lastError: unknown;
+
+  for (const p of paths) {
+    const candidateUrl = sameOrigin ? p : `${base}${p}`;
+    lastUrl = candidateUrl;
+    try {
+      const res = await nativeFetch(candidateUrl, {
+        method: 'GET',
+        mode: sameOrigin ? 'same-origin' : 'cors',
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      lastRes = res;
+      if (res.ok) {
+        const parsed = await parseJsonHealthResponse(res);
+        if (parsed.isBackendJson) {
+          return {
+            res,
+            healthUrl: candidateUrl,
+            isJsonHealth: true,
+            engines: parsed.engines,
+          };
+        }
+        // Returned 200 HTML (e.g. SPA fallback on Vite / static hosting) — keep trying / fallback to remote
+        continue;
+      }
+      if (res.status !== 404) {
+        return {
+          res,
+          healthUrl: candidateUrl,
+          isJsonHealth: false,
+          engines: [],
+        };
+      }
+    } catch (err) {
+      lastError = err;
+      // On timeout/network abort for /health, do not burn another 25s on /api/health unless local
+      if (!sameOrigin) break;
+    }
+  }
+
+  return {
+    res: lastRes,
+    healthUrl: lastUrl,
+    isJsonHealth: false,
+    engines: [],
+    error: lastError,
+  };
+}
+
 /**
  * Classifies network/fetch errors and HTTP status codes into actionable diagnostics
- * (Render sleep / cold start, CORS block, 404 Not Found, Timeout, etc.).
+ * (Render sleep / cold start, CORS block, 404 Not Found, Timeout, etc.),
+ * automatically falling back from missing/HTML same-origin endpoints to the configured Render backend.
  */
 export async function diagnoseBackendUrl(customUrl?: string): Promise<BackendDiagnosticResult> {
-  const useLocal = !customUrl && hasIntegratedLocalServer();
-  const base = customUrl
-    ? customUrl.trim().replace(/\/+$/, '')
-    : useLocal && typeof window !== 'undefined'
-    ? window.location.origin
-    : getBackendBaseUrl();
-
-  let healthUrl = useLocal ? '/health' : `${base}/health`;
+  const normalizedCustom = customUrl ? normalizeBackendBaseUrl(customUrl) : '';
+  const shouldProbeLocalFirst = !normalizedCustom && hasIntegratedLocalServer();
   const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
 
-  try {
-    let res = await nativeFetch(healthUrl, {
-      method: 'GET',
-      mode: useLocal ? 'same-origin' : 'cors',
-      headers: { Accept: 'application/json' },
-      signal: AbortSignal.timeout(useLocal ? 6000 : 25000),
-    });
-
-    // Backward compatibility: fallback once to /api/health if /health returns 404
-    if (res.status === 404) {
-      const legacyUrl = useLocal ? '/api/health' : `${base}/api/health`;
-      const legacyRes = await nativeFetch(legacyUrl, {
-        method: 'GET',
-        mode: useLocal ? 'same-origin' : 'cors',
-        headers: { Accept: 'application/json' },
-        signal: AbortSignal.timeout(useLocal ? 6000 : 12000),
-      }).catch(() => null);
-      if (legacyRes && legacyRes.ok) {
-        res = legacyRes;
-        healthUrl = legacyUrl;
-      }
-    }
-
-    const latencyMs = Math.max(
-      1,
-      Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0)
-    );
-
-    if (res.ok) {
-      const data = await res.json().catch(() => ({}));
-      const engines = Array.isArray(data.engines)
-        ? data.engines
-        : Array.isArray(data.capabilities)
-        ? data.capabilities
-        : DEFAULT_ENGINES;
-
-      const isColdWake = !useLocal && latencyMs > 3200;
+  // Step 1: If on a domain that might host Express locally, verify same-origin `/health` actually returns JSON
+  if (shouldProbeLocalFirst && typeof window !== 'undefined') {
+    const localProbe = await probeEndpointGroup(window.location.origin, true, 4000);
+    if (localProbe.res && localProbe.res.ok && localProbe.isJsonHealth) {
+      localServerVerified = true;
+      const latencyMs = Math.max(
+        1,
+        Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0)
+      );
       return {
         ok: true,
-        url: base,
-        healthUrl,
-        statusCode: res.status,
+        url: window.location.origin,
+        healthUrl: localProbe.healthUrl,
+        statusCode: localProbe.res.status,
         latencyMs,
         errorType: 'none',
-        titleJa: isColdWake
-          ? `オンライン (Render スリープ復帰: ${(latencyMs / 1000).toFixed(1)}秒)`
-          : `オンライン (${latencyMs}ms)`,
-        titleEn: isColdWake
-          ? `Online (Woke from Render sleep in ${(latencyMs / 1000).toFixed(1)}s)`
-          : `Online (${latencyMs}ms)`,
-        detailJa: `稼働エンジン: ${engines.join(', ')}`,
-        detailEn: `Active engines: ${engines.join(', ')}`,
-        engines,
+        titleJa: `オンライン (${latencyMs}ms · ローカルサーバー)`,
+        titleEn: `Online (${latencyMs}ms · Local Server)`,
+        detailJa: `稼働エンジン: ${localProbe.engines.join(', ')}`,
+        detailEn: `Active engines: ${localProbe.engines.join(', ')}`,
+        engines: localProbe.engines,
       };
     }
+    // Same-origin returned 404, SPA HTML, or failed -> treat as static frontend and route to remote Render backend
+    localServerVerified = false;
+  }
 
-    if (res.status === 404) {
+  const base = normalizedCustom || getBackendBaseUrl();
+
+  // Step 2: Probe remote backend with Render free-tier cold-start retry (up to ~35s total)
+  let remoteProbe = await probeEndpointGroup(base, false, 20000);
+  if (
+    !remoteProbe.isJsonHealth &&
+    (!remoteProbe.res || [502, 503, 504].includes(remoteProbe.res.status))
+  ) {
+    // Emit waking state while giving Render a second pass to finish cold boot
+    currentConnectionState = {
+      ...currentConnectionState,
+      status: 'waking',
+      url: base,
+    };
+    emitBackendStatus(currentConnectionState);
+    remoteProbe = await probeEndpointGroup(base, false, 20000);
+  }
+
+  const latencyMs = Math.max(
+    1,
+    Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0)
+  );
+
+  if (remoteProbe.res && remoteProbe.res.ok && remoteProbe.isJsonHealth) {
+    const isColdWake = latencyMs > 3200;
+    return {
+      ok: true,
+      url: base,
+      healthUrl: remoteProbe.healthUrl,
+      statusCode: remoteProbe.res.status,
+      latencyMs,
+      errorType: 'none',
+      titleJa: isColdWake
+        ? `オンライン (Render スリープ復帰: ${(latencyMs / 1000).toFixed(1)}秒)`
+        : `オンライン (${latencyMs}ms)`,
+      titleEn: isColdWake
+        ? `Online (Woke from Render sleep in ${(latencyMs / 1000).toFixed(1)}s)`
+        : `Online (${latencyMs}ms)`,
+      detailJa: `接続先: ${base} · 稼働エンジン: ${remoteProbe.engines.join(', ')}`,
+      detailEn: `Target: ${base} · Active engines: ${remoteProbe.engines.join(', ')}`,
+      engines: remoteProbe.engines,
+    };
+  }
+
+  if (remoteProbe.res) {
+    if (remoteProbe.res.status === 404 || remoteProbe.res.ok) {
       return {
         ok: false,
         url: base,
-        healthUrl,
-        statusCode: 404,
+        healthUrl: remoteProbe.healthUrl,
+        statusCode: remoteProbe.res.status === 200 ? 404 : remoteProbe.res.status,
         latencyMs,
         errorType: 'not_found',
-        titleJa: '404 Not Found (/health が見つかりません)',
-        titleEn: '404 Not Found (/health endpoint missing)',
-        detailJa:
-          'サーバーは応答していますが、古い server.js がデプロイされているか URL パスが誤っています。最新の server.js をデプロイしてください。',
-        detailEn:
-          'Server responded with 404. Ensure the latest backend server.js is deployed at this URL.',
+        titleJa: '404 Not Found (バックエンドAPIが見つかりません)',
+        titleEn: '404 Not Found (Backend API missing)',
+        detailJa: `接続先 ${base} は応答しましたが、/health JSON が見つかりませんでした。URL にサブパスが含まれていないか、最新の server.js がデプロイされているか確認してください。`,
+        detailEn: `Server ${base} responded without /health JSON. Verify the base URL and that latest server.js is deployed.`,
         engines: [],
       };
     }
 
-    if (res.status === 502 || res.status === 503 || res.status === 504) {
+    if ([502, 503, 504].includes(remoteProbe.res.status)) {
       return {
         ok: false,
         url: base,
-        healthUrl,
-        statusCode: res.status,
+        healthUrl: remoteProbe.healthUrl,
+        statusCode: remoteProbe.res.status,
         latencyMs,
         errorType: 'cold_start',
-        titleJa: `スリープ起動中 (HTTP ${res.status})`,
-        titleEn: `Waking from sleep (HTTP ${res.status})`,
+        titleJa: `スリープ起動中 (HTTP ${remoteProbe.res.status})`,
+        titleEn: `Waking from sleep (HTTP ${remoteProbe.res.status})`,
         detailJa:
-          'Renderサーバーがスリープから起動中です。15〜30秒待ってから再試行してください。',
+          'Renderサーバーがスリープから起動中です。15〜30秒待ってから再接続してください。',
         detailEn:
           'Render instance is waking up from sleep. Retry in 15-30 seconds.',
         engines: [],
@@ -335,119 +495,117 @@ export async function diagnoseBackendUrl(customUrl?: string): Promise<BackendDia
     return {
       ok: false,
       url: base,
-      healthUrl,
-      statusCode: res.status,
+      healthUrl: remoteProbe.healthUrl,
+      statusCode: remoteProbe.res.status,
       latencyMs,
       errorType: 'http_error',
-      titleJa: `サーバーエラー (HTTP ${res.status})`,
-      titleEn: `Server Error (HTTP ${res.status})`,
-      detailJa: `バックエンド ${healthUrl} がステータス ${res.status} を返しました。`,
-      detailEn: `Backend ${healthUrl} returned HTTP ${res.status}.`,
-      engines: [],
-    };
-  } catch (err: unknown) {
-    const latencyMs = Math.max(
-      1,
-      Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0)
-    );
-    const errName = err instanceof Error ? err.name : '';
-    const errMsg = err instanceof Error ? err.message : String(err || '');
-    const lower = errMsg.toLowerCase();
-
-    if (
-      errName === 'TimeoutError' ||
-      errName === 'AbortError' ||
-      lower.includes('timed out') ||
-      lower.includes('timeout')
-    ) {
-      return {
-        ok: false,
-        url: base,
-        healthUrl,
-        statusCode: 0,
-        latencyMs,
-        errorType: 'cold_start',
-        titleJa: `スリープ起動中 / タイムアウト (${Math.round(latencyMs / 1000)}s)`,
-        titleEn: `Waking from sleep / Timeout (${Math.round(latencyMs / 1000)}s)`,
-        detailJa:
-          'Render インスタンスがスリープから起動中です。少し待ってから再接続すると接続できます。',
-        detailEn:
-          'Render instance is waking up from sleep. Retry in a few seconds.',
-        engines: [],
-      };
-    }
-
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-      return {
-        ok: false,
-        url: base,
-        healthUrl,
-        statusCode: 0,
-        latencyMs,
-        errorType: 'network',
-        titleJa: 'オフライン / ネットワーク未接続',
-        titleEn: 'Offline / Network Unavailable',
-        detailJa: 'インターネット接続を確認してから再試行してください。',
-        detailEn: 'Check your internet connection and try again.',
-        engines: [],
-      };
-    }
-
-    if (
-      lower.includes('failed to fetch') ||
-      lower.includes('networkerror') ||
-      lower.includes('load failed') ||
-      errName === 'TypeError'
-    ) {
-      return {
-        ok: false,
-        url: base,
-        healthUrl,
-        statusCode: 0,
-        latencyMs,
-        errorType: 'cors',
-        titleJa: 'スリープ起動中またはCORS応答待機 (Failed to fetch)',
-        titleEn: 'Waking from sleep or CORS Unavailable',
-        detailJa: `対象URL (${base}) がスリープ起動中、または CORS ポリシーにより待機状態です。`,
-        detailEn: `Backend ${base} is waking from sleep or blocked by CORS policy.`,
-        engines: [],
-      };
-    }
-
-    return {
-      ok: false,
-      url: base,
-      healthUrl,
-      statusCode: 0,
-      latencyMs,
-      errorType: 'network',
-      titleJa: `通信エラー (${errMsg || 'Unknown'})`,
-      titleEn: `Network Error (${errMsg || 'Unknown'})`,
-      detailJa: `${healthUrl} への接続に失敗しました。`,
-      detailEn: `Failed to connect to ${healthUrl}.`,
+      titleJa: `サーバーエラー (HTTP ${remoteProbe.res.status})`,
+      titleEn: `Server Error (HTTP ${remoteProbe.res.status})`,
+      detailJa: `バックエンド ${remoteProbe.healthUrl} がステータス ${remoteProbe.res.status} を返しました。`,
+      detailEn: `Backend ${remoteProbe.healthUrl} returned HTTP ${remoteProbe.res.status}.`,
       engines: [],
     };
   }
+
+  const err = remoteProbe.error;
+  const errName = err instanceof Error ? err.name : '';
+  const errMsg = err instanceof Error ? err.message : String(err || '');
+  const lower = errMsg.toLowerCase();
+
+  if (
+    errName === 'TimeoutError' ||
+    errName === 'AbortError' ||
+    lower.includes('timed out') ||
+    lower.includes('timeout')
+  ) {
+    return {
+      ok: false,
+      url: base,
+      healthUrl: remoteProbe.healthUrl,
+      statusCode: 0,
+      latencyMs,
+      errorType: 'cold_start',
+      titleJa: `スリープ起動中 / タイムアウト (${Math.round(latencyMs / 1000)}s)`,
+      titleEn: `Waking from sleep / Timeout (${Math.round(latencyMs / 1000)}s)`,
+      detailJa:
+        'Render インスタンスがスリープから起動中です。数秒後に自動または「再確認」で接続できます。',
+      detailEn:
+        'Render instance is waking up from sleep. Click Recheck in a few seconds.',
+      engines: [],
+    };
+  }
+
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return {
+      ok: false,
+      url: base,
+      healthUrl: remoteProbe.healthUrl,
+      statusCode: 0,
+      latencyMs,
+      errorType: 'network',
+      titleJa: 'オフライン / ネットワーク未接続',
+      titleEn: 'Offline / Network Unavailable',
+      detailJa: 'インターネット接続を確認してから再試行してください。',
+      detailEn: 'Check your internet connection and try again.',
+      engines: [],
+    };
+  }
+
+  if (
+    lower.includes('failed to fetch') ||
+    lower.includes('networkerror') ||
+    lower.includes('load failed') ||
+    errName === 'TypeError'
+  ) {
+    return {
+      ok: false,
+      url: base,
+      healthUrl: remoteProbe.healthUrl,
+      statusCode: 0,
+      latencyMs,
+      errorType: 'cors',
+      titleJa: 'スリープ起動中またはCORS応答待機 (Failed to fetch)',
+      titleEn: 'Waking from sleep or CORS Unavailable',
+      detailJa: `対象URL (${base}) がスリープ起動中、または CORS ポリシーにより待機状態です。`,
+      detailEn: `Backend ${base} is waking from sleep or blocked by CORS policy.`,
+      engines: [],
+    };
+  }
+
+  return {
+    ok: false,
+    url: base,
+    healthUrl: remoteProbe.healthUrl,
+    statusCode: 0,
+    latencyMs,
+    errorType: 'network',
+    titleJa: `通信エラー (${errMsg || 'Unknown'})`,
+    titleEn: `Network Error (${errMsg || 'Unknown'})`,
+    detailJa: `${remoteProbe.healthUrl} への接続に失敗しました。`,
+    detailEn: `Failed to connect to ${remoteProbe.healthUrl}.`,
+    engines: [],
+  };
 }
 
 /**
  * Checks `/health` and updates global OS backend connection state cleanly.
  */
 export async function autoConnectBackendServer(): Promise<BackendConnectionState> {
-  const base = hasIntegratedLocalServer() && typeof window !== 'undefined'
-    ? window.location.origin
-    : getBackendBaseUrl();
+  const initialBase =
+    hasIntegratedLocalServer() && localServerVerified === true && typeof window !== 'undefined'
+      ? window.location.origin
+      : getBackendBaseUrl();
 
   currentConnectionState = {
     ...currentConnectionState,
     status: 'waking',
-    url: base,
+    url: initialBase,
   };
   emitBackendStatus(currentConnectionState);
 
   const diag = await diagnoseBackendUrl();
   const isSleeping =
-    !diag.ok && (diag.errorType === 'cold_start' || diag.errorType === 'timeout');
+    !diag.ok && (diag.errorType === 'cold_start' || diag.errorType === 'timeout' || diag.errorType === 'cors');
 
   currentConnectionState = {
     status: diag.ok ? 'connected' : isSleeping ? 'waking' : 'standby',
@@ -465,7 +623,7 @@ export async function autoConnectBackendServer(): Promise<BackendConnectionState
 let startupWakeupPromise: Promise<BackendConnectionState> | null = null;
 
 /**
- * Invokes `/health` strictly once on OS startup to wake Render from sleep
+ * Invokes `/health` on OS startup to wake Render from sleep
  * and populate System Monitor connection telemetry without duplicate requests.
  */
 export function wakeupBackendOnStartup(): Promise<BackendConnectionState> {
@@ -475,9 +633,25 @@ export function wakeupBackendOnStartup(): Promise<BackendConnectionState> {
   return startupWakeupPromise;
 }
 
+const HTML_CAPABLE_API_PREFIXES = [
+  '/api/proxy',
+  '/api/html-runner',
+  '/api/gdrive/html',
+  '/api/entertainment/player',
+  '/api/entertainment/embed-proxy',
+  '/api/wisp',
+];
+
+function isSpaHtmlFallback(cleanPath: string, res: Response): boolean {
+  const cType = (res.headers.get('content-type') || '').toLowerCase();
+  if (!cType.includes('text/html')) return false;
+  return !HTML_CAPABLE_API_PREFIXES.some((prefix) => cleanPath.startsWith(prefix));
+}
+
 /**
  * Server-first fetch router that converts relative `/api/*` and `/health` calls
- * into full backend URLs on static / custom-domain hosts.
+ * into full backend URLs, and seamlessly falls back to the remote Render backend
+ * whenever a same-origin static host returns 404 or an SPA HTML shell.
  */
 export async function backendFetch(
   input: RequestInfo | URL,
@@ -495,15 +669,39 @@ export async function backendFetch(
   const base = getBackendBaseUrl();
   let cleanPath = urlStr;
   if (typeof window !== 'undefined' && urlStr.startsWith(window.location.origin)) {
-    cleanPath = urlStr.slice(window.location.origin.length);
+    cleanPath = urlStr.slice(window.location.origin.length) || '/';
   } else if (urlStr.startsWith('./')) {
     cleanPath = urlStr.slice(1);
   }
 
-  const isBackendApiRoute = cleanPath.startsWith('/api/') || cleanPath === '/health';
+  const isBackendApiRoute =
+    cleanPath.startsWith('/api/') ||
+    cleanPath === '/health' ||
+    cleanPath === '/healthz';
 
   if (hasIntegratedLocalServer() && isBackendApiRoute) {
-    return nativeFetch(cleanPath, init);
+    try {
+      const localRes = await nativeFetch(cleanPath, init);
+      const invalidLocal =
+        localRes.status === 404 ||
+        localRes.status === 502 ||
+        localRes.status === 503 ||
+        (localRes.ok && isSpaHtmlFallback(cleanPath, localRes));
+      if (!invalidLocal) {
+        if (cleanPath === '/health' || cleanPath === '/api/health') {
+          localServerVerified = true;
+        }
+        return localRes;
+      }
+      // Static preview or host lacking full Express route -> route to remote backend
+      if (cleanPath === '/health' || cleanPath === '/api/health') {
+        localServerVerified = false;
+      }
+    } catch {
+      if (cleanPath === '/health' || cleanPath === '/api/health') {
+        localServerVerified = false;
+      }
+    }
   }
 
   if (base && isBackendApiRoute) {
@@ -511,7 +709,7 @@ export async function backendFetch(
     return nativeFetch(targetUrl, {
       ...init,
       mode: 'cors',
-      signal: init?.signal ?? AbortSignal.timeout(25000),
+      signal: init?.signal ?? AbortSignal.timeout(35000),
     });
   }
 
@@ -530,6 +728,11 @@ export function installBackendFetchInterceptor(): void {
     const existing = localStorage.getItem(BACKEND_URL_STORAGE_KEY);
     if (!existing || !isValidBackendUrl(existing) || isObsoleteDefaultUrl(existing)) {
       localStorage.setItem(BACKEND_URL_STORAGE_KEY, envDefault);
+    } else {
+      const normalized = normalizeBackendBaseUrl(existing);
+      if (normalized && normalized !== existing) {
+        localStorage.setItem(BACKEND_URL_STORAGE_KEY, normalized);
+      }
     }
   } catch {
     // ignore

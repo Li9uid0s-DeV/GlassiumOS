@@ -1481,19 +1481,19 @@ export function SettingsApp() {
   };
 
   const handleSaveAndTestKoyebUrl = async () => {
-    const cleaned = koyebUrlInput.trim().replace(/\/+$/, '');
-    setBackendBaseUrl(cleaned);
-    setKoyebUrlInput(cleaned);
+    setBackendBaseUrl(koyebUrlInput);
+    const normalized = getBackendBaseUrl();
+    setKoyebUrlInput(normalized);
     setKoyebTestStatus('testing');
     setKoyebDiagnostic(null);
     setKoyebTestMessage(
       isJa
-        ? `サーバー (${cleaned}/health) へ接続診断中...（スリープ中の場合は最大25秒かかります）`
-        : `Diagnosing backend (${cleaned}/health)...`
+        ? `サーバー (${normalized}/health) へ接続診断中...（スリープ中の場合は最大25秒かかります）`
+        : `Diagnosing backend (${normalized}/health)...`
     );
     playSound('click');
 
-    const diag = await diagnoseBackendUrl(cleaned);
+    const diag = await diagnoseBackendUrl(normalized);
     setKoyebDiagnostic(diag);
     if (diag.ok) {
       setKoyebTestStatus('success');
@@ -2734,7 +2734,7 @@ export function SettingsApp() {
                         value={koyebUrlInput}
                         onChange={(e) => setKoyebUrlInput(e.target.value)}
                         placeholder={DEFAULT_BACKEND_URL}
-                        className={`flex-1 px-3.5 py-2 rounded-xl text-xs font-mono border outline-none transition ${
+                        className={`flex-1 min-w-0 px-3.5 py-2 rounded-xl text-xs font-mono border outline-none transition ${
                           isLight
                             ? 'bg-white border-slate-300 text-slate-900 focus:border-sky-500'
                             : 'bg-black/40 border-white/15 text-white focus:border-cyan-400'
@@ -2743,9 +2743,16 @@ export function SettingsApp() {
                       <button
                         type="button"
                         onClick={handleSaveAndTestKoyebUrl}
-                        className="px-4 py-2 rounded-xl bg-[var(--os-accent)] text-black text-xs font-bold shadow hover:brightness-110 shrink-0"
+                        disabled={koyebTestStatus === 'testing'}
+                        className="px-4 py-2 rounded-xl bg-[var(--os-accent)] text-black text-xs font-bold shadow hover:brightness-110 disabled:opacity-60 shrink-0 whitespace-nowrap cursor-pointer"
                       >
-                        {isJa ? '保存して接続テスト' : 'Save & Test'}
+                        {koyebTestStatus === 'testing'
+                          ? isJa
+                            ? '接続診断中...'
+                            : 'Testing...'
+                          : isJa
+                          ? '保存して接続テスト'
+                          : 'Save & Test'}
                       </button>
                       <button
                         type="button"
@@ -2753,14 +2760,15 @@ export function SettingsApp() {
                           setBackendBaseUrl(DEFAULT_BACKEND_URL);
                           setKoyebUrlInput(DEFAULT_BACKEND_URL);
                           setKoyebTestStatus('idle');
+                          setKoyebDiagnostic(null);
                           setKoyebTestMessage(
                             isJa
                               ? `標準サーバー (${DEFAULT_BACKEND_URL}) に設定しました`
                               : `Reset to default server (${DEFAULT_BACKEND_URL})`
                           );
                         }}
-                        className={`px-3 py-2 rounded-xl text-xs font-semibold shrink-0 ${
-                          isLight ? 'bg-slate-200 text-slate-700' : 'bg-white/10 text-white/80 hover:bg-white/15'
+                        className={`px-3 py-2 rounded-xl text-xs font-semibold shrink-0 whitespace-nowrap cursor-pointer ${
+                          isLight ? 'bg-slate-200 text-slate-700 hover:bg-slate-300/80' : 'bg-white/10 text-white/80 hover:bg-white/15'
                         }`}
                       >
                         {isJa ? '初期値に戻す' : 'Reset'}
@@ -2769,12 +2777,18 @@ export function SettingsApp() {
 
                     {koyebTestMessage && (
                       <div
-                        className={`p-3 rounded-xl text-[11px] font-medium space-y-1.5 ${
+                        className={`p-3 rounded-xl text-[11px] font-medium space-y-1.5 border ${
                           koyebTestStatus === 'success'
-                            ? 'bg-emerald-500/10 text-emerald-300'
+                            ? isLight
+                              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                              : 'bg-emerald-500/10 border-emerald-400/25 text-emerald-300'
                             : koyebTestStatus === 'error'
-                            ? 'bg-rose-500/10 text-rose-300'
-                            : 'bg-sky-500/10 text-sky-300'
+                            ? isLight
+                              ? 'bg-rose-50 border-rose-200 text-rose-800'
+                              : 'bg-rose-500/10 border-rose-400/25 text-rose-300'
+                            : isLight
+                            ? 'bg-sky-50 border-sky-200 text-sky-800'
+                            : 'bg-sky-500/10 border-sky-400/25 text-sky-300'
                         }`}
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2786,15 +2800,25 @@ export function SettingsApp() {
                               : koyebTestMessage}
                           </span>
                           {koyebDiagnostic && (
-                            <span className="px-2 py-0.5 rounded bg-black/30 font-mono text-[10px]">
+                            <span
+                              className={`px-2 py-0.5 rounded font-mono text-[10px] whitespace-nowrap ${
+                                isLight ? 'bg-black/5 text-slate-800' : 'bg-black/30'
+                              }`}
+                            >
                               {koyebDiagnostic.ok
-                                ? `OK · ${koyebDiagnostic.latencyMs}ms`
+                                ? `${isJa ? 'オンライン' : 'ONLINE'} · ${koyebDiagnostic.latencyMs}ms`
                                 : koyebDiagnostic.errorType === 'cold_start'
-                                ? 'RENDER SLEEP / TIMEOUT'
+                                ? isJa
+                                  ? 'スリープ起動中 / タイムアウト'
+                                  : 'SLEEP / TIMEOUT'
                                 : koyebDiagnostic.errorType === 'cors'
-                                ? 'CORS ERROR'
+                                ? isJa
+                                  ? 'CORS エラー'
+                                  : 'CORS ERROR'
                                 : koyebDiagnostic.errorType === 'not_found'
-                                ? '404 NOT FOUND'
+                                ? isJa
+                                  ? '404 未検出'
+                                  : '404 NOT FOUND'
                                 : koyebDiagnostic.errorType.toUpperCase()}
                             </span>
                           )}
@@ -2831,10 +2855,14 @@ export function SettingsApp() {
                                 : 'Your system is up to date'}
                             </h3>
                             <span
-                              className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-bold border ${
+                              className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold border whitespace-nowrap ${
                                 otaStatus?.updateAvailable
-                                  ? 'bg-cyan-500/20 border-cyan-400/45 text-cyan-200'
-                                  : 'bg-emerald-500/20 border-emerald-400/40 text-emerald-300'
+                                  ? isLight
+                                    ? 'bg-cyan-50 border-cyan-300 text-cyan-800'
+                                    : 'bg-cyan-500/15 border-cyan-400/35 text-cyan-200'
+                                  : isLight
+                                  ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                                  : 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300'
                               }`}
                             >
                               {otaStatus?.remote

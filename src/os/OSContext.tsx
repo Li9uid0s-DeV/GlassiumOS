@@ -476,26 +476,33 @@ function loadPersisted<T>(key: string, fallback: T): T {
   return fallback;
 }
 
+function clampWindowRect(
+  rect: { x?: number; y?: number; width?: number; height?: number },
+  fallbackW = 760,
+  fallbackH = 520
+): { x: number; y: number; width: number; height: number } {
+  const vw = typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : 1280;
+  const vh = typeof window !== 'undefined' && window.innerHeight > 0 ? window.innerHeight : 800;
+  const maxW = Math.max(300, vw - 16);
+  const maxH = Math.max(220, vh - 56);
+  const rawW = typeof rect.width === 'number' && Number.isFinite(rect.width) ? rect.width : fallbackW;
+  const rawH = typeof rect.height === 'number' && Number.isFinite(rect.height) ? rect.height : fallbackH;
+  const width = Math.max(Math.min(320, maxW), Math.min(maxW, Math.round(rawW)));
+  const height = Math.max(Math.min(220, maxH), Math.min(maxH, Math.round(rawH)));
+  const minVisibleX = Math.min(140, Math.round(width * 0.5));
+  const minX = -(width - minVisibleX);
+  const maxX = Math.max(8, vw - minVisibleX);
+  const maxY = Math.max(12, vh - 84);
+  const rawX = typeof rect.x === 'number' && Number.isFinite(rect.x) ? rect.x : 72;
+  const rawY = typeof rect.y === 'number' && Number.isFinite(rect.y) ? rect.y : 36;
+  const x = Math.max(minX, Math.min(maxX, Math.round(rawX)));
+  const y = Math.max(8, Math.min(maxY, Math.round(rawY)));
+  return { x, y, width, height };
+}
+
 export function OSProvider({ children }: { children: ReactNode }) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const persistedSettings = loadPersisted<Record<string, any>>(LS_KEY, {});
-
-  const [allWindows, setWindows] = useState<WindowState[]>(() => {
-    const saved = loadPersisted<WindowState[]>(LS_WINDOWS_KEY, []);
-    if (!Array.isArray(saved)) return [];
-    return saved.filter((w) => w && typeof w.id === 'string' && typeof w.appId === 'string');
-  });
-  const windows = useMemo(() => allWindows.filter((w) => !w.closed), [allWindows]);
-  const mountedWindows = windows;
-  const zCounter = useRef(
-    allWindows.reduce((max, w) => Math.max(max, w.zIndex || 60), 60) + 1
-  );
-  const idCounter = useRef(
-    allWindows.reduce((max, w) => {
-      const m = /^win-(\d+)$/.exec(w.id);
-      return m ? Math.max(max, Number(m[1])) : max;
-    }, 0) + 1
-  );
 
   // Virtual Desktops ("デスク機能")
   const [desktops, setDesktops] = useState<VirtualDesktop[]>(() => {
@@ -512,8 +519,70 @@ export function OSProvider({ children }: { children: ReactNode }) {
   });
   const desktopsRef = useRef<VirtualDesktop[]>(desktops);
   desktopsRef.current = desktops;
-  const [activeDesktopId, setActiveDesktopId] = useState<string>('desk-1');
+
+  const [allWindows, setWindows] = useState<WindowState[]>(() => {
+    const saved = loadPersisted<WindowState[]>(LS_WINDOWS_KEY, []);
+    if (!Array.isArray(saved)) return [];
+    const validDesktopIds = new Set(desktopsRef.current.map((d) => d.id));
+    const primaryDesktopId = desktopsRef.current[0]?.id || 'desk-1';
+    return saved
+      .filter((w) => w && typeof w.id === 'string' && typeof w.appId === 'string')
+      .map((w) => {
+        const safeRect = clampWindowRect(w);
+        const desktopId = w.desktopId && validDesktopIds.has(w.desktopId) ? w.desktopId : primaryDesktopId;
+        return {
+          ...w,
+          ...safeRect,
+          desktopId,
+          zIndex: typeof w.zIndex === 'number' && Number.isFinite(w.zIndex) ? w.zIndex : 60,
+        };
+      });
+  });
+  const windows = useMemo(() => allWindows.filter((w) => !w.closed), [allWindows]);
+  const mountedWindows = windows;
+  const zCounter = useRef(
+    allWindows.reduce((max, w) => Math.max(max, w.zIndex || 60), 60) + 1
+  );
+  const idCounter = useRef(
+    allWindows.reduce((max, w) => {
+      const m = /^win-(\d+)$/.exec(w.id);
+      return m ? Math.max(max, Number(m[1])) : max;
+    }, 0) + 1
+  );
+
+  const [activeDesktopId, setActiveDesktopId] = useState<string>(() => desktops[0]?.id || 'desk-1');
   const [taskViewOpen, setTaskViewOpen] = useState<boolean>(false);
+
+  // Keep all open non-maximized windows inside the visible viewport on browser resize
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const handleResize = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        setWindows((ws) =>
+          ws.map((w) => {
+            if (w.maximized) return w;
+            const nextRect = clampWindowRect(w);
+            if (
+              nextRect.x === w.x &&
+              nextRect.y === w.y &&
+              nextRect.width === w.width &&
+              nextRect.height === w.height
+            ) {
+              return w;
+            }
+            return { ...w, ...nextRect };
+          })
+        );
+      }, 140);
+    };
+    window.addEventListener('resize', handleResize);
+    return () => {
+      window.removeEventListener('resize', handleResize);
+      if (timer) clearTimeout(timer);
+    };
+  }, []);
 
   const [desktopIconSize, setDesktopIconSizeState] = useState<DesktopIconSize>(() => {
     const candidate = persistedSettings.desktopIconSize as DesktopIconSize;
@@ -2106,7 +2175,11 @@ export function OSProvider({ children }: { children: ReactNode }) {
     zCounter.current += 1;
     const z = zCounter.current;
     setWindows((ws) =>
-      ws.map((w) => (w.id === id ? { ...w, zIndex: z, minimized: false } : w))
+      ws.map((w) => {
+        if (w.id !== id) return w;
+        const safeRect = w.maximized ? {} : clampWindowRect(w);
+        return { ...w, ...safeRect, zIndex: z, minimized: false };
+      })
     );
   }, []);
 
@@ -2121,19 +2194,20 @@ export function OSProvider({ children }: { children: ReactNode }) {
         if (existing && (appId !== 'notepad' || !opts?.payload)) {
           zCounter.current += 1;
           const z = zCounter.current;
-          return ws.map((w) =>
-            w.id === existing.id
-              ? {
-                  ...w,
-                  zIndex: z,
-                  minimized: false,
-                  closed: false,
-                  desktopId: activeDesktopId,
-                  ...(opts?.payload !== undefined ? { payload: opts.payload } : {}),
-                  ...(opts?.title ? { title: opts.title } : {}),
-                }
-              : w
-          );
+          return ws.map((w) => {
+            if (w.id !== existing.id) return w;
+            const safeRect = w.maximized ? {} : clampWindowRect(w);
+            return {
+              ...w,
+              ...safeRect,
+              zIndex: z,
+              minimized: false,
+              closed: false,
+              desktopId: activeDesktopId,
+              ...(opts?.payload !== undefined ? { payload: opts.payload } : {}),
+              ...(opts?.title ? { title: opts.title } : {}),
+            };
+          });
         }
         const def = APP_DEFAULTS[appId] ?? {
           title: 'Application',
@@ -2153,15 +2227,13 @@ export function OSProvider({ children }: { children: ReactNode }) {
         const maxY = Math.max(16, vh - height - 64);
         const x = Math.max(16, Math.min(maxX, 72 + (count % 8) * 36));
         const y = Math.max(16, Math.min(maxY, 36 + (count % 8) * 30));
+        const clamped = clampWindowRect({ x, y, width, height }, def.width, def.height);
         const win: WindowState = {
           id,
           appId,
           title: opts?.title ?? getLocalizedAppTitle(appId, language, def.title),
           icon: opts?.icon ?? def.icon,
-          x,
-          y,
-          width,
-          height,
+          ...clamped,
           zIndex: zCounter.current,
           minimized: false,
           closed: false,
@@ -2195,11 +2267,18 @@ export function OSProvider({ children }: { children: ReactNode }) {
         if (existing) {
           zCounter.current += 1;
           const z = zCounter.current;
-          return ws.map((w) =>
-            w.id === existing.id
-              ? { ...w, zIndex: z, minimized: false, closed: false, desktopId: activeDesktopId }
-              : w
-          );
+          return ws.map((w) => {
+            if (w.id !== existing.id) return w;
+            const safeRect = w.maximized ? {} : clampWindowRect(w);
+            return {
+              ...w,
+              ...safeRect,
+              zIndex: z,
+              minimized: false,
+              closed: false,
+              desktopId: activeDesktopId,
+            };
+          });
         }
         idCounter.current += 1;
         const id = `win-${idCounter.current}`;
@@ -2213,15 +2292,13 @@ export function OSProvider({ children }: { children: ReactNode }) {
         const maxY = Math.max(16, vh - height - 64);
         const x = Math.max(16, Math.min(maxX, 76 + (count % 8) * 36));
         const y = Math.max(16, Math.min(maxY, 40 + (count % 8) * 30));
+        const clamped = clampWindowRect({ x, y, width, height }, 840, 560);
         const win: WindowState = {
           id,
           appId: app.appId,
           title: app.name,
           icon: app.icon,
-          x,
-          y,
-          width,
-          height,
+          ...clamped,
           zIndex: zCounter.current,
           minimized: false,
           closed: false,
@@ -2263,7 +2340,11 @@ export function OSProvider({ children }: { children: ReactNode }) {
       zCounter.current += 1;
       const z = zCounter.current;
       setWindows((ws) =>
-        ws.map((w) => (w.id === id ? { ...w, minimized: false, closed: false, zIndex: z } : w))
+        ws.map((w) => {
+          if (w.id !== id) return w;
+          const safeRect = w.maximized ? {} : clampWindowRect(w);
+          return { ...w, ...safeRect, minimized: false, closed: false, zIndex: z };
+        })
       );
     },
     []
@@ -2278,8 +2359,8 @@ export function OSProvider({ children }: { children: ReactNode }) {
         if (w.id !== id) return w;
         if (w.maximized) {
           const fallbackRect = { x: 80, y: 50, width: 820, height: 540 };
-          const { x, y, width, height } = w.prevRect ?? fallbackRect;
-          return { ...w, maximized: false, zIndex: z, x, y, width, height, prevRect: undefined };
+          const safeRect = clampWindowRect(w.prevRect ?? fallbackRect);
+          return { ...w, maximized: false, zIndex: z, ...safeRect, prevRect: undefined };
         }
         return {
           ...w,

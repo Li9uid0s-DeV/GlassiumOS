@@ -18,7 +18,7 @@ import {
 } from '../proxyService';
 import { useOS } from '../OSContext';
 import {
-  BackendDiagnosticReport,
+  BackendDiagnosticResult,
   backendFetch,
   diagnoseBackendUrl,
   getBackendBaseUrl,
@@ -171,7 +171,7 @@ export function BrowserApp({ payload }: Props) {
   const [isLoading, setIsLoading] = useState(false);
   const [latency, setLatency] = useState(12);
   const [frameError, setFrameError] = useState(false);
-  const [proxyDiagnostic, setProxyDiagnostic] = useState<BackendDiagnosticReport | null>(null);
+  const [proxyDiagnostic, setProxyDiagnostic] = useState<BackendDiagnosticResult | null>(null);
   const [isDiagnosing, setIsDiagnosing] = useState(false);
 
   const [forceRawIframe, setForceRawIframe] = useState(true);
@@ -234,12 +234,14 @@ export function BrowserApp({ payload }: Props) {
       const report = await diagnoseBackendUrl(getBackendBaseUrl());
       setProxyDiagnostic(report);
       if (report.latencyMs) setLatency(report.latencyMs);
-      addLog(`[Diagnostic] ${report.title}: ${report.detail}`);
+      addLog(
+        `[Diagnostic] ${isJa ? report.titleJa : report.titleEn}: ${isJa ? report.detailJa : report.detailEn}`
+      );
       return report;
     } finally {
       setIsDiagnosing(false);
     }
-  }, [addLog]);
+  }, [addLog, isJa]);
 
   useEffect(() => {
     const onBackendChanged = () => {
@@ -427,7 +429,11 @@ export function BrowserApp({ payload }: Props) {
       const t0 = performance.now();
 
       let swReady = false;
-      let muxStatus = { transport: 'sw-bare' as const, endpoint: getDefaultBareUrl(), latencyMs: 12 };
+      let muxStatus: {
+        transport: 'epoxy-wisp' | 'bare-fallback' | 'sw-fallback';
+        endpoint: string;
+        latencyMs: number;
+      } = { transport: 'sw-fallback', endpoint: getDefaultBareUrl(), latencyMs: 12 };
       const bareUrl = getDefaultBareUrl();
 
       try {
@@ -439,7 +445,7 @@ export function BrowserApp({ payload }: Props) {
         ]);
         swReady = readyRes;
         muxStatus = {
-          transport: muxRes.transport as typeof muxStatus.transport,
+          transport: muxRes.transport,
           endpoint: muxRes.endpoint,
           latencyMs: muxRes.latencyMs,
         };
@@ -912,12 +918,15 @@ export function BrowserApp({ payload }: Props) {
                     {proxyDiagnostic.ok ? 'check_circle' : 'error'}
                   </span>
                   <span>
-                    {proxyDiagnostic.title} ({proxyDiagnostic.category.toUpperCase()})
+                    {isJa ? proxyDiagnostic.titleJa : proxyDiagnostic.titleEn} (
+                    {proxyDiagnostic.errorType.toUpperCase()})
                   </span>
                 </div>
-                <div className="text-[11px] opacity-85">{proxyDiagnostic.detail}</div>
+                <div className="text-[11px] opacity-85">
+                  {isJa ? proxyDiagnostic.detailJa : proxyDiagnostic.detailEn}
+                </div>
               </div>
-              <span className="font-mono text-[11px] opacity-75">{proxyDiagnostic.targetUrl}</span>
+              <span className="font-mono text-[11px] opacity-75">{proxyDiagnostic.healthUrl}</span>
             </div>
           )}
 
@@ -1449,18 +1458,26 @@ export function BrowserApp({ payload }: Props) {
                   </div>
                   <div className="max-w-lg space-y-1.5">
                     <h2 className="text-base font-bold text-white">
-                      {proxyDiagnostic ? proxyDiagnostic.title : (isJa ? 'プロキシ読み込みエラー' : 'Proxy Load Error')}
+                      {proxyDiagnostic
+                        ? isJa
+                          ? proxyDiagnostic.titleJa
+                          : proxyDiagnostic.titleEn
+                        : isJa
+                        ? 'プロキシ読み込みエラー'
+                        : 'Proxy Load Error'}
                     </h2>
                     <p className="text-xs text-white/70 leading-relaxed">
                       {proxyDiagnostic
-                        ? proxyDiagnostic.detail
+                        ? isJa
+                          ? proxyDiagnostic.detailJa
+                          : proxyDiagnostic.detailEn
                         : isJa
                         ? `${loadedUrl} の取得に失敗しました。原因を診断するか別の中継エンジンをお試しください。`
                         : `Failed to fetch ${loadedUrl}. Diagnose the cause or try another relay engine.`}
                     </p>
                     {proxyDiagnostic && (
                       <div className="text-[11px] font-mono text-white/45 pt-1">
-                        {isJa ? '原因区分' : 'Category'}: {proxyDiagnostic.category} · Target: {proxyDiagnostic.targetUrl}
+                        {isJa ? '原因区分' : 'Category'}: {proxyDiagnostic.errorType} · {proxyDiagnostic.healthUrl}
                       </div>
                     )}
                   </div>
@@ -1470,15 +1487,15 @@ export function BrowserApp({ payload }: Props) {
                       type="button"
                       onClick={() => void runBackendDiagnostics()}
                       disabled={isDiagnosing}
-                      className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-semibold cursor-pointer flex items-center gap-1.5"
+                      className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-semibold cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
                     >
                       <span className="material-symbols-rounded text-[15px]">network_check</span>
                       <span>{isDiagnosing ? (isJa ? '診断中...' : 'Diagnosing...') : (isJa ? '原因を再診断' : 'Re-diagnose')}</span>
                     </button>
                     <button
                       type="button"
-                      onClick={() => void loadProxiedWebpage(loadedUrl, 'render-relay', engine)}
-                      className="px-4 py-2 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-bold text-xs cursor-pointer"
+                      onClick={() => void loadProxiedWebpage(loadedUrl, 'wisp-mux', engine)}
+                      className="px-4 py-2 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-bold text-xs cursor-pointer whitespace-nowrap"
                     >
                       {isJa ? 'Render バックエンド中継で再試行' : 'Retry via Render Backend'}
                     </button>

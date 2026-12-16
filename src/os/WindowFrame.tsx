@@ -10,7 +10,7 @@ interface Props {
 }
 
 interface BoundaryProps {
-  appId: AppId;
+  appId: AppId | string;
   title: string;
   language: OSLanguage;
   onClose: () => void;
@@ -66,14 +66,14 @@ class WindowAppErrorBoundary extends Component<BoundaryProps, BoundaryState> {
               <button
                 type="button"
                 onClick={this.props.onClose}
-                className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-semibold transition cursor-pointer"
+                className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-semibold transition cursor-pointer whitespace-nowrap"
               >
                 {isJa ? 'ウィンドウを閉じる' : 'Close Window'}
               </button>
               <button
                 type="button"
                 onClick={() => this.setState({ hasError: false, message: '' })}
-                className="px-4 py-2 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 text-xs font-bold transition cursor-pointer"
+                className="px-4 py-2 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 text-xs font-bold transition cursor-pointer whitespace-nowrap"
               >
                 {isJa ? '再読み込み' : 'Reload'}
               </button>

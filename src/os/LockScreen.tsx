@@ -148,24 +148,63 @@ export const LockScreen: React.FC<LockScreenProps> = ({
     return DEFAULT_CUSTOM_INFO;
   });
 
-  // Sync Lock Screen weather with server-backed 5-minute /api/weather endpoint
+  // Sync Lock Screen weather with server-backed 5-minute /api/weather endpoint (with Open-Meteo direct fallback)
   useEffect(() => {
     let active = true;
-    const syncLockWeather = () => {
-      backendFetch('/api/weather?lat=35.6762&lon=139.6503&name=%E6%9D%B1%E4%BA%AC')
-        .then((r) => (r.ok ? r.json() : null))
-        .then((w) => {
-          if (!active || !w || typeof w.temp !== 'number') return;
-          setCustomInfo((prev) => ({
-            ...prev,
-            tempC: Math.round(w.temp),
-            condition: w.condition || prev.condition,
-            highC: typeof w.high === 'number' ? w.high : prev.highC,
-            lowC: typeof w.low === 'number' ? w.low : prev.lowC,
-            rainChance: w.daily?.[0]?.precipProb ?? prev.rainChance,
-          }));
-        })
-        .catch(() => {});
+    const wmoLabel = (code: number): string => {
+      if (code === 0) return '快晴';
+      if (code === 1) return '晴れ';
+      if (code === 2) return '一部曇り';
+      if (code === 3) return '曇り';
+      if (code === 45 || code === 48) return '霧';
+      if (code >= 51 && code <= 67) return '雨';
+      if (code >= 71 && code <= 86) return '雪';
+      if (code >= 95) return '雷雨';
+      return '晴れ時々曇り';
+    };
+
+    const syncLockWeather = async () => {
+      try {
+        const res = await backendFetch('/api/weather?lat=35.6762&lon=139.6503&name=%E6%9D%B1%E4%BA%AC', {
+          signal: AbortSignal.timeout(8000),
+        });
+        if (res.ok) {
+          const w = await res.json();
+          if (active && w && typeof w.temp === 'number') {
+            setCustomInfo((prev) => ({
+              ...prev,
+              tempC: Math.round(w.temp),
+              condition: w.condition || prev.condition,
+              highC: typeof w.high === 'number' ? w.high : prev.highC,
+              lowC: typeof w.low === 'number' ? w.low : prev.lowC,
+              rainChance: w.daily?.[0]?.precipProb ?? prev.rainChance,
+            }));
+            return;
+          }
+        }
+      } catch {
+        // fall through to direct Open-Meteo fallback
+      }
+
+      try {
+        const directRes = await fetch(
+          'https://api.open-meteo.com/v1/forecast?latitude=35.6762&longitude=139.6503&current=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=1',
+          { signal: AbortSignal.timeout(6000) }
+        );
+        if (!directRes.ok || !active) return;
+        const d = await directRes.json();
+        if (!active || typeof d?.current?.temperature_2m !== 'number') return;
+        setCustomInfo((prev) => ({
+          ...prev,
+          tempC: Math.round(d.current.temperature_2m),
+          condition: wmoLabel(Number(d.current.weather_code ?? 1)),
+          highC: typeof d.daily?.temperature_2m_max?.[0] === 'number' ? Math.round(d.daily.temperature_2m_max[0]) : prev.highC,
+          lowC: typeof d.daily?.temperature_2m_min?.[0] === 'number' ? Math.round(d.daily.temperature_2m_min[0]) : prev.lowC,
+          rainChance: typeof d.daily?.precipitation_probability_max?.[0] === 'number' ? Math.round(d.daily.precipitation_probability_max[0]) : prev.rainChance,
+        }));
+      } catch {
+        // keep cached info silently
+      }
     };
     syncLockWeather();
     const interval = setInterval(syncLockWeather, 5 * 60 * 1000);

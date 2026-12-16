@@ -48,41 +48,56 @@ import { DesktopOverlaySuite } from './DesktopOverlaySuite';
 import { Glassium6MaterialLightOverlay } from './Glassium6BetaOverlay';
 import { auth, db, doc, getDoc, onAuthStateChanged } from './firebaseService';
 
-const BrowserApp = lazy(() => import('./apps/Browser').then((m) => ({ default: m.BrowserApp })));
-const SettingsApp = lazy(() => import('./apps/Settings').then((m) => ({ default: m.SettingsApp })));
-const GameApp = lazy(() => import('./apps/Game').then((m) => ({ default: m.GameApp })));
-const SynthVisualizerApp = lazy(() =>
+// Automatic one-shot retry for dynamic chunks so transient network/SW hiccups never break app launch
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function lazyWithRetry<T extends React.ComponentType<any>>(
+  factory: () => Promise<{ default: T }>
+) {
+  return lazy(async () => {
+    try {
+      return await factory();
+    } catch {
+      await new Promise((r) => setTimeout(r, 350));
+      return await factory();
+    }
+  });
+}
+
+const BrowserApp = lazyWithRetry(() => import('./apps/Browser').then((m) => ({ default: m.BrowserApp })));
+const SettingsApp = lazyWithRetry(() => import('./apps/Settings').then((m) => ({ default: m.SettingsApp })));
+const GameApp = lazyWithRetry(() => import('./apps/Game').then((m) => ({ default: m.GameApp })));
+const SynthVisualizerApp = lazyWithRetry(() =>
   import('./apps/SynthVisualizer').then((m) => ({ default: m.SynthVisualizerApp }))
 );
-const EntertainmentApp = lazy(() =>
+const EntertainmentApp = lazyWithRetry(() =>
   import('./apps/Entertainment').then((m) => ({ default: m.EntertainmentApp }))
 );
-const GlassiumStudioApp = lazy(() =>
+const GlassiumStudioApp = lazyWithRetry(() =>
   import('./apps/GlassiumStudio').then((m) => ({ default: m.GlassiumStudioApp }))
 );
-const RetroCadeApp = lazy(() =>
+const RetroCadeApp = lazyWithRetry(() =>
   import('./apps/RetroCade').then((m) => ({ default: m.RetroCadeApp }))
 );
-const GlassiumSonicStudio = lazy(() =>
+const GlassiumSonicStudio = lazyWithRetry(() =>
   import('./apps/GlassiumOfficeSuite').then((m) => ({ default: m.GlassiumSonicStudio }))
 );
-const GlassiumSheetApp = lazy(() =>
+const GlassiumSheetApp = lazyWithRetry(() =>
   import('./apps/GlassiumOfficeSuite').then((m) => ({ default: m.GlassiumSheetApp }))
 );
-const GlassiumStageApp = lazy(() =>
+const GlassiumStageApp = lazyWithRetry(() =>
   import('./apps/GlassiumOfficeSuite').then((m) => ({ default: m.GlassiumStageApp }))
 );
-const GlassiumNoteApp = lazy(() =>
+const GlassiumNoteApp = lazyWithRetry(() =>
   import('./apps/GlassiumOfficeSuite').then((m) => ({ default: m.GlassiumNoteApp }))
 );
-const GlassiumTsxRunnerApp = lazy(() =>
+const GlassiumTsxRunnerApp = lazyWithRetry(() =>
   import('./apps/GlassiumOfficeSuite').then((m) => ({ default: m.GlassiumTsxRunnerApp }))
 );
-const GarageBandApp = lazy(() =>
+const GarageBandApp = lazyWithRetry(() =>
   import('./apps/GarageBand').then((m) => ({ default: m.GarageBandApp }))
 );
-const GlassiumChatApp = lazy(() => import('./apps/GlassiumChat'));
-const GlassbloxApp = lazy(() =>
+const GlassiumChatApp = lazyWithRetry(() => import('./apps/GlassiumChat'));
+const GlassbloxApp = lazyWithRetry(() =>
   import('./apps/Glassblox').then((m) => ({ default: m.GlassbloxApp }))
 );
 
@@ -175,15 +190,17 @@ function renderApp(appId: string, payload?: unknown) {
 
 class WindowErrorBoundary extends Component<
   { children: ReactNode; appTitle?: string; language?: OSLanguage },
-  { hasError: boolean; errorMsg: string }
+  { hasError: boolean; errorMsg: string; isChunkError: boolean }
 > {
   constructor(props: { children: ReactNode; appTitle?: string; language?: OSLanguage }) {
     super(props);
-    this.state = { hasError: false, errorMsg: '' };
+    this.state = { hasError: false, errorMsg: '', isChunkError: false };
   }
 
   static getDerivedStateFromError(error: Error) {
-    return { hasError: true, errorMsg: error?.message || 'Unexpected application error' };
+    const msg = error?.message || 'Unexpected application error';
+    const isChunkError = /dynamically imported module|loading chunk|failed to fetch|importing a module/i.test(msg);
+    return { hasError: true, errorMsg: msg, isChunkError };
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {
@@ -194,22 +211,34 @@ class WindowErrorBoundary extends Component<
     if (this.state.hasError) {
       const isJa = this.props.language === 'ja';
       return (
-        <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-zinc-950/90 p-6 text-center text-white">
-          <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-rose-500/15 text-rose-400">
+        <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-slate-950/92 p-6 text-center text-white">
+          <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-rose-500/15 border border-rose-400/25 text-rose-400">
             <Icon name="XCircle" size={22} />
           </div>
           <div className="text-sm font-semibold">
             {isJa
-              ? `${this.props.appTitle || 'アプリ'}で問題が発生しました`
+              ? `${this.props.appTitle || 'アプリ'}の読み込み中に問題が発生しました`
               : `${this.props.appTitle || 'Application'} encountered an issue`}
           </div>
-          <div className="max-w-md text-xs text-white/50">{this.state.errorMsg}</div>
-          <button
-            onClick={() => this.setState({ hasError: false, errorMsg: '' })}
-            className="mt-1 rounded-lg bg-white/10 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-white/15 transition"
-          >
-            {isJa ? 'アプリを再読み込み' : 'Reload App'}
-          </button>
+          <div className="max-w-md text-xs text-white/55 break-words">{this.state.errorMsg}</div>
+          <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
+            <button
+              type="button"
+              onClick={() => this.setState({ hasError: false, errorMsg: '', isChunkError: false })}
+              className="rounded-xl bg-white/12 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-white/20 transition cursor-pointer whitespace-nowrap"
+            >
+              {isJa ? 'アプリを再試行' : 'Retry App'}
+            </button>
+            {this.state.isChunkError && (
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="rounded-xl bg-cyan-400 px-3.5 py-1.5 text-xs font-bold text-slate-950 hover:bg-cyan-300 transition cursor-pointer whitespace-nowrap"
+              >
+                {isJa ? 'OSを再読み込み' : 'Reload OS'}
+              </button>
+            )}
+          </div>
         </div>
       );
     }
@@ -659,7 +688,8 @@ export function Desktop() {
     (w) => !w.desktopId || w.desktopId === activeDesktopId
   );
 
-  const handleAppClick = (appId: string) => {
+  const handleAppClick = (rawAppId: string) => {
+    const appId = rawAppId === 'sysmon' ? 'taskmanager' : rawAppId;
     if (appId === 'recycle') {
       openApp('explorer', { payload: { folderPath: ['Recycle Bin'] } });
       return;
@@ -696,16 +726,25 @@ export function Desktop() {
     setSelectedIconId(appId);
     setContextMenu(null);
 
+    const activePointerId = e.pointerId;
+    const dragThreshold = e.pointerType === 'touch' ? 14 : 9;
     const startClientX = e.clientX;
     const startClientY = e.clientY;
     let moved = false;
     let latestX = initialX;
     let latestY = initialY;
 
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+    };
+
     const onMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== activePointerId) return;
       const dx = ev.clientX - startClientX;
       const dy = ev.clientY - startClientY;
-      if (!moved && Math.hypot(dx, dy) > 6) {
+      if (!moved && Math.hypot(dx, dy) > dragThreshold) {
         moved = true;
       }
       if (moved) {
@@ -717,10 +756,9 @@ export function Desktop() {
       }
     };
 
-    const onUp = () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      window.removeEventListener('pointercancel', onUp);
+    const onUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== activePointerId) return;
+      cleanup();
       setDraggingIcon(null);
       if (moved) {
         updateDesktopIconPosition(appId, latestX, latestY);
@@ -729,9 +767,15 @@ export function Desktop() {
       }
     };
 
+    const onCancel = (ev: PointerEvent) => {
+      if (ev.pointerId !== activePointerId) return;
+      cleanup();
+      setDraggingIcon(null);
+    };
+
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
-    window.addEventListener('pointercancel', onUp);
+    window.addEventListener('pointercancel', onCancel);
   };
 
   const handleNotePointerDown = (
@@ -881,8 +925,8 @@ export function Desktop() {
       onContextMenu={(e) => {
         if ((e.target as HTMLElement).closest('.liquid-glass-window')) return;
         e.preventDefault();
-        const x = Math.min(e.clientX, window.innerWidth - 240);
-        const y = Math.min(e.clientY, window.innerHeight - 280);
+        const x = Math.max(8, Math.min(e.clientX, window.innerWidth - 252));
+        const y = Math.max(8, Math.min(e.clientY, window.innerHeight - 360));
         setContextMenu({ x, y });
       }}
     >
@@ -1675,6 +1719,12 @@ export function Desktop() {
                   key={item.id}
                   type="button"
                   onPointerDown={(e) => handleIconPointerDown(e, item.id, savedPos.x, savedPos.y)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      handleAppClick(item.id);
+                    }
+                  }}
                   style={{
                     position: 'absolute',
                     left: x,
@@ -1684,7 +1734,7 @@ export function Desktop() {
                     zIndex: isDraggingThis ? 50 : isSelected ? 20 : 10,
                     touchAction: 'none',
                   }}
-                  className={`pointer-events-auto flex flex-col items-center justify-start pt-1.5 gap-1 pb-1 px-1 rounded-xl cursor-grab active:cursor-grabbing transition-[background-color,box-shadow,transform] duration-150 group ${
+                  className={`pointer-events-auto flex flex-col items-center justify-start pt-1.5 gap-1 pb-1 px-1 rounded-xl cursor-pointer active:cursor-grabbing transition-[background-color,box-shadow,transform] duration-150 group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400/75 ${
                     isDraggingThis
                       ? useDarkDesktopText
                         ? 'bg-white/85 backdrop-blur-md shadow-lg scale-105 ring-1 ring-slate-900/30'
@@ -1692,7 +1742,7 @@ export function Desktop() {
                       : isSelected
                       ? useDarkDesktopText
                         ? 'bg-slate-900/15 backdrop-blur-sm ring-1 ring-slate-900/35'
-                        : 'bg-white/15 backdrop-blur-sm ring-1 ring-white/35'
+                        : 'bg-white/16 backdrop-blur-sm ring-1 ring-white/35 shadow-sm'
                       : useDarkDesktopText
                       ? 'hover:bg-slate-900/10'
                       : 'hover:bg-white/10'
@@ -1710,12 +1760,14 @@ export function Desktop() {
                     <Icon name={item.icon || item.id} size={iconPreset.iconPx} />
                   </div>
                   <span
-                    className={`${iconPreset.fontClass} text-center line-clamp-2 break-words max-w-full px-1.5 py-0.5 rounded-md leading-tight select-none pointer-events-none transition-colors duration-150 ${
+                    className={`${iconPreset.fontClass} text-center line-clamp-2 break-words max-w-full px-1 py-0.5 rounded-md leading-tight select-none pointer-events-none transition-colors duration-150 ${
                       useDarkDesktopText
-                        ? 'text-slate-900 font-semibold bg-white/55 backdrop-blur-xs drop-shadow-[0_1px_2px_rgba(255,255,255,0.95)]'
+                        ? 'text-slate-900 font-semibold bg-white/55 backdrop-blur-xs drop-shadow-[0_1px_1px_rgba(255,255,255,0.9)]'
                         : (shellMode as string) === 'xp'
-                        ? 'text-white font-bold bg-black/35 drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]'
-                        : 'text-white/95 font-medium bg-black/25 group-hover:text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]'
+                        ? 'text-white font-bold drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]'
+                        : isSelected
+                        ? 'text-white font-semibold bg-slate-950/35 drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]'
+                        : 'text-white/95 font-medium group-hover:text-white group-hover:bg-slate-950/25 [text-shadow:0_1px_3px_rgba(0,0,0,0.88),0_0_8px_rgba(0,0,0,0.45)]'
                     }`}
                   >
                     {item.label}
@@ -2099,25 +2151,47 @@ export function Desktop() {
          ======================================================== */}
       {mountedWindows.map((win) => {
         const localizedTitle = getLocalizedAppTitle(win.appId, language, win.title);
+        const isLightTheme = theme === 'light';
         return (
           <WindowErrorBoundary key={win.id} appTitle={localizedTitle} language={language}>
             <WindowFrame
               win={win}
               isHidden={Boolean(win.closed || win.minimized || ((win.desktopId || 'desk-1') !== activeDesktopId))}
             >
-              <WindowErrorBoundary key={`${win.id}-${win.appId}`} appTitle={localizedTitle} language={language}>
-                <Suspense
-                  fallback={
-                    <div className="flex h-full w-full items-center justify-center bg-slate-950/60 text-xs text-white/60">
-                      {isJa ? '読み込み中...' : 'Loading...'}
+              <Suspense
+                fallback={
+                  <div
+                    className={`flex h-full w-full flex-col gap-4 p-6 ${
+                      isLightTheme ? 'bg-slate-50/90 text-slate-700' : 'bg-slate-950/75 text-white/70'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3">
+                      <div
+                        className={`h-9 w-9 rounded-xl flex items-center justify-center shrink-0 ${
+                          isLightTheme ? 'bg-slate-200/90' : 'bg-white/10'
+                        }`}
+                      >
+                        <Icon name={win.icon || win.appId} size={18} />
+                      </div>
+                      <div className="space-y-1.5 flex-1 max-w-xs">
+                        <div className={`h-3 w-36 rounded-md animate-pulse ${isLightTheme ? 'bg-slate-200' : 'bg-white/12'}`} />
+                        <div className={`h-2.5 w-24 rounded-md animate-pulse ${isLightTheme ? 'bg-slate-200/80' : 'bg-white/8'}`} />
+                      </div>
+                      <span className="text-[11px] opacity-60 whitespace-nowrap">
+                        {isJa ? '読み込み中...' : 'Loading...'}
+                      </span>
                     </div>
-                  }
-                >
-                  {win.appId && (['terminal','notepad','markdown','diff','wordcount','explorer','browser','settings','game','minesweeper','tictactoe','memory','typing','sudoku','appstore','calculator','unitconverter','bmi','expense','taskmanager','sysmon','sysinfo','calendar','kanban','habit','whiteboard','synth','drumpad','tuner','entertainment','weather','clock','pomodoro','worldclock','ai','studio','jsonformat','regex','base64','morse','passgen','retrocade','sonicstudio','glassexcel','glassppt','glassnote','tsxrunner','garageband','chat','glassblox'].includes(win.appId) || renderExtraApp(win.appId))
-                    ? renderApp(win.appId, win.payload)
-                    : <CustomAppView payload={win.payload as { url?: string; isCustomApp?: boolean; appInfo?: { url?: string; name?: string } }} language={language} />}
-                </Suspense>
-              </WindowErrorBoundary>
+                    <div className="grid grid-cols-3 gap-3 flex-1 min-h-0">
+                      <div className={`rounded-2xl animate-pulse ${isLightTheme ? 'bg-slate-200/75' : 'bg-white/[0.06]'}`} />
+                      <div className={`col-span-2 rounded-2xl animate-pulse ${isLightTheme ? 'bg-slate-200/60' : 'bg-white/[0.05]'}`} />
+                    </div>
+                  </div>
+                }
+              >
+                {win.appId && (['terminal','notepad','markdown','diff','wordcount','explorer','browser','settings','game','minesweeper','tictactoe','memory','typing','sudoku','appstore','calculator','unitconverter','bmi','expense','taskmanager','sysmon','sysinfo','calendar','kanban','habit','whiteboard','synth','drumpad','tuner','entertainment','weather','clock','pomodoro','worldclock','ai','studio','jsonformat','regex','base64','morse','passgen','retrocade','sonicstudio','glassexcel','glassppt','glassnote','tsxrunner','garageband','chat','glassblox'].includes(win.appId) || renderExtraApp(win.appId))
+                  ? renderApp(win.appId, win.payload)
+                  : <CustomAppView payload={win.payload as { url?: string; isCustomApp?: boolean; appInfo?: { url?: string; name?: string } }} language={language} />}
+              </Suspense>
             </WindowFrame>
           </WindowErrorBoundary>
         );

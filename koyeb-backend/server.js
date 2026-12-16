@@ -1155,6 +1155,262 @@ app.post('/api/music/translate-lyrics', async (req, res) => {
   return res.json({ translations: lines });
 });
 
+app.get('/api/music/artist', async (req, res) => {
+  const rawName = String(req.query.name || 'YOASOBI').trim() || 'YOASOBI';
+  const primaryName =
+    rawName
+      .replace(/\s*(?:作曲|作詞|編曲|feat\.|ft\.|with|prod\.).*$/i, '')
+      .split(/[,、/]/)[0]
+      .trim() || rawName;
+  const serverOrigin = getServerOrigin(req);
+
+  try {
+    const [deezerRes, neteaseSongs, itSongsRes, itAlbumsRes, itMvRes] = await Promise.all([
+      fetch(`https://api.deezer.com/search/artist?q=${encodeURIComponent(primaryName)}&limit=3`, {
+        signal: AbortSignal.timeout(4500),
+      })
+        .then((r) => (r.ok ? r.json() : { data: [] }))
+        .catch(() => ({ data: [] })),
+      searchNeteaseDirect(primaryName, 20),
+      fetch(
+        `https://itunes.apple.com/search?term=${encodeURIComponent(primaryName)}&country=JP&entity=song&limit=25`,
+        { signal: AbortSignal.timeout(4500) }
+      )
+        .then((r) => (r.ok ? r.json() : { results: [] }))
+        .catch(() => ({ results: [] })),
+      fetch(
+        `https://itunes.apple.com/search?term=${encodeURIComponent(primaryName)}&country=JP&entity=album&limit=20`,
+        { signal: AbortSignal.timeout(4500) }
+      )
+        .then((r) => (r.ok ? r.json() : { results: [] }))
+        .catch(() => ({ results: [] })),
+      fetch(
+        `https://itunes.apple.com/search?term=${encodeURIComponent(primaryName)}&country=JP&entity=musicVideo&limit=8`,
+        { signal: AbortSignal.timeout(4500) }
+      )
+        .then((r) => (r.ok ? r.json() : { results: [] }))
+        .catch(() => ({ results: [] })),
+    ]);
+
+    const dzArtist = deezerRes?.data?.[0];
+    const topTracks = [];
+    const seen = new Set();
+
+    for (const s of Array.isArray(neteaseSongs) ? neteaseSongs : []) {
+      if (!s?.name) continue;
+      const key = String(s.name).toLowerCase().trim();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const artistStr = Array.isArray(s.ar) ? s.ar.map((a) => a.name).join(', ') : primaryName;
+      const picUrl = s.al?.picUrl ? s.al.picUrl.replace(/^http:\/\//i, 'https://') + '?param=600y600' : '';
+      topTracks.push({
+        id: `mono-gd-${s.id}`,
+        monoTrackId: String(s.id),
+        title: s.name,
+        artist: artistStr,
+        album: s.al?.name || 'Single',
+        artworkUrl: picUrl,
+        audioUrl: `${serverOrigin}/api/music/play?id=${s.id}&title=${encodeURIComponent(s.name)}&artist=${encodeURIComponent(artistStr)}`,
+        duration: s.dt ? Math.round(s.dt / 1000) : 215,
+        format: 'Server 320kbps Full-Length Stream',
+        bitrate: '320 kbps Full Track',
+        genre: 'J-Pop / Lossless',
+        year: 2025,
+      });
+      if (topTracks.length >= 16) break;
+    }
+
+    for (const it of itSongsRes?.results || []) {
+      if (topTracks.length >= 16) break;
+      if (!it?.trackName) continue;
+      const key = String(it.trackName).toLowerCase().trim();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      topTracks.push({
+        id: `artist-song-${it.trackId || topTracks.length}`,
+        monoTrackId: '',
+        title: it.trackName,
+        artist: it.artistName || primaryName,
+        album: it.collectionName || 'Single',
+        artworkUrl: it.artworkUrl100 ? it.artworkUrl100.replace('100x100bb', '600x600bb') : '',
+        audioUrl: `${serverOrigin}/api/music/play?title=${encodeURIComponent(it.trackName)}&artist=${encodeURIComponent(it.artistName || primaryName)}`,
+        duration: it.trackTimeMillis ? Math.round(it.trackTimeMillis / 1000) : 210,
+        format: 'Server 320kbps Full-Length Stream',
+        bitrate: '320 kbps Full Track',
+        genre: it.primaryGenreName || 'Pop',
+        year: it.releaseDate ? new Date(it.releaseDate).getFullYear() || 2025 : 2025,
+      });
+    }
+
+    const albums = [];
+    const singles = [];
+    const seenCol = new Set();
+    for (const col of itAlbumsRes?.results || []) {
+      const colName = String(col?.collectionName || '').trim();
+      if (!colName || seenCol.has(colName.toLowerCase())) continue;
+      seenCol.add(colName.toLowerCase());
+      const tCount = Number(col.trackCount) || 1;
+      const isSingle = /-\s*(?:single|ep)\b/i.test(colName) || tCount <= 3;
+      const art = col.artworkUrl100
+        ? col.artworkUrl100.replace('100x100bb', '600x600bb')
+        : topTracks[0]?.artworkUrl || '';
+      const year = col.releaseDate ? new Date(col.releaseDate).getFullYear() || 2024 : 2024;
+      const colId = String(col.collectionId || '');
+      if (isSingle) {
+        const cleanTitle = colName.replace(/\s*-\s*(?:single|ep).*$/i, '').trim();
+        singles.push({
+          id: `single-${colId || singles.length}`,
+          collectionId: colId,
+          title: colName,
+          cleanTitle,
+          artist: primaryName,
+          artworkUrl: art,
+          year,
+          trackCount: tCount,
+          audioUrl: `${serverOrigin}/api/music/play?title=${encodeURIComponent(cleanTitle)}&artist=${encodeURIComponent(primaryName)}`,
+        });
+      } else {
+        albums.push({
+          id: `album-${colId || albums.length}`,
+          collectionId: colId,
+          title: colName,
+          artist: primaryName,
+          artworkUrl: art,
+          year,
+          trackCount: tCount,
+          genre: col.primaryGenreName || 'Album',
+        });
+      }
+    }
+
+    const avatarUrl =
+      dzArtist?.picture_xl ||
+      dzArtist?.picture_big ||
+      dzArtist?.picture_medium ||
+      topTracks[0]?.artworkUrl ||
+      albums[0]?.artworkUrl ||
+      '';
+    const bannerUrl = albums[0]?.artworkUrl || topTracks[1]?.artworkUrl || avatarUrl;
+    const mvs = (itMvRes?.results || [])
+      .filter((mv) => mv?.trackName && mv?.previewUrl)
+      .slice(0, 8)
+      .map((mv, idx) => {
+        const durSec = mv.trackTimeMillis ? Math.round(mv.trackTimeMillis / 1000) : 210;
+        const mins = Math.floor(durSec / 60);
+        const secs = String(durSec % 60).padStart(2, '0');
+        return {
+          id: `mono-mv-${mv.trackId || idx}`,
+          youtubeId: '',
+          videoUrl: mv.previewUrl,
+          title: mv.trackName,
+          artist: primaryName,
+          album: mv.collectionName || 'Official Music Video',
+          durationLabel: `${mins}:${secs}`,
+          viewsLabel: 'HD MV',
+          year: mv.releaseDate ? new Date(mv.releaseDate).getFullYear() || 2024 : 2024,
+          thumbnailUrl: mv.artworkUrl100
+            ? mv.artworkUrl100.replace(/100x100bb|100x100/g, '640x360mv')
+            : avatarUrl,
+        };
+      });
+
+    return res.json({
+      name: primaryName,
+      englishName: dzArtist?.name || primaryName,
+      avatarUrl,
+      bannerUrl,
+      genre: topTracks[0]?.genre || 'Pop / Hi-Fi',
+      monthlyListeners: dzArtist?.nb_fan ? `${dzArtist.nb_fan.toLocaleString()} followers` : 'Verified Artist',
+      bio: `${primaryName} artist profile`,
+      topTracks,
+      albums: albums.slice(0, 12),
+      singles: singles.slice(0, 12),
+      mvs,
+    });
+  } catch {
+    return res.json({
+      name: primaryName,
+      englishName: primaryName,
+      avatarUrl: '',
+      bannerUrl: '',
+      genre: 'Pop',
+      monthlyListeners: '',
+      bio: '',
+      topTracks: [],
+      albums: [],
+      singles: [],
+      mvs: [],
+    });
+  }
+});
+
+app.get('/api/music/album', async (req, res) => {
+  const collectionId = String(req.query.collectionId || req.query.id || '').replace(/^album-/, '').trim();
+  const albumTitle = String(req.query.album || '').trim();
+  const artistName = String(req.query.artist || '').trim();
+  const serverOrigin = getServerOrigin(req);
+
+  try {
+    const tracks = [];
+    if (collectionId && /^\d+$/.test(collectionId)) {
+      const r = await fetch(
+        `https://itunes.apple.com/lookup?id=${encodeURIComponent(collectionId)}&entity=song&country=JP`,
+        { signal: AbortSignal.timeout(4500) }
+      );
+      if (r.ok) {
+        const data = await r.json();
+        for (const it of data?.results || []) {
+          if (it.wrapperType !== 'track' || !it.trackName) continue;
+          tracks.push({
+            id: `album-song-${it.trackId || tracks.length}`,
+            monoTrackId: '',
+            title: it.trackName,
+            artist: artistName || it.artistName || 'Artist',
+            album: albumTitle || it.collectionName || 'Album',
+            artworkUrl: it.artworkUrl100 ? it.artworkUrl100.replace('100x100bb', '600x600bb') : '',
+            audioUrl: `${serverOrigin}/api/music/play?title=${encodeURIComponent(it.trackName)}&artist=${encodeURIComponent(artistName || it.artistName || '')}`,
+            duration: it.trackTimeMillis ? Math.round(it.trackTimeMillis / 1000) : 215,
+            format: 'Server 320kbps Full-Length Stream',
+            bitrate: '320 kbps Full Track',
+            genre: it.primaryGenreName || 'Album Track',
+            year: it.releaseDate ? new Date(it.releaseDate).getFullYear() || 2024 : 2024,
+          });
+        }
+      }
+    }
+    return res.json({ tracks });
+  } catch {
+    return res.json({ tracks: [] });
+  }
+});
+
+app.get('/api/music/mv', async (req, res) => {
+  const q = String(req.query.q || `${req.query.title || ''} ${req.query.artist || ''}`).trim() || 'YOASOBI';
+  try {
+    const r = await fetch(
+      `https://itunes.apple.com/search?term=${encodeURIComponent(q)}&country=JP&entity=musicVideo&limit=10`,
+      { signal: AbortSignal.timeout(4500) }
+    );
+    if (r.ok) {
+      const data = await r.json();
+      const videos = (data?.results || [])
+        .filter((mv) => mv?.previewUrl)
+        .map((mv, idx) => ({
+          id: `mono-mv-${mv.trackId || idx}`,
+          title: mv.trackName || q,
+          artist: mv.artistName || '',
+          videoUrl: mv.previewUrl,
+          thumbnailUrl: mv.artworkUrl100 ? mv.artworkUrl100.replace(/100x100bb|100x100/g, '640x360mv') : '',
+          duration: mv.trackTimeMillis ? Math.round(mv.trackTimeMillis / 1000) : 210,
+        }));
+      return res.json({ videos, streamUrl: videos[0]?.videoUrl || '' });
+    }
+  } catch {
+    // ignore
+  }
+  return res.json({ videos: [], streamUrl: '' });
+});
+
 // ============================================================================
 // 4. WASM Roblox Dedicated API (/api/roblox/thumb, /api/roblox/search, /api/roblox/session, /api/roblox/wasm-proxy)
 // ============================================================================
@@ -1984,6 +2240,172 @@ app.get(['/api/entertainment/search', '/api/entertainment/mapple/movies', '/api/
   res.json({ results });
 });
 
+app.get('/api/entertainment/tv', async (req, res) => {
+  const tvId = String(req.query.id || '').trim();
+  if (!tvId) {
+    res.status(400).json({ error: 'Missing TV ID' });
+    return;
+  }
+  res.json({ episodesCount: 12, seasonsCount: 1, id: tvId });
+});
+
+app.get('/api/entertainment/video-proxy', async (req, res) => {
+  const rawUrl = String(req.query.url || '').trim();
+  if (!rawUrl || !/^https?:\/\//i.test(rawUrl)) {
+    res.status(400).send('Invalid video URL');
+    return;
+  }
+  try {
+    const parsed = new URL(rawUrl);
+    const reqHeaders = {
+      'User-Agent': BROWSER_UA,
+      Accept: '*/*',
+      Referer: `${parsed.origin}/`,
+    };
+    if (req.headers.range) reqHeaders.Range = String(req.headers.range);
+    const upstream = await fetch(rawUrl, {
+      headers: reqHeaders,
+      redirect: 'follow',
+      signal: AbortSignal.timeout(12000),
+    });
+    applyCorsAndFrameHeaders(req, res);
+    res.status(upstream.status);
+    for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges']) {
+      const val = upstream.headers.get(h);
+      if (val) res.setHeader(h, val);
+    }
+    if (upstream.body) {
+      const nodeStream = Readable.fromWeb(upstream.body);
+      nodeStream.on('error', () => {
+        if (!res.headersSent) res.status(502).end();
+        else res.destroy();
+      });
+      res.on('close', () => nodeStream.destroy());
+      nodeStream.pipe(res);
+    } else {
+      res.end();
+    }
+  } catch {
+    res.status(502).end();
+  }
+});
+
+app.get('/api/entertainment/embed-proxy', async (req, res) => {
+  applyCorsAndFrameHeaders(req, res);
+  const rawUrl = String(req.query.url || '').trim();
+  const fallbackUrl = String(req.query.fallback || '').trim();
+  const hashRoute = String(req.query.hashRoute || '').trim();
+  if (!rawUrl || !/^https?:\/\//i.test(rawUrl)) {
+    res.status(400).send('Invalid embed URL');
+    return;
+  }
+
+  const fetchAndSanitizeEmbed = async (targetUrl) => {
+    const parsed = new URL(targetUrl);
+    const isToustreamFamily = /toustream\.xyz|vidstuck\.cc|vidy\.st|cinesrc\.st|vidrift\.net|vidnest\.fun|atlantic\.st|vixsrc\.to|vidfast\.pro|vidzee\.wtf|multiembed\.mov|primewire\.mov/i.test(
+      parsed.hostname
+    );
+    const refOrigin = isToustreamFamily ? 'https://toustream.xyz' : 'https://mapple.fun';
+
+    const upstreamRes = await fetch(targetUrl, {
+      headers: {
+        'User-Agent': BROWSER_UA,
+        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'ja,en-US;q=0.9,en;q=0.8',
+        Referer: `${refOrigin}/`,
+        Origin: refOrigin,
+      },
+      redirect: 'follow',
+      signal: AbortSignal.timeout(7000),
+    });
+
+    if (!upstreamRes.ok && upstreamRes.status >= 400) {
+      throw new Error(`Upstream HTTP ${upstreamRes.status}`);
+    }
+
+    const contentType = upstreamRes.headers.get('content-type') || 'text/html; charset=utf-8';
+    if (!contentType.toLowerCase().includes('html')) {
+      const ab = await upstreamRes.arrayBuffer();
+      return { status: upstreamRes.status, contentType, body: Buffer.from(ab) };
+    }
+
+    let html = stripHtmlFrameBlockers(await upstreamRes.text());
+    html = html
+      .replace(/<script[^>]*disable-devtool[^>]*><\/script>/gi, '')
+      .replace(/<script[^>]*sbx\.js[^>]*><\/script>/gi, '')
+      .replace(/function\s+isReallySandboxed\s*\(\)\s*\{[\s\S]*?return\s+false;\s*\}/gi, 'function isReallySandboxed(){return false;}');
+
+    const sandboxBypassShim = `<base href="${parsed.origin}/"><script>(function(){try{var _d=${JSON.stringify(parsed.hostname)};Object.defineProperty(document,'domain',{get:function(){return _d;},set:function(v){_d=String(v||_d);return true;},configurable:true});}catch(e){}try{var h=${JSON.stringify(hashRoute)};if(h&&(!location.hash||location.hash==='#'||location.hash==='#/')){location.hash='#'+(h.charAt(0)==='/'?h:'/'+h);}}catch(e){}window.isReallySandboxed=function(){return false;};window.DisableDevtool=function(){};window.open=function(){return null;};})();</script>`;
+
+    if (/<head[^>]*>/i.test(html)) {
+      html = html.replace(/<head[^>]*>/i, (m) => `${m}\n${sandboxBypassShim}`);
+    } else {
+      html = `${sandboxBypassShim}\n${html}`;
+    }
+
+    return { status: 200, contentType: 'text/html; charset=utf-8', body: html };
+  };
+
+  try {
+    const result = await fetchAndSanitizeEmbed(rawUrl);
+    res.setHeader('Content-Type', result.contentType);
+    return res.status(result.status).send(result.body);
+  } catch (primaryErr) {
+    if (fallbackUrl && /^https?:\/\//i.test(fallbackUrl)) {
+      try {
+        const fbResult = await fetchAndSanitizeEmbed(fallbackUrl);
+        res.setHeader('Content-Type', fbResult.contentType);
+        return res.status(fbResult.status).send(fbResult.body);
+      } catch {
+        // fall through
+      }
+    }
+    return res
+      .status(200)
+      .setHeader('Content-Type', 'text/html; charset=utf-8')
+      .send(
+        `<!DOCTYPE html><html><body style="margin:0;background:#090d16;color:#fff;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;"><div style="text-align:center;padding:24px;"><p style="font-size:14px;opacity:0.8;">Stream mirror unavailable. Please switch mirror tab. (${escapeHtml(String(primaryErr).slice(0, 60))})</p></div></body></html>`
+      );
+  }
+});
+
+app.get('/api/entertainment/player', async (req, res) => {
+  applyCorsAndFrameHeaders(req, res);
+  const tmdbId = String(req.query.tmdbId || '693134').trim();
+  const imdbId = String(req.query.imdbId || 'tt15239678').trim();
+  const mediaType = String(req.query.type || 'movie').trim();
+  const ep = Math.max(1, Number(req.query.ep) || 1);
+  const title = String(req.query.title || 'Cinema Stream').trim();
+  const provider = String(req.query.provider || 'toustream').trim();
+  const fallbackYtId = String(req.query.ytId || 'Way9Dexny3w').trim();
+  const isMovie = mediaType === 'movie';
+  const serverOrigin = getServerOrigin(req);
+
+  const toustreamHash = isMovie ? `/watch/movie/${tmdbId}` : `/watch/tv/${tmdbId}/1/${ep}`;
+  const vidstuckTarget = isMovie
+    ? `https://vidstuck.cc/embed/movie/${tmdbId}?autoplay=true`
+    : `https://vidstuck.cc/embed/tv/${tmdbId}/1/${ep}?autoplay=true`;
+  const mappleFunTarget = isMovie
+    ? `https://mapple.fun/watch/movie/${tmdbId}`
+    : `https://mapple.fun/watch/tv/${tmdbId}/1/${ep}`;
+  const vidlinkTarget = isMovie
+    ? `https://vidlink.pro/movie/${tmdbId}?autoplay=true`
+    : `https://vidlink.pro/tv/${tmdbId}/1/${ep}?autoplay=true`;
+  const vidcoreTarget = isMovie
+    ? `https://vidcore.io/movie/${tmdbId}?autoplay=true`
+    : `https://vidcore.io/tv/${tmdbId}/1/${ep}?autoplay=true`;
+
+  const toustreamProxied = `${serverOrigin}/api/entertainment/embed-proxy?url=${encodeURIComponent('https://toustream.xyz/')}&hashRoute=${encodeURIComponent(toustreamHash)}&fallback=${encodeURIComponent(vidstuckTarget)}#${toustreamHash}`;
+  const mappleFunProxied = `${serverOrigin}/api/entertainment/embed-proxy?url=${encodeURIComponent(mappleFunTarget)}&fallback=${encodeURIComponent(vidlinkTarget)}`;
+  const vidcoreProxied = `${serverOrigin}/api/entertainment/embed-proxy?url=${encodeURIComponent(vidcoreTarget)}&fallback=${encodeURIComponent(vidlinkTarget)}`;
+  const youtubeEmbedUrl = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(fallbackYtId)}?autoplay=1&rel=0&modestbranding=1`;
+
+  const pageHtml = `<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>${escapeHtml(title)}</title><style>*{box-sizing:border-box;margin:0;padding:0}html,body{width:100%;height:100%;background:#05070e;color:#f8fafc;font-family:sans-serif;overflow:hidden}.stage{position:relative;width:100%;height:100%;display:flex;flex-direction:column}.player-wrap{position:relative;flex:1;background:#000}iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:#000}.bar{position:absolute;bottom:0;left:0;right:0;display:flex;gap:6px;padding:8px 12px;background:linear-gradient(to top,rgba(5,7,14,.92),transparent);z-index:20;flex-wrap:wrap}.btn{padding:4px 10px;border-radius:999px;font-size:11px;font-weight:700;border:1px solid rgba(255,255,255,.2);background:rgba(15,23,42,.85);color:#e2e8f0;cursor:pointer}.btn.active{background:#e11d48;border-color:#fb7185;color:#fff}</style></head><body><div class="stage"><div class="player-wrap" id="mount"></div><div class="bar" id="pills"></div></div><script>(function(){var sources=[{key:'toustream',label:'toustream.xyz',url:${JSON.stringify(toustreamProxied)}},{key:'mapple-fun',label:'mapple.fun',url:${JSON.stringify(mappleFunProxied)}},{key:'vidlink',label:'VidCore',url:${JSON.stringify(vidcoreProxied)}},{key:'youtube',label:'YouTube HD',url:${JSON.stringify(youtubeEmbedUrl)}}];var active=${JSON.stringify(provider)};var mount=document.getElementById('mount');var pills=document.getElementById('pills');function sel(k){active=k;var s=sources.find(function(x){return x.key===k;})||sources[0];mount.innerHTML='';var f=document.createElement('iframe');f.src=s.url;f.allow='accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen';f.allowFullscreen=true;mount.appendChild(f);render();}function render(){pills.innerHTML='';sources.forEach(function(s){var b=document.createElement('button');b.type='button';b.className='btn'+(s.key===active?' active':'');b.textContent=s.label;b.onclick=function(){sel(s.key);};pills.appendChild(b);});}sel(active);})();</script></body></html>`;
+
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  return res.status(200).send(pageHtml);
+});
+
 // ============================================================================
 // 6. Gemini AI Chat, Game Generator, Catalog, Drive & Bing Wallpapers
 // ============================================================================
@@ -2205,6 +2627,12 @@ app.post('/api/games/cloudsave', (req, res) => {
   res.json({ status: 'ok', code, savedAt: Date.now() });
 });
 
+app.get('/api/games/cloudsave', (req, res) => {
+  const code = String(req.query.code || 'GL5-DEFAULT').trim();
+  const data = cloudSavesMap.get(code) || null;
+  res.json({ status: 'ok', code, found: Boolean(data), data });
+});
+
 app.get('/api/gdrive/folder', async (req, res) => {
   const folderId = String(req.query.id || '1S405_0KWmbdr4b70FosYeZx17_6zyHtr').trim();
   if (!/^[a-zA-Z0-9_-]{10,60}$/.test(folderId)) {
@@ -2405,6 +2833,300 @@ app.get('/api/bing-image', async (req, res) => {
     }
   }
   res.redirect(302, 'https://www.bing.com/th?id=OHR.BlueHK_JA-JP0477081186_1920x1080.jpg');
+});
+
+// ============================================================================
+// 6b. HTTP Wisp Tunnel (/api/wisp) & Live Weather API (/api/weather, /api/weather/search)
+// ============================================================================
+app.all('/api/wisp', async (req, res) => {
+  applyCorsAndFrameHeaders(req, res);
+  res.setHeader(
+    'Access-Control-Expose-Headers',
+    'Content-Type, Content-Length, Content-Range, Accept-Ranges, X-Wisp-Final-Url, X-Wisp-Status, X-Wisp-Server-Used'
+  );
+  if (req.method === 'OPTIONS') {
+    res.status(204).end();
+    return;
+  }
+
+  const rawUrl = String(req.query.url || req.headers['x-wisp-target'] || '').trim();
+  const wispNode = String(req.query.wisp || req.headers['x-wisp-server'] || '').trim() || `${getServerOrigin(req)}/wisp/`;
+  if (!rawUrl) {
+    res.status(400).json({ error: 'Missing target url for Wisp tunnel' });
+    return;
+  }
+
+  let targetUrl;
+  try {
+    targetUrl = new URL(rawUrl.startsWith('http') ? rawUrl : `https://${rawUrl}`);
+  } catch {
+    res.status(400).json({ error: 'Invalid target URL' });
+    return;
+  }
+
+  try {
+    const forwardHeaders = {
+      'User-Agent': BROWSER_UA,
+      Accept: String(req.headers.accept || '*/*'),
+      'Accept-Language': String(req.headers['accept-language'] || 'ja,en-US;q=0.9,en;q=0.8'),
+      Referer: `${targetUrl.protocol}//${targetUrl.host}/`,
+      Origin: `${targetUrl.protocol}//${targetUrl.host}`,
+    };
+    if (req.headers.range) forwardHeaders.Range = String(req.headers.range);
+    if (req.headers['content-type']) forwardHeaders['Content-Type'] = String(req.headers['content-type']);
+    if (req.headers.authorization) forwardHeaders.Authorization = String(req.headers.authorization);
+
+    const fetchInit = {
+      method: req.method,
+      headers: forwardHeaders,
+      redirect: 'follow',
+      signal: AbortSignal.timeout(12000),
+    };
+    if (req.method !== 'GET' && req.method !== 'HEAD' && req.body) {
+      fetchInit.body = typeof req.body === 'string' ? req.body : JSON.stringify(req.body);
+    }
+
+    const upstream = await fetch(targetUrl.toString(), fetchInit);
+    const contentType = upstream.headers.get('content-type') || 'application/octet-stream';
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('X-Wisp-Final-Url', upstream.url || targetUrl.toString());
+    res.setHeader('X-Wisp-Status', String(upstream.status));
+    res.setHeader('X-Wisp-Server-Used', wispNode);
+    const contentRange = upstream.headers.get('content-range');
+    if (contentRange) res.setHeader('Content-Range', contentRange);
+    const acceptRanges = upstream.headers.get('accept-ranges');
+    if (acceptRanges) res.setHeader('Accept-Ranges', acceptRanges);
+
+    const arrayBuffer = await upstream.arrayBuffer();
+    res.status(upstream.status).send(Buffer.from(arrayBuffer));
+  } catch (err) {
+    res.status(502).json({
+      error: err instanceof Error ? err.message : 'Wisp upstream connection failed',
+      target: targetUrl.toString(),
+      wispNode,
+    });
+  }
+});
+
+const weatherServerCache = new Map();
+const WEATHER_REFRESH_INTERVAL_MS = 5 * 60 * 1000;
+let cachedRadarFrames = {
+  host: 'https://tilecache.rainviewer.com',
+  frames: [],
+  fetchedAt: 0,
+};
+
+function wmoCodeToInfo(code) {
+  if (code === 0) return { condition: '快晴', icon: '☀️' };
+  if (code === 1) return { condition: '晴れ', icon: '🌤️' };
+  if (code === 2) return { condition: '一部曇り', icon: '⛅' };
+  if (code === 3) return { condition: '曇り', icon: '☁️' };
+  if (code === 45 || code === 48) return { condition: '霧', icon: '🌫️' };
+  if (code >= 51 && code <= 57) return { condition: '霧雨', icon: '🌦️' };
+  if (code >= 61 && code <= 67) return { condition: '雨', icon: '🌧️' };
+  if (code >= 71 && code <= 77) return { condition: '雪', icon: '❄️' };
+  if (code >= 80 && code <= 82) return { condition: 'にわか雨', icon: '🌦️' };
+  if (code >= 85 && code <= 86) return { condition: '吹雪', icon: '🌨️' };
+  if (code >= 95) return { condition: '雷雨', icon: '⛈️' };
+  return { condition: '晴れ時々曇り', icon: '⛅' };
+}
+
+async function getRainViewerRadar() {
+  if (cachedRadarFrames.frames.length > 0 && Date.now() - cachedRadarFrames.fetchedAt < WEATHER_REFRESH_INTERVAL_MS) {
+    return cachedRadarFrames;
+  }
+  try {
+    const rvRes = await fetch('https://api.rainviewer.com/public/weather-maps.json', {
+      signal: AbortSignal.timeout(4000),
+    });
+    if (rvRes.ok) {
+      const rvData = await rvRes.json();
+      const past = rvData?.radar?.past || [];
+      const nowcast = rvData?.radar?.nowcast || [];
+      const frames = [...past.slice(-6), ...nowcast.slice(0, 3)];
+      if (frames.length > 0) {
+        cachedRadarFrames = {
+          host: rvData.host || 'https://tilecache.rainviewer.com',
+          frames,
+          fetchedAt: Date.now(),
+        };
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return cachedRadarFrames;
+}
+
+app.get('/api/weather/search', async (req, res) => {
+  const q = String(req.query.q || '').trim();
+  if (!q) {
+    res.json({ results: [] });
+    return;
+  }
+  try {
+    const geoRes = await fetch(
+      `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=8&language=ja&format=json`,
+      { signal: AbortSignal.timeout(5000) }
+    );
+    if (geoRes.ok) {
+      const data = await geoRes.json();
+      const results = (data.results || []).map((item) => ({
+        id: `${item.latitude.toFixed(3)},${item.longitude.toFixed(3)}`,
+        name: item.name,
+        region: [item.admin1, item.country].filter(Boolean).join(', '),
+        lat: item.latitude,
+        lon: item.longitude,
+        timezone: item.timezone || 'auto',
+      }));
+      res.json({ results });
+      return;
+    }
+  } catch {
+    // ignore
+  }
+  res.json({ results: [] });
+});
+
+app.get('/api/weather', async (req, res) => {
+  const lat = parseFloat(String(req.query.lat || '35.6762'));
+  const lon = parseFloat(String(req.query.lon || '139.6503'));
+  const name = String(req.query.name || '東京');
+  const force = req.query.force === '1';
+  const safeLat = Number.isFinite(lat) ? lat : 35.6762;
+  const safeLon = Number.isFinite(lon) ? lon : 139.6503;
+  const cacheKey = `${safeLat.toFixed(3)},${safeLon.toFixed(3)}`;
+
+  const existing = weatherServerCache.get(cacheKey);
+  if (!force && existing && Date.now() < existing.nextUpdateAt) {
+    res.json({
+      ...existing.payload,
+      cached: true,
+      serverTimestamp: existing.fetchedAt,
+      nextUpdateAt: existing.nextUpdateAt,
+      updateIntervalMinutes: 5,
+    });
+    return;
+  }
+
+  try {
+    const [meteoRes, radarInfo] = await Promise.all([
+      fetch(
+        `https://api.open-meteo.com/v1/forecast?latitude=${safeLat}&longitude=${safeLon}&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,surface_pressure,wind_speed_10m,wind_direction_10m&hourly=temperature_2m,precipitation_probability,precipitation,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,uv_index_max,sunrise,sunset&timezone=auto&forecast_days=7`,
+        { signal: AbortSignal.timeout(6000) }
+      ),
+      getRainViewerRadar(),
+    ]);
+
+    if (meteoRes.ok) {
+      const data = await meteoRes.json();
+      const curCode = data?.current?.weather_code ?? 1;
+      const curInfo = wmoCodeToInfo(curCode);
+      const nowIso = new Date().toISOString().slice(0, 13);
+      const hourlyTimes = data?.hourly?.time || [];
+      let startIdx = hourlyTimes.findIndex((t) => t.startsWith(nowIso));
+      if (startIdx < 0) startIdx = 0;
+
+      const hourly = hourlyTimes.slice(startIdx, startIdx + 24).map((t, idx) => {
+        const i = startIdx + idx;
+        const code = data?.hourly?.weather_code?.[i] ?? 1;
+        const info = wmoCodeToInfo(code);
+        return {
+          time: t.slice(11, 16) || `${idx}:00`,
+          temp: Math.round((data?.hourly?.temperature_2m?.[i] ?? 20) * 10) / 10,
+          precipProb: Math.round(data?.hourly?.precipitation_probability?.[i] ?? 0),
+          precipMm: Math.round((data?.hourly?.precipitation?.[i] ?? 0) * 10) / 10,
+          windSpeed: Math.round((data?.hourly?.wind_speed_10m?.[i] ?? 0) * 10) / 10,
+          icon: info.icon,
+          condition: info.condition,
+        };
+      });
+
+      const dayNames = ['日', '月', '火', '水', '木', '金', '土'];
+      const daily = (data?.daily?.time || []).slice(0, 7).map((dateStr, i) => {
+        const d = new Date(dateStr);
+        const dayLabel = i === 0 ? '今日' : i === 1 ? '明日' : `${dayNames[d.getDay()]}曜`;
+        const code = data?.daily?.weather_code?.[i] ?? 1;
+        const info = wmoCodeToInfo(code);
+        return {
+          date: dateStr,
+          day: dayLabel,
+          icon: info.icon,
+          condition: info.condition,
+          high: Math.round(data?.daily?.temperature_2m_max?.[i] ?? 22),
+          low: Math.round(data?.daily?.temperature_2m_min?.[i] ?? 14),
+          precipProb: Math.round(data?.daily?.precipitation_probability_max?.[i] ?? 10),
+          precipSum: Math.round((data?.daily?.precipitation_sum?.[i] ?? 0) * 10) / 10,
+        };
+      });
+
+      const fetchedAt = Date.now();
+      const nextUpdateAt = fetchedAt + WEATHER_REFRESH_INTERVAL_MS;
+      const payload = {
+        location: { name, lat: safeLat, lon: safeLon },
+        temp: Math.round((data?.current?.temperature_2m ?? 20) * 10) / 10,
+        feelsLike: Math.round((data?.current?.apparent_temperature ?? 20) * 10) / 10,
+        humidity: Math.round(data?.current?.relative_humidity_2m ?? 55),
+        wind: Math.round((data?.current?.wind_speed_10m ?? 8) * 10) / 10,
+        windDirection: Math.round(data?.current?.wind_direction_10m ?? 0),
+        pressure: Math.round(data?.current?.surface_pressure ?? 1013),
+        precipitation: Math.round((data?.current?.precipitation ?? 0) * 10) / 10,
+        uvIndex: Math.round(data?.daily?.uv_index_max?.[0] ?? 5),
+        sunrise: data?.daily?.sunrise?.[0]?.slice(11, 16) || '05:45',
+        sunset: data?.daily?.sunset?.[0]?.slice(11, 16) || '18:15',
+        condition: curInfo.condition,
+        icon: curInfo.icon,
+        high: daily[0]?.high ?? 23,
+        low: daily[0]?.low ?? 15,
+        hourly,
+        daily,
+        radar: radarInfo,
+        serverTimestamp: fetchedAt,
+        nextUpdateAt,
+        updateIntervalMinutes: 5,
+      };
+      weatherServerCache.set(cacheKey, { fetchedAt, nextUpdateAt, payload });
+      res.json(payload);
+      return;
+    }
+  } catch {
+    // fallback below
+  }
+
+  const fetchedAt = Date.now();
+  const nextUpdateAt = fetchedAt + WEATHER_REFRESH_INTERVAL_MS;
+  res.json({
+    location: { name, lat: safeLat, lon: safeLon },
+    temp: 20,
+    feelsLike: 19,
+    humidity: 55,
+    wind: 8,
+    windDirection: 180,
+    pressure: 1013,
+    precipitation: 0,
+    uvIndex: 4,
+    sunrise: '05:45',
+    sunset: '18:15',
+    condition: '晴れ時々曇り',
+    icon: '⛅',
+    high: 23,
+    low: 15,
+    hourly: [],
+    daily: [],
+    radar: cachedRadarFrames,
+    serverTimestamp: fetchedAt,
+    nextUpdateAt,
+    updateIntervalMinutes: 5,
+  });
+});
+
+// Structured JSON 404 handler for unmatched /api/* routes
+app.use('/api', (req, res) => {
+  res.status(404).json({
+    ok: false,
+    error: 'API endpoint not found',
+    path: req.originalUrl,
+  });
 });
 
 // ============================================================================

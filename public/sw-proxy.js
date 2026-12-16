@@ -26,9 +26,9 @@ function getSwBasePath() {
 const BASE_PATH = getSwBasePath();
 
 let activeConfig = {
-  wispServer: 'wss://glassiumos-backend-2.onrender.com/wisp/',
-  bareServer: 'https://glassiumos-backend-2.onrender.com/bare/',
-  backendServer: 'https://glassiumos-backend-2.onrender.com',
+  wispServer: 'wss://backend-fnys.onrender.com/wisp/',
+  bareServer: 'https://backend-fnys.onrender.com/bare/',
+  backendServer: 'https://backend-fnys.onrender.com',
   engine: 'scramjet', // 'scramjet' | 'ultraviolet'
   relayNode: 'auto',
 };
@@ -614,10 +614,10 @@ async function fetchUpstreamViaBareAndRelays(targetUrlStr, request) {
   const method = request ? request.method || 'GET' : 'GET';
   const acceptHeader = (request && request.headers && request.headers.get('accept')) || '*/*';
 
-  // Transport 1: Direct TOMPHTTP Bare v3 Server (https://glassiumos-backend-2.onrender.com/bare/v3/)
+  // Transport 1: Direct TOMPHTTP Bare v3 Server (https://backend-fnys.onrender.com/bare/v3/)
   try {
     const targetUrlObj = new URL(cleanTarget);
-    const bareEndpoint = (activeConfig.bareServer || 'https://glassiumos-backend-2.onrender.com/bare/').replace(/\/+$/, '') + '/v3/';
+    const bareEndpoint = (activeConfig.bareServer || 'https://backend-fnys.onrender.com/bare/').replace(/\/+$/, '') + '/v3/';
     const bareHeaders = {
       Accept: acceptHeader,
       Host: targetUrlObj.host,

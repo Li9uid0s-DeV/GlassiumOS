@@ -1065,7 +1065,10 @@ export function Taskbar(_props?: TaskbarProps) {
                         animate={{ opacity: 1, y: 0, scale: 1 }}
                         exit={{ opacity: 0, y: 6, scale: 0.96 }}
                         transition={{ duration: 0.12 }}
-                        style={{ left: hoverPos.x, transform: 'translateX(-50%)' }}
+                        style={{
+                          left: Math.max(120, Math.min((typeof window !== 'undefined' ? window.innerWidth : 1280) - 120, hoverPos.x)),
+                          transform: 'translateX(-50%)',
+                        }}
                         onMouseEnter={() => setHoveredApp(app.appId)}
                         onMouseLeave={() => { setHoveredApp(null); setHoverPos(null); }}
                         className="fixed bottom-14 z-[5500] flex items-center gap-2 p-2 rounded-xl bg-slate-900/95 backdrop-blur-2xl border border-white/15 shadow-2xl pointer-events-auto text-white font-sans max-w-[90vw] overflow-x-auto"
@@ -1188,7 +1191,10 @@ export function Taskbar(_props?: TaskbarProps) {
                           animate={{ opacity: 1, y: 0, scale: 1 }}
                           exit={{ opacity: 0, y: 6, scale: 0.96 }}
                           transition={{ duration: 0.12 }}
-                          style={{ left: hoverPos.x, transform: 'translateX(-50%)' }}
+                          style={{
+                            left: Math.max(120, Math.min((typeof window !== 'undefined' ? window.innerWidth : 1280) - 120, hoverPos.x)),
+                            transform: 'translateX(-50%)',
+                          }}
                           onMouseEnter={() => setHoveredApp(win.appId)}
                           onMouseLeave={() => { setHoveredApp(null); setHoverPos(null); }}
                           className="fixed bottom-14 z-[5500] flex items-center gap-2 p-2 rounded-xl bg-slate-900/95 backdrop-blur-2xl border border-white/15 shadow-2xl pointer-events-auto text-white font-sans max-w-[90vw] overflow-x-auto"
@@ -1316,7 +1322,10 @@ export function Taskbar(_props?: TaskbarProps) {
                           animate={{ opacity: 1, y: 0, scale: 1 }}
                           exit={{ opacity: 0, y: 6, scale: 0.96 }}
                           transition={{ duration: 0.12 }}
-                          style={{ left: hoverPos.x, transform: 'translateX(-50%)' }}
+                          style={{
+                            left: Math.max(120, Math.min((typeof window !== 'undefined' ? window.innerWidth : 1280) - 120, hoverPos.x)),
+                            transform: 'translateX(-50%)',
+                          }}
                           onMouseEnter={() => setHoveredApp(app.id || app.appId)}
                           onMouseLeave={() => { setHoveredApp(null); setHoverPos(null); }}
                           className="fixed bottom-14 z-[5500] flex items-center gap-2 p-2 rounded-xl bg-slate-900/95 backdrop-blur-2xl border border-white/15 shadow-2xl pointer-events-auto text-white font-sans max-w-[90vw] overflow-x-auto"
@@ -1509,21 +1518,21 @@ export function Taskbar(_props?: TaskbarProps) {
               }`}
             >
               {/* Top Header */}
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-cyan-400 animate-pulse" />
-                  <span className="text-xs font-black tracking-wide uppercase">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Icon name="Sliders" size={14} className="text-cyan-400 shrink-0" />
+                  <span className="text-xs font-bold tracking-wide truncate">
                     {isJa ? 'クイックコントロール' : 'Quick Controls'}
                   </span>
                 </div>
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1.5 shrink-0">
                   <button
                     type="button"
                     onClick={() => {
                       setTrayOpen(false);
                       lockSystem();
                     }}
-                    className={`px-2.5 py-1 rounded-xl text-[11px] font-bold flex items-center gap-1 transition cursor-pointer ${
+                    className={`px-2.5 py-1 rounded-xl text-[11px] font-bold flex items-center gap-1 transition cursor-pointer whitespace-nowrap ${
                       isLight
                         ? 'bg-slate-900/5 hover:bg-slate-900/10 text-slate-700'
                         : 'bg-white/10 hover:bg-white/20 text-white/85'
@@ -1539,7 +1548,7 @@ export function Taskbar(_props?: TaskbarProps) {
                       setTrayOpen(false);
                       openApp('settings');
                     }}
-                    className="px-2.5 py-1 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/30 text-[11px] text-cyan-300 font-bold flex items-center gap-1 transition cursor-pointer"
+                    className="px-2.5 py-1 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/30 text-[11px] text-cyan-300 font-bold flex items-center gap-1 transition cursor-pointer whitespace-nowrap"
                   >
                     <Icon name="Settings" size={12} />
                     <span>{getLocalizedAppTitle('settings', language)}</span>
@@ -1609,7 +1618,7 @@ export function Taskbar(_props?: TaskbarProps) {
                             setTrayOpen(false);
                             openApp('synth');
                           }}
-                          className="text-[10px] text-cyan-300 hover:underline font-bold cursor-pointer"
+                          className="text-[10px] text-cyan-300 hover:underline font-bold cursor-pointer whitespace-nowrap shrink-0"
                         >
                           {isJa ? 'ミュージックを開く ↗' : 'Open Music ↗'}
                         </button>
