@@ -257,6 +257,7 @@ export interface CalendarTask {
 
 export interface UserProfile {
   name: string;
+  email?: string;
   avatar: string;
   password?: string;
   pin?: string;
@@ -924,10 +925,10 @@ export const UI_STYLES: UIStyleInfo[] = [
   {
     id: 'glasispect2-glass',
     name: 'Glasispect UI 2: Glass',
-    sub: 'Optical Prism & Glass Lens · OS 6.0',
+    sub: 'Optical Prism & Glass Lens · OS 6',
     category: 'authentic',
     accent: '#38bdf8',
-    badge: 'OS 6.0 Flagship',
+    badge: 'OS 6 Flagship',
     previewGradient: 'linear-gradient(135deg, rgba(56,189,248,0.88), rgba(129,140,248,0.82), rgba(244,114,182,0.72))',
     description: '高透明流体ガラス、強いレンズ屈折、プリズム色収差光沢、カーソル波紋、およびAltキー透過レンズ（Glass Lens）を搭載した正統進化UI。',
     descriptionEn: 'Ultra-transparent fluid glass with prism chromatic edges, cursor ripples, and Alt-key Glass Lens see-through optics.',
@@ -935,13 +936,13 @@ export const UI_STYLES: UIStyleInfo[] = [
   {
     id: 'glasispect2-material',
     name: 'Glasispect UI 2: Material',
-    sub: 'Tactile Grain & Smart Auto-Hide · OS 6.0',
+    sub: 'Ruby · Leather · Brushed Metal · Smart Hide',
     category: 'authentic',
-    accent: '#f59e0b',
-    badge: 'OS 6.0 Pro',
-    previewGradient: 'linear-gradient(135deg, #27272a, #57361f, #b45309)',
-    description: 'レザー・メタル・宝石の微細質感テクスチャに加え、上下左右のバー自由配置とウィンドウ重なり自動非表示（Smart Hide）を備えたプロ仕様UI。',
-    descriptionEn: 'Tactile leather, metal & gemstone grain textures with 4-edge dock placement and Smart Overlap Auto-Hide.',
+    accent: '#e11d48',
+    badge: 'OS 6 Pro',
+    previewGradient: 'linear-gradient(135deg, #4c0519 0%, #be123c 48%, #fb7185 100%)',
+    description: 'ルビー（標準）・レザー・ヘアライン金属・12種マテリアルの実在感ある微細質感、音響合成、上下左右4辺配置、Smart Hideを完全統合したプロ仕様UI。',
+    descriptionEn: 'Flagship Ruby (default), leather, brushed metal & 12 tactile materials with material acoustics, 4-edge placement, and Smart Overlap Hide.',
   },
   {
     id: 'glassium',

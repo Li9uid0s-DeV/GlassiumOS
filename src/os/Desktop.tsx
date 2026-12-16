@@ -982,6 +982,7 @@ export function Desktop() {
           expectedPassword={user?.password}
           expectedPin={user?.pin}
           userName={user?.name}
+          userEmail={user?.email}
           userAvatar={user?.avatar}
         />
         <AnimatePresence>
@@ -1121,7 +1122,7 @@ export function Desktop() {
               <div className="cursor-pointer hover:opacity-80" onClick={() => openApp('settings')}>
                 <AppLogo size={16} />
               </div>
-              <span className="font-bold tracking-tight">GlassiumOS 6.0</span>
+              <span className="font-bold tracking-tight">GlassiumOS 6</span>
               <span className="text-white/60 hover:text-white cursor-pointer" onClick={() => openApp('explorer')}>
                 {isJa ? 'ファイル' : 'Files'}
               </span>
@@ -1211,7 +1212,7 @@ export function Desktop() {
               <span className="font-semibold text-cyan-300 cursor-pointer" onClick={() => openApp('terminal')}>
                 {isJa ? 'アクティビティ' : 'Activities'}
               </span>
-              <span className="text-white/60">GlassiumOS 6.0</span>
+              <span className="text-white/60">GlassiumOS 6</span>
             </div>
             <div className="flex items-center gap-3">
               <span className="font-mono text-[11px]">{dateStr} {timeStr}</span>
@@ -1303,7 +1304,7 @@ export function Desktop() {
           >
             <div className="flex items-center gap-2 text-white/70 text-xs">
               <Icon name="Search" size={15} className="text-sky-400" />
-              <span>{isJa ? '検索または URL を入力...' : 'Search GlassiumOS 5 or type URL...'}</span>
+              <span>{isJa ? '検索または URL を入力...' : 'Search GlassiumOS 6 or type URL...'}</span>
             </div>
             <Icon name="Mic" size={15} className="text-white/60" />
           </div>
@@ -1427,8 +1428,8 @@ export function Desktop() {
                     {dynamicIslandEvent
                       ? `${dynamicIslandEvent.title}${dynamicIslandEvent.subtitle ? ` · ${dynamicIslandEvent.subtitle}` : ''}`
                       : isJa
-                      ? 'GlassiumOS 5 稼働中'
-                      : 'GlassiumOS 5 Active'}
+                      ? 'GlassiumOS 6 稼働中'
+                      : 'GlassiumOS 6 Active'}
                   </span>
                 </>
               )}
@@ -1749,7 +1750,7 @@ export function Desktop() {
           <div className="flex items-center justify-between text-xs text-white/40 font-mono shrink-0 pt-3 max-w-7xl w-full mx-auto border-t border-white/5">
             <div className="flex items-center gap-2">
               <AppLogo size={16} />
-              <span>GlassiumOS 5 Metro</span>
+              <span>GlassiumOS 6 Metro</span>
             </div>
             <div>{isJa ? '横スワイプまたはタップでタイルを起動' : 'Swipe horizontally or tap to launch tiles'}</div>
           </div>
@@ -2563,7 +2564,7 @@ export function Desktop() {
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
                       <h2 className="text-lg sm:text-xl font-bold tracking-tight">
-                        {isJa ? 'GlassiumOS 6.0 メジャーアップデート' : 'GlassiumOS 6.0 Major Release'}
+                        {isJa ? 'GlassiumOS 6 メジャーアップデート' : 'GlassiumOS 6 Major Release'}
                       </h2>
                       <span
                         className="px-2.5 py-0.5 rounded-md border text-[10px] font-mono font-bold"
@@ -2573,11 +2574,11 @@ export function Desktop() {
                           color: resolvedAccentHex,
                         }}
                       >
-                        OS 6.0 · BUILD 600
+                        OS 6 · BUILD 600
                       </span>
                     </div>
                     <p className="text-xs text-white/60 font-mono mt-0.5">
-                      GlassiumOS 6.0 · Glasispect UI 2 Glass & Material
+                      GlassiumOS 6 · Glasispect UI 2 Glass & Material
                     </p>
                   </div>
                 </div>
@@ -2782,7 +2783,7 @@ export function Desktop() {
               {/* Modal Footer */}
               <div className="pt-3 border-t border-white/10 flex items-center justify-between">
                 <span className="text-[11px] text-white/50 font-mono">
-                  GlassiumOS 6.0 · v6.0.0
+                  GlassiumOS 6 · v6.0.0
                 </span>
                 <button
                   onClick={() => {
@@ -2792,7 +2793,7 @@ export function Desktop() {
                   style={{ backgroundColor: resolvedAccentHex }}
                   className="px-5 py-2 rounded-xl text-slate-950 font-black text-xs hover:brightness-110 transition cursor-pointer shadow-lg"
                 >
-                  {isJa ? 'GlassiumOS 6.0 をはじめる' : 'Get Started'}
+                  {isJa ? 'GlassiumOS 6 をはじめる' : 'Get Started'}
                 </button>
               </div>
             </motion.div>
@@ -3945,6 +3946,7 @@ export function Desktop() {
         expectedPassword={user?.password}
         expectedPin={user?.pin}
         userName={user?.name}
+        userEmail={user?.email}
         userAvatar={user?.avatar}
       />
 

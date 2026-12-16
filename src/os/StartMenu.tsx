@@ -103,7 +103,7 @@ const RECOMMENDED_ITEMS: {
     appId: 'notepad',
     payload: {
       fileName: 'GlassiumOS_Notes.md',
-      content: '# GlassiumOS 5 u5 (GlasispectUI)\n\nMinimal Refractive Glass & Integrated Desktop Environment.\n',
+      content: '# GlassiumOS 6 (Glasispect UI)\n\nMinimal Refractive Glass & Integrated Desktop Environment.\n',
     },
   },
   {
@@ -802,7 +802,7 @@ export function StartMenu({ open, onClose }: Props) {
                       {userInitial}
                     </div>
                     <span className="font-medium">{userName}</span>
-                    <span className="text-[10px] font-mono opacity-45">GlassiumOS 5 u5 · GlasispectUI</span>
+                    <span className="text-[10px] font-mono opacity-45">GlassiumOS 6 · Glasispect UI</span>
                   </button>
 
                   <div className="flex items-center gap-4">

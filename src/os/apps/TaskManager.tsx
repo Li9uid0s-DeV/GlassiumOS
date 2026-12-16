@@ -42,7 +42,7 @@ export function TaskManager({ initialTab }: { initialTab?: string } = {}) {
 
   const systemProcesses: ProcessStat[] = useMemo(() => [
     { id: 'sys-dwm', name: 'Glassium Compositor (DWM)', icon: 'Layers', cpu: 2.8, memory: 96, disk: 0.1, status: 'Running', isSystem: true },
-    { id: 'sys-kernel', name: 'GlassiumOS 5 Kernel', icon: 'Cpu', cpu: 1.1, memory: 64, disk: 0.2, status: 'Running', isSystem: true },
+    { id: 'sys-kernel', name: 'GlassiumOS 6 Kernel', icon: 'Cpu', cpu: 1.1, memory: 64, disk: 0.2, status: 'Running', isSystem: true },
     { id: 'sys-audio', name: 'WebAudio Synth Service', icon: 'Music', cpu: 0.4, memory: 38, disk: 0.0, status: 'Running', isSystem: true },
     { id: 'sys-three', name: 'WebGL Shader Pipeline', icon: 'Sparkles', cpu: 3.5, memory: 128, disk: 0.4, status: 'Running', isSystem: true },
   ], []);

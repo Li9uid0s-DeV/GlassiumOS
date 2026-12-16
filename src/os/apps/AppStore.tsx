@@ -363,7 +363,7 @@ export function AppStoreApp() {
             </div>
             <div>
               <div className="text-xs font-extrabold tracking-tight">Glassium Store</div>
-              <div className="text-[10px] opacity-50 font-mono">GlassiumOS 5 u5</div>
+              <div className="text-[10px] opacity-50 font-mono">GlassiumOS 6</div>
             </div>
           </div>
 
@@ -413,7 +413,7 @@ export function AppStoreApp() {
         </div>
 
         <div className="p-2.5 rounded-xl bg-white/[0.04] border border-white/10 text-[10px] opacity-65 space-y-0.5">
-          <div className="font-bold">GlassiumOS 5 u5 Store</div>
+          <div className="font-bold">GlassiumOS 6 Store</div>
           <div>{isJa ? '.tsx コンポーネント実行対応' : 'Supports .tsx component runtime'}</div>
         </div>
       </aside>
@@ -469,7 +469,7 @@ export function AppStoreApp() {
               <div className="relative rounded-3xl overflow-hidden border border-white/20 bg-gradient-to-r from-indigo-900 via-slate-900 to-cyan-950 p-7 sm:p-8 text-white shadow-2xl">
                 <div className="max-w-2xl space-y-3 relative z-10">
                   <div className="inline-flex items-center gap-2 px-3 py-0.5 rounded-full bg-white/15 text-[11px] font-mono font-bold">
-                    <span>NEW IN GLASSIUMOS 5 u5</span>
+                    <span>NEW IN GLASSIUMOS 6</span>
                   </div>
                   <h1 className="text-2xl sm:text-4xl font-black tracking-tight">
                     {isJa ? 'Glassium Office & Sonic 3D スイート' : 'Glassium Office & Sonic 3D Suite'}

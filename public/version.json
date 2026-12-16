@@ -1,11 +1,11 @@
 {
   "version": "6.0.0",
   "build": 600,
-  "codename": "GlassiumOS 6.0",
+  "codename": "GlassiumOS 6",
   "releasedAt": "2026-09-01",
   "releaseNotes": {
     "ja": [
-      "GlassiumOS 6.0 メジャーアップデート — 3Dネオンブルー起動演出（Three.js）を新搭載",
+      "GlassiumOS 6 メジャーアップデート — 3Dネオンブルー起動演出（Three.js）を新搭載",
       "次世代UI「Glasispect UI 2: Glass（光学レンズ・プリズム光沢・Glass Lens）」および「Glasispect UI 2: Material（質感テクスチャ・上下左右配置・スマート自動非表示）」を追加",
       "初代UIモデルを「Glasispect UI」へ名称統一し、全アプリ共通のCSS変数ベース・フロストガラスデザインシステムへ刷新",
       "漆黒OOBE（初回セットアップ）刷新 — 象徴ビジュアルカード、ライブミニチュアプレビュー、決定時の溶け込み変身演出を搭載",
@@ -13,7 +13,7 @@
       "Glassium Groove に次世代リリック物理エンジン「Glassium Physilyrics™」およびブラウザ・ファイル管理のフローティングUI刷新を搭載"
     ],
     "en": [
-      "GlassiumOS 6.0 Major Update — New Three.js 3D logo & neon-blue '6' boot sequence",
+      "GlassiumOS 6 Major Update — New Three.js 3D logo & neon-blue '6' boot sequence",
       "Added Glasispect UI 2: Glass (fluid optical refraction, prism edges, Alt Glass Lens) and Glasispect UI 2: Material (tactile textures, 4-edge placement, Smart Overlap Auto-Hide)",
       "Unified first-generation model name to 'Glasispect UI' with an OS-wide CSS-variable frosted glass design system",
       "Rebuilt pitch-black OOBE with iconic textured UI cards, live miniature preview, and full-screen dissolve morph transition",

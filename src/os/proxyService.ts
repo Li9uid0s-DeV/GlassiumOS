@@ -2919,7 +2919,7 @@ export function generateGcsStandaloneLauncherHtml(targetUrl: string): string {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>GlassiumOS 5 — Google Cloud Storage (storage.googleapis.com) Universal Launcher</title>
+  <title>GlassiumOS 6 — Google Cloud Storage (storage.googleapis.com) Universal Launcher</title>
   <style>
     * { box-sizing: border-box; }
     body, html { margin: 0; padding: 0; width: 100%; height: 100%; background: #090d16; color: #f8fafc; font-family: system-ui, -apple-system, sans-serif; display: flex; flex-direction: column; overflow: hidden; }

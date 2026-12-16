@@ -230,7 +230,7 @@ export function GlassiumSonicStudio() {
   const handleExportProfile = () => {
     const profileJson = JSON.stringify(
       {
-        version: 'GlassiumOS 5 u5 Sonic 3D Profile',
+        version: 'GlassiumOS 6 Sonic 3D Profile',
         dolbyAtmosEnabled: audioState.dolbyAtmosEnabled,
         spatialDetails: audioState.spatialDetails,
         eqEnabled: audioState.eqEnabled,
@@ -1616,8 +1616,8 @@ export function GlassiumStageApp() {
   const [slides, setSlides] = useState<PresentationSlide[]>(() => [
     {
       id: 's1',
-      title: 'GlassiumOS 5 u5 Keynote',
-      subtitle: 'GlasispectUI · 3D Spatial Audio · Weather Radar · Office Suite',
+      title: 'GlassiumOS 6 Keynote',
+      subtitle: 'Glasispect UI 2 · 3D Spatial Audio · Weather Radar · Office Suite',
       bullets: isJa
         ? [
             'Liquid Glass音楽プレーヤーと自動歌詞翻訳',
@@ -1630,8 +1630,8 @@ export function GlassiumStageApp() {
             'App Store with full Office Suite & 3D spatial audio',
           ],
       notes: isJa
-        ? '冒頭でGlassiumOS 5 u5の3つの主要ピラーを紹介する。'
-        : 'Introduce the three core pillars of GlassiumOS 5 u5 at the start.',
+        ? '冒頭でGlassiumOS 6の3つの主要ピラーを紹介する。'
+        : 'Introduce the three core pillars of GlassiumOS 6 at the start.',
       themeBg: SLIDE_THEMES[0].bg,
       transition: 'fade',
       elements: [
@@ -1642,7 +1642,7 @@ export function GlassiumStageApp() {
           y: 12,
           w: 32,
           h: 16,
-          text: 'GlassiumOS 5 u5 Official Release',
+          text: 'GlassiumOS 6 Official Release',
           bg: 'rgba(6, 182, 212, 0.28)',
         },
       ],
@@ -1680,7 +1680,7 @@ export function GlassiumStageApp() {
           text: isJa ? '再生開始速度比較（ミリ秒）' : 'Playback Startup Comparison (ms)',
           chartValues: [
             { label: isJa ? '従来版' : 'Legacy', value: 4200 },
-            { label: isJa ? '5 u5 高速エンジン' : '5 u5 Fast Engine', value: 210 },
+            { label: isJa ? 'OS 6 高速エンジン' : 'OS 6 Fast Engine', value: 210 },
           ],
         },
       ],
@@ -2122,7 +2122,7 @@ export function GlassiumNoteApp() {
       pages: [
         {
           id: 'p-1',
-          title: isJa ? 'GlassiumOS 5 u5 仕様ノート' : 'GlassiumOS 5 u5 Spec Notes',
+          title: isJa ? 'GlassiumOS 6 仕様ノート' : 'GlassiumOS 6 Spec Notes',
           tags: isJa ? ['#重要', '#リリース仕様'] : ['#Important', '#ReleaseSpec'],
           body: isJa
             ? '・音楽アプリ: 自動歌詞翻訳パイプライン + カスタムプレイリスト作成\n・立体音響: 3D HRTF方位角・仰角・距離・ルーム残響・クロスフィード調整\n・天気予報: Open-Meteo直接フォールバック + RainViewerレーダー'
@@ -2453,7 +2453,7 @@ export function GlassiumNoteApp() {
 
 export const DEFAULT_SAMPLE_TSX_CODE = `export default function CustomGlassiumApp() {
   const [count, setCount] = React.useState(0);
-  const [notes, setNotes] = React.useState(['GlassiumOS 5 u5 で動作中', 'リアルタイム .tsx コンパイル']);
+  const [notes, setNotes] = React.useState(['GlassiumOS 6 で動作中', 'リアルタイム .tsx コンパイル']);
   const [input, setInput] = React.useState('');
 
   return (
@@ -2461,7 +2461,7 @@ export const DEFAULT_SAMPLE_TSX_CODE = `export default function CustomGlassiumAp
       <div className="flex items-center justify-between">
         <h1 className="text-xl font-black text-cyan-400">Glassium TSX Custom App</h1>
         <span className="px-2.5 py-1 rounded-full bg-cyan-500/20 text-cyan-300 text-xs font-mono">
-          GlassiumOS 5 u5 SDK
+          GlassiumOS 6 SDK
         </span>
       </div>
       <div className="p-4 rounded-2xl bg-white/5 border border-white/10 flex items-center gap-4">

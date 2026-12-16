@@ -104,16 +104,16 @@ const initial: VirtualFolder = {
         txt(
           'doc-welcome',
           'Welcome.txt',
-          'Welcome to GlassiumOS 5 u5 (GlasispectUI)!\n\nThis web operating system includes multi-shell desktop modes, Surface Material Engine, Liquid Glass Music, Weather Radar, and Office Suite.',
-          ['OS5開発', '重要'],
-          'GlassiumOS 5 u5 ウェルカムガイド'
+          'Welcome to GlassiumOS 6 (Glasispect UI)!\n\nThis web operating system includes Glasispect UI 2 Glass & Material, multi-shell desktop modes, Physilyrics Music, Weather Radar, and Office Suite.',
+          ['OS6開発', '重要'],
+          'GlassiumOS 6 ウェルカムガイド'
         ),
         txt(
           'doc-notes',
           'SystemNotes.txt',
-          'GlassiumOS 5 u5 Highlights:\n- Backend Architecture: Centralized VITE_BACKEND_URL with https://backend-fnys.onrender.com & Startup /health Wakeup\n- System Monitor: Live Backend Connection Status (Online / Waking from Sleep)\n- Error Resilience: Window-level Safe Fallbacks & Proxy Error Diagnostics\n- Music, Weather, App Store & Glassblox WebAssembly Client',
-          ['OS5開発'],
-          'GlassiumOS 5 u5 リリースノート'
+          'GlassiumOS 6 Highlights:\n- Glasispect UI 2: Glass & Material with 4-edge Smart Hide dock\n- Cinematic OOBE & Email Account Sign-In\n- Glassium Physilyrics™ Music Engine & Floating Frosted-Glass Apps\n- Backend Architecture: Centralized VITE_BACKEND_URL & Startup /health Wakeup',
+          ['OS6開発'],
+          'GlassiumOS 6 リリースノート'
         ),
         pdf(
           'doc-spec-pdf',

@@ -103,6 +103,18 @@ export const Glassium6MaterialLightOverlay: React.FC = () => {
     uiStyle === 'glasispect2-material' ||
     (cfg.betaEnabled && cfg.uiDesignStyle === 'glasispect-material');
 
+  // Sync active Material 2 PBR colors to root CSS custom properties so windows & cards reflect Ruby (or chosen material)
+  useEffect(() => {
+    const activeMat = GLASISPECT_MATERIALS[cfg.activeMaterial] || GLASISPECT_MATERIALS.ruby;
+    const root = document.documentElement;
+    root.style.setProperty('--mat2-rgb', `${activeMat.rgb[0]}, ${activeMat.rgb[1]}, ${activeMat.rgb[2]}`);
+    root.style.setProperty('--mat2-rgb2', `${activeMat.secondaryRgb[0]}, ${activeMat.secondaryRgb[1]}, ${activeMat.secondaryRgb[2]}`);
+    root.style.setProperty('--mat2-roughness', String(activeMat.roughness.toFixed(2)));
+    root.style.setProperty('--mat2-specular', String(activeMat.specularIntensity.toFixed(2)));
+    root.setAttribute('data-material-id', activeMat.id);
+    root.setAttribute('data-material-pattern', activeMat.surfacePattern);
+  }, [cfg.activeMaterial, uiStyle]);
+
   useEffect(() => {
     const isMaterialActive =
       materialEngineActive ||
@@ -168,7 +180,7 @@ export const Glassium6MaterialLightOverlay: React.FC = () => {
     return null;
   }
 
-  const mat = GLASISPECT_MATERIALS[cfg.activeMaterial] || GLASISPECT_MATERIALS.sapphire;
+  const mat = GLASISPECT_MATERIALS[cfg.activeMaterial] || GLASISPECT_MATERIALS.ruby;
   const [r1, g1, b1] = mat.rgb;
   const [r2, g2, b2] = mat.secondaryRgb;
   const intensity = (cfg.diffuseLightIntensity / 100) * mat.specularIntensity;

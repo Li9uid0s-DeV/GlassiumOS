@@ -63,7 +63,7 @@ const FONT_PRESETS: { id: TerminalFontId; label: string; style: string }[] = [
   { id: 'pixel', label: 'Cyber Pixel', style: '"MS Gothic", "Courier New", monospace' },
 ];
 
-const BANNER = `GlassiumOS 5 u5 Terminal [GlasispectUI Shell v5.5]
+const BANNER = `GlassiumOS 6 Terminal [Glasispect UI Shell v6.0]
 (c) GlassiumOS Project. Zero-Border Liquid Glass Runtime.
 Type 'help' for commands, or use the top bar to switch Background Color & Font.`;
 
@@ -188,14 +188,14 @@ export function TerminalApp() {
     const [name, ...args] = cmd.split(/\s+/);
     switch (name.toLowerCase()) {
       case 'help':
-        print('GlassiumOS 5 u5 (GlasispectUI) Commands:');
+        print('GlassiumOS 6 (Glasispect UI) Commands:');
         print('  help                 Show all available commands');
-        print('  glasispect           Show GlasispectUI & GlassiumOS 5 u5 architecture info');
+        print('  glasispect           Show Glasispect UI & GlassiumOS 6 architecture info');
         print('  color <preset>       Change terminal background (obsidian, glasispect, matrix, cyber-violet, deep-navy, amber-retro)');
         print('  font <preset>        Change terminal font (jetbrains, fira, courier, monospace, pixel)');
         print('  live2d <color>       Switch default Live2D wallpaper color (amethyst-cyan-silk, abyssal-deep-ocean, polar-emerald-aurora, neon-cyber-dusk, crimson-rose-nebula)');
         print('  matrix               Print cyber digital matrix stream');
-        print('  ascii                Display GlassiumOS 5 u5 prism ASCII emblem');
+        print('  ascii                Display GlassiumOS 6 prism ASCII emblem');
         print('  fortune              Print random OS tip or 3DMaze hint');
         print('  ping <host>          Simulate network latency ping');
         print('  calc <expr>          Evaluate mathematical expression');
@@ -211,7 +211,7 @@ export function TerminalApp() {
         return;
       case 'glasispect':
         print('========================================================');
-        print('  GlassiumOS 5 u5 — GlasispectUI Compositor Engine');
+        print('  GlassiumOS 6 — Glasispect UI 2 Compositor Engine');
         print('  - Music: Liquid Glass UI, Playlist Import, Lyric Translation & 10-Band EQ');
         print('  - Weather: Global Search, Saved Cities, Rain Radar Map & 5-Min Sync');
         print('  - Store & Suite: Sonic 3D, Write, Sheet, Stage, Note & TSX Runner');
@@ -265,9 +265,9 @@ export function TerminalApp() {
         break;
       case 'ascii':
         print('        /\\        ');
-        print('       /  \\       GlassiumOS 5 u5');
-        print('      / /\\ \\      UI: GlasispectUI');
-        print('     / /  \\ \\     Kernel: WebOS 5.5');
+        print('       /  \\       GlassiumOS 6');
+        print('      / /\\ \\      UI: Glasispect UI 2');
+        print('     / /  \\ \\     Kernel: WebOS 6.0');
         print('    /_/____\\_\\    Zero-Border Liquid Glass');
         break;
       case 'fortune': {
@@ -284,13 +284,13 @@ export function TerminalApp() {
         break;
       }
       case 'uname':
-        print('GlassiumOS 5 u5 WebOS x86_64 (GlasispectUI Compositor)');
+        print('GlassiumOS 6 WebOS x86_64 (Glasispect UI 2 Compositor)');
         break;
       case 'ps':
       case 'top': {
         print('PID    PROCESS NAME             STATE       MEMORY');
         print('--------------------------------------------------');
-        print('1      glassium-core-u5         Running     32 MB');
+        print('1      glassium-core-6          Running     32 MB');
         print('2      glasispect-compositor    Running     64 MB');
         windows.forEach((w, idx) => {
           print(`${100 + idx}    ${w.title.padEnd(24, ' ')} ${w.minimized ? 'Suspended' : 'Running'}   48 MB`);
@@ -423,16 +423,16 @@ export function TerminalApp() {
         break;
       }
       case 'neofetch':
-        print('    .-------.       user@glassium-os-u5');
+        print('    .-------.       user@glassium-os-6');
         print('   /   ___   \\      -------------------');
-        print('  |   /   \\   |     OS: GlassiumOS 5 u5');
-        print('  |  | G5u5|  |     UI: GlasispectUI (Liquid Glass)');
+        print('  |   /   \\   |     OS: GlassiumOS 6');
+        print('  |  |  G6 |  |     UI: Glasispect UI 2 (Liquid Glass)');
         print('  |   \\___/   |     Font: ' + activeFont.label + ' | Bg: ' + activeBg.label);
         print('   \\         /      Uptime: ' + Math.floor(performance.now() / 1000) + 's');
         print("    `-------'       Display: " + window.innerWidth + 'x' + window.innerHeight);
         break;
       case 'sysinfo': {
-        print('=== GlassiumOS 5 u5 (GlasispectUI) System Summary ===');
+        print('=== GlassiumOS 6 (Glasispect UI 2) System Summary ===');
         print(`Architecture: WebOS Container (TypeScript + Vite + Three.js)`);
         print(`CPU Threads:  ${navigator.hardwareConcurrency ?? '8'} logical cores`);
         print(`Viewport:     ${window.innerWidth}x${window.innerHeight}`);

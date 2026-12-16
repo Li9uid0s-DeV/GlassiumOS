@@ -3,6 +3,7 @@ import { OSProvider } from './os/OSContext';
 import { Desktop } from './os/Desktop';
 import { GlassFilters } from './os/GlassFilters';
 import { BootSplash3D } from './os/BootSplash3D';
+import { LiquidGlassWaveOverlay } from './os/LiquidGlassWaveEngine';
 
 interface RootBoundaryState {
   hasError: boolean;
@@ -32,7 +33,7 @@ class RootErrorBoundary extends Component<{ children: ReactNode }, RootBoundaryS
           <div className="w-full max-w-md rounded-2xl border border-white/15 bg-white/[0.06] p-6 shadow-2xl space-y-4">
             <div className="space-y-1">
               <div className="text-base font-bold">
-                {isJa ? 'GlassiumOS 6.0 セーフリカバリー' : 'GlassiumOS 6.0 Safe Recovery'}
+                {isJa ? 'GlassiumOS 6 セーフリカバリー' : 'GlassiumOS 6 Safe Recovery'}
               </div>
               <p className="text-xs text-white/65 leading-relaxed">
                 {isJa
@@ -89,6 +90,7 @@ export function App() {
       <OSProvider>
         <GlassFilters />
         <Desktop />
+        <LiquidGlassWaveOverlay />
         {showBootSplash && (
           <BootSplash3D
             onComplete={() => {

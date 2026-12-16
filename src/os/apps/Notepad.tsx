@@ -129,7 +129,7 @@ const TEMPLATES: Array<{
     content: `# 📔 デイリージャーナル - ${new Date().toLocaleDateString('ja-JP')}
 
 ## 🌟 本日のハイライト & 達成したこと
-- GlassiumOS 5 エディタのダッシュボード・AI統合完了
+- GlassiumOS 6 エディタのダッシュボード・AI統合完了
 - 画面デザインとレスポンシブ配置のブラッシュアップ
 
 ## 💡 今日の学んだこと・気づき
@@ -145,7 +145,7 @@ const TEMPLATES: Array<{
     contentEn: `# 📔 Daily Journal - ${new Date().toLocaleDateString('en-US')}
 
 ## 🌟 Today's Highlights & Wins
-- Completed GlassiumOS 5 Editor dashboard and AI integration
+- Completed GlassiumOS 6 Editor dashboard and AI integration
 - Refined responsive layout and glass material contrast
 
 ## 💡 Reflections & Key Takeaways
@@ -217,13 +217,13 @@ const TEMPLATES: Array<{
     descEn: 'Outline objectives, scope, milestones, and resource velocity.',
     category: 'Project',
     icon: 'Rocket',
-    defaultTitle: '【計画書】GlassiumOS-5-ロードマップ.md',
-    defaultTitleEn: 'Plan_GlassiumOS_5_Roadmap.md',
+    defaultTitle: '【計画書】GlassiumOS-6-ロードマップ.md',
+    defaultTitleEn: 'Plan_GlassiumOS_6_Roadmap.md',
     bgColor: 'slate',
-    content: `# 🚀 プロジェクト計画書: GlassiumOS 5 アップグレード
+    content: `# 🚀 プロジェクト計画書: GlassiumOS 6 アップグレード
 
 ## 🎯 プロジェクトの目的
-GlasispectUI と AI ワークフローを融合し、最高峰のデスクトップ体験を提供する。
+Glasispect UI と AI ワークフローを融合し、最高峰のデスクトップ体験を提供する。
 
 ## 📅 マイルストーン & タイムライン
 - **Phase 1**: システム設定UIの統合
@@ -232,7 +232,7 @@ GlasispectUI と AI ワークフローを融合し、最高峰のデスクトッ
 
 [CHART:line|リソース推移|Week1:20, Week2:45, Week3:80, Week4:100]
 `,
-    contentEn: `# 🚀 Project Plan: GlassiumOS 5 Upgrade
+    contentEn: `# 🚀 Project Plan: GlassiumOS 6 Upgrade
 
 ## 🎯 Objective
 Combine GlasispectUI materials with AI workflows for a fluid desktop experience.
@@ -299,11 +299,11 @@ function getDefaultNotes(isJa: boolean): MemoNote[] {
   return [
     {
       id: 'demo-1',
-      title: isJa ? '⚡ GlassiumOS 5 リリースノート.md' : '⚡ GlassiumOS 5 Release Notes.md',
+      title: isJa ? '⚡ GlassiumOS 6 リリースノート.md' : '⚡ GlassiumOS 6 Release Notes.md',
       content: isJa
-        ? `# ⚡ GlassiumOS 5 リリースノート
+        ? `# ⚡ GlassiumOS 6 リリースノート
 
-GlassiumOS 5 へようこそ！エディタアプリが大幅に進化しました。
+GlassiumOS 6 へようこそ！エディタアプリが大幅に進化しました。
 
 ## 🎉 主な新機能
 1. **ダッシュボード & テンプレート機能**:
@@ -318,9 +318,9 @@ GlassiumOS 5 へようこそ！エディタアプリが大幅に進化しまし�
 
 [CHART:bar|機能利用頻度予想|エディタ:95, 設定:88, ブラウザ:82, ゲーム:75]
 `
-        : `# ⚡ GlassiumOS 5 Release Notes
+        : `# ⚡ GlassiumOS 6 Release Notes
 
-Welcome to GlassiumOS 5! The Editor app has been completely upgraded.
+Welcome to GlassiumOS 6! The Editor app has been completely upgraded.
 
 ## 🎉 Key Features
 1. **Dashboard & Templates**:

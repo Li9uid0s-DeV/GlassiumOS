@@ -335,9 +335,9 @@ async function generateSmartLocalFallback(userPrompt: string): Promise<AIChatRes
   }
   if (lower.includes('glassium') && (lower.includes('mode') || lower.includes('モード') || lower.includes('ui'))) {
     return withNormalizedAction({
-      reply: 'シェル環境を **GlassiumOS 5** 標準モードに切り替えました。',
-      action: makeAction('set_shell', 'windows', 'GlassiumOS 5 モードに切替'),
-      model: 'glassium-5-local-engine',
+      reply: 'シェル環境を **GlassiumOS 6** 標準モードに切り替えました。',
+      action: makeAction('set_shell', 'windows', 'GlassiumOS 6 モードに切替'),
+      model: 'glassium-6-local-engine',
     });
   }
 
@@ -505,7 +505,7 @@ async function generateSmartLocalFallback(userPrompt: string): Promise<AIChatRes
 
   // 9. Default Structured Response
   return {
-    reply: `「**${msg.slice(0, 60)}**」についての回答です：\n\n1. **要点整理**: 目的と優先順位を明確にし、シンプルな手順に分割して進めることが効果的です。\n2. **GlassiumOS 6.0 での活用**: **Editor** アプリでの文書作成・要約、**Kanban Board** でのタスク分割、または **Glassium Studio** でのコード検証と連携できます。\n3. **システムコマンド**: 「設定を開いて」「macOSモードにして」「壁紙をSakura Silkにして」などの操作も直接指示できます。`,
+    reply: `「**${msg.slice(0, 60)}**」についての回答です：\n\n1. **要点整理**: 目的と優先順位を明確にし、シンプルな手順に分割して進めることが効果的です。\n2. **GlassiumOS 6 での活用**: **Editor** アプリでの文書作成・要約、**Kanban Board** でのタスク分割、または **Glassium Studio** でのコード検証と連携できます。\n3. **システムコマンド**: 「設定を開いて」「macOSモードにして」「壁紙をSakura Silkにして」などの操作も直接指示できます。`,
     model: 'glassium-6-local-engine',
   };
 }
@@ -625,7 +625,7 @@ async function callOpenAICompatible(
           {
             role: 'system',
             content:
-              'You are the integrated AI assistant of GlassiumOS 6.0. Respond clearly, helpfully, and concisely in the user language.',
+              'You are the integrated AI assistant of GlassiumOS 6. Respond clearly, helpfully, and concisely in the user language.',
           },
           ...messages,
         ],
@@ -760,7 +760,7 @@ export async function requestAIChat(
       cfg.openrouterKey,
       cfg.openrouterModel || 'meta-llama/llama-3.1-8b-instruct:free',
       messages,
-      { 'X-Title': 'GlassiumOS 6.0' }
+      { 'X-Title': 'GlassiumOS 6' }
     );
     if (res) return withNormalizedAction(res);
   }

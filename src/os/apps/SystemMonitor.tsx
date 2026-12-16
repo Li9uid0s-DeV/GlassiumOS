@@ -410,7 +410,7 @@ export function SystemMonitorApp() {
               <div className="grid grid-cols-2 gap-3 text-xs">
                 <div className="bg-black/30 p-3 rounded-xl border border-white/10">
                   <div className="text-white/50 text-[11px]">{isJa ? 'システムバージョン' : 'System Version'}</div>
-                  <div className="font-medium text-white mt-0.5">GlassiumOS 5 u5</div>
+                  <div className="font-medium text-white mt-0.5">GlassiumOS 6</div>
                 </div>
                 <div className="bg-black/30 p-3 rounded-xl border border-white/10">
                   <div className="text-white/50 text-[11px]">{isJa ? 'フレームワーク' : 'Framework Stack'}</div>

@@ -74,6 +74,7 @@ export interface LockScreenProps {
   expectedPassword?: string;
   expectedPin?: string;
   userName?: string;
+  userEmail?: string;
   userAvatar?: string;
   clockStyle?: string;
 }
@@ -84,6 +85,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({
   expectedPassword,
   expectedPin,
   userName = 'Glassium User',
+  userEmail,
   userAvatar,
 }) => {
   const { wallpaper: desktopWallpaper, customWallpapers, selectedCustomId, language } = useOS();
@@ -566,6 +568,11 @@ export const LockScreen: React.FC<LockScreenProps> = ({
                 </div>
                 <div>
                   <div className="text-base font-black text-white">{userName}</div>
+                  {userEmail && (
+                    <div className="text-[11px] text-white/70 truncate max-w-[240px]">
+                      {userEmail}
+                    </div>
+                  )}
                   <div className="text-[11px] text-cyan-200 mt-0.5">
                     {isJa ? 'パスワードを入力してロック解除' : 'Enter your password to unlock'}
                   </div>
@@ -679,14 +686,19 @@ export const LockScreen: React.FC<LockScreenProps> = ({
               <div className="relative w-8 h-8 rounded-full overflow-hidden shrink-0 border border-white/25 shadow-md">
                 <AvatarRenderer avatar={userAvatar} size={32} />
               </div>
-              <div>
+              <div className="min-w-0">
                 <div className="text-[10px] font-mono uppercase tracking-wider text-white/60 flex items-center gap-1.5">
                   <span className="ios27-liquid-circle-dot scale-75" />
-                  <span>GlassiumOS 5 u5 · BING DAILY LOCK</span>
+                  <span>GlassiumOS 6 · BING DAILY LOCK</span>
                 </div>
-                <div className="text-xs font-bold text-white truncate max-w-[150px]">
+                <div className="text-xs font-bold text-white truncate max-w-[165px]">
                   {userName}
                 </div>
+                {userEmail && (
+                  <div className="text-[10px] text-white/60 truncate max-w-[165px]">
+                    {userEmail}
+                  </div>
+                )}
               </div>
             </div>
 

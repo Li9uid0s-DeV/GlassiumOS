@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { FluentAppIcon, resolveFluentIconType } from './FluentAppIcon';
+import { Frosted25DIcon } from './Frosted25DIcon';
 import {
   GLASISPECT_MATERIALS,
   GlasispectIconStyle,
@@ -145,6 +146,34 @@ import {
   Umbrella,
   AlertCircle,
 } from 'lucide-react';
+
+const uiStyleSubscribers = new Set<(style: string) => void>();
+let sharedUiStyleObserver: MutationObserver | null = null;
+let cachedUiStyle =
+  typeof document !== 'undefined'
+    ? document.documentElement.getAttribute('data-ui-style') || 'glasispect2-glass'
+    : 'glasispect2-glass';
+
+function subscribeUiStyle(cb: (style: string) => void): () => void {
+  uiStyleSubscribers.add(cb);
+  if (typeof document !== 'undefined' && !sharedUiStyleObserver && typeof MutationObserver !== 'undefined') {
+    cachedUiStyle = document.documentElement.getAttribute('data-ui-style') || 'glasispect2-glass';
+    sharedUiStyleObserver = new MutationObserver(() => {
+      const next = document.documentElement.getAttribute('data-ui-style') || 'glasispect2-glass';
+      if (next !== cachedUiStyle) {
+        cachedUiStyle = next;
+        uiStyleSubscribers.forEach((fn) => fn(next));
+      }
+    });
+    sharedUiStyleObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-ui-style'],
+    });
+  }
+  return () => {
+    uiStyleSubscribers.delete(cb);
+  };
+}
 
 const map = {
   entertainment: Tv,
@@ -326,6 +355,10 @@ export function Icon({
     return () => window.removeEventListener('glassium6-beta-config-changed', onChange);
   }, [forceIconStyle]);
 
+  const [currentUiStyle, setCurrentUiStyle] = useState<string>(() => cachedUiStyle);
+
+  useEffect(() => subscribeUiStyle(setCurrentUiStyle), []);
+
   const iconStyle = (forceIconStyle ?? betaCfg.iconStyle) as GlasispectIconStyle;
   const materialId = (forceMaterialId ?? betaCfg.activeMaterial) as GlasispectMaterialId;
 
@@ -333,6 +366,20 @@ export function Icon({
   if (fluentType) {
     if (iconStyle === 'classic' || size < 18) {
       return <FluentAppIcon name={name} size={size} className={className} onClick={onClick} />;
+    }
+
+    if (iconStyle === 'frosted-25d') {
+      return (
+        <Frosted25DIcon
+          name={name}
+          fluentType={fluentType}
+          size={size}
+          uiStyle={currentUiStyle}
+          activeMaterial={materialId}
+          className={className}
+          onClick={onClick}
+        />
+      );
     }
 
     if (iconStyle === 'crystal') {
@@ -376,7 +423,7 @@ export function Icon({
       );
     }
 
-    const mat = GLASISPECT_MATERIALS[materialId] || GLASISPECT_MATERIALS.sapphire;
+    const mat = GLASISPECT_MATERIALS[materialId] || GLASISPECT_MATERIALS.ruby;
     const [r1, g1, b1] = mat.rgb;
     const [r2, g2, b2] = mat.secondaryRgb;
     const innerSize = Math.max(12, Math.round(size * 0.72));

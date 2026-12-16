@@ -4121,7 +4121,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                   <div className="text-xs font-extrabold tracking-tight text-white">
                     Glassium Groove
                   </div>
-                  <div className="text-[10px] text-white/45 font-mono">GlassiumOS 5 u5</div>
+                  <div className="text-[10px] text-white/45 font-mono">GlassiumOS 6</div>
                 </div>
               </div>
             </div>
@@ -5127,7 +5127,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                       <div className="text-white/50 text-[11px]">
                         {isJa ? 'システムバージョン' : 'System Version'}
                       </div>
-                      <div className="font-bold text-white mt-0.5">GlassiumOS 6.0</div>
+                      <div className="font-bold text-white mt-0.5">GlassiumOS 6</div>
                     </div>
                     <div className="p-3 rounded-xl bg-white/[0.04] border border-white/10">
                       <div className="text-white/50 text-[11px]">

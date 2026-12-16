@@ -765,7 +765,7 @@ export function RegexView() {
 export function Base64MorseView() {
   const { language } = useOS();
   const isJa = language === 'ja';
-  const [raw, setRaw] = useState('GlassiumOS 5.0');
+  const [raw, setRaw] = useState('GlassiumOS 6');
   const encodedB64 = useMemo(() => {
     try {
       return btoa(unescape(encodeURIComponent(raw)));
@@ -853,8 +853,8 @@ export function PassGenView() {
 export function WordCountDiffView() {
   const { language } = useOS();
   const isJa = language === 'ja';
-  const [text, setText] = useState(() => (language === 'ja' ? 'GlassiumOS 5 は、十分な余白とシンプルな直線で構成されたインターフェースです。' : 'GlassiumOS 5 features generous spacing and clean geometric lines.'));
-  const [compareText, setCompareText] = useState(() => (language === 'ja' ? 'GlassiumOS 5 は、余白と直線のみを用いた明快なインターフェースです。' : 'GlassiumOS 5 offers crisp lines and minimal spacing.'));
+  const [text, setText] = useState(() => (language === 'ja' ? 'GlassiumOS 6 は、十分な余白とシンプルな直線で構成されたインターフェースです。' : 'GlassiumOS 6 features generous spacing and clean geometric lines.'));
+  const [compareText, setCompareText] = useState(() => (language === 'ja' ? 'GlassiumOS 6 は、余白と直線のみを用いた明快なインターフェースです。' : 'GlassiumOS 6 offers crisp lines and minimal spacing.'));
   const [showDiff, setShowDiff] = useState(false);
 
   const chars = text.length;
@@ -1246,7 +1246,7 @@ export function StudyReferenceHubApp({ initialTab = 'dictionary' }: { initialTab
     { term: 'HTTP 405', desc: isJa ? '対象URLで許可されていないHTTPメソッドが送信された際の応答コード。' : 'Method Not Allowed response status for disallowed HTTP methods.' },
     { term: 'TypeScript', desc: isJa ? 'JavaScriptに静的型付けを加えたプログラミング言語。' : 'Statically typed superset of JavaScript.' },
     { term: 'WebGL', desc: isJa ? 'ブラウザ上でGPUを用いて2D/3Dグラフィックスを描画する標準仕様。' : 'Web standard API for rendering GPU-accelerated 2D/3D graphics.' },
-    { term: 'GlassiumOS 5 u5', desc: isJa ? 'マルチシェル対応・Surface Material Engine搭載のデスクトップWeb OS環境。' : 'Desktop Web OS with multi-shell support and Surface Material Engine.' },
+    { term: 'GlassiumOS 6', desc: isJa ? 'マルチシェル対応・Glasispect UI 2 搭載のデスクトップWeb OS環境。' : 'Desktop Web OS with multi-shell support and Glasispect UI 2.' },
   ];
 
   const handleAiLookup = async () => {
@@ -1421,8 +1421,8 @@ export function SysInfoView() {
   const isJa = language === 'ja';
 
   const specs = [
-    { label: isJa ? 'OS バージョン' : 'OS Version', value: 'GlassiumOS 5 u5' },
-    { label: isJa ? '現在のシェルモード' : 'Active Shell Mode', value: shellMode === 'windows' ? 'GlassiumOS 5 u5' : shellMode },
+    { label: isJa ? 'OS バージョン' : 'OS Version', value: 'GlassiumOS 6' },
+    { label: isJa ? '現在のシェルモード' : 'Active Shell Mode', value: shellMode === 'windows' ? 'GlassiumOS 6' : shellMode },
     { label: isJa ? 'サーフェスマテリアル' : 'Surface Material', value: designEngine },
     { label: isJa ? 'テーマ / 表示言語' : 'Theme / Language', value: `${theme} / ${language.toUpperCase()}` },
     { label: isJa ? 'CPU 論理コア数' : 'CPU Logical Cores', value: `${navigator.hardwareConcurrency || 8}` },

@@ -2,6 +2,7 @@ import React, { Component, useRef, useState, useEffect, ReactNode } from 'react'
 import { WindowState, AppId, OSLanguage, getLocalizedAppTitle } from './types';
 import { useOS } from './OSContext';
 import { Icon } from './Icon';
+import { triggerLiquidGlassWave } from './LiquidGlassWaveEngine';
 
 interface Props {
   win: WindowState;
@@ -134,9 +135,31 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
   const snapFlyoutTimer = useRef<number | null>(null);
   const [altLensHeld, setAltLensHeld] = useState(false);
   const [lensLocked, setLensLocked] = useState(false);
-  const [lensCoords, setLensCoords] = useState<{ x: number; y: number }>({ x: 50, y: 50 });
+  const [lensCoords, setLensCoords] = useState<{
+    x: number;
+    y: number;
+    angle: number;
+    px: number;
+    py: number;
+  }>({ x: 50, y: 50, angle: 135, px: 180, py: 120 });
 
   const glassLensActive = isGlasispect2Glass && (lensLocked || (altLensHeld && isFocused));
+
+  const handleToggleGlassLens = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    const nextLocked = !lensLocked;
+    setLensLocked(nextLocked);
+    if (nextLocked) {
+      triggerLiquidGlassWave({
+        originX: e.clientX,
+        originY: e.clientY,
+        colorHex: '#38bdf8',
+        secondaryHex: '#f472b6',
+        durationMs: 780,
+        intensity: 0.72,
+      });
+    }
+  };
 
   useEffect(() => {
     if (!isGlasispect2Glass) {
@@ -550,9 +573,17 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
           if (!isGlasispect2Glass || !frameRef.current) return;
           const r = frameRef.current.getBoundingClientRect();
           if (r.width > 0 && r.height > 0) {
+            const px = e.clientX - r.left;
+            const py = e.clientY - r.top;
+            const cx = r.width * 0.5;
+            const cy = r.height * 0.5;
+            const angle = Math.round(((Math.atan2(py - cy, px - cx) * 180) / Math.PI + 450) % 360);
             setLensCoords({
-              x: Math.round(((e.clientX - r.left) / r.width) * 100),
-              y: Math.round(((e.clientY - r.top) / r.height) * 100),
+              x: Math.round((px / r.width) * 100),
+              y: Math.round((py / r.height) * 100),
+              angle,
+              px: Math.round(px),
+              py: Math.round(py),
             });
           }
         }}
@@ -562,6 +593,7 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
             ? ({
                 '--lens-x': `${lensCoords.x}%`,
                 '--lens-y': `${lensCoords.y}%`,
+                '--lens-angle': `${lensCoords.angle}deg`,
               } as React.CSSProperties)
             : {}),
         }}
@@ -572,15 +604,41 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
             : 'transition-[box-shadow,background-color] duration-200'
         } ${isFocused ? 'is-focused' : 'opacity-95'} ${glassLensActive ? 'glass-lens-active' : ''}`}
       >
-        {/* Glasispect UI 2: Glass — Cursor Ripple & Prism Edge Refraction Layer */}
+        {/* Glasispect UI 2: Glass — Optical Caustic Sheen, Curved Top Bevel & Glass Lens Aperture Ring */}
         {isGlasispect2Glass && (
-          <div
-            aria-hidden="true"
-            style={{
-              background: `radial-gradient(280px circle at ${lensCoords.x}% ${lensCoords.y}%, rgba(255,255,255,0.16), rgba(56,189,248,0.08) 38%, transparent 72%)`,
-            }}
-            className="pointer-events-none absolute inset-0 z-10 transition-opacity duration-200"
-          />
+          <>
+            <div
+              aria-hidden="true"
+              style={{
+                background: `radial-gradient(320px circle at ${lensCoords.x}% ${lensCoords.y}%, rgba(255,255,255,0.20), rgba(56,189,248,0.10) 36%, rgba(244,114,182,0.05) 58%, transparent 74%)`,
+              }}
+              className="pointer-events-none absolute inset-0 z-10 transition-opacity duration-200"
+            />
+            <div
+              aria-hidden="true"
+              style={{
+                background:
+                  'linear-gradient(180deg, rgba(255,255,255,0.34) 0%, rgba(186,230,253,0.10) 45%, transparent 100%)',
+              }}
+              className="pointer-events-none absolute inset-x-0 top-0 h-8 z-10 opacity-75"
+            />
+            {glassLensActive && (
+              <div
+                aria-hidden="true"
+                style={{
+                  left: `${lensCoords.px - 96}px`,
+                  top: `${lensCoords.py - 96}px`,
+                  width: '192px',
+                  height: '192px',
+                  boxShadow:
+                    '0 0 0 1.5px rgba(255,255,255,0.88), -2.5px 0 14px rgba(56,189,248,0.82), 2.5px 0 14px rgba(244,114,182,0.78), inset 0 0 28px rgba(186,230,253,0.38)',
+                  background:
+                    'radial-gradient(circle at 35% 30%, rgba(255,255,255,0.26) 0%, rgba(56,189,248,0.06) 52%, transparent 78%)',
+                }}
+                className="pointer-events-none absolute z-30 rounded-full transition-transform duration-75"
+              />
+            )}
+          </>
         )}
         {/* Resize Handles */}
         {!win.maximized && (
@@ -713,15 +771,14 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
               {isGlasispect2Glass && (
                 <button
                   type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setLensLocked((v) => !v);
-                  }}
+                  onClick={handleToggleGlassLens}
                   title={isJa ? 'Glass Lens（透過レンズ / Altキー長押し）' : 'Glass Lens (See-through / Hold Alt)'}
                   className={`flex h-6 w-6 items-center justify-center rounded-full transition cursor-pointer ${
                     glassLensActive
                       ? 'bg-sky-400/35 text-sky-200 ring-1 ring-sky-400/70'
-                      : 'text-white/55 hover:bg-white/10 hover:text-white'
+                      : isLight
+                        ? 'text-slate-600 hover:bg-black/10 hover:text-slate-900'
+                        : 'text-white/60 hover:bg-white/10 hover:text-white'
                   }`}
                 >
                   <Icon name="Eye" size={12} />
@@ -730,6 +787,23 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
             </div>
           ) : isUbuntuMode ? (
             <div className="window-controls-container flex items-center gap-1.5">
+              {isGlasispect2Glass && (
+                <button
+                  type="button"
+                  onClick={handleToggleGlassLens}
+                  aria-label="Glass Lens"
+                  title={isJa ? 'Glass Lens（透過レンズ / Altキー長押し）' : 'Glass Lens (See-through / Hold Alt)'}
+                  className={`flex h-6 w-6 items-center justify-center rounded-full transition-colors cursor-pointer ${
+                    glassLensActive
+                      ? 'bg-sky-400/35 text-sky-200 ring-1 ring-sky-400/70'
+                      : isLight
+                        ? 'hover:bg-black/10 text-slate-700'
+                        : 'hover:bg-white/10 text-white/80'
+                  }`}
+                >
+                  <Icon name="Eye" size={12} />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={(e) => {
@@ -770,6 +844,23 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
             </div>
           ) : isDexOrChrome ? (
             <div className="window-controls-container flex items-center gap-1">
+              {isGlasispect2Glass && (
+                <button
+                  type="button"
+                  onClick={handleToggleGlassLens}
+                  aria-label="Glass Lens"
+                  title={isJa ? 'Glass Lens（透過レンズ / Altキー長押し）' : 'Glass Lens (See-through / Hold Alt)'}
+                  className={`flex h-7 w-7 items-center justify-center rounded-full transition-colors cursor-pointer ${
+                    glassLensActive
+                      ? 'bg-sky-400/35 text-sky-200 ring-1 ring-sky-400/70'
+                      : isLight
+                        ? 'hover:bg-slate-200 text-slate-700'
+                        : 'hover:bg-white/10 text-white/80'
+                  }`}
+                >
+                  <Icon name="Eye" size={13} />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={(e) => {
@@ -814,10 +905,7 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
               {isGlasispect2Glass && (
                 <button
                   type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setLensLocked((v) => !v);
-                  }}
+                  onClick={handleToggleGlassLens}
                   aria-label="Glass Lens"
                   title={isJa ? 'Glass Lens（Altキー長押しで透過レンズ）' : 'Glass Lens (Hold Alt to see through)'}
                   className={`win-caption-btn ${

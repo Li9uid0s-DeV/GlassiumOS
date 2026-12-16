@@ -1189,7 +1189,7 @@ export function GarageBandApp() {
             </div>
             <div>
               <div className="text-xs font-bold tracking-tight">GarageBand Studio</div>
-              <div className="text-[10px] text-white/50">GlassiumOS 5 DAW</div>
+              <div className="text-[10px] text-white/50">GlassiumOS 6 DAW</div>
             </div>
           </div>
 

@@ -18,6 +18,7 @@ import {
 import { globalAudio } from './globalAudioManager';
 import { Glassium6BetaConfig, loadGlassium6BetaConfig } from './glasispectMaterialEngine';
 import { Glassium6TaskbarRenderer } from './Glassium6BetaOverlay';
+import { NextGenTaskbar } from './NextGenTaskbar';
 import { LiveClipTrayModal } from './LiveClipTrayModal';
 import { loadStealthCloakConfig, launchStealthAboutBlank } from './stealthLaunch';
 
@@ -114,6 +115,7 @@ export function Taskbar(_props?: TaskbarProps) {
     closeAllWindows,
     autoLockMinutes,
     setAutoLockMinutes,
+    addNotification,
   } = useOS();
   const isLight = theme === 'light';
   const isJa = language === 'ja';
@@ -324,7 +326,7 @@ export function Taskbar(_props?: TaskbarProps) {
   const isDeX = shellMode === 'dex';
   const isChromeOS = shellMode === 'chromeos';
   const useBetaTaskbar =
-    betaCfg.taskbarVariant !== 'glassium5-default' &&
+    betaCfg.taskbarVariant === 'cloud-fog' &&
     !isXP &&
     !isVista &&
     !isWin10 &&
@@ -628,273 +630,52 @@ export function Taskbar(_props?: TaskbarProps) {
       )}
 
       {/* ==============================================================
-          5. GLASSIUMOS 5 MINIMAL HAIRLINE TASKBAR (shellMode === 'windows')
+          5. GLASSIUMOS 6 NEXT-GEN TASKBAR (Glasispect UI / Glass 2 / Material 2)
+             Built from scratch · 4-Edge Placement · Auto-Hide & Smart Hide
          ============================================================== */}
       {isGlassium5 && (
-        <>
-          {autoHideTaskbar && (
-            <div
-              className="fixed bottom-0 left-0 right-0 h-1.5 z-[5001] cursor-pointer"
-              onMouseEnter={() => setIsTaskbarHovered(true)}
-            />
-          )}
-
-          {/* OS-Level Integrated AI Omnibar Reply Popover */}
-          <AnimatePresence>
-            {aiOmniOpen && (aiOmniReply || aiOmniLoading) && (
-              <motion.div
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: 8 }}
-                transition={{ duration: 0.14 }}
-                className={`fixed bottom-12 left-4 z-[5400] w-96 max-w-[calc(100vw-32px)] backdrop-blur-2xl border-t-2 border-[var(--os-accent)] shadow-2xl p-4 font-sans ${
-                  isLight ? 'bg-white/95 text-slate-900' : 'bg-slate-950/95 text-white'
-                }`}
-              >
-                <div className={`flex items-center justify-between pb-2 mb-2 border-b ${isLight ? 'border-slate-200' : 'border-white/10'}`}>
-                  <div className="flex items-center gap-2 text-xs font-bold">
-                    <Icon name="Sparkles" size={14} className="text-[var(--os-accent)]" />
-                    <span>{isJa ? 'GlassiumOS 5 AI コア応答' : 'GlassiumOS 5 AI Core'}</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAiOmniOpen(false);
-                        openApp('ai');
-                      }}
-                      className="text-[11px] text-[var(--os-accent)] hover:underline"
-                    >
-                      {isJa ? 'AI アプリを開く' : 'Open AI App'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setAiOmniOpen(false)}
-                      className="opacity-50 hover:opacity-100"
-                    >
-                      <Icon name="X" size={13} />
-                    </button>
-                  </div>
-                </div>
-                <div className="text-xs leading-relaxed whitespace-pre-wrap max-h-48 overflow-y-auto">
-                  {aiOmniLoading ? (isJa ? '処理中...' : 'Thinking...') : aiOmniReply}
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
-
-          <div
-            className={`fixed bottom-0 inset-x-0 h-11 w-screen z-[5000] backdrop-blur-2xl flex items-center justify-between px-4 select-none transition-all duration-200 border-t ${
-              autoHideTaskbar && !isTaskbarHovered ? 'translate-y-full opacity-0 pointer-events-none' : 'translate-y-0 opacity-100'
-            } ${
-              isLight
-                ? 'bg-white/85 border-slate-300/80 text-slate-900'
-                : 'bg-slate-950/88 border-white/10 text-white'
-            }`}
-            onMouseEnter={() => setIsTaskbarHovered(true)}
-          >
-            {/* Left: Start Logo + OS-Level AI & App Omnibar + Desk View */}
-            <div className="flex items-center gap-4 min-w-0" ref={searchContainerRef}>
-              <button
-                ref={startBtnRef}
-                type="button"
-                onClick={handleStartClick}
-                className="h-11 px-2 flex items-center gap-2 transition-opacity hover:opacity-100 relative"
-                title={isJa ? 'GlassiumOS 5 u5 スタート' : 'GlassiumOS 5 u5 Start'}
-              >
-                {startOpen && <span className="absolute top-0 left-0 right-0 h-0.5 bg-[var(--os-accent)]" />}
-                <AppLogo size={20} />
-                <span className="text-xs font-bold tracking-tight hidden md:inline">GlassiumOS 5 u5</span>
-              </button>
-
-              <div className={`h-4 w-px ${isLight ? 'bg-slate-300' : 'bg-white/10'}`} />
-
-              {/* Hairline Integrated Search & OS AI Omnibar */}
-              <div className="flex items-center gap-3">
-                <div className={`flex items-center gap-2 h-7 border-b transition-all ${
-                  searchFocused
-                    ? 'w-36 sm:w-44 border-[var(--os-accent)]'
-                    : isLight
-                    ? 'w-28 sm:w-36 border-slate-300'
-                    : 'w-28 sm:w-36 border-white/15'
-                }`}>
-                  <Icon name="Search" size={13} className={searchFocused ? 'text-[var(--os-accent)]' : 'opacity-45'} />
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onFocus={() => {
-                      setStartOpen(false);
-                      setTrayOpen(false);
-                      setTaskViewOpen(false);
-                      setSearchFocused(true);
-                    }}
-                    onChange={(e) => {
-                      setSearchQuery(e.target.value);
-                      setSearchFocused(true);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && filteredSearchApps.length > 0) {
-                        openApp(filteredSearchApps[0].appId);
-                        setSearchQuery('');
-                        setSearchFocused(false);
-                      } else if (e.key === 'Escape') {
-                        setSearchFocused(false);
-                      }
-                    }}
-                    placeholder={isJa ? 'アプリ検索' : 'Search apps'}
-                    className="w-full bg-transparent outline-none text-xs"
-                  />
-                </div>
-
-                {/* Direct OS AI Command / Question Omnibar */}
-                <div className={`hidden lg:flex items-center gap-2 h-7 border-b transition-all w-48 xl:w-60 ${
-                  aiOmniInput ? 'border-[var(--os-accent)]' : isLight ? 'border-slate-300' : 'border-white/15'
-                }`}>
-                  <Icon name="Sparkles" size={13} className="text-[var(--os-accent)] shrink-0" />
-                  <input
-                    type="text"
-                    value={aiOmniInput}
-                    onChange={(e) => setAiOmniInput(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') handleRunOmniAI();
-                    }}
-                    placeholder={isJa ? 'AI操作・質問 例: ライトモード' : 'Ask AI or run OS command...'}
-                    className="w-full bg-transparent outline-none text-xs"
-                  />
-                  {aiOmniInput && (
-                    <button
-                      type="button"
-                      onClick={handleRunOmniAI}
-                      className="text-[10px] font-bold text-[var(--os-accent)] shrink-0"
-                    >
-                      {isJa ? '実行' : 'Run'}
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={toggleTaskView}
-                className={`h-11 px-2 flex items-center justify-center relative transition-opacity ${
-                  taskViewOpen ? 'text-[var(--os-accent)]' : 'opacity-65 hover:opacity-100'
-                }`}
-                title={isJa ? '仮想デスクトップ' : 'Virtual Desktops'}
-              >
-                {taskViewOpen && <span className="absolute top-0 left-0 right-0 h-0.5 bg-[var(--os-accent)]" />}
-                <Icon name="Layers" size={16} />
-              </button>
-            </div>
-
-            {/* Center: Borderless Hairline Indicator App Icons */}
-            <div
-              className={`flex items-center gap-1 h-full ${
-                taskbarAlign === 'left' ? 'justify-start pl-4' : 'justify-center'
-              } flex-1 max-w-xl px-2`}
-            >
-              {TASKBAR_APPS.map((app) => {
-                const wins = currentDesktopWindows.filter((w) => w.appId === app.appId);
-                const active = wins.length > 0;
-                const anyVisible = wins.some((w) => !w.minimized);
-                return (
-                  <div
-                    key={app.appId}
-                    className="relative h-full flex items-center shrink-0"
-                    onMouseEnter={(e) => handleMouseEnterIcon(e, app.appId)}
-                    onMouseLeave={() => { setHoveredApp(null); setHoverPos(null); }}
-                  >
-                    <button
-                      onClick={() => handleAppClick(app.appId)}
-                      className={`relative h-full px-2.5 flex items-center justify-center transition-opacity ${
-                        anyVisible ? 'opacity-100' : active ? 'opacity-85' : 'opacity-70 hover:opacity-100'
-                      }`}
-                      title={getLocalizedAppTitle(app.appId, language, app.label)}
-                    >
-                      {active && (
-                        <span
-                          className={`absolute top-0 left-1 right-1 h-0.5 bg-[var(--os-accent)] transition-all ${
-                            anyVisible ? 'opacity-100' : 'opacity-45'
-                          }`}
-                        />
-                      )}
-                      <Icon name={app.appId} size={20} />
-                    </button>
-                  </div>
-                );
-              })}
-
-              {/* Non-pinned open windows */}
-              {currentDesktopWindows
-                .filter(
-                  (w, idx, arr) =>
-                    !TASKBAR_APPS.some((t) => t.appId === w.appId) &&
-                    !installedApps.some((i) => i.appId === w.appId) &&
-                    arr.findIndex((x) => x.appId === w.appId) === idx
-                )
-                .map((win) => {
-                  const anyVisible = !win.minimized;
-                  return (
-                    <button
-                      key={win.id}
-                      onClick={() => handleAppClick(win.appId as AppId)}
-                      className="relative h-full px-2.5 flex items-center justify-center shrink-0"
-                      title={getLocalizedAppTitle(win.appId, language, win.title)}
-                    >
-                      <span
-                        className={`absolute top-0 left-1 right-1 h-0.5 bg-[var(--os-accent)] ${
-                          anyVisible ? 'opacity-100' : 'opacity-45'
-                        }`}
-                      />
-                      <Icon name={win.appId} size={20} />
-                    </button>
-                  );
-                })}
-            </div>
-
-            {/* Right: Minimal Hairline System Tray */}
-            <div className="flex items-center gap-3 h-full min-w-0 justify-end">
-              <AIAssistant />
-              <button
-                type="button"
-                onClick={() => {
-                  setTrayOpen(false);
-                  setCalendarFlyoutOpen(false);
-                  setLiveClipOpen((v) => !v);
-                }}
-                className={`h-8 px-2 rounded-lg flex items-center gap-1.5 transition cursor-pointer ${
-                  liveClipOpen
-                    ? 'bg-[var(--os-accent)]/20 text-[var(--os-accent)]'
-                    : isLight
-                    ? 'hover:bg-slate-900/5 text-slate-700'
-                    : 'hover:bg-white/10 text-white/80 hover:text-white'
-                }`}
-                title={isJa ? 'LiveClip マルチデバイス同期' : 'LiveClip Cross-Device Sync'}
-              >
-                <ClipboardCopy size={14} />
-                <span className="text-[10px] font-semibold hidden xl:inline">LiveClip</span>
-              </button>
-              <div className={`h-4 w-px shrink-0 ${isLight ? 'bg-slate-300' : 'bg-white/10'}`} />
-              <button
-                onClick={() => setTrayOpen((v) => !v)}
-                className="flex items-center gap-2.5 h-full px-2 transition-opacity opacity-85 hover:opacity-100"
-                title={isJa ? 'システムコントロール' : 'System Controls'}
-              >
-                <div className="flex items-center gap-1.5">
-                  <Icon name="Wifi" size={13} className={quickSettings.wifi ? 'text-[var(--os-accent)]' : 'opacity-40'} />
-                  <Icon
-                    name={soundEnabled && volume > 0 ? 'Volume2' : 'VolumeX'}
-                    size={13}
-                    className={soundEnabled && volume > 0 ? 'text-[var(--os-accent)]' : 'opacity-40'}
-                  />
-                </div>
-                <div className="text-right leading-tight hidden sm:block">
-                  <div className="text-[11px] font-medium tabular-nums font-mono">{timeStr}</div>
-                  <div className="text-[9px] opacity-55">{dateStr}</div>
-                </div>
-              </button>
-            </div>
-          </div>
-        </>
+        <NextGenTaskbar
+          betaCfg={betaCfg}
+          startBtnRef={startBtnRef}
+          startOpen={startOpen}
+          onStartClick={handleStartClick}
+          trayOpen={trayOpen}
+          onToggleTray={() => {
+            setCalendarFlyoutOpen(false);
+            setLiveClipOpen(false);
+            setTrayOpen((v) => !v);
+          }}
+          calendarOpen={calendarFlyoutOpen}
+          onToggleCalendar={() => {
+            setTrayOpen(false);
+            setLiveClipOpen(false);
+            setCalendarFlyoutOpen((v) => !v);
+          }}
+          liveClipOpen={liveClipOpen}
+          onToggleLiveClip={() => {
+            setTrayOpen(false);
+            setCalendarFlyoutOpen(false);
+            setLiveClipOpen((v) => !v);
+          }}
+          searchQuery={searchQuery}
+          onSearchQueryChange={setSearchQuery}
+          searchFocused={searchFocused}
+          onSearchFocusChange={setSearchFocused}
+          filteredSearchApps={filteredSearchApps}
+          aiOmniInput={aiOmniInput}
+          onAiOmniInputChange={setAiOmniInput}
+          onRunOmniAI={handleRunOmniAI}
+          aiOmniOpen={aiOmniOpen}
+          aiOmniLoading={aiOmniLoading}
+          aiOmniReply={aiOmniReply}
+          onCloseAiOmni={() => setAiOmniOpen(false)}
+          timeStr={timeStr}
+          dateStr={dateStr}
+          onAppClick={handleAppClick}
+          onInstalledAppClick={handleInstalledAppClick}
+          musicPlaying={Boolean(musicState?.playing)}
+          musicTrackTitle={musicState?.track?.title}
+        />
       )}
 
       {/* ==============================================================
@@ -1531,11 +1312,11 @@ export function Taskbar(_props?: TaskbarProps) {
                     type="button"
                     onClick={() => {
                       const res = launchStealthAboutBlank(loadStealthCloakConfig());
-                      triggerDynamicIsland(
-                        isJa ? 'ステルス起動' : 'Stealth Launch',
-                        isJa ? res.messageJa : res.messageEn,
-                        res.ok ? 'Shield' : 'AlertTriangle'
-                      );
+                      addNotification({
+                        title: isJa ? 'ステルス起動' : 'Stealth Launch',
+                        message: isJa ? res.messageJa : res.messageEn,
+                        icon: res.ok ? 'Shield' : 'AlertCircle',
+                      });
                     }}
                     className={`px-2 py-1 rounded-xl text-[11px] font-bold flex items-center gap-1 transition cursor-pointer whitespace-nowrap ${
                       isLight

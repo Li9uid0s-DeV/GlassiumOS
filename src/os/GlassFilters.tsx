@@ -2,12 +2,19 @@ import { useEffect, useRef } from 'react';
 
 export function GlassFilters() {
   const lightRef = useRef<SVGFEPointLightElement>(null);
+  const glass2LightRef = useRef<SVGFEPointLightElement>(null);
 
   useEffect(() => {
     const handlePointerMove = (e: PointerEvent) => {
+      const x = String(e.clientX);
+      const y = String(e.clientY);
       if (lightRef.current) {
-        lightRef.current.setAttribute('x', String(e.clientX));
-        lightRef.current.setAttribute('y', String(e.clientY));
+        lightRef.current.setAttribute('x', x);
+        lightRef.current.setAttribute('y', y);
+      }
+      if (glass2LightRef.current) {
+        glass2LightRef.current.setAttribute('x', x);
+        glass2LightRef.current.setAttribute('y', y);
       }
     };
 
@@ -43,6 +50,43 @@ export function GlassFilters() {
             <fePointLight ref={lightRef} x="300" y="300" z="90" />
           </feSpecularLighting>
           <feComposite in="displaced" in2="specLight" operator="arithmetic" k1="0" k2="1" k3="0.2" k4="0" />
+        </filter>
+
+        {/* Glasispect UI 2: Glass Strong Curved-Lens Optical Refraction & Specular Caustics Filter */}
+        <filter id="glasispect2-lens-refract" x="-15%" y="-15%" width="130%" height="130%" colorInterpolationFilters="sRGB">
+          <feTurbulence type="fractalNoise" baseFrequency="0.0072 0.0095" numOctaves={2} seed={7} result="lensNoise" />
+          <feGaussianBlur in="lensNoise" stdDeviation="2.8" result="smoothLens" />
+          <feDisplacementMap
+            in="SourceGraphic"
+            in2="smoothLens"
+            scale={16}
+            xChannelSelector="R"
+            yChannelSelector="G"
+            result="refracted"
+          />
+          <feSpecularLighting
+            in="smoothLens"
+            surfaceScale="4.2"
+            specularConstant="1.15"
+            specularExponent="32"
+            lightingColor="#e0f2fe"
+            result="causticLight"
+          >
+            <fePointLight ref={glass2LightRef} x="360" y="220" z="110" />
+          </feSpecularLighting>
+          <feComposite in="refracted" in2="causticLight" operator="arithmetic" k1="0" k2="1" k3="0.28" k4="0" />
+        </filter>
+
+        {/* 2.5D Frosted Glass Icon Fine Micro-Scatter Texture Filter */}
+        <filter id="frosted-25d-grain" x="0%" y="0%" width="100%" height="100%">
+          <feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves={2} stitchTiles="stitch" result="grain" />
+          <feColorMatrix
+            type="matrix"
+            values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 0.09 0"
+            in="grain"
+            result="softGrain"
+          />
+          <feComposite in="softGrain" in2="SourceGraphic" operator="in" />
         </filter>
 
         {/* Alias for liquid glass window lenses */}

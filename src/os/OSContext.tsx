@@ -403,7 +403,7 @@ const APP_DEFAULTS: Record<AppId, { title: string; icon: string; width: number; 
 };
 
 const INITIAL_TASKS: CalendarTask[] = [
-  { id: 'task-1', title: 'Review GlassiumOS 5 u5 UI Guidelines', date: '2026-08-27', time: '14:00', category: 'system', completed: true, priority: 'high' },
+  { id: 'task-1', title: 'Review GlassiumOS 6 UI Guidelines', date: '2026-08-27', time: '14:00', category: 'system', completed: true, priority: 'high' },
   { id: 'task-2', title: 'Update Liquid Glass Refraction Presets', date: '2026-08-27', time: '16:30', category: 'work', completed: false, priority: 'medium' },
   { id: 'task-3', title: 'Prepare Release Documentation', date: '2026-08-28', time: '11:00', category: 'personal', completed: false, priority: 'low' },
 ];
@@ -920,8 +920,8 @@ export function OSProvider({ children }: { children: ReactNode }) {
   const [notifications, setNotifications] = useState<NotificationItem[]>(() => [
     {
       id: 'notif-welcome',
-      title: 'GlassiumOS 5 u5',
-      message: 'GlassiumOS 5 u5 (GlasispectUI) desktop environment is ready.',
+      title: 'GlassiumOS 6',
+      message: 'GlassiumOS 6 (Glasispect UI) desktop environment is ready.',
       time: 'Just now',
       app: 'System',
       icon: 'Shield',
@@ -979,8 +979,8 @@ export function OSProvider({ children }: { children: ReactNode }) {
         addNotification({
           title: isJaStartup ? 'アップデート完了' : 'Update Complete',
           message: isJaStartup
-            ? `GlassiumOS 5 u5 (v${CURRENT_OS_VERSION}) の適用が完了しました。`
-            : `Updated cleanly to GlassiumOS 5 u5 (v${CURRENT_OS_VERSION}).`,
+            ? `GlassiumOS 6 (v${CURRENT_OS_VERSION}) の適用が完了しました。`
+            : `Updated cleanly to GlassiumOS 6 (v${CURRENT_OS_VERSION}).`,
           time: isJaStartup ? 'たった今' : 'Just now',
           app: isJaStartup ? 'システム' : 'System',
           icon: 'CheckCircle2',

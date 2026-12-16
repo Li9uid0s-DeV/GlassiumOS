@@ -287,7 +287,7 @@ export type TaskbarVariant =
   | 'sidebar';
 
 export type TaskbarSurfaceStyle = 'glass-ui' | 'glasispect-material';
-export type GlasispectIconStyle = 'classic' | 'crystal' | 'material';
+export type GlasispectIconStyle = 'frosted-25d' | 'classic' | 'crystal' | 'material';
 
 export type TaskbarPositionEdge = 'bottom' | 'top' | 'left' | 'right';
 
@@ -317,8 +317,8 @@ const BETA_CONFIG_STORAGE_KEY = 'glassium_v6_future_beta_config_v1';
 export const DEFAULT_GLASSIUM6_BETA_CONFIG: Glassium6BetaConfig = {
   betaEnabled: false,
   uiDesignStyle: 'glass-ui',
-  iconStyle: 'classic',
-  activeMaterial: 'sapphire',
+  iconStyle: 'frosted-25d',
+  activeMaterial: 'ruby',
   materialSoundEnabled: true,
   diffuseLightIntensity: 85,
   taskbarVariant: 'glassium5-default',
@@ -363,9 +363,12 @@ export function loadGlassium6BetaConfig(): Glassium6BetaConfig {
       ...DEFAULT_GLASSIUM6_BETA_CONFIG,
       ...parsed,
       iconStyle:
-        parsed.iconStyle === 'crystal' || parsed.iconStyle === 'material'
+        parsed.iconStyle === 'frosted-25d' ||
+        parsed.iconStyle === 'classic' ||
+        parsed.iconStyle === 'crystal' ||
+        parsed.iconStyle === 'material'
           ? parsed.iconStyle
-          : 'classic',
+          : 'frosted-25d',
       pinnedApps: pinned.length > 0 ? pinned : DEFAULT_GLASSIUM6_BETA_CONFIG.pinnedApps,
     };
     return cachedBetaConfig;
@@ -379,7 +382,12 @@ export function saveGlassium6BetaConfig(next: Glassium6BetaConfig): void {
   const sanitized: Glassium6BetaConfig = {
     ...next,
     iconStyle:
-      next.iconStyle === 'crystal' || next.iconStyle === 'material' ? next.iconStyle : 'classic',
+      next.iconStyle === 'frosted-25d' ||
+      next.iconStyle === 'classic' ||
+      next.iconStyle === 'crystal' ||
+      next.iconStyle === 'material'
+        ? next.iconStyle
+        : 'frosted-25d',
     pinnedApps: (next.pinnedApps || []).slice(0, 9),
     cloudOpacity: Math.max(20, Math.min(95, Number(next.cloudOpacity) || 78)),
     cloudGatherSpeed: Math.max(0.25, Math.min(2.5, Number(next.cloudGatherSpeed) || 0.85)),
@@ -731,37 +739,52 @@ export function buildGlasispectSurfaceStyle(
   const patternLayer = (() => {
     switch (material.surfacePattern) {
       case 'facets':
-        return `repeating-linear-gradient(135deg, rgba(${r2},${g2},${b2},${(0.09 * k).toFixed(3)}) 0px, rgba(${r1},${g1},${b1},0.02) 14px, rgba(255,255,255,${(0.11 * k).toFixed(3)}) 28px)`;
+        return `
+          repeating-linear-gradient(128deg, rgba(255,255,255,${(0.14 * k).toFixed(3)}) 0px, rgba(${r2},${g2},${b2},${(0.11 * k).toFixed(3)}) 11px, rgba(${r1},${g1},${b1},0.03) 24px, rgba(255,255,255,${(0.08 * k).toFixed(3)}) 34px),
+          repeating-linear-gradient(38deg, rgba(${r2},${g2},${b2},${(0.09 * k).toFixed(3)}) 0px, transparent 16px, rgba(0,0,0,0.16) 28px)
+        `;
       case 'brushed-metal':
-        return `repeating-linear-gradient(90deg, rgba(255,255,255,${(0.08 * k).toFixed(3)}) 0px, rgba(15,23,42,0.08) 2px, rgba(${r2},${g2},${b2},${(0.07 * k).toFixed(3)}) 5px)`;
+        return `
+          repeating-linear-gradient(90deg, rgba(255,255,255,${(0.11 * k).toFixed(3)}) 0px, rgba(15,23,42,0.14) 1px, rgba(${r2},${g2},${b2},${(0.08 * k).toFixed(3)}) 3px, rgba(255,255,255,0.02) 5px),
+          linear-gradient(125deg, rgba(255,255,255,${(0.18 * k).toFixed(3)}) 0%, transparent 38%, rgba(255,255,255,${(0.12 * k).toFixed(3)}) 52%, transparent 74%, rgba(${r2},${g2},${b2},0.16) 100%)
+        `;
       case 'leather-grain':
-        return `radial-gradient(circle at 25% 35%, rgba(${r2},${g2},${b2},0.16) 0%, rgba(15,10,6,0.45) 100%)`;
+        return `
+          repeating-radial-gradient(circle at 2px 2px, rgba(255,255,255,0.055) 0px, rgba(255,255,255,0.055) 1px, rgba(0,0,0,0.14) 2px, transparent 4px),
+          repeating-radial-gradient(circle at 5px 5px, rgba(${r2},${g2},${b2},0.07) 0px, transparent 2px, rgba(0,0,0,0.12) 4px, transparent 6px),
+          radial-gradient(circle at 25% 35%, rgba(${r2},${g2},${b2},0.22) 0%, rgba(16,9,5,0.52) 100%)
+        `;
       case 'water-ripples':
-        return `repeating-radial-gradient(circle at ${mouseX}px ${mouseY}px, rgba(${r2},${g2},${b2},${(0.16 * k).toFixed(3)}) 0px, rgba(${r1},${g1},${b1},0.03) 18px, rgba(255,255,255,${(0.12 * k).toFixed(3)}) 36px)`;
+        return `repeating-radial-gradient(circle at ${mouseX}px ${mouseY}px, rgba(${r2},${g2},${b2},${(0.18 * k).toFixed(3)}) 0px, rgba(${r1},${g1},${b1},0.03) 18px, rgba(255,255,255,${(0.14 * k).toFixed(3)}) 36px)`;
       case 'ice-frost':
-        return `repeating-linear-gradient(60deg, rgba(255,255,255,${(0.14 * k).toFixed(3)}) 0px, rgba(${r2},${g2},${b2},0.04) 9px, rgba(${r1},${g1},${b1},0.12) 18px)`;
+        return `repeating-linear-gradient(60deg, rgba(255,255,255,${(0.16 * k).toFixed(3)}) 0px, rgba(${r2},${g2},${b2},0.05) 9px, rgba(${r1},${g1},${b1},0.14) 18px)`;
       case 'leaf-veins':
-        return `repeating-linear-gradient(45deg, rgba(${r2},${g2},${b2},${(0.11 * k).toFixed(3)}) 0px, rgba(${r1},${g1},${b1},0.04) 12px)`;
+        return `repeating-linear-gradient(45deg, rgba(${r2},${g2},${b2},${(0.13 * k).toFixed(3)}) 0px, rgba(${r1},${g1},${b1},0.05) 12px)`;
       case 'wood-grain':
-        return `repeating-linear-gradient(12deg, rgba(${r1},${g1},${b1},0.22) 0px, rgba(${r2},${g2},${b2},0.09) 6px, rgba(28,15,6,0.26) 14px)`;
+        return `repeating-linear-gradient(12deg, rgba(${r1},${g1},${b1},0.24) 0px, rgba(${r2},${g2},${b2},0.11) 6px, rgba(28,15,6,0.28) 14px)`;
       case 'amber-glow':
       default:
-        return `radial-gradient(circle at ${secondaryX}px ${secondaryY}px, rgba(${r2},${g2},${b2},${(0.24 * k).toFixed(3)}) 0%, transparent 70%)`;
+        return `radial-gradient(circle at ${secondaryX}px ${secondaryY}px, rgba(${r2},${g2},${b2},${(0.26 * k).toFixed(3)}) 0%, transparent 70%)`;
     }
   })();
 
+  // Fine PBR micro-grain layer present across all Material 2 finishes
+  const microGrainLayer =
+    'repeating-radial-gradient(circle at 0 0, rgba(255,255,255,0.032) 0, rgba(255,255,255,0.032) 1px, transparent 1px, transparent 3px)';
+
   const baseBg = isLight
-    ? `rgba(${Math.round(r1 * 0.25 + 185)}, ${Math.round(g1 * 0.25 + 185)}, ${Math.round(b1 * 0.25 + 190)}, 0.84)`
-    : `rgba(${Math.round(r1 * 0.28 + 10)}, ${Math.round(g1 * 0.28 + 14)}, ${Math.round(b1 * 0.28 + 24)}, 0.82)`;
+    ? `rgba(${Math.round(r1 * 0.28 + 182)}, ${Math.round(g1 * 0.28 + 182)}, ${Math.round(b1 * 0.28 + 188)}, 0.86)`
+    : `rgba(${Math.round(r1 * 0.32 + 12)}, ${Math.round(g1 * 0.30 + 12)}, ${Math.round(b1 * 0.30 + 18)}, 0.86)`;
 
   return {
     background: `
-      radial-gradient(${spreadPx}px circle at ${mouseX}px ${mouseY}px, rgba(255,255,255,${(0.34 * k).toFixed(3)}) 0%, rgba(${r2},${g2},${b2},${(0.28 * k).toFixed(3)}) 32%, rgba(${r1},${g1},${b1},${(0.12 * k).toFixed(3)}) 64%, transparent 100%),
-      radial-gradient(${Math.round(spreadPx * 0.8)}px circle at ${secondaryX}px ${secondaryY}px, rgba(${r2},${g2},${b2},${(0.22 * k).toFixed(3)}) 0%, transparent 75%),
+      radial-gradient(${spreadPx}px circle at ${mouseX}px ${mouseY}px, rgba(255,255,255,${(0.36 * k).toFixed(3)}) 0%, rgba(${r2},${g2},${b2},${(0.30 * k).toFixed(3)}) 32%, rgba(${r1},${g1},${b1},${(0.14 * k).toFixed(3)}) 64%, transparent 100%),
+      radial-gradient(${Math.round(spreadPx * 0.82)}px circle at ${secondaryX}px ${secondaryY}px, rgba(${r2},${g2},${b2},${(0.24 * k).toFixed(3)}) 0%, transparent 75%),
+      ${microGrainLayer},
       ${patternLayer},
       ${baseBg}
     `,
-    boxShadow: `0 16px 48px rgba(0,0,0,0.48), inset 0 1px 1.5px rgba(255,255,255,${(0.45 * k).toFixed(2)}), 0 0 28px rgba(${r1},${g1},${b1},${(0.26 * k).toFixed(2)})`,
-    borderColor: `rgba(${r2}, ${g2}, ${b2}, ${Math.min(0.75, 0.32 + 0.3 * k).toFixed(2)})`,
+    boxShadow: `0 18px 52px rgba(0,0,0,0.52), inset 0 1.5px 1.5px rgba(255,255,255,${(0.48 * k).toFixed(2)}), inset 0 -1.5px 2px rgba(0,0,0,0.55), 0 0 30px rgba(${r1},${g1},${b1},${(0.28 * k).toFixed(2)})`,
+    borderColor: `rgba(${r2}, ${g2}, ${b2}, ${Math.min(0.82, 0.36 + 0.34 * k).toFixed(2)})`,
   };
 }

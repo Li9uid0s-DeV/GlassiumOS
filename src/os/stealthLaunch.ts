@@ -25,7 +25,7 @@ export interface StealthLaunchResult {
 }
 
 const STORAGE_KEY = 'glassium_os6_stealth_cloak_v1';
-const DEFAULT_OS_TITLE = 'GlassiumOS 6.0';
+const DEFAULT_OS_TITLE = 'GlassiumOS 6';
 
 function makeSvgFavicon(bg: string, symbol: string, fg = '#ffffff'): string {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="${bg}"/><text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" font-family="system-ui,sans-serif" font-weight="700" font-size="34" fill="${fg}">${symbol}</text></svg>`;
