@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { motion, LayoutGroup } from 'framer-motion';
 import { useOS } from '../OSContext';
 import { VirtualFile, VirtualFolder, VirtualNode } from '../fileSystem';
 import { Icon } from '../Icon';
@@ -501,8 +502,8 @@ export function FileExplorerApp({ payload }: Props) {
 
       {/* Main Content */}
       <div className="flex-1 flex flex-col min-w-0 relative">
-        {/* Top Navigation Toolbar */}
-        <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-white/10 bg-white/5 select-none">
+        {/* Top Floating Frosted Glass Navigation Toolbar */}
+        <div className="mx-3 mt-2.5 mb-1.5 os-floating-glass-bar rounded-2xl flex items-center justify-between gap-2 px-3 py-2 select-none">
           <div className="flex items-center gap-1">
             <button
               onClick={() => {
@@ -1130,6 +1131,113 @@ export function FileExplorerApp({ payload }: Props) {
               )}
             </div>
           )}
+
+          {/* Floating Frosted Glass Action Bar -> Morphs smoothly via layoutId into Right-Edge Side Dock on item selection */}
+          <LayoutGroup id="file-explorer-dock-group">
+            {selectedNode ? (
+              <motion.div
+                layoutId="file-explorer-action-dock"
+                transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                onClick={(e) => e.stopPropagation()}
+                className="absolute right-3 top-1/2 -translate-y-1/2 z-30 os-floating-glass-bar rounded-2xl p-2 flex flex-col items-center gap-1.5 w-[56px] shadow-[0_18px_48px_rgba(0,0,0,0.55)]"
+              >
+                <div
+                  className="w-9 h-9 rounded-xl bg-cyan-500/20 border border-cyan-400/40 flex items-center justify-center text-cyan-300"
+                  title={selectedNode.name}
+                >
+                  <Icon
+                    name={selectedNode.kind === 'folder' ? 'Folder' : selectedNode.type === 'image' ? 'ImageIcon' : 'FileText'}
+                    size={16}
+                  />
+                </div>
+                <div className="w-6 h-px bg-white/15 my-0.5" />
+                <button
+                  type="button"
+                  onClick={() => enterNode(selectedNode)}
+                  className="w-9 h-9 rounded-xl os-glass-btn flex items-center justify-center text-cyan-200 hover:text-white cursor-pointer"
+                  title={isJa ? '開く' : 'Open'}
+                >
+                  <Icon name="ExternalLink" size={15} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setQuickLookNode(selectedNode)}
+                  className="w-9 h-9 rounded-xl os-glass-btn flex items-center justify-center text-white/85 hover:text-white cursor-pointer"
+                  title={isJa ? '拡大プレビュー' : 'Quick Look'}
+                >
+                  <Icon name="Eye" size={15} />
+                </button>
+                {!isRecycleBin && (
+                  <button
+                    type="button"
+                    onClick={() => stageToDropZone(selectedNode, path.slice(1))}
+                    className="w-9 h-9 rounded-xl os-glass-btn flex items-center justify-center text-purple-200 hover:text-white cursor-pointer"
+                    title={isJa ? 'ドロップゾーンへ一時保管' : 'Stage to Drop Zone'}
+                  >
+                    <Icon name="Layers" size={15} />
+                  </button>
+                )}
+                {!isRecycleBin && selectedNode.kind === 'file' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      recycleFile(path.slice(1), selectedNode.id);
+                      setSelectedNode(null);
+                    }}
+                    className="w-9 h-9 rounded-xl bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/35 flex items-center justify-center text-rose-200 cursor-pointer transition"
+                    title={isJa ? 'ゴミ箱へ移動' : 'Move to Recycle Bin'}
+                  >
+                    <Icon name="Trash2" size={15} />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setSelectedNode(null)}
+                  className="w-9 h-7 rounded-xl bg-white/5 hover:bg-white/15 flex items-center justify-center text-white/55 hover:text-white cursor-pointer transition mt-0.5"
+                  title={isJa ? '選択解除' : 'Clear Selection'}
+                >
+                  <Icon name="X" size={13} />
+                </button>
+              </motion.div>
+            ) : (
+              <motion.div
+                layoutId="file-explorer-action-dock"
+                transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 os-floating-glass-bar rounded-2xl px-3 py-1.5 flex items-center gap-2 text-[11px] shadow-[0_14px_40px_rgba(0,0,0,0.45)]"
+              >
+                {!isRecycleBin && (
+                  <button
+                    type="button"
+                    onClick={() => setShowNewFolderInput((v) => !v)}
+                    className="px-2.5 py-1 rounded-xl os-glass-btn flex items-center gap-1.5 text-white/90 cursor-pointer whitespace-nowrap"
+                  >
+                    <Icon name="FolderPlus" size={13} />
+                    <span>{isJa ? '新規フォルダ' : 'New Folder'}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setSpectPreviewEnabled((v) => !v)}
+                  className={`px-2.5 py-1 rounded-xl border flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
+                    spectPreviewEnabled
+                      ? 'bg-cyan-500/20 border-cyan-400/40 text-cyan-200'
+                      : 'os-glass-btn text-white/75'
+                  }`}
+                >
+                  <Icon name="Eye" size={13} />
+                  <span>{isJa ? '空間プレビュー' : 'Preview'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDropZoneOpen((v) => !v)}
+                  className="px-2.5 py-1 rounded-xl os-glass-btn flex items-center gap-1.5 text-white/85 cursor-pointer whitespace-nowrap"
+                >
+                  <Icon name="Layers" size={13} />
+                  <span>{isJa ? 'ドロップゾーン' : 'Drop Zone'} ({dropZoneItems.length})</span>
+                </button>
+              </motion.div>
+            )}
+          </LayoutGroup>
         </div>
 
         {/* Status bar */}
@@ -1138,12 +1246,12 @@ export function FileExplorerApp({ payload }: Props) {
             {isJa ? `${displayedEntries.length} 件` : `${displayedEntries.length} item(s)`}
             {selectedNode
               ? isJa
-                ? ` · 選択中: ${selectedNode.name} (Spaceキーで拡大プレビュー)`
-                : ` · Selected: ${selectedNode.name} (Press Space for Quick Look)`
+                ? ` · 選択中: ${selectedNode.name} (右サイドドックで操作 / Spaceで拡大)`
+                : ` · Selected: ${selectedNode.name} (Right Side Dock active / Space for Quick Look)`
               : ''}
           </span>
           <span className="font-mono text-[10px] text-cyan-300/70">
-            {isJa ? 'GlasispectUI 空間VFS' : 'GlasispectUI Spatial VFS'}
+            {isJa ? 'Glasispect 空間VFS' : 'Glasispect Spatial VFS'}
           </span>
         </div>
       </div>

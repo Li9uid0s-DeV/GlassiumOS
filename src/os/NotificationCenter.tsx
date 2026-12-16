@@ -9,7 +9,17 @@ interface NotificationCenterProps {
 }
 
 export function NotificationCenter({ isOpen, onClose }: NotificationCenterProps) {
-  const { notifications, clearNotifications, dismissNotification, openApp, language } = useOS();
+  const {
+    notifications,
+    clearNotifications,
+    dismissNotification,
+    openApp,
+    language,
+    setShellMode,
+    setTouchMode,
+    setUiStyle,
+    triggerDynamicIsland,
+  } = useOS();
   const isJa = language === 'ja';
   const [dndActive, setDndActive] = useState(false);
   const [nightLight, setNightLight] = useState(false);
@@ -22,6 +32,40 @@ export function NotificationCenter({ isOpen, onClose }: NotificationCenterProps)
     month: 'short',
     day: 'numeric',
   });
+
+  const handleNotificationAction = (
+    e: React.MouseEvent,
+    notifId: string,
+    payload: NonNullable<(typeof notifications)[number]['actionPayload']>
+  ) => {
+    e.stopPropagation();
+    if (payload.type === 'set-shell-mode') {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      setShellMode(payload.value as any);
+      triggerDynamicIsland(
+        isJa ? 'シェルモードを切り替えました' : 'Shell Mode Switched',
+        payload.value.toUpperCase(),
+        'Sparkles'
+      );
+    } else if (payload.type === 'set-touch-mode') {
+      setTouchMode(payload.value === 'true');
+      triggerDynamicIsland(
+        isJa ? 'タブレットモードを有効にしました' : 'Tablet Mode Enabled',
+        isJa ? 'タッチ操作に最適化されました' : 'Optimized for touch input',
+        'Smartphone'
+      );
+    } else if (payload.type === 'set-ui-style') {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      setUiStyle(payload.value as any);
+      triggerDynamicIsland(
+        isJa ? 'UIスタイルを切り替えました' : 'UI Style Updated',
+        payload.value,
+        'Sparkles'
+      );
+    }
+    dismissNotification(notifId);
+    onClose();
+  };
 
   return (
     <AnimatePresence>
@@ -125,6 +169,17 @@ export function NotificationCenter({ isOpen, onClose }: NotificationCenterProps)
                       </div>
                       <div className="mt-1 text-xs font-semibold text-white/95">{n.title}</div>
                       <div className="mt-0.5 text-[11px] text-white/70 leading-relaxed">{n.message}</div>
+                      {n.actionLabel && n.actionPayload && (
+                        <div className="mt-2.5 flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={(e) => handleNotificationAction(e, n.id, n.actionPayload!)}
+                            className="px-3 py-1.5 rounded-lg bg-sky-400 hover:bg-sky-300 text-slate-950 text-[11px] font-bold transition cursor-pointer whitespace-nowrap shadow-md"
+                          >
+                            {n.actionLabel}
+                          </button>
+                        </div>
+                      )}
                       {isUpdateNotif && (
                         <div className="mt-2 flex items-center gap-1.5 text-[10px] font-bold text-cyan-300">
                           <Icon name="ArrowUpRight" size={12} />

@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect, useMemo, useCallback } from 'react';
+import { motion } from 'framer-motion';
 import {
   ProxyEngine,
   ProxyRelayNodeId,
@@ -58,6 +59,26 @@ interface WikiSearchResult {
 }
 
 export type BrowserSkinMode = 'chrome' | 'opera-gx' | 'firefox';
+export type BrowserLayoutMode = 'floating-top' | 'vertical-dock' | 'minimal';
+
+interface BrowserTabItem {
+  id: string;
+  url: string;
+  title: string;
+}
+
+interface BrowserBookmarkItem {
+  title: string;
+  url: string;
+}
+
+const DEFAULT_BOOKMARKS: BrowserBookmarkItem[] = [
+  { title: 'Start', url: 'about:start' },
+  { title: 'YouTube', url: 'about:youtube' },
+  { title: 'Monochrome', url: 'https://monochrome.tf' },
+  { title: 'Wikipedia', url: 'https://ja.wikipedia.org' },
+  { title: 'GitHub', url: 'https://github.com' },
+];
 
 export interface YouTubeProxyVideoItem {
   videoId: string;
@@ -212,6 +233,99 @@ export function BrowserApp({ payload }: Props) {
       // ignore
     }
   }, [browserSkin]);
+
+  // GlassiumOS 6.0 Unified Floating Glass Layout Mode ('floating-top' | 'vertical-dock' | 'minimal')
+  const [browserLayoutMode, setBrowserLayoutMode] = useState<BrowserLayoutMode>(() => {
+    try {
+      const saved = localStorage.getItem('glassium_os6_browser_layout') as BrowserLayoutMode | null;
+      if (saved === 'floating-top' || saved === 'vertical-dock' || saved === 'minimal') return saved;
+    } catch {
+      // ignore
+    }
+    return 'floating-top';
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('glassium_os6_browser_layout', browserLayoutMode);
+    } catch {
+      // ignore
+    }
+  }, [browserLayoutMode]);
+
+  // Dynamic Multi-Tab State
+  const [tabs, setTabs] = useState<BrowserTabItem[]>(() => [
+    {
+      id: 'tab-initial',
+      url: initialUrl,
+      title: initialUrl === 'about:start' ? 'New Tab' : initialUrl,
+    },
+  ]);
+  const [activeTabId, setActiveTabId] = useState<string>('tab-initial');
+
+  // Bookmarks Bar State
+  const [bookmarks, setBookmarks] = useState<BrowserBookmarkItem[]>(() => {
+    try {
+      const raw = localStorage.getItem('glassium_os6_browser_bookmarks');
+      if (raw) {
+        const parsed = JSON.parse(raw) as BrowserBookmarkItem[];
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return DEFAULT_BOOKMARKS;
+  });
+  const [showBookmarksBar, setShowBookmarksBar] = useState<boolean>(false);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('glassium_os6_browser_bookmarks', JSON.stringify(bookmarks));
+    } catch {
+      // ignore
+    }
+  }, [bookmarks]);
+
+  useEffect(() => {
+    setTabs((prev) =>
+      prev.map((t) =>
+        t.id === activeTabId
+          ? {
+              ...t,
+              url: loadedUrl,
+              title:
+                loadedUrl === 'about:start'
+                  ? isJa
+                    ? '新しいタブ'
+                    : 'New Tab'
+                  : loadedUrl === 'about:youtube'
+                  ? 'YouTube Proxy'
+                  : loadedUrl.replace(/^https?:\/\/(www\.)?/, '').slice(0, 26),
+            }
+          : t
+      )
+    );
+  }, [activeTabId, isJa, loadedUrl]);
+
+  const isCurrentBookmarked = useMemo(
+    () => bookmarks.some((b) => b.url === loadedUrl),
+    [bookmarks, loadedUrl]
+  );
+
+  const toggleCurrentBookmark = () => {
+    if (isCurrentBookmarked) {
+      setBookmarks((prev) => prev.filter((b) => b.url !== loadedUrl));
+    } else {
+      const label =
+        loadedUrl === 'about:start'
+          ? isJa
+            ? 'スタート'
+            : 'Start'
+          : loadedUrl.replace(/^https?:\/\/(www\.)?/, '').split('/')[0] || loadedUrl;
+      setBookmarks((prev) => [...prev, { title: label.slice(0, 20), url: loadedUrl }]);
+      setShowBookmarksBar(true);
+    }
+  };
 
   // YouTube Proxy state
   const [ytQuery, setYtQuery] = useState<string>('lofi hip hop');
@@ -701,178 +815,367 @@ export function BrowserApp({ payload }: Props) {
       ? { ring: 'focus-within:border-amber-400', accentBg: 'bg-amber-500 hover:bg-amber-400 text-slate-950' }
       : { ring: 'focus-within:border-cyan-400', accentBg: 'bg-cyan-400 hover:bg-cyan-300 text-slate-950' };
 
+  const handleOpenNewTab = () => {
+    const id = `tab-${Date.now()}`;
+    setTabs((prev) => [...prev, { id, url: 'about:start', title: isJa ? '新しいタブ' : 'New Tab' }]);
+    setActiveTabId(id);
+    navigateTo('about:start');
+  };
+
+  const handleCloseTab = (tabId: string) => {
+    if (tabs.length <= 1) {
+      navigateTo('about:start');
+      return;
+    }
+    const idx = tabs.findIndex((t) => t.id === tabId);
+    const nextTabs = tabs.filter((t) => t.id !== tabId);
+    setTabs(nextTabs);
+    if (activeTabId === tabId) {
+      const fallback = nextTabs[Math.max(0, idx - 1)] || nextTabs[0];
+      setActiveTabId(fallback.id);
+      navigateTo(fallback.url);
+    }
+  };
+
+  const isVerticalDock = browserLayoutMode === 'vertical-dock';
+  const isMinimalBar = browserLayoutMode === 'minimal';
+
   return (
-    <div className="flex h-full w-full min-w-0 min-h-0 flex-col select-none bg-zinc-950 text-white">
-      {/* Row 1: Minimal Material Browser Tab & Skin Strip */}
-      <div className="flex items-center justify-between px-3 py-1.5 border-b border-white/10 bg-zinc-950/90 gap-2 shrink-0">
-        <div className="flex items-center gap-1.5 min-w-0">
-          <div className="px-3 py-1 rounded-xl bg-white/10 text-xs font-medium flex items-center gap-2 max-w-[260px] truncate">
-            <span className="material-symbols-rounded text-[15px] text-cyan-300">
-              {isYouTubeView ? 'smart_display' : isStartPage ? 'explore' : 'public'}
-            </span>
-            <span className="truncate">
-              {isYouTubeView ? activeYtVideo.title : isStartPage ? (isJa ? '新しいタブ' : 'New Tab') : loadedUrl}
-            </span>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => navigateTo('about:start')}
-            className="w-7 h-7 rounded-lg hover:bg-white/10 text-white/65 hover:text-white flex items-center justify-center transition cursor-pointer shrink-0"
-            title={isJa ? '新しいタブ' : 'New Tab'}
-          >
-            <span className="material-symbols-rounded text-[17px]">add</span>
-          </button>
-        </div>
-
-        {/* Clean Icon-Only Skin Switcher */}
-        <div className="flex items-center gap-1 shrink-0">
-          {(
-            [
-              { id: 'chrome', icon: 'public', label: isJa ? 'Chrome スタイル' : 'Chrome Style' },
-              { id: 'opera-gx', icon: 'sports_esports', label: isJa ? 'Opera GX スタイル' : 'Opera GX Style' },
-              { id: 'firefox', icon: 'local_fire_department', label: isJa ? 'Firefox スタイル' : 'Firefox Style' },
-            ] as const
-          ).map((sk) => (
-            <button
-              key={sk.id}
-              type="button"
-              onClick={() => setBrowserSkin(sk.id)}
-              title={sk.label}
-              className={`w-7 h-7 rounded-lg flex items-center justify-center transition cursor-pointer ${
-                browserSkin === sk.id ? 'bg-white/15 text-cyan-300' : 'text-white/50 hover:text-white hover:bg-white/10'
-              }`}
-            >
-              <span className="material-symbols-rounded text-[16px]">{sk.icon}</span>
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Row 2: Uncluttered Material Navigation Bar */}
-      <div className="flex items-center gap-2 px-3 py-2 border-b border-white/10 bg-zinc-900/75 backdrop-blur-md shrink-0">
-        <div className="flex items-center gap-0.5 shrink-0">
-          <button
-            type="button"
-            onClick={goBack}
-            disabled={historyIdx === 0}
-            className="w-8 h-8 rounded-xl flex items-center justify-center text-white/75 hover:bg-white/10 disabled:opacity-30 transition cursor-pointer"
-            title={isJa ? '戻る' : 'Back'}
-          >
-            <span className="material-symbols-rounded text-[18px]">arrow_back</span>
-          </button>
-          <button
-            type="button"
-            onClick={goForward}
-            disabled={historyIdx >= history.length - 1}
-            className="w-8 h-8 rounded-xl flex items-center justify-center text-white/75 hover:bg-white/10 disabled:opacity-30 transition cursor-pointer"
-            title={isJa ? '進む' : 'Forward'}
-          >
-            <span className="material-symbols-rounded text-[18px]">arrow_forward</span>
-          </button>
-          <button
-            type="button"
-            onClick={refreshPage}
-            className="w-8 h-8 rounded-xl flex items-center justify-center text-white/75 hover:bg-white/10 transition cursor-pointer"
-            title={isJa ? '再読み込み' : 'Reload'}
-          >
-            <span className={`material-symbols-rounded text-[18px] ${isLoading ? 'animate-spin text-cyan-300' : ''}`}>
-              refresh
-            </span>
-          </button>
-          <button
-            type="button"
-            onClick={() => navigateTo('about:start')}
-            className={`w-8 h-8 rounded-xl flex items-center justify-center transition cursor-pointer ${
-              isStartPage ? 'bg-white/15 text-white' : 'text-white/75 hover:bg-white/10'
-            }`}
-            title={isJa ? 'ホーム' : 'Home'}
-          >
-            <span className="material-symbols-rounded text-[18px]">home</span>
-          </button>
-        </div>
-
-        {/* Clean Omnibox */}
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            navigateTo(inputVal, true);
-          }}
-          className={`flex-1 min-w-0 flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-black/50 border border-white/15 transition ${skinAccent.ring}`}
+    <div
+      className={`flex h-full w-full min-w-0 min-h-0 select-none bg-zinc-950 text-white ${
+        isVerticalDock ? 'flex-row' : 'flex-col'
+      }`}
+    >
+      {/* Unified Dynamic Floating Frosted Glass Bar / Vertical Side Dock */}
+      <div
+        className={
+          isVerticalDock
+            ? 'w-[248px] shrink-0 p-2.5 flex flex-col gap-2.5 border-r border-white/10 bg-zinc-950/90'
+            : 'px-2.5 pt-2 pb-1.5 shrink-0 bg-zinc-950/90'
+        }
+      >
+        <div
+          className={`os-floating-glass-bar rounded-2xl transition-all ${
+            isVerticalDock
+              ? 'flex-1 flex flex-col gap-2.5 p-2.5 min-h-0'
+              : isMinimalBar
+              ? 'flex items-center gap-2 px-2.5 py-1.5'
+              : 'flex flex-col gap-2 p-2'
+          }`}
         >
-          <span className="material-symbols-rounded text-[16px] text-emerald-400 shrink-0">
-            {isStartPage ? 'search' : 'lock'}
-          </span>
-          <input
-            type="text"
-            value={inputVal}
-            onChange={(e) => setInputVal(e.target.value)}
-            placeholder={isJa ? '検索またはURLを入力 (youtube.com, roblox.com, monochrome.tf)...' : 'Search or enter URL (youtube.com, roblox.com, monochrome.tf)...'}
-            className="flex-1 min-w-0 bg-transparent text-xs text-white placeholder-white/40 outline-none"
-          />
-          {inputVal && (
-            <button
-              type="button"
-              onClick={() => setInputVal('')}
-              className="w-5 h-5 rounded-full text-white/45 hover:text-white flex items-center justify-center cursor-pointer"
+          {/* Dynamic Spring Tabs Row (Hidden only in Minimal mode unless vertical) */}
+          {!isMinimalBar && (
+            <div
+              className={`flex gap-1.5 min-w-0 ${
+                isVerticalDock ? 'flex-col overflow-y-auto max-h-44 pr-0.5' : 'items-center overflow-x-auto'
+              }`}
             >
-              <span className="material-symbols-rounded text-[14px]">close</span>
-            </button>
-          )}
-          <button
-            type="submit"
-            className={`px-3 py-1 rounded-full text-[11px] font-bold transition cursor-pointer shrink-0 ${skinAccent.accentBg}`}
-          >
-            {isJa ? '開く' : 'Go'}
-          </button>
-        </form>
+              {tabs.map((tab) => {
+                const isActive = tab.id === activeTabId;
+                return (
+                  <motion.div
+                    layout
+                    key={tab.id}
+                    transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                    onClick={() => {
+                      setActiveTabId(tab.id);
+                      if (tab.url !== loadedUrl) navigateTo(tab.url);
+                    }}
+                    className={`relative group px-2.5 py-1.5 rounded-xl text-xs font-medium flex items-center justify-between gap-2 cursor-pointer transition shrink-0 ${
+                      isVerticalDock ? 'w-full' : 'max-w-[190px]'
+                    } ${
+                      isActive
+                        ? 'text-white'
+                        : 'text-white/60 hover:text-white hover:bg-white/[0.06]'
+                    }`}
+                  >
+                    {isActive && (
+                      <motion.span
+                        layoutId="browser-active-tab-pill"
+                        transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                        className="absolute inset-0 rounded-xl bg-white/14 border border-white/20 shadow-sm pointer-events-none"
+                      />
+                    )}
+                    <div className="relative z-10 flex items-center gap-1.5 min-w-0">
+                      <span className="material-symbols-rounded text-[14px] text-cyan-300 shrink-0">
+                        {tab.url.includes('youtube') ? 'smart_display' : tab.url === 'about:start' ? 'explore' : 'public'}
+                      </span>
+                      <span className="truncate">{tab.title}</span>
+                    </div>
+                    {tabs.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleCloseTab(tab.id);
+                        }}
+                        className="relative z-10 w-4 h-4 rounded-md hover:bg-white/20 flex items-center justify-center opacity-60 group-hover:opacity-100 cursor-pointer shrink-0"
+                      >
+                        <span className="material-symbols-rounded text-[12px]">close</span>
+                      </button>
+                    )}
+                  </motion.div>
+                );
+              })}
 
-        {/* Compact SW Engine Toggle + Proxy Drawer Button */}
-        <div className="flex items-center gap-1.5 shrink-0">
-          <div className="hidden sm:flex items-center rounded-xl bg-black/45 border border-white/10 p-0.5">
-            <button
-              type="button"
-              onClick={() => {
-                setEngine('scramjet');
-                configureServiceWorkerWisp(wispServer, 'scramjet', relayNode, getDefaultBareUrl());
-                if (!loadedUrl.startsWith('about:')) void loadProxiedWebpage(loadedUrl, relayNode, 'scramjet');
+              <button
+                type="button"
+                onClick={handleOpenNewTab}
+                className={`${
+                  isVerticalDock ? 'w-full py-1.5 justify-center gap-1 text-[11px]' : 'w-7 h-7 justify-center'
+                } rounded-xl os-glass-btn text-white/75 hover:text-white flex items-center cursor-pointer shrink-0`}
+                title={isJa ? '新しいタブ' : 'New Tab'}
+              >
+                <span className="material-symbols-rounded text-[16px]">add</span>
+                {isVerticalDock && <span>{isJa ? '新しいタブ' : 'New Tab'}</span>}
+              </button>
+
+              {/* Real-time Browser Layout Style Switcher & Skins */}
+              {!isVerticalDock && (
+                <div className="ml-auto flex items-center gap-1 shrink-0 pl-2">
+                  {(
+                    [
+                      { id: 'floating-top', icon: 'dock_to_top', label: isJa ? 'フローティング上部バー' : 'Floating Top Bar' },
+                      { id: 'vertical-dock', icon: 'dock_to_left', label: isJa ? '縦サイドドック' : 'Vertical Side Dock' },
+                      { id: 'minimal', icon: 'minimize', label: isJa ? 'ミニマルモード' : 'Minimal Mode' },
+                    ] as const
+                  ).map((lay) => (
+                    <button
+                      key={lay.id}
+                      type="button"
+                      onClick={() => setBrowserLayoutMode(lay.id)}
+                      title={lay.label}
+                      className={`w-7 h-7 rounded-lg flex items-center justify-center transition cursor-pointer ${
+                        browserLayoutMode === lay.id
+                          ? 'bg-cyan-400/25 border border-cyan-300/45 text-cyan-200'
+                          : 'text-white/55 hover:text-white hover:bg-white/10'
+                      }`}
+                    >
+                      <span className="material-symbols-rounded text-[15px]">{lay.icon}</span>
+                    </button>
+                  ))}
+                  <div className="w-px h-4 bg-white/15 mx-0.5" />
+                  {(
+                    [
+                      { id: 'chrome', icon: 'public', label: isJa ? 'Chrome スタイル' : 'Chrome Style' },
+                      { id: 'opera-gx', icon: 'sports_esports', label: isJa ? 'Opera GX スタイル' : 'Opera GX Style' },
+                      { id: 'firefox', icon: 'local_fire_department', label: isJa ? 'Firefox スタイル' : 'Firefox Style' },
+                    ] as const
+                  ).map((sk) => (
+                    <button
+                      key={sk.id}
+                      type="button"
+                      onClick={() => setBrowserSkin(sk.id)}
+                      title={sk.label}
+                      className={`w-7 h-7 rounded-lg flex items-center justify-center transition cursor-pointer ${
+                        browserSkin === sk.id ? 'bg-white/15 text-cyan-300' : 'text-white/50 hover:text-white hover:bg-white/10'
+                      }`}
+                    >
+                      <span className="material-symbols-rounded text-[15px]">{sk.icon}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Navigation Controls + Unified Omnibox + Bookmark & Engine Controls */}
+          <div
+            className={`flex gap-2 ${
+              isVerticalDock ? 'flex-col' : 'items-center flex-1 min-w-0'
+            }`}
+          >
+            <div className="flex items-center gap-0.5 shrink-0 justify-between">
+              <div className="flex items-center gap-0.5">
+                <button
+                  type="button"
+                  onClick={goBack}
+                  disabled={historyIdx === 0}
+                  className="w-8 h-8 rounded-xl flex items-center justify-center text-white/75 hover:bg-white/10 disabled:opacity-30 transition cursor-pointer"
+                  title={isJa ? '戻る' : 'Back'}
+                >
+                  <span className="material-symbols-rounded text-[18px]">arrow_back</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={goForward}
+                  disabled={historyIdx >= history.length - 1}
+                  className="w-8 h-8 rounded-xl flex items-center justify-center text-white/75 hover:bg-white/10 disabled:opacity-30 transition cursor-pointer"
+                  title={isJa ? '進む' : 'Forward'}
+                >
+                  <span className="material-symbols-rounded text-[18px]">arrow_forward</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={refreshPage}
+                  className="w-8 h-8 rounded-xl flex items-center justify-center text-white/75 hover:bg-white/10 transition cursor-pointer"
+                  title={isJa ? '再読み込み' : 'Reload'}
+                >
+                  <span className={`material-symbols-rounded text-[18px] ${isLoading ? 'animate-spin text-cyan-300' : ''}`}>
+                    refresh
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigateTo('about:start')}
+                  className={`w-8 h-8 rounded-xl flex items-center justify-center transition cursor-pointer ${
+                    isStartPage ? 'bg-white/15 text-white' : 'text-white/75 hover:bg-white/10'
+                  }`}
+                  title={isJa ? 'ホーム' : 'Home'}
+                >
+                  <span className="material-symbols-rounded text-[18px]">home</span>
+                </button>
+              </div>
+
+              {(isVerticalDock || isMinimalBar) && (
+                <div className="flex items-center gap-0.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setBrowserLayoutMode(
+                        browserLayoutMode === 'floating-top'
+                          ? 'vertical-dock'
+                          : browserLayoutMode === 'vertical-dock'
+                          ? 'minimal'
+                          : 'floating-top'
+                      )
+                    }
+                    className="w-8 h-8 rounded-xl bg-cyan-500/20 text-cyan-200 hover:bg-cyan-500/30 flex items-center justify-center cursor-pointer transition"
+                    title={isJa ? 'ブラウザレイアウト切替' : 'Switch Browser Layout'}
+                  >
+                    <span className="material-symbols-rounded text-[16px]">
+                      {isVerticalDock ? 'dock_to_top' : 'dock_to_left'}
+                    </span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Unified Glass Omnibox */}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                navigateTo(inputVal, true);
               }}
-              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition cursor-pointer whitespace-nowrap ${
-                engine === 'scramjet' ? 'bg-cyan-400 text-slate-950' : 'text-white/65 hover:text-white'
-              }`}
+              className={`flex-1 min-w-0 flex items-center gap-1.5 px-3 py-1.5 rounded-full os-glass-input transition ${skinAccent.ring}`}
             >
-              Scramjet
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setEngine('ultraviolet');
-                configureServiceWorkerWisp(wispServer, 'ultraviolet', relayNode, getDefaultBareUrl());
-                if (!loadedUrl.startsWith('about:')) void loadProxiedWebpage(loadedUrl, relayNode, 'ultraviolet');
-              }}
-              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition cursor-pointer whitespace-nowrap ${
-                engine === 'ultraviolet' ? 'bg-indigo-400 text-slate-950' : 'text-white/65 hover:text-white'
-              }`}
-            >
-              Ultraviolet
-            </button>
+              <span className="material-symbols-rounded text-[15px] text-emerald-400 shrink-0">
+                {isStartPage ? 'search' : 'lock'}
+              </span>
+              <input
+                type="text"
+                value={inputVal}
+                onChange={(e) => setInputVal(e.target.value)}
+                placeholder={isJa ? '検索またはURLを入力...' : 'Search or enter URL...'}
+                className="flex-1 min-w-0 bg-transparent text-xs text-white placeholder-white/40 outline-none"
+              />
+              <button
+                type="button"
+                onClick={toggleCurrentBookmark}
+                className={`w-6 h-6 rounded-full flex items-center justify-center transition cursor-pointer shrink-0 ${
+                  isCurrentBookmarked ? 'text-amber-300' : 'text-white/45 hover:text-white'
+                }`}
+                title={isJa ? 'ブックマークに追加/解除' : 'Toggle Bookmark'}
+              >
+                <span className="material-symbols-rounded text-[15px]">
+                  {isCurrentBookmarked ? 'star' : 'star_outline'}
+                </span>
+              </button>
+              <button
+                type="submit"
+                className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition cursor-pointer shrink-0 ${skinAccent.accentBg}`}
+              >
+                {isJa ? '開く' : 'Go'}
+              </button>
+            </form>
+
+            {/* Compact Bookmarks Toggle + SW Engine Toggle + Settings Drawer */}
+            <div className={`flex items-center gap-1.5 shrink-0 ${isVerticalDock ? 'flex-wrap' : ''}`}>
+              <button
+                type="button"
+                onClick={() => setShowBookmarksBar((v) => !v)}
+                className={`h-8 px-2 rounded-xl border text-xs flex items-center gap-1 transition cursor-pointer ${
+                  showBookmarksBar
+                    ? 'bg-amber-400/20 border-amber-300/40 text-amber-200'
+                    : 'os-glass-btn text-white/75'
+                }`}
+                title={isJa ? 'ブックマークバー表示切替' : 'Toggle Bookmarks Bar'}
+              >
+                <span className="material-symbols-rounded text-[16px]">bookmarks</span>
+              </button>
+
+              {!isMinimalBar && (
+                <div className="hidden sm:flex items-center rounded-xl bg-black/45 border border-white/10 p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEngine('scramjet');
+                      configureServiceWorkerWisp(wispServer, 'scramjet', relayNode, getDefaultBareUrl());
+                      if (!loadedUrl.startsWith('about:')) void loadProxiedWebpage(loadedUrl, relayNode, 'scramjet');
+                    }}
+                    className={`px-2 py-1 rounded-lg text-[11px] font-semibold transition cursor-pointer whitespace-nowrap ${
+                      engine === 'scramjet' ? 'bg-cyan-400 text-slate-950' : 'text-white/65 hover:text-white'
+                    }`}
+                  >
+                    Scramjet
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEngine('ultraviolet');
+                      configureServiceWorkerWisp(wispServer, 'ultraviolet', relayNode, getDefaultBareUrl());
+                      if (!loadedUrl.startsWith('about:')) void loadProxiedWebpage(loadedUrl, relayNode, 'ultraviolet');
+                    }}
+                    className={`px-2 py-1 rounded-lg text-[11px] font-semibold transition cursor-pointer whitespace-nowrap ${
+                      engine === 'ultraviolet' ? 'bg-indigo-400 text-slate-950' : 'text-white/65 hover:text-white'
+                    }`}
+                  >
+                    Ultraviolet
+                  </button>
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setShowSettingsDrawer((v) => !v)}
+                className={`h-8 px-2.5 rounded-xl border text-xs font-medium flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
+                  showSettingsDrawer
+                    ? 'bg-cyan-500/20 border-cyan-400/50 text-cyan-200'
+                    : 'os-glass-btn text-white/80'
+                }`}
+                title={isJa ? 'ブラウザ設定・接続診断' : 'Browser Settings & Diagnostics'}
+              >
+                <span className="material-symbols-rounded text-[16px]">tune</span>
+                <span className="hidden md:inline tabular-nums">{latency}ms</span>
+              </button>
+            </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setShowSettingsDrawer((v) => !v)}
-            className={`h-8 px-2.5 rounded-xl border text-xs font-medium flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
-              showSettingsDrawer
-                ? 'bg-cyan-500/20 border-cyan-400/50 text-cyan-200'
-                : 'bg-white/5 border-white/10 text-white/80 hover:bg-white/15'
-            }`}
-            title={isJa ? 'プロキシ詳細設定・接続診断' : 'Proxy Settings & Diagnostics'}
-          >
-            <span className="material-symbols-rounded text-[16px]">tune</span>
-            <span className="hidden md:inline tabular-nums">{latency}ms</span>
-          </button>
+          {/* Collapsible Floating Bookmarks Strip */}
+          {showBookmarksBar && (
+            <div
+              className={`flex gap-1.5 pt-1 border-t border-white/10 ${
+                isVerticalDock ? 'flex-col overflow-y-auto' : 'items-center overflow-x-auto'
+              }`}
+            >
+              {bookmarks.map((bm) => (
+                <button
+                  key={bm.url}
+                  type="button"
+                  onClick={() => navigateTo(bm.url)}
+                  className="px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/15 border border-white/10 text-[11px] text-white/85 flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shrink-0"
+                >
+                  <span className="material-symbols-rounded text-[13px] text-amber-300">bookmark</span>
+                  <span className="truncate">{bm.title}</span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       </div>
+
+      {/* Main Column Wrapper for Drawer + Viewport */}
+      <div className="flex-1 flex flex-col min-w-0 min-h-0">
 
       {/* Collapsible Clean Proxy & Diagnostics Drawer */}
       {showSettingsDrawer && (
@@ -1523,6 +1826,7 @@ export function BrowserApp({ payload }: Props) {
             </div>
           </div>
         )}
+      </div>
       </div>
     </div>
   );

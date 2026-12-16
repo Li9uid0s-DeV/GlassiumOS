@@ -1,19 +1,24 @@
 {
-  "version": "5.5.0",
-  "build": 550,
-  "codename": "GlassiumOS 5 u5",
-  "edition": "GlassiumOS 5 u5 Final Polish",
-  "releasedAt": "2026-12-15",
-  "releaseNotes": [
-    "デスクトップアイコンのアプリ名ラベルを最大2行（line-clamp-2）で折り返し表示に対応",
-    "Glassium Groove（ミュージック）ミニプレイヤー内の「歌詞・翻訳」「設定」ボタンの文字折り返しを修正",
-    "Super Island 展開時の背景ディミング（backdrop-brightness-75）による視認性向上",
-    "OTA 自動バージョン検知・Super Island＆通知センター連携・キャッシュクリア再起動アップデートを実装"
-  ],
-  "releaseNotesEn": [
-    "Wrapped desktop icon labels up to 2 lines (line-clamp-2) to avoid ellipsis clipping",
-    "Prevented vertical wrapping on Lyrics and Settings buttons in Glassium Groove mini-player",
-    "Added backdrop-brightness-75 background dimming when Super Island expands",
-    "Implemented OTA automatic version detection, Super Island & Notification Center alerts, and cache-clearing restart update"
-  ]
+  "version": "6.0.0",
+  "build": 600,
+  "codename": "GlassiumOS 6.0",
+  "releasedAt": "2026-09-01",
+  "releaseNotes": {
+    "ja": [
+      "GlassiumOS 6.0 メジャーアップデート — 3Dネオンブルー起動演出（Three.js）を新搭載",
+      "次世代UI「Glasispect UI 2: Glass（光学レンズ・プリズム光沢・Glass Lens）」および「Glasispect UI 2: Material（質感テクスチャ・上下左右配置・スマート自動非表示）」を追加",
+      "初代UIモデルを「Glasispect UI」へ名称統一し、全アプリ共通のCSS変数ベース・フロストガラスデザインシステムへ刷新",
+      "漆黒OOBE（初回セットアップ）刷新 — 象徴ビジュアルカード、ライブミニチュアプレビュー、決定時の溶け込み変身演出を搭載",
+      "Switch 2風の段階的デスクトップ起動演出と、端末OS・タッチパネル自動検出によるワンクリックモード切替通知を実装",
+      "Glassium Groove に次世代リリック物理エンジン「Glassium Physilyrics™」およびブラウザ・ファイル管理のフローティングUI刷新を搭載"
+    ],
+    "en": [
+      "GlassiumOS 6.0 Major Update — New Three.js 3D logo & neon-blue '6' boot sequence",
+      "Added Glasispect UI 2: Glass (fluid optical refraction, prism edges, Alt Glass Lens) and Glasispect UI 2: Material (tactile textures, 4-edge placement, Smart Overlap Auto-Hide)",
+      "Unified first-generation model name to 'Glasispect UI' with an OS-wide CSS-variable frosted glass design system",
+      "Rebuilt pitch-black OOBE with iconic textured UI cards, live miniature preview, and full-screen dissolve morph transition",
+      "Added Switch 2-style staged desktop startup choreography and automatic device OS / touchscreen detection notification",
+      "Introduced Glassium Physilyrics™ engine in Music along with unified floating frosted-glass app toolbars, Stealth Launch, and hybrid BYOK AI"
+    ]
+  }
 }

@@ -289,8 +289,10 @@ export type TaskbarVariant =
 export type TaskbarSurfaceStyle = 'glass-ui' | 'glasispect-material';
 export type GlasispectIconStyle = 'classic' | 'crystal' | 'material';
 
+export type TaskbarPositionEdge = 'bottom' | 'top' | 'left' | 'right';
+
 export interface Glassium6BetaConfig {
-  betaEnabled: boolean; // false by default so GlassiumOS 5 remains default
+  betaEnabled: boolean; // false by default so GlassiumOS 6 Glass remains default unless enabled
   uiDesignStyle: TaskbarSurfaceStyle; // 'glass-ui' (従来) | 'glasispect-material' (Glasispect UI 2: Material)
   iconStyle: GlasispectIconStyle; // 'classic' (従来) | 'crystal' (クリスタルスタイル) | 'material' (マテリアルスタイル)
   activeMaterial: GlasispectMaterialId;
@@ -298,8 +300,9 @@ export interface Glassium6BetaConfig {
   diffuseLightIntensity: number; // 20 - 100
   taskbarVariant: TaskbarVariant;
   dockSurfaceStyle: TaskbarSurfaceStyle;
-  autoHideMode: 'always' | 'mouse-bottom';
+  autoHideMode: 'always' | 'mouse-bottom' | 'smart-overlap';
   sidePosition: 'left' | 'right';
+  barPosition: TaskbarPositionEdge;
   pinnedApps: AppId[]; // up to 9 apps
   showAIButton: boolean;
   showNewsButton: boolean;
@@ -322,6 +325,7 @@ export const DEFAULT_GLASSIUM6_BETA_CONFIG: Glassium6BetaConfig = {
   dockSurfaceStyle: 'glasispect-material',
   autoHideMode: 'always',
   sidePosition: 'left',
+  barPosition: 'bottom',
   pinnedApps: [
     'browser',
     'entertainment',

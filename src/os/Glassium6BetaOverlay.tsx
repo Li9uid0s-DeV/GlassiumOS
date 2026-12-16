@@ -83,7 +83,7 @@ const CURATED_NEWS_ITEMS = [
  * Global Mouse Light Source & Diffuse Reflection + Material Sound Controller
  */
 export const Glassium6MaterialLightOverlay: React.FC = () => {
-  const { volume, soundEnabled } = useOS();
+  const { volume, soundEnabled, uiStyle } = useOS();
   const [cfg, setCfg] = useState<Glassium6BetaConfig>(() => loadGlassium6BetaConfig());
   const [cursor, setCursor] = useState<{ x: number; y: number; speed: number; isDown: boolean }>({
     x: typeof window !== 'undefined' ? window.innerWidth / 2 : 600,
@@ -99,10 +99,14 @@ export const Glassium6MaterialLightOverlay: React.FC = () => {
     return () => window.removeEventListener('glassium6-beta-config-changed', onCfgChange);
   }, []);
 
+  const materialEngineActive =
+    uiStyle === 'glasispect2-material' ||
+    (cfg.betaEnabled && cfg.uiDesignStyle === 'glasispect-material');
+
   useEffect(() => {
     const isMaterialActive =
+      materialEngineActive ||
       cfg.betaEnabled ||
-      cfg.uiDesignStyle === 'glasispect-material' ||
       (cfg.taskbarVariant !== 'glassium5-default' && cfg.dockSurfaceStyle === 'glasispect-material');
 
     if (!isMaterialActive) return;
@@ -149,6 +153,7 @@ export const Glassium6MaterialLightOverlay: React.FC = () => {
       window.removeEventListener('pointermove', handlePointerMove);
     };
   }, [
+    materialEngineActive,
     cfg.betaEnabled,
     cfg.uiDesignStyle,
     cfg.taskbarVariant,
@@ -159,7 +164,7 @@ export const Glassium6MaterialLightOverlay: React.FC = () => {
     volume,
   ]);
 
-  if (!cfg.betaEnabled || cfg.uiDesignStyle !== 'glasispect-material') {
+  if (!materialEngineActive) {
     return null;
   }
 
@@ -264,10 +269,35 @@ export const Glassium6TaskbarRenderer: React.FC<Glassium6TaskbarRendererProps> =
   const startBtnRef = useRef<HTMLButtonElement>(null);
 
   const variant = cfg.taskbarVariant;
-  const isVertical = variant === 'side-dock' || variant === 'sidebar';
+  const resolvedEdge: 'bottom' | 'top' | 'left' | 'right' =
+    cfg.barPosition ||
+    (variant === 'side-dock' || variant === 'sidebar' ? cfg.sidePosition : 'bottom');
+  const isVertical =
+    variant === 'side-dock' ||
+    variant === 'sidebar' ||
+    resolvedEdge === 'left' ||
+    resolvedEdge === 'right';
+  const isTopEdge = !isVertical && resolvedEdge === 'top';
   const isCloudFog = variant === 'cloud-fog';
 
-  // Track mouse movement for Cloud/Fog gathering, auto-hide revealing, and Glasispect diffuse light
+  // Smart Hide: detect whether any visible window overlaps the bar's edge zone
+  const hasWindowOverlap = (() => {
+    if (cfg.autoHideMode !== 'smart-overlap') return false;
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+    return currentDesktopWindows.some((w) => {
+      if (w.minimized || w.closed) return false;
+      if (w.maximized) return true;
+      if (isVertical) {
+        const edge = resolvedEdge === 'right' || cfg.sidePosition === 'right' ? 'right' : 'left';
+        return edge === 'left' ? w.x < 76 : w.x + w.width > vw - 76;
+      }
+      if (isTopEdge) return w.y < 66;
+      return w.y + w.height > vh - 68;
+    });
+  })();
+
+  // Track mouse movement for Cloud/Fog gathering, auto-hide revealing, Smart Hide, and diffuse light
   useEffect(() => {
     const handleMove = (e: MouseEvent) => {
       if (barRef.current) {
@@ -281,7 +311,6 @@ export const Glassium6TaskbarRenderer: React.FC<Glassium6TaskbarRendererProps> =
       }
 
       if (isCloudFog) {
-        // Cloud/Fog always condenses when mouse moves toward bottom
         const nearBottom = e.clientY >= window.innerHeight - 85;
         if (nearBottom || startOpen || trayOpen || newsOpen || searchOpen) {
           setIsMouseRevealed(true);
@@ -296,21 +325,30 @@ export const Glassium6TaskbarRenderer: React.FC<Glassium6TaskbarRendererProps> =
         return;
       }
 
-      // Auto-hide mode ('mouse-bottom')
-      const nearBottom = e.clientY >= window.innerHeight - 48;
-      const nearLeft = isVertical && cfg.sidePosition === 'left' && e.clientX <= 48;
-      const nearRight =
-        isVertical && cfg.sidePosition === 'right' && e.clientX >= window.innerWidth - 48;
+      const activeSide = resolvedEdge === 'right' || cfg.sidePosition === 'right' ? 'right' : 'left';
+      const nearTop = isTopEdge && e.clientY <= 48;
+      const nearBottom = !isVertical && !isTopEdge && e.clientY >= window.innerHeight - 48;
+      const nearLeft = isVertical && activeSide === 'left' && e.clientX <= 48;
+      const nearRight = isVertical && activeSide === 'right' && e.clientX >= window.innerWidth - 48;
 
-      if (nearBottom || nearLeft || nearRight || startOpen || trayOpen || newsOpen || searchOpen) {
+      if (cfg.autoHideMode === 'smart-overlap' && !hasWindowOverlap) {
         setIsMouseRevealed(true);
-      } else if (
-        e.clientY < window.innerHeight - 110 &&
-        (!isVertical ||
-          (cfg.sidePosition === 'left' && e.clientX > 110) ||
-          (cfg.sidePosition === 'right' && e.clientX < window.innerWidth - 110))
-      ) {
-        setIsMouseRevealed(false);
+        return;
+      }
+
+      if (nearTop || nearBottom || nearLeft || nearRight || startOpen || trayOpen || newsOpen || searchOpen) {
+        setIsMouseRevealed(true);
+      } else {
+        const farFromActiveEdge = isVertical
+          ? activeSide === 'left'
+            ? e.clientX > 110
+            : e.clientX < window.innerWidth - 110
+          : isTopEdge
+          ? e.clientY > 110
+          : e.clientY < window.innerHeight - 110;
+        if (farFromActiveEdge) {
+          setIsMouseRevealed(false);
+        }
       }
     };
 
@@ -319,13 +357,23 @@ export const Glassium6TaskbarRenderer: React.FC<Glassium6TaskbarRendererProps> =
   }, [
     isCloudFog,
     cfg.autoHideMode,
+    hasWindowOverlap,
     isVertical,
+    isTopEdge,
+    resolvedEdge,
     cfg.sidePosition,
     startOpen,
     trayOpen,
     newsOpen,
     searchOpen,
   ]);
+
+  const effectiveBarVisible =
+    isCloudFog || cfg.autoHideMode === 'mouse-bottom'
+      ? isMouseRevealed
+      : cfg.autoHideMode === 'smart-overlap'
+      ? !hasWindowOverlap || isMouseRevealed
+      : true;
 
   const handleAppLaunchOrToggle = (appId: AppId) => {
     if (soundEnabled && cfg.materialSoundEnabled && cfg.dockSurfaceStyle === 'glasispect-material') {
@@ -489,39 +537,50 @@ export const Glassium6TaskbarRenderer: React.FC<Glassium6TaskbarRendererProps> =
   // Supports Glass UI (従来) or Glasispect UI 2: Material + Max 9 Pinned Apps + AI / News / Search toggles
   // ==========================================================================
 
+  const activeSide = resolvedEdge === 'right' || cfg.sidePosition === 'right' ? 'right' : 'left';
+
   const containerPositionClasses = (() => {
-    if (variant === 'dock') {
+    if (variant === 'dock' && !isVertical) {
+      if (isTopEdge) {
+        return `fixed top-3 left-1/2 -translate-x-1/2 z-[5000] rounded-3xl px-3.5 py-2 flex items-center gap-2 transition-all duration-300 ${
+          effectiveBarVisible ? 'translate-y-0 opacity-100' : '-translate-y-20 opacity-0 pointer-events-none'
+        }`;
+      }
       return `fixed bottom-3 left-1/2 -translate-x-1/2 z-[5000] rounded-3xl px-3.5 py-2 flex items-center gap-2 transition-all duration-300 ${
-        isMouseRevealed ? 'translate-y-0 opacity-100' : 'translate-y-20 opacity-0 pointer-events-none'
+        effectiveBarVisible ? 'translate-y-0 opacity-100' : 'translate-y-20 opacity-0 pointer-events-none'
       }`;
     }
-    if (variant === 'side-dock') {
-      const isLeft = cfg.sidePosition === 'left';
+    if (variant === 'side-dock' || (variant === 'dock' && isVertical)) {
+      const isLeft = activeSide === 'left';
       return `fixed top-1/2 -translate-y-1/2 ${
         isLeft ? 'left-3' : 'right-3'
       } z-[5000] rounded-3xl py-3.5 px-2 flex flex-col items-center gap-2 transition-all duration-300 ${
-        isMouseRevealed
+        effectiveBarVisible
           ? 'translate-x-0 opacity-100'
           : isLeft
           ? '-translate-x-20 opacity-0 pointer-events-none'
           : 'translate-x-20 opacity-0 pointer-events-none'
       }`;
     }
-    if (variant === 'sidebar') {
-      const isLeft = cfg.sidePosition === 'left';
+    if (variant === 'sidebar' || (variant === 'taskbar' && isVertical)) {
+      const isLeft = activeSide === 'left';
       return `fixed inset-y-0 ${
         isLeft ? 'left-0 border-r' : 'right-0 border-l'
       } z-[5000] w-16 py-3 px-1.5 flex flex-col items-center justify-between transition-all duration-300 ${
-        isMouseRevealed
+        effectiveBarVisible
           ? 'translate-x-0 opacity-100'
           : isLeft
           ? '-translate-x-full opacity-0 pointer-events-none'
           : 'translate-x-full opacity-0 pointer-events-none'
       }`;
     }
-    // variant === 'taskbar' (Dockと一緒、形が違うだけ — 横幅いっぱいのバー形状)
+    if (isTopEdge) {
+      return `fixed top-0 inset-x-0 h-12 z-[5000] px-4 flex items-center justify-between border-b transition-all duration-300 ${
+        effectiveBarVisible ? 'translate-y-0 opacity-100' : '-translate-y-full opacity-0 pointer-events-none'
+      }`;
+    }
     return `fixed bottom-0 inset-x-0 h-12 z-[5000] px-4 flex items-center justify-between border-t transition-all duration-300 ${
-      isMouseRevealed ? 'translate-y-0 opacity-100' : 'translate-y-full opacity-0 pointer-events-none'
+      effectiveBarVisible ? 'translate-y-0 opacity-100' : 'translate-y-full opacity-0 pointer-events-none'
     }`;
   })();
 
@@ -531,13 +590,15 @@ export const Glassium6TaskbarRenderer: React.FC<Glassium6TaskbarRendererProps> =
 
   return (
     <>
-      {/* Edge Hover Sensor when autoHideMode === 'mouse-bottom' */}
-      {cfg.autoHideMode === 'mouse-bottom' && (
+      {/* Edge Hover Sensor when autoHideMode === 'mouse-bottom' or 'smart-overlap' */}
+      {(cfg.autoHideMode === 'mouse-bottom' || cfg.autoHideMode === 'smart-overlap') && (
         <div
           onMouseEnter={() => setIsMouseRevealed(true)}
           className={
             isVertical
-              ? `fixed inset-y-0 ${cfg.sidePosition === 'left' ? 'left-0' : 'right-0'} w-3 z-[4999]`
+              ? `fixed inset-y-0 ${activeSide === 'left' ? 'left-0' : 'right-0'} w-3 z-[4999]`
+              : isTopEdge
+              ? 'fixed top-0 inset-x-0 h-3 z-[4999]'
               : 'fixed bottom-0 inset-x-0 h-3 z-[4999]'
           }
         />

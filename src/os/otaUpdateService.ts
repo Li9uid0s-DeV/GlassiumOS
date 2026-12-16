@@ -1,6 +1,6 @@
-export const CURRENT_OS_VERSION = '5.5.0';
-export const CURRENT_OS_BUILD = 550;
-export const CURRENT_OS_CODENAME = 'GlassiumOS 5 u5';
+export const CURRENT_OS_VERSION = '6.0.0';
+export const CURRENT_OS_BUILD = 600;
+export const CURRENT_OS_CODENAME = 'GlassiumOS 6.0';
 
 export const LS_CLIENT_VERSION_KEY = 'glassium_os_client_version';
 export const LS_CLIENT_BUILD_KEY = 'glassium_os_client_build';

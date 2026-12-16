@@ -23,7 +23,21 @@ import {
 } from '../DynamicWorldWallpaper';
 import { WALLPAPERS, getWallpaperLabel } from '../wallpapers';
 import { Icon } from '../Icon';
-import { requestAIChat } from '../aiClient';
+import {
+  requestAIChat,
+  AIProviderConfig,
+  AIProviderMode,
+  loadAIProviderConfig,
+  saveAIProviderConfig,
+} from '../aiClient';
+import {
+  CLOAK_PRESETS,
+  StealthCloakConfig,
+  loadStealthCloakConfig,
+  applyTabCloak,
+  launchStealthAboutBlank,
+  launchStealthBlob,
+} from '../stealthLaunch';
 import {
   DEFAULT_BACKEND_URL,
   getBackendBaseUrl,
@@ -673,6 +687,30 @@ interface OSUpdateRelease {
 
 const OS_UPDATE_HISTORY: OSUpdateRelease[] = [
   {
+    version: '6.0',
+    tagColor: 'bg-sky-500/20 border-sky-400/45 text-sky-200',
+    titleJa: 'GlassiumOS 6.0 — 3D起動・Glasispect UI 2・Physilyrics・ステルス起動 ＆ Hybrid AI',
+    titleEn: 'GlassiumOS 6.0 — 3D Boot, Glasispect UI 2, Physilyrics, Stealth Launch & Hybrid AI',
+    summaryJa:
+      'Three.js 3Dクリスタル起動演出、Glasispect UI 2（Glass / Material）、漆黒OOBEと溶け込み変身演出、Switch 2風段階的起動、Glassium Physilyrics™物理歌詞、フロストガラス統一UI、ステルス起動（about:blank / blob://）、およびBYOK＋Puter.js Hybrid AIエンジンを搭載したメジャーアップデートです。',
+    summaryEn:
+      'Major release introducing the Three.js 3D crystalline boot sequence, Glasispect UI 2 (Glass & Material), pitch-black OOBE with dissolve morph, staged Switch-style startup with device detection, Glassium Physilyrics™, floating frosted glass apps, Stealth Launch, and Hybrid BYOK + Puter.js AI.',
+    changesJa: [
+      'Three.js による3Dクリスタルロゴ回転→「GlassiumOS」出現→ネオンブルー「6」上昇の起動アニメーションを搭載',
+      '初代を「Glasispect UI」に統一し、光学屈折＆Glass Lens透過対応の「Glasispect UI 2: Glass」および4辺配置・ウィンドウ重なり自動非表示対応の「Glasispect UI 2: Material」を追加',
+      '漆黒OOBEに9種の象徴テクスチャカード・ライブプレビュー・溶け込み変身演出、および段階的デスクトップ起動＆端末自動判別通知を実装',
+      'ミュージックアプリに物理歌詞エンジン「Glassium Physilyrics™」（4質感・自動パーティクル・星/雪単語トリガー＆破片/上昇/落下）を搭載',
+      'ブラウザ＆ファイルに統一フロストガラスバーと layoutId モーフィング・サイドドック、設定にステルス起動（about:blank / blob://・タブ偽装）と Hybrid AI（OpenRouter/Groq/Gemini BYOK＋Puter.js）を追加',
+    ],
+    changesEn: [
+      'Added Three.js 3D crystalline boot splash with revolving prism, GlassiumOS wordmark, and rising neon-blue "6"',
+      'Unified first-gen UI as "Glasispect UI" and added "Glasispect UI 2: Glass" (optical prism + Alt Glass Lens) and "Glasispect UI 2: Material" (4-edge placement + Smart Overlap Auto-Hide)',
+      'Rebuilt pitch-black OOBE with 9 textured UI cards, live miniature preview, full-screen dissolve morph, staged startup choreography, and one-click device mode detection',
+      'Built Glassium Physilyrics™ for Music with 4 lyric materials, ambient particle canvas, and single-line word-trigger/manual exit physics',
+      'Upgraded Browser and File Explorer with floating frosted glass bars and layoutId morphing Side Dock, plus Stealth Launch (about:blank / blob:// + Tab Cloaking) and Hybrid BYOK + Puter.js AI',
+    ],
+  },
+  {
     version: 'u5',
     tagColor: 'bg-cyan-500/20 border-cyan-400/40 text-cyan-300',
     titleJa: 'GlassiumOS 5 u5（最終ブラッシュアップ版）— OTAアップデート ＆ UI精密調整',
@@ -1142,9 +1180,13 @@ export function SettingsApp() {
   const [systemSubView, setSystemSubView] = useState<SystemSubView>('main');
   const [personalSubView, setPersonalSubView] = useState<PersonalizationSubView>('main');
   const [accountsSubView, setAccountsSubView] = useState<AccountsSubView>('main');
-  const [expandedReleaseVersion, setExpandedReleaseVersion] = useState<string>('u5');
+  const [expandedReleaseVersion, setExpandedReleaseVersion] = useState<string>('6.0');
   const [checkingOta, setCheckingOta] = useState(false);
   const [applyingOta, setApplyingOta] = useState(false);
+  const [stealthCfg, setStealthCfg] = useState<StealthCloakConfig>(() => loadStealthCloakConfig());
+  const [stealthStatusMsg, setStealthStatusMsg] = useState<string | null>(null);
+  const [aiProviderCfg, setAiProviderCfg] = useState<AIProviderConfig>(() => loadAIProviderConfig());
+  const [aiConfigSaved, setAiConfigSaved] = useState(false);
 
   useEffect(() => {
     const onOpenSystemUpdate = () => {
@@ -2269,77 +2311,75 @@ export function SettingsApp() {
                   </div>
                 </div>
 
-                {/* Display Mode: Always vs Mouse Move Reveal */}
+                {/* Display Mode: Always / Edge Reveal / Smart Window Overlap Auto-Hide */}
                 <div className="p-3 rounded-xl bg-black/25 border border-white/10 space-y-2">
                   <div className="text-[11px] font-bold opacity-80">
-                    {isJa ? '表示形式' : 'Visibility'}
+                    {isJa ? '表示形式（Auto-Hide）' : 'Auto-Hide Visibility'}
                   </div>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => updateBetaCfg({ autoHideMode: 'always' })}
-                      className={`py-1.5 px-2 rounded-lg text-[11px] font-bold transition cursor-pointer ${
-                        betaCfg.autoHideMode === 'always'
-                          ? 'bg-[var(--os-accent)] text-black'
-                          : 'bg-white/10 hover:bg-white/15'
-                      }`}
-                    >
-                      {isJa ? '常に表示' : 'Always Visible'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => updateBetaCfg({ autoHideMode: 'mouse-bottom' })}
-                      className={`py-1.5 px-2 rounded-lg text-[11px] font-bold transition cursor-pointer ${
-                        betaCfg.autoHideMode === 'mouse-bottom'
-                          ? 'bg-[var(--os-accent)] text-black'
-                          : 'bg-white/10 hover:bg-white/15'
-                      }`}
-                    >
-                      {isJa ? '端へ移動で表示' : 'Auto-Hide Edge'}
-                    </button>
+                  <div className="grid grid-cols-1 gap-1.5">
+                    {(
+                      [
+                        { id: 'always', ja: '常に表示', en: 'Always Visible' },
+                        { id: 'mouse-bottom', ja: '画面端へ移動で表示', en: 'Auto-Hide on Edge' },
+                        { id: 'smart-overlap', ja: 'ウィンドウ重なり時に自動非表示', en: 'Smart Hide on Overlap' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => updateBetaCfg({ autoHideMode: opt.id })}
+                        className={`py-1.5 px-2 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                          betaCfg.autoHideMode === opt.id
+                            ? 'bg-[var(--os-accent)] text-black'
+                            : 'bg-white/10 hover:bg-white/15'
+                        }`}
+                      >
+                        {isJa ? opt.ja : opt.en}
+                      </button>
+                    ))}
                   </div>
                 </div>
 
-                {/* Left / Right Side Position */}
+                {/* 4-Edge Placement (Top / Bottom / Left / Right) */}
                 <div className="p-3 rounded-xl bg-black/25 border border-white/10 space-y-2">
                   <div className="text-[11px] font-bold opacity-80">
-                    {isJa
-                      ? isVerticalSide
-                        ? '配置場所'
-                        : '配置場所（縦バー時のみ有効）'
-                      : isVerticalSide
-                      ? 'Edge Placement'
-                      : 'Edge Placement (Vertical Only)'}
+                    {isJa ? '配置位置（上下左右）' : '4-Edge Placement'}
                   </div>
                   <div className="grid grid-cols-2 gap-1.5">
-                    <button
-                      type="button"
-                      disabled={!isVerticalSide}
-                      onClick={() => updateBetaCfg({ sidePosition: 'left' })}
-                      className={`py-1.5 px-2 rounded-lg text-[11px] font-bold transition cursor-pointer ${
-                        !isVerticalSide
-                          ? 'opacity-40 cursor-not-allowed bg-white/5'
-                          : betaCfg.sidePosition === 'left'
-                          ? 'bg-[var(--os-accent)] text-black'
-                          : 'bg-white/10 hover:bg-white/15'
-                      }`}
-                    >
-                      {isJa ? '画面の左' : 'Left'}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={!isVerticalSide}
-                      onClick={() => updateBetaCfg({ sidePosition: 'right' })}
-                      className={`py-1.5 px-2 rounded-lg text-[11px] font-bold transition cursor-pointer ${
-                        !isVerticalSide
-                          ? 'opacity-40 cursor-not-allowed bg-white/5'
-                          : betaCfg.sidePosition === 'right'
-                          ? 'bg-[var(--os-accent)] text-black'
-                          : 'bg-white/10 hover:bg-white/15'
-                      }`}
-                    >
-                      {isJa ? '画面の右' : 'Right'}
-                    </button>
+                    {(
+                      [
+                        { id: 'bottom', ja: '下 (Bottom)', en: 'Bottom' },
+                        { id: 'top', ja: '上 (Top)', en: 'Top' },
+                        { id: 'left', ja: '左 (Left)', en: 'Left' },
+                        { id: 'right', ja: '右 (Right)', en: 'Right' },
+                      ] as const
+                    ).map((edge) => {
+                      const activeEdge =
+                        (betaCfg.barPosition ??
+                          (isVerticalSide ? betaCfg.sidePosition : 'bottom')) === edge.id;
+                      return (
+                        <button
+                          key={edge.id}
+                          type="button"
+                          onClick={() =>
+                            updateBetaCfg({
+                              barPosition: edge.id,
+                              sidePosition:
+                                edge.id === 'left' || edge.id === 'right'
+                                  ? edge.id
+                                  : betaCfg.sidePosition,
+                            })
+                          }
+                          className={`py-1.5 px-2 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                            activeEdge
+                              ? 'bg-[var(--os-accent)] text-black'
+                              : 'bg-white/10 hover:bg-white/15'
+                          }`}
+                        >
+                          {isJa ? edge.ja : edge.en}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               </div>
@@ -2831,6 +2871,143 @@ export function SettingsApp() {
                       </div>
                     )}
                   </div>
+
+                  {/* GlassiumOS 6.0 Stealth Launch (about:blank / blob://) & Tab Cloaking */}
+                  <div className={`${cardSurfaceClass} p-4 space-y-3 border border-indigo-400/30`}>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5">
+                        <div className="w-9 h-9 rounded-xl bg-indigo-500/20 border border-indigo-400/35 flex items-center justify-center text-indigo-300 shrink-0">
+                          <Icon name="Shield" size={18} />
+                        </div>
+                        <div>
+                          <div className="text-[13px] font-bold tracking-tight">
+                            {isJa ? 'ステルス起動 ＆ タブ偽装（Tab Cloaking）' : 'Stealth Launch & Tab Cloaking'}
+                          </div>
+                          <div className="text-[11px] opacity-60">
+                            {isJa
+                              ? 'about:blank または blob:// タブで履歴を残さずフルスクリーン起動し、タブ名・アイコンを偽装します'
+                              : 'Launch inside an about:blank or blob:// wrapper and cloak browser tab title & icon'}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const res = launchStealthAboutBlank(stealthCfg);
+                            setStealthStatusMsg(isJa ? res.messageJa : res.messageEn);
+                          }}
+                          className="px-3 py-1.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white text-xs font-bold cursor-pointer transition whitespace-nowrap"
+                        >
+                          {isJa ? 'about:blank で起動' : 'Launch about:blank'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const res = launchStealthBlob(stealthCfg);
+                            setStealthStatusMsg(isJa ? res.messageJa : res.messageEn);
+                          }}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition border whitespace-nowrap ${
+                            isLight
+                              ? 'bg-white border-slate-300 text-slate-800 hover:bg-slate-100'
+                              : 'bg-white/10 border-white/15 text-white hover:bg-white/20'
+                          }`}
+                        >
+                          {isJa ? 'blob:// で起動' : 'Launch blob://'}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next: StealthCloakConfig = { ...stealthCfg, presetId: 'none' };
+                          setStealthCfg(next);
+                          applyTabCloak(next);
+                          setStealthStatusMsg(isJa ? 'タブ表示を標準に戻しました。' : 'Restored default tab title.');
+                        }}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition cursor-pointer ${
+                          stealthCfg.presetId === 'none'
+                            ? 'bg-[var(--os-accent)] text-black'
+                            : 'bg-white/10 hover:bg-white/15'
+                        }`}
+                      >
+                        {isJa ? '標準' : 'Default'}
+                      </button>
+                      {CLOAK_PRESETS.map((preset) => (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => {
+                            const next: StealthCloakConfig = { ...stealthCfg, presetId: preset.id };
+                            setStealthCfg(next);
+                            applyTabCloak(next);
+                            setStealthStatusMsg(
+                              isJa
+                                ? `タブを「${preset.title}」に偽装しました。`
+                                : `Tab cloaked as "${preset.title}".`
+                            );
+                          }}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition cursor-pointer ${
+                            stealthCfg.presetId === preset.id
+                              ? 'bg-[var(--os-accent)] text-black'
+                              : 'bg-white/10 hover:bg-white/15'
+                          }`}
+                        >
+                          {isJa ? preset.nameJa : preset.nameEn}
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next: StealthCloakConfig = { ...stealthCfg, presetId: 'custom' };
+                          setStealthCfg(next);
+                          applyTabCloak(next);
+                        }}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition cursor-pointer ${
+                          stealthCfg.presetId === 'custom'
+                            ? 'bg-[var(--os-accent)] text-black'
+                            : 'bg-white/10 hover:bg-white/15'
+                        }`}
+                      >
+                        {isJa ? 'カスタム' : 'Custom'}
+                      </button>
+                    </div>
+
+                    {stealthCfg.presetId === 'custom' && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="text"
+                          value={stealthCfg.customTitle}
+                          onChange={(e) => {
+                            const next = { ...stealthCfg, customTitle: e.target.value };
+                            setStealthCfg(next);
+                            applyTabCloak(next);
+                          }}
+                          placeholder={isJa ? '偽装タブタイトル' : 'Custom tab title'}
+                          className="flex-1 min-w-[180px] os-glass-input rounded-xl px-3 py-1.5 text-xs outline-none"
+                        />
+                        <input
+                          type="text"
+                          value={stealthCfg.customFavicon}
+                          onChange={(e) => {
+                            const next = { ...stealthCfg, customFavicon: e.target.value };
+                            setStealthCfg(next);
+                            applyTabCloak(next);
+                          }}
+                          placeholder={isJa ? 'ファビコンURL（省略可）' : 'Favicon URL (optional)'}
+                          className="flex-1 min-w-[180px] os-glass-input rounded-xl px-3 py-1.5 text-xs outline-none"
+                        />
+                      </div>
+                    )}
+
+                    {stealthStatusMsg && (
+                      <div className="text-[11px] text-indigo-300 bg-indigo-500/10 border border-indigo-400/25 rounded-xl px-3 py-2">
+                        {stealthStatusMsg}
+                      </div>
+                    )}
+                  </div>
                 </>
               ) : systemSubView === 'update' ? (
                 /* ---------------- SYSTEM UPDATE (OTA) SUB-PAGE ---------------- */
@@ -2927,6 +3104,22 @@ export function SettingsApp() {
                             : isJa
                             ? 'アップデートを確認'
                             : 'Check for Updates'}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playSound('click');
+                            window.dispatchEvent(new CustomEvent('glassium-replay-boot-3d'));
+                          }}
+                          className={`px-3.5 py-2 rounded-xl text-xs font-bold transition cursor-pointer border flex items-center gap-1.5 ${
+                            isLight
+                              ? 'bg-white border-slate-300 text-slate-800 hover:bg-slate-100'
+                              : 'bg-white/10 border-white/15 text-cyan-200 hover:bg-white/15'
+                          }`}
+                        >
+                          <Icon name="Sparkles" size={14} />
+                          <span>{isJa ? '3D起動演出を再生' : 'Replay 3D Boot'}</span>
                         </button>
 
                         <button
@@ -4749,6 +4942,128 @@ export function SettingsApp() {
                           {isJa ? '開く' : 'Open AI'}
                         </button>
                       </div>
+                    </div>
+                  </div>
+
+                  {/* GlassiumOS 6.0 Hybrid AI Engine: BYOK (OpenRouter / Groq / Gemini) + Puter.js Free Fallback */}
+                  <div className={`${cardSurfaceClass} p-4 space-y-4 border border-cyan-400/25`}>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="text-[13px] font-bold tracking-tight">
+                          {isJa ? 'Hybrid AI エンジン（BYOK ＋ Puter.js 無料フォールバック）' : 'Hybrid AI Engine (BYOK + Puter.js Free Fallback)'}
+                        </div>
+                        <div className="text-[11px] opacity-60 mt-0.5">
+                          {isJa
+                            ? 'OpenRouter / Groq / Gemini の個人キーをローカル保存して高速推論し、未設定時はサーバーまたは Puter.js へ自動切替します'
+                            : 'Store personal OpenRouter, Groq, or Gemini keys locally and fall back automatically to Backend or free Puter.js AI'}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          saveAIProviderConfig(aiProviderCfg);
+                          setAiConfigSaved(true);
+                          window.setTimeout(() => setAiConfigSaved(false), 2000);
+                        }}
+                        className="px-3.5 py-1.5 rounded-xl bg-[var(--os-accent)] text-black text-xs font-bold shadow hover:brightness-110 cursor-pointer"
+                      >
+                        {aiConfigSaved
+                          ? isJa
+                            ? '保存済み'
+                            : 'Saved'
+                          : isJa
+                          ? '設定を保存'
+                          : 'Save Config'}
+                      </button>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <div className="text-[11px] font-bold opacity-70">
+                        {isJa ? '優先プロバイダー' : 'Active Provider'}
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {(
+                          [
+                            { id: 'auto', ja: '自動カスケード', en: 'Auto Cascade' },
+                            { id: 'gemini', ja: 'Gemini (BYOK)', en: 'Gemini (BYOK)' },
+                            { id: 'groq', ja: 'Groq (BYOK)', en: 'Groq (BYOK)' },
+                            { id: 'openrouter', ja: 'OpenRouter (BYOK)', en: 'OpenRouter (BYOK)' },
+                            { id: 'puter', ja: 'Puter.js 無料AI', en: 'Puter.js Free AI' },
+                            { id: 'backend', ja: 'OS バックエンド', en: 'OS Backend' },
+                          ] as Array<{ id: AIProviderMode; ja: string; en: string }>
+                        ).map((p) => (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onClick={() => {
+                              const next = { ...aiProviderCfg, provider: p.id };
+                              setAiProviderCfg(next);
+                              saveAIProviderConfig(next);
+                            }}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition cursor-pointer ${
+                              aiProviderCfg.provider === p.id
+                                ? 'bg-[var(--os-accent)] text-black'
+                                : 'bg-white/10 hover:bg-white/15'
+                            }`}
+                          >
+                            {isJa ? p.ja : p.en}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-semibold opacity-65">Gemini API Key</label>
+                        <input
+                          type="password"
+                          value={aiProviderCfg.geminiKey}
+                          onChange={(e) => setAiProviderCfg({ ...aiProviderCfg, geminiKey: e.target.value })}
+                          placeholder="AIza..."
+                          className="w-full os-glass-input rounded-xl px-2.5 py-1.5 text-xs font-mono outline-none"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-semibold opacity-65">Groq API Key</label>
+                        <input
+                          type="password"
+                          value={aiProviderCfg.groqKey}
+                          onChange={(e) => setAiProviderCfg({ ...aiProviderCfg, groqKey: e.target.value })}
+                          placeholder="gsk_..."
+                          className="w-full os-glass-input rounded-xl px-2.5 py-1.5 text-xs font-mono outline-none"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-semibold opacity-65">OpenRouter API Key</label>
+                        <input
+                          type="password"
+                          value={aiProviderCfg.openrouterKey}
+                          onChange={(e) => setAiProviderCfg({ ...aiProviderCfg, openrouterKey: e.target.value })}
+                          placeholder="sk-or-..."
+                          className="w-full os-glass-input rounded-xl px-2.5 py-1.5 text-xs font-mono outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between pt-1 border-t border-white/10">
+                      <div>
+                        <div className="text-xs font-bold">
+                          {isJa ? 'Puter.js 無料クライアントAI フォールバック' : 'Puter.js Free Client AI Fallback'}
+                        </div>
+                        <div className="text-[10px] opacity-60">
+                          {isJa
+                            ? 'APIキー未設定・サーバー応答不可時に Puter.js へ自動フォールバックします'
+                            : 'Automatically falls back to Puter.js when no key is set or backend is unavailable'}
+                        </div>
+                      </div>
+                      <ToggleSwitch
+                        checked={aiProviderCfg.enablePuterFallback}
+                        onChange={(val) => {
+                          const next = { ...aiProviderCfg, enablePuterFallback: val };
+                          setAiProviderCfg(next);
+                          saveAIProviderConfig(next);
+                        }}
+                      />
                     </div>
                   </div>
 

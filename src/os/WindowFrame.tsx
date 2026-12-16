@@ -113,12 +113,14 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
     updateWindowRect,
     getTopWindowId,
     shellMode,
+    uiStyle,
     theme,
     language,
     isMobileClient: isMobileFromOS,
   } = useOS();
 
   const isMobileClient = Boolean(isMobileFromOS || shellMode === 'android' || shellMode === 'ios');
+  const isGlasispect2Glass = uiStyle === 'glasispect2-glass';
 
   const isJa = language === 'ja';
   const displayTitle = getLocalizedAppTitle(win.appId, language, win.title);
@@ -130,6 +132,34 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
   const snapPreviewRef = useRef<SnapZone>(null);
   const [showSnapFlyout, setShowSnapFlyout] = useState(false);
   const snapFlyoutTimer = useRef<number | null>(null);
+  const [altLensHeld, setAltLensHeld] = useState(false);
+  const [lensLocked, setLensLocked] = useState(false);
+  const [lensCoords, setLensCoords] = useState<{ x: number; y: number }>({ x: 50, y: 50 });
+
+  const glassLensActive = isGlasispect2Glass && (lensLocked || (altLensHeld && isFocused));
+
+  useEffect(() => {
+    if (!isGlasispect2Glass) {
+      setAltLensHeld(false);
+      setLensLocked(false);
+      return;
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Alt') setAltLensHeld(true);
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key === 'Alt') setAltLensHeld(false);
+    };
+    const onBlur = () => setAltLensHeld(false);
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, [isGlasispect2Glass]);
 
   const frameRef = useRef<HTMLDivElement>(null);
   const liveRectRef = useRef({
@@ -516,14 +546,42 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
       <div
         ref={frameRef}
         onPointerDown={() => focusWindow(win.id)}
-        style={style}
+        onPointerMove={(e) => {
+          if (!isGlasispect2Glass || !frameRef.current) return;
+          const r = frameRef.current.getBoundingClientRect();
+          if (r.width > 0 && r.height > 0) {
+            setLensCoords({
+              x: Math.round(((e.clientX - r.left) / r.width) * 100),
+              y: Math.round(((e.clientY - r.top) / r.height) * 100),
+            });
+          }
+        }}
+        style={{
+          ...style,
+          ...(isGlasispect2Glass
+            ? ({
+                '--lens-x': `${lensCoords.x}%`,
+                '--lens-y': `${lensCoords.y}%`,
+              } as React.CSSProperties)
+            : {}),
+        }}
         data-window-shell={shellMode}
         className={`liquid-glass-window fixed flex flex-col overflow-hidden select-none ${getWindowShapeClass()} ${
           dragging || resizing
             ? 'is-dragging transition-none'
             : 'transition-[box-shadow,background-color] duration-200'
-        } ${isFocused ? 'is-focused' : 'opacity-95'}`}
+        } ${isFocused ? 'is-focused' : 'opacity-95'} ${glassLensActive ? 'glass-lens-active' : ''}`}
       >
+        {/* Glasispect UI 2: Glass — Cursor Ripple & Prism Edge Refraction Layer */}
+        {isGlasispect2Glass && (
+          <div
+            aria-hidden="true"
+            style={{
+              background: `radial-gradient(280px circle at ${lensCoords.x}% ${lensCoords.y}%, rgba(255,255,255,0.16), rgba(56,189,248,0.08) 38%, transparent 72%)`,
+            }}
+            className="pointer-events-none absolute inset-0 z-10 transition-opacity duration-200"
+          />
+        )}
         {/* Resize Handles */}
         {!win.maximized && (
           <>
@@ -651,7 +709,25 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
 
           {/* Right Side Window Controls */}
           {isMacMode ? (
-            <div className="w-14 shrink-0" />
+            <div className="flex items-center justify-end w-14 shrink-0">
+              {isGlasispect2Glass && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setLensLocked((v) => !v);
+                  }}
+                  title={isJa ? 'Glass Lens（透過レンズ / Altキー長押し）' : 'Glass Lens (See-through / Hold Alt)'}
+                  className={`flex h-6 w-6 items-center justify-center rounded-full transition cursor-pointer ${
+                    glassLensActive
+                      ? 'bg-sky-400/35 text-sky-200 ring-1 ring-sky-400/70'
+                      : 'text-white/55 hover:bg-white/10 hover:text-white'
+                  }`}
+                >
+                  <Icon name="Eye" size={12} />
+                </button>
+              )}
+            </div>
           ) : isUbuntuMode ? (
             <div className="window-controls-container flex items-center gap-1.5">
               <button
@@ -733,8 +809,24 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
               </button>
             </div>
           ) : (
-            /* GlassiumOS 5 / Windows 11 / Windows 10 Caption Buttons */
+            /* GlassiumOS 6 / Windows 11 / Windows 10 Caption Buttons */
             <div className="window-controls-container relative flex h-full items-stretch">
+              {isGlasispect2Glass && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setLensLocked((v) => !v);
+                  }}
+                  aria-label="Glass Lens"
+                  title={isJa ? 'Glass Lens（Altキー長押しで透過レンズ）' : 'Glass Lens (Hold Alt to see through)'}
+                  className={`win-caption-btn ${
+                    glassLensActive ? '!bg-sky-500/30 !text-sky-300' : ''
+                  }`}
+                >
+                  <Icon name="Eye" size={13} />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={(e) => {
@@ -789,7 +881,7 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
                   >
                     <div className="flex items-center justify-between text-[10px] font-medium opacity-60">
                       <span>{isJa ? 'スナップレイアウト' : 'Snap Layouts'}</span>
-                      <span>GlassiumOS 5</span>
+                      <span>GlassiumOS 6</span>
                     </div>
                     <div className="grid grid-cols-3 gap-2">
                       {/* 50 / 50 Split */}
@@ -897,8 +989,8 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
 
         {/* Window Content Container with Per-Shell Layout Class & Translucent Liquid Glass Surface */}
         <div
-          style={{ backgroundColor: 'var(--os-surface)' }}
-          className={`window-body-shell-${shellMode} relative flex-1 overflow-hidden transition-colors duration-200`}
+          style={{ backgroundColor: glassLensActive ? 'transparent' : 'var(--os-surface)' }}
+          className={`glass-lens-body window-body-shell-${shellMode} relative flex-1 overflow-hidden transition-all duration-200`}
         >
           <WindowAppErrorBoundary
             appId={win.appId}

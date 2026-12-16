@@ -33,6 +33,19 @@ import {
   translateLyricsBatchViaServer,
   getLyricTranslation,
 } from '../karaokeGuide';
+import {
+  PhysilyricsConfig,
+  loadPhysilyricsConfig,
+  savePhysilyricsConfig,
+  getPhysilyricsMaterialClass,
+  hasSnowTrigger,
+  resolveAmbientParticleMode,
+  resolveLineExitEffect,
+  PhysilyricsAmbientCanvas,
+  PhysilyricsExitLine,
+  PhysilyricsSettingsPanel,
+  SnowAccumulationCap,
+} from './PhysilyricsEngine';
 
 type MusicNavId =
   | 'home'
@@ -1829,6 +1842,58 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
     };
   }, [currentTrack.artworkUrl, currentTrack.coverGradient, resolvedAccentHex]);
 
+  // Glassium Physilyrics™ State & Single-Line Exit Transition Tracker
+  const [physilyricsConfig, setPhysilyricsConfig] = useState<PhysilyricsConfig>(() =>
+    loadPhysilyricsConfig()
+  );
+  const [showPhysilyricsPanel, setShowPhysilyricsPanel] = useState(false);
+  const [exitingLyricState, setExitingLyricState] = useState<{
+    trackId: string;
+    index: number;
+    seq: number;
+  } | null>(null);
+  const prevActiveLyricRef = useRef<{ trackId: string; index: number }>({
+    trackId: currentTrack.id,
+    index: -1,
+  });
+
+  const handleUpdatePhysilyrics = useCallback((next: PhysilyricsConfig) => {
+    setPhysilyricsConfig(next);
+    savePhysilyricsConfig(next);
+  }, []);
+
+  useEffect(() => {
+    const prev = prevActiveLyricRef.current;
+    if (
+      prev.trackId === currentTrack.id &&
+      prev.index >= 0 &&
+      currentLyricIndex > prev.index &&
+      currentLyricIndex - prev.index <= 2
+    ) {
+      const finishedIdx = prev.index;
+      setExitingLyricState({
+        trackId: currentTrack.id,
+        index: finishedIdx,
+        seq: Date.now(),
+      });
+      const timer = window.setTimeout(() => {
+        setExitingLyricState((curr) =>
+          curr && curr.trackId === currentTrack.id && curr.index === finishedIdx ? null : curr
+        );
+      }, 980);
+      prevActiveLyricRef.current = { trackId: currentTrack.id, index: currentLyricIndex };
+      return () => window.clearTimeout(timer);
+    }
+    prevActiveLyricRef.current = { trackId: currentTrack.id, index: currentLyricIndex };
+  }, [currentTrack.id, currentLyricIndex]);
+
+  const resolvedAmbientParticles = useMemo(() => {
+    const corpus = (currentTrack.lyrics || []).map((l) => l.text).join(' ');
+    return resolveAmbientParticleMode(physilyricsConfig.particles, currentTrack.title, corpus);
+  }, [physilyricsConfig.particles, currentTrack.title, currentTrack.lyrics]);
+
+  const physilyricMaterialClass = getPhysilyricsMaterialClass(physilyricsConfig.material);
+
   // Broadcast Now Playing Dock state to OS Desktop (throttled to avoid DOM thrashing)
   useEffect(() => {
     const activeLyricText =
@@ -2436,12 +2501,15 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
           />
         </div>
 
+        {/* Glassium Physilyrics™ Lightweight Ambient Particle Canvas */}
+        <PhysilyricsAmbientCanvas mode={resolvedAmbientParticles} accentHex={resolvedAccentHex} />
+
         {/* Minimal Floating Apple Music Lyrics Header */}
         <div className="px-5 py-3 border-b border-white/[0.08] bg-black/20 backdrop-blur-2xl flex flex-wrap items-center justify-between gap-2 shrink-0 z-10">
           <div className="flex items-center gap-2 min-w-0">
             <span className="material-symbols-rounded text-base text-white/90">lyrics</span>
             <span className="text-xs font-bold tracking-tight text-white/95">
-              Apple Music Live Lyrics
+              Physilyrics™ Live
             </span>
             {isTranslatingLyrics && (
               <span className="text-[10px] text-white/60 font-mono animate-pulse">
@@ -2530,15 +2598,43 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
               {currentFav ? (isJa ? '♥ 保存済' : '♥ Saved') : (isJa ? '♡ 保存' : '♡ Save')}
             </button>
 
+            {/* Glassium Physilyrics™ Engine Toggle */}
+            <button
+              type="button"
+              onClick={() => setShowPhysilyricsPanel((v) => !v)}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition flex items-center gap-1 cursor-pointer whitespace-nowrap ${
+                showPhysilyricsPanel || physilyricsConfig.material !== 'standard'
+                  ? 'bg-cyan-400 text-slate-950 shadow-sm'
+                  : 'bg-white/10 text-white/80 hover:bg-white/20 hover:text-white'
+              }`}
+              title={isJa ? 'Glassium Physilyrics 物理歌詞設定' : 'Glassium Physilyrics Settings'}
+            >
+              <span className="material-symbols-rounded text-xs">auto_awesome</span>
+              <span>Physilyrics</span>
+            </button>
+
             <button
               onClick={() => loadLyricsForTrack(currentTrack)}
               disabled={isFetchingLyrics}
-              className="px-2.5 py-1 rounded-lg bg-white/10 text-[11px] text-white/80 hover:bg-white/20 hover:text-white transition"
+              className="px-2.5 py-1 rounded-lg bg-white/10 text-[11px] text-white/80 hover:bg-white/20 hover:text-white transition whitespace-nowrap"
             >
               {isFetchingLyrics ? (isJa ? '取得中...' : 'Loading...') : (isJa ? '再取得' : 'Refresh')}
             </button>
           </div>
         </div>
+
+        {/* Glassium Physilyrics™ Real-Time Controls Drawer */}
+        {showPhysilyricsPanel && (
+          <div className="z-20">
+            <PhysilyricsSettingsPanel
+              config={physilyricsConfig}
+              onChange={handleUpdatePhysilyrics}
+              isJa={isJa}
+              accentHex={resolvedAccentHex}
+              compact
+            />
+          </div>
+        )}
 
         {/* Apple Music Sing Karaoke Vocal Level Bar */}
         {showVocalSingSlider && (
@@ -2735,6 +2831,21 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
               ? 1
               : 0;
 
+            const isExitingLine =
+              exitingLyricState !== null &&
+              exitingLyricState.trackId === currentTrack.id &&
+              exitingLyricState.index === idx;
+            const resolvedExit = isExitingLine
+              ? resolveLineExitEffect(physilyricsConfig.exitMode, line.text, currentTrack.title)
+              : 'normal';
+            const showSnowOnActiveLine =
+              isActive &&
+              physilyricsConfig.exitMode === 'auto' &&
+              (hasSnowTrigger(line.text) || hasSnowTrigger(currentTrack.title));
+            const lyricSizeClass = fullScreenMode
+              ? 'text-2xl sm:text-4xl lg:text-[40px]'
+              : 'text-xl sm:text-2xl';
+
             return (
               <div
                 key={idx}
@@ -2743,77 +2854,92 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                   seekToSeconds(line.time);
                   if (!isPlaying) togglePlay();
                 }}
-                className={`group cursor-pointer py-3 px-4 -mx-4 rounded-2xl transition-all duration-500 ease-out origin-left ${appleBlurClass} hover:blur-0 hover:opacity-95 hover:bg-white/[0.06]`}
+                className={`group relative cursor-pointer py-3 px-4 -mx-4 rounded-2xl transition-all duration-500 ease-out origin-left ${
+                  isExitingLine ? 'opacity-100 scale-100' : appleBlurClass
+                } hover:blur-0 hover:opacity-95 hover:bg-white/[0.06]`}
               >
-                {/* Primary Lyric Line with Apple Music Sing Word-by-Word Fill */}
-                <div
-                  className={`font-extrabold tracking-tight leading-[1.22] transition-all duration-300 ${
-                    fullScreenMode
-                      ? 'text-2xl sm:text-4xl lg:text-[40px]'
-                      : 'text-xl sm:text-2xl'
-                  } ${
-                    isActive
-                      ? 'text-white drop-shadow-[0_4px_26px_rgba(255,255,255,0.38)]'
-                      : 'text-white/85'
-                  }`}
-                >
-                  {isActive && Array.isArray(line.words) && line.words.length > 0 ? (
-                    <span className="inline">
-                      {line.words.map((w, wIdx) => {
-                        const wDur = Math.max(0.08, w.end - w.start);
-                        const wProg = Math.max(
-                          0,
-                          Math.min(1, (effectivePlayhead - w.start) / wDur)
-                        );
-                        const isWordSung = wProg >= 1;
-                        const isWordCurrent = wProg > 0 && wProg < 1;
-                        return (
-                          <span
-                            key={wIdx}
-                            style={
-                              isWordCurrent
-                                ? {
-                                    backgroundImage: `linear-gradient(90deg, #ffffff ${Math.round(
-                                      wProg * 100
-                                    )}%, rgba(255,255,255,0.42) ${Math.round(wProg * 100)}%)`,
-                                    WebkitBackgroundClip: 'text',
-                                    WebkitTextFillColor: 'transparent',
-                                    transform: 'translateY(-1px)',
-                                  }
-                                : undefined
-                            }
-                            className={`inline-block transition-transform duration-150 ${
-                              isWordSung
-                                ? 'text-white'
-                                : isWordCurrent
-                                ? 'text-white'
-                                : 'text-white/45'
-                            }`}
-                          >
-                            {w.text}
-                          </span>
-                        );
-                      })}
-                    </span>
-                  ) : isActive ? (
-                    <span
-                      style={{
-                        backgroundImage: `linear-gradient(90deg, #ffffff ${Math.round(
-                          lineProgress * 100
-                        )}%, rgba(255,255,255,0.55) ${Math.min(
-                          100,
-                          Math.round(lineProgress * 100) + 12
-                        )}%)`,
-                        WebkitBackgroundClip: 'text',
-                        WebkitTextFillColor: 'transparent',
-                      }}
-                    >
-                      {line.text}
-                    </span>
-                  ) : (
-                    <span>{line.text}</span>
-                  )}
-                </div>
+                {/* Snow accumulation on top of letters while singing a snow line */}
+                {showSnowOnActiveLine && <SnowAccumulationCap progress={lineProgress} />}
+
+                {/* Single-line exit physics ONLY for the 1 line that just finished */}
+                {isExitingLine && resolvedExit !== 'normal' ? (
+                  <PhysilyricsExitLine
+                    key={`exit-${exitingLyricState.seq}-${idx}`}
+                    text={line.text}
+                    effect={resolvedExit}
+                    materialClass={physilyricMaterialClass}
+                    fontSizeClass={lyricSizeClass}
+                  />
+                ) : (
+                  /* Primary Lyric Line with Apple Music Sing Word-by-Word Fill + Physilyrics Material */
+                  <div
+                    className={`font-extrabold tracking-tight leading-[1.22] transition-all duration-300 ${lyricSizeClass} ${physilyricMaterialClass} ${
+                      isActive
+                        ? 'text-white drop-shadow-[0_4px_26px_rgba(255,255,255,0.38)]'
+                        : 'text-white/85'
+                    }`}
+                  >
+                    {isActive &&
+                    physilyricsConfig.material === 'standard' &&
+                    Array.isArray(line.words) &&
+                    line.words.length > 0 ? (
+                      <span className="inline">
+                        {line.words.map((w, wIdx) => {
+                          const wDur = Math.max(0.08, w.end - w.start);
+                          const wProg = Math.max(
+                            0,
+                            Math.min(1, (effectivePlayhead - w.start) / wDur)
+                          );
+                          const isWordSung = wProg >= 1;
+                          const isWordCurrent = wProg > 0 && wProg < 1;
+                          return (
+                            <span
+                              key={wIdx}
+                              style={
+                                isWordCurrent
+                                  ? {
+                                      backgroundImage: `linear-gradient(90deg, #ffffff ${Math.round(
+                                        wProg * 100
+                                      )}%, rgba(255,255,255,0.42) ${Math.round(wProg * 100)}%)`,
+                                      WebkitBackgroundClip: 'text',
+                                      WebkitTextFillColor: 'transparent',
+                                      transform: 'translateY(-1px)',
+                                    }
+                                  : undefined
+                              }
+                              className={`inline-block transition-transform duration-150 ${
+                                isWordSung
+                                  ? 'text-white'
+                                  : isWordCurrent
+                                  ? 'text-white'
+                                  : 'text-white/45'
+                              }`}
+                            >
+                              {w.text}
+                            </span>
+                          );
+                        })}
+                      </span>
+                    ) : isActive && physilyricsConfig.material === 'standard' ? (
+                      <span
+                        style={{
+                          backgroundImage: `linear-gradient(90deg, #ffffff ${Math.round(
+                            lineProgress * 100
+                          )}%, rgba(255,255,255,0.55) ${Math.min(
+                            100,
+                            Math.round(lineProgress * 100) + 12
+                          )}%)`,
+                          WebkitBackgroundClip: 'text',
+                          WebkitTextFillColor: 'transparent',
+                        }}
+                      >
+                        {line.text}
+                      </span>
+                    ) : (
+                      <span>{line.text}</span>
+                    )}
+                  </div>
+                )}
 
                 {/* Apple Music Clean Bilingual DeepL Sub-line */}
                 {showLyricsTranslation && translation && (
@@ -4983,6 +5109,14 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                   </div>
                 </section>
 
+                {/* Section 3.5: Glassium Physilyrics™ Engine Settings */}
+                <PhysilyricsSettingsPanel
+                  config={physilyricsConfig}
+                  onChange={handleUpdatePhysilyrics}
+                  isJa={isJa}
+                  accentHex={resolvedAccentHex}
+                />
+
                 {/* Section 4: Version & Specifications */}
                 <section className="rounded-2xl apple-liquid-glass border border-white/15 p-5 space-y-3">
                   <h2 className="text-base font-bold text-white">
@@ -4993,14 +5127,14 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                       <div className="text-white/50 text-[11px]">
                         {isJa ? 'システムバージョン' : 'System Version'}
                       </div>
-                      <div className="font-bold text-white mt-0.5">GlassiumOS 5 u5</div>
+                      <div className="font-bold text-white mt-0.5">GlassiumOS 6.0</div>
                     </div>
                     <div className="p-3 rounded-xl bg-white/[0.04] border border-white/10">
                       <div className="text-white/50 text-[11px]">
                         {isJa ? 'アプリケーション' : 'Application'}
                       </div>
                       <div className="font-bold text-white mt-0.5">
-                        Glassium Groove 5.0 u5
+                        Glassium Groove 6.0 · Physilyrics™
                       </div>
                     </div>
                     <div className="p-3 rounded-xl bg-white/[0.04] border border-white/10">
@@ -5017,8 +5151,8 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                       </div>
                       <div className="font-bold text-white mt-0.5">
                         {isJa
-                          ? 'LRCLIB 同期歌詞 / 日↔英・多言語→日翻訳'
-                          : 'LRCLIB Synced Lyrics / Bilingual Translation'}
+                          ? 'Physilyrics™ 物理歌詞 / LRCLIB 同期 / 多言語翻訳'
+                          : 'Physilyrics™ Engine / LRCLIB Synced / Bilingual'}
                       </div>
                     </div>
                   </div>

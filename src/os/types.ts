@@ -227,6 +227,11 @@ export interface NotificationItem {
   time?: string;
   unread?: boolean;
   read?: boolean;
+  actionLabel?: string;
+  actionPayload?: {
+    type: 'set-shell-mode' | 'set-touch-mode' | 'set-ui-style';
+    value: string;
+  };
 }
 
 export interface SnapZone {
@@ -892,14 +897,16 @@ export const STORE_THEMES: StoreTheme[] = [
 // UI Styles (8 Styles: 3 Fun/Meme + 5 Authentic Researched OS Systems)
 // -------------------------------------------------------------------------
 export type UIStyle =
+  | 'glasispect2-glass'
+  | 'glasispect2-material'
+  | 'glassium'
+  | 'macos'
+  | 'one-ui'
+  | 'miui'
+  | 'material3'
   | 'the-ai'
   | 'nyan-cat'
-  | 'meme'
-  | 'miui'
-  | 'macos'
-  | 'glassium'
-  | 'one-ui'
-  | 'material3';
+  | 'meme';
 
 export interface UIStyleInfo {
   id: UIStyle;
@@ -910,18 +917,42 @@ export interface UIStyleInfo {
   badge: string;
   previewGradient: string;
   description: string;
+  descriptionEn?: string;
 }
 
 export const UI_STYLES: UIStyleInfo[] = [
   {
+    id: 'glasispect2-glass',
+    name: 'Glasispect UI 2: Glass',
+    sub: 'Optical Prism & Glass Lens · OS 6.0',
+    category: 'authentic',
+    accent: '#38bdf8',
+    badge: 'OS 6.0 Flagship',
+    previewGradient: 'linear-gradient(135deg, rgba(56,189,248,0.88), rgba(129,140,248,0.82), rgba(244,114,182,0.72))',
+    description: '高透明流体ガラス、強いレンズ屈折、プリズム色収差光沢、カーソル波紋、およびAltキー透過レンズ（Glass Lens）を搭載した正統進化UI。',
+    descriptionEn: 'Ultra-transparent fluid glass with prism chromatic edges, cursor ripples, and Alt-key Glass Lens see-through optics.',
+  },
+  {
+    id: 'glasispect2-material',
+    name: 'Glasispect UI 2: Material',
+    sub: 'Tactile Grain & Smart Auto-Hide · OS 6.0',
+    category: 'authentic',
+    accent: '#f59e0b',
+    badge: 'OS 6.0 Pro',
+    previewGradient: 'linear-gradient(135deg, #27272a, #57361f, #b45309)',
+    description: 'レザー・メタル・宝石の微細質感テクスチャに加え、上下左右のバー自由配置とウィンドウ重なり自動非表示（Smart Hide）を備えたプロ仕様UI。',
+    descriptionEn: 'Tactile leather, metal & gemstone grain textures with 4-edge dock placement and Smart Overlap Auto-Hide.',
+  },
+  {
     id: 'glassium',
-    name: 'GlasispectUI',
-    sub: 'Zero Border Line · GlassiumOS 5 u5',
+    name: 'Glasispect UI',
+    sub: 'Zero Border Line · Classic Liquid Glass',
     category: 'authentic',
     accent: '#06b6d4',
-    badge: 'GlassiumOS 5 u5',
+    badge: 'Classic',
     previewGradient: 'linear-gradient(135deg, rgba(6,182,212,0.8), rgba(99,102,241,0.8))',
-    description: 'GlassiumOS 5 u5 標準の GlasispectUI。枠線を排したZero Border Lineと液体ガラス屈折サーフェス。',
+    description: '初代 Glasispect UI。枠線を排したZero Border Lineと洗練された液体ガラス屈折サーフェス。',
+    descriptionEn: 'First-generation Glasispect UI featuring Zero Border Line surfaces and crisp liquid glass refraction.',
   },
   {
     id: 'macos',

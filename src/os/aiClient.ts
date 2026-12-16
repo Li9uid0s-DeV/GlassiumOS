@@ -505,14 +505,213 @@ async function generateSmartLocalFallback(userPrompt: string): Promise<AIChatRes
 
   // 9. Default Structured Response
   return {
-    reply: `「**${msg.slice(0, 60)}**」についての回答です：\n\n1. **要点整理**: 目的と優先順位を明確にし、シンプルな手順に分割して進めることが効果的です。\n2. **GlassiumOS 5 での活用**: **Editor** アプリでの文書作成・要約、**Kanban Board** でのタスク分割、または **Glassium Studio** でのコード検証と連携できます。\n3. **システムコマンド**: 「設定を開いて」「macOSモードにして」「壁紙をSakura Silkにして」などの操作も直接指示できます。`,
-    model: 'glassium-5-local-engine',
+    reply: `「**${msg.slice(0, 60)}**」についての回答です：\n\n1. **要点整理**: 目的と優先順位を明確にし、シンプルな手順に分割して進めることが効果的です。\n2. **GlassiumOS 6.0 での活用**: **Editor** アプリでの文書作成・要約、**Kanban Board** でのタスク分割、または **Glassium Studio** でのコード検証と連携できます。\n3. **システムコマンド**: 「設定を開いて」「macOSモードにして」「壁紙をSakura Silkにして」などの操作も直接指示できます。`,
+    model: 'glassium-6-local-engine',
   };
 }
 
+/* ============================================================================
+   GlassiumOS 6.0 Hybrid AI Engine (BYOK: OpenRouter / Groq / Gemini + Puter.js)
+   ============================================================================ */
+export type AIProviderMode = 'auto' | 'openrouter' | 'groq' | 'gemini' | 'puter' | 'backend';
+
+export interface AIProviderConfig {
+  provider: AIProviderMode;
+  openrouterKey: string;
+  openrouterModel: string;
+  groqKey: string;
+  groqModel: string;
+  geminiKey: string;
+  geminiModel: string;
+  enablePuterFallback: boolean;
+}
+
+const AI_PROVIDER_STORAGE_KEY = 'glassium_os6_ai_provider_cfg_v1';
+
+export const DEFAULT_AI_PROVIDER_CONFIG: AIProviderConfig = {
+  provider: 'auto',
+  openrouterKey: '',
+  openrouterModel: 'meta-llama/llama-3.1-8b-instruct:free',
+  groqKey: '',
+  groqModel: 'llama-3.3-70b-versatile',
+  geminiKey: '',
+  geminiModel: 'gemini-2.5-flash',
+  enablePuterFallback: true,
+};
+
+export function loadAIProviderConfig(): AIProviderConfig {
+  try {
+    const raw = localStorage.getItem(AI_PROVIDER_STORAGE_KEY);
+    if (!raw) return DEFAULT_AI_PROVIDER_CONFIG;
+    const parsed = JSON.parse(raw) as Partial<AIProviderConfig>;
+    return {
+      ...DEFAULT_AI_PROVIDER_CONFIG,
+      ...parsed,
+    };
+  } catch {
+    return DEFAULT_AI_PROVIDER_CONFIG;
+  }
+}
+
+export function saveAIProviderConfig(cfg: AIProviderConfig): void {
+  try {
+    localStorage.setItem(AI_PROVIDER_STORAGE_KEY, JSON.stringify(cfg));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+interface PuterGlobal {
+  ai?: {
+    chat: (
+      prompt: string | Array<{ role: string; content: string }>,
+      options?: Record<string, unknown>
+    ) => Promise<unknown>;
+  };
+}
+
+let puterLoadPromise: Promise<PuterGlobal | null> | null = null;
+
+function loadPuterSdk(): Promise<PuterGlobal | null> {
+  const win = window as unknown as { puter?: PuterGlobal };
+  if (win.puter?.ai?.chat) return Promise.resolve(win.puter);
+  if (puterLoadPromise) return puterLoadPromise;
+
+  puterLoadPromise = new Promise<PuterGlobal | null>((resolve) => {
+    const existing = document.querySelector<HTMLScriptElement>('script[data-puter-sdk="true"]');
+    if (existing) {
+      window.setTimeout(() => resolve((window as unknown as { puter?: PuterGlobal }).puter ?? null), 1200);
+      return;
+    }
+    const script = document.createElement('script');
+    script.src = 'https://js.puter.com/v2/';
+    script.async = true;
+    script.dataset.puterSdk = 'true';
+    const timeoutId = window.setTimeout(() => resolve(null), 6000);
+    script.onload = () => {
+      window.clearTimeout(timeoutId);
+      resolve((window as unknown as { puter?: PuterGlobal }).puter ?? null);
+    };
+    script.onerror = () => {
+      window.clearTimeout(timeoutId);
+      puterLoadPromise = null;
+      resolve(null);
+    };
+    document.head.appendChild(script);
+  });
+
+  return puterLoadPromise;
+}
+
+async function callOpenAICompatible(
+  endpoint: string,
+  apiKey: string,
+  model: string,
+  messages: AIChatMessage[],
+  extraHeaders: Record<string, string> = {}
+): Promise<AIChatResponse | null> {
+  if (!apiKey.trim()) return null;
+  try {
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey.trim()}`,
+        ...extraHeaders,
+      },
+      body: JSON.stringify({
+        model,
+        messages: [
+          {
+            role: 'system',
+            content:
+              'You are the integrated AI assistant of GlassiumOS 6.0. Respond clearly, helpfully, and concisely in the user language.',
+          },
+          ...messages,
+        ],
+      }),
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+      model?: string;
+    };
+    const reply = data.choices?.[0]?.message?.content?.trim();
+    if (!reply) return null;
+    return { reply, model: data.model || model };
+  } catch {
+    return null;
+  }
+}
+
+async function callGeminiDirect(
+  apiKey: string,
+  model: string,
+  messages: AIChatMessage[]
+): Promise<AIChatResponse | null> {
+  if (!apiKey.trim()) return null;
+  try {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      model || 'gemini-2.5-flash'
+    )}:generateContent?key=${encodeURIComponent(apiKey.trim())}`;
+    const contents = messages.map((m) => ({
+      role: m.role === 'assistant' ? 'model' : 'user',
+      parts: [{ text: m.content }],
+    }));
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ contents }),
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+    };
+    const reply = data.candidates?.[0]?.content?.parts
+      ?.map((p) => p.text || '')
+      .join('')
+      .trim();
+    if (!reply) return null;
+    return { reply, model: `byok:${model}` };
+  } catch {
+    return null;
+  }
+}
+
+async function callPuterFreeAI(messages: AIChatMessage[]): Promise<AIChatResponse | null> {
+  try {
+    const puter = await loadPuterSdk();
+    if (!puter?.ai?.chat) return null;
+    const prompt = messages
+      .slice(-6)
+      .map((m) => `${m.role === 'assistant' ? 'Assistant' : 'User'}: ${m.content}`)
+      .join('\n');
+    const result = await puter.ai.chat(prompt);
+    let reply = '';
+    if (typeof result === 'string') {
+      reply = result.trim();
+    } else if (result && typeof result === 'object') {
+      const obj = result as { message?: { content?: string | Array<{ text?: string }> }; text?: string };
+      if (typeof obj.text === 'string') {
+        reply = obj.text.trim();
+      } else if (typeof obj.message?.content === 'string') {
+        reply = obj.message.content.trim();
+      } else if (Array.isArray(obj.message?.content)) {
+        reply = obj.message.content.map((c) => c.text || '').join('').trim();
+      }
+    }
+    if (!reply) return null;
+    return { reply, model: 'puter.js-free-ai' };
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Unified AI client for GlassiumOS 5.
- * Supports both `requestAIChat({ message, history, systemContext })` and `requestAIChat(messagesArray, systemContext)`.
+ * Unified Hybrid AI client for GlassiumOS 6.0.
+ * Cascades BYOK (Gemini / Groq / OpenRouter) -> Backend -> Puter.js Free AI -> Local OS Engine.
  */
 export async function requestAIChat(
   input: AIChatMessage[] | AIChatRequestParams | string,
@@ -539,7 +738,40 @@ export async function requestAIChat(
   }
 
   const lastUserMsg = messages[messages.length - 1]?.content || '';
+  const cfg = loadAIProviderConfig();
 
+  // 1. Explicit or Auto BYOK providers
+  if ((cfg.provider === 'gemini' || cfg.provider === 'auto') && cfg.geminiKey.trim()) {
+    const res = await callGeminiDirect(cfg.geminiKey, cfg.geminiModel, messages);
+    if (res) return withNormalizedAction(res);
+  }
+  if ((cfg.provider === 'groq' || cfg.provider === 'auto') && cfg.groqKey.trim()) {
+    const res = await callOpenAICompatible(
+      'https://api.groq.com/openai/v1/chat/completions',
+      cfg.groqKey,
+      cfg.groqModel || 'llama-3.3-70b-versatile',
+      messages
+    );
+    if (res) return withNormalizedAction(res);
+  }
+  if ((cfg.provider === 'openrouter' || cfg.provider === 'auto') && cfg.openrouterKey.trim()) {
+    const res = await callOpenAICompatible(
+      'https://openrouter.ai/api/v1/chat/completions',
+      cfg.openrouterKey,
+      cfg.openrouterModel || 'meta-llama/llama-3.1-8b-instruct:free',
+      messages,
+      { 'X-Title': 'GlassiumOS 6.0' }
+    );
+    if (res) return withNormalizedAction(res);
+  }
+
+  // 2. Explicit Puter.js mode
+  if (cfg.provider === 'puter') {
+    const puterRes = await callPuterFreeAI(messages);
+    if (puterRes) return withNormalizedAction(puterRes);
+  }
+
+  // 3. GlassiumOS Backend API
   try {
     const res = await backendFetch('/api/ai/chat', {
       method: 'POST',
@@ -557,7 +789,13 @@ export async function requestAIChat(
       }
     }
   } catch {
-    // Fall through to local fallback engine
+    // Fall through to Puter.js or local fallback engine
+  }
+
+  // 4. Puter.js Free Fallback (when enabled in auto mode)
+  if (cfg.enablePuterFallback && cfg.provider === 'auto') {
+    const puterRes = await callPuterFreeAI(messages);
+    if (puterRes) return withNormalizedAction(puterRes);
   }
 
   return generateSmartLocalFallback(lastUserMsg);

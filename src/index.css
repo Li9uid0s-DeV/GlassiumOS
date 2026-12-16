@@ -1611,5 +1611,273 @@ input[type='range'].glass-slider::-moz-range-thumb {
   animation: timerLowTimeContainerPulse 1.5s ease-in-out infinite;
 }
 
+/* ============================================================
+   GLASSIUMOS 6.0 — UNIFIED CSS-VARIABLE DESIGN SYSTEM
+   Glasispect UI 2: Glass (Optical Prism + Glass Lens + Ripple)
+   Glasispect UI 2: Material (Grain / Leather / Brushed Metal)
+   Shared Floating Frosted Glass Toolbars, Buttons & Inputs
+   ============================================================ */
+:root {
+  --os-glass-bg: rgba(15, 23, 42, 0.72);
+  --os-glass-border: rgba(255, 255, 255, 0.16);
+  --os-glass-blur: 24px;
+  --os-radius: 18px;
+  --os-btn-bg: rgba(255, 255, 255, 0.08);
+  --os-btn-hover: rgba(255, 255, 255, 0.16);
+  --os-input-bg: rgba(15, 23, 42, 0.42);
+  --os-sidebar-bg: rgba(15, 23, 42, 0.52);
+  --os-prism-edge: linear-gradient(
+    135deg,
+    rgba(56, 189, 248, 0.55) 0%,
+    rgba(255, 255, 255, 0.65) 28%,
+    rgba(167, 139, 250, 0.48) 62%,
+    rgba(244, 114, 182, 0.52) 100%
+  );
+}
+
+[data-theme='light'] {
+  --os-glass-bg: rgba(248, 250, 252, 0.78);
+  --os-glass-border: rgba(15, 23, 42, 0.14);
+  --os-btn-bg: rgba(15, 23, 42, 0.06);
+  --os-btn-hover: rgba(15, 23, 42, 0.12);
+  --os-input-bg: rgba(255, 255, 255, 0.72);
+  --os-sidebar-bg: rgba(241, 245, 249, 0.72);
+}
+
+/* Shared Floating Frosted Glass App Controls */
+.os-floating-glass-bar {
+  background: var(--os-glass-bg);
+  backdrop-filter: blur(var(--os-glass-blur)) saturate(190%);
+  -webkit-backdrop-filter: blur(var(--os-glass-blur)) saturate(190%);
+  border: 1px solid var(--os-glass-border);
+  border-radius: calc(var(--os-radius) - 2px);
+  box-shadow:
+    0 12px 32px rgba(0, 0, 0, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+.os-glass-btn {
+  background: var(--os-btn-bg);
+  border: 1px solid var(--os-glass-border);
+  border-radius: calc(var(--os-radius) - 6px);
+  transition: background-color 0.16s ease, transform 0.14s ease, border-color 0.16s ease;
+}
+
+.os-glass-btn:hover {
+  background: var(--os-btn-hover);
+  border-color: rgba(var(--os-accent-rgb), 0.45);
+}
+
+.os-glass-btn:active {
+  transform: scale(0.96);
+}
+
+.os-glass-input {
+  background: var(--os-input-bg);
+  border: 1px solid var(--os-glass-border);
+  border-radius: calc(var(--os-radius) - 6px);
+  color: var(--os-text);
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.os-glass-input:focus {
+  outline: none;
+  border-color: rgba(var(--os-accent-rgb), 0.75);
+  box-shadow: 0 0 0 3px rgba(var(--os-accent-rgb), 0.18);
+}
+
+.os-glass-sidebar {
+  background: var(--os-sidebar-bg);
+  backdrop-filter: blur(var(--os-glass-blur)) saturate(175%);
+  -webkit-backdrop-filter: blur(var(--os-glass-blur)) saturate(175%);
+  border: 1px solid var(--os-glass-border);
+  border-radius: var(--os-radius);
+}
+
+/* ============================================================
+   GLASISPECT UI 2: GLASS (High-Transparency Fluid Optical Glass)
+   - Strong lens refraction & chromatic aberration prism rim
+   - Cursor ripple tracking & Alt-key Glass Lens see-through mode
+   ============================================================ */
+[data-ui-style='glasispect2-glass'] {
+  --theme-radius: 22px;
+  --os-radius: 22px;
+  --os-glass-blur: 34px;
+  --os-glass-bg: rgba(15, 23, 42, 0.44);
+  --os-glass-border: rgba(255, 255, 255, 0.34);
+  --os-btn-bg: rgba(255, 255, 255, 0.11);
+  --os-btn-hover: rgba(255, 255, 255, 0.22);
+  --os-input-bg: rgba(255, 255, 255, 0.09);
+  --os-sidebar-bg: rgba(15, 23, 42, 0.36);
+}
+
+[data-theme='light'][data-ui-style='glasispect2-glass'] {
+  --os-glass-bg: rgba(255, 255, 255, 0.56);
+  --os-glass-border: rgba(255, 255, 255, 0.82);
+  --os-input-bg: rgba(255, 255, 255, 0.62);
+  --os-sidebar-bg: rgba(255, 255, 255, 0.48);
+}
+
+[data-ui-style='glasispect2-glass'] .liquid-glass-window,
+[data-ui-style='glasispect2-glass'] .liquid-glass-card {
+  background: linear-gradient(
+    145deg,
+    rgba(255, 255, 255, 0.16) 0%,
+    rgba(15, 23, 42, 0.42) 48%,
+    rgba(56, 189, 248, 0.12) 100%
+  ) !important;
+  backdrop-filter: blur(36px) saturate(235%) contrast(1.06) brightness(1.06) !important;
+  -webkit-backdrop-filter: blur(36px) saturate(235%) contrast(1.06) brightness(1.06) !important;
+  border-radius: 22px !important;
+  border: 1px solid rgba(255, 255, 255, 0.34) !important;
+  box-shadow:
+    0 28px 72px rgba(0, 0, 0, 0.52),
+    -1.5px 0 0 rgba(56, 189, 248, 0.38),
+    1.5px 0 0 rgba(244, 114, 182, 0.36),
+    0 -1px 0 rgba(255, 255, 255, 0.55),
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.62),
+    inset 0 -1.5px 1px rgba(56, 189, 248, 0.28) !important;
+}
+
+[data-theme='light'][data-ui-style='glasispect2-glass'] .liquid-glass-window,
+[data-theme='light'][data-ui-style='glasispect2-glass'] .liquid-glass-card {
+  background: linear-gradient(
+    145deg,
+    rgba(255, 255, 255, 0.72) 0%,
+    rgba(241, 245, 249, 0.52) 55%,
+    rgba(186, 230, 253, 0.38) 100%
+  ) !important;
+  box-shadow:
+    0 24px 60px rgba(15, 23, 42, 0.18),
+    -1.5px 0 0 rgba(56, 189, 248, 0.42),
+    1.5px 0 0 rgba(244, 114, 182, 0.36),
+    inset 0 2px 1px rgba(255, 255, 255, 0.96) !important;
+}
+
+/* Glass Lens Optical See-Through Mode (Hold Alt or Toggle Lens Button) */
+.liquid-glass-window.glass-lens-active {
+  background: radial-gradient(
+    circle at var(--lens-x, 50%) var(--lens-y, 50%),
+    rgba(255, 255, 255, 0.14) 0%,
+    rgba(56, 189, 248, 0.08) 42%,
+    rgba(15, 23, 42, 0.18) 100%
+  ) !important;
+  backdrop-filter: blur(4px) saturate(165%) brightness(1.08) !important;
+  -webkit-backdrop-filter: blur(4px) saturate(165%) brightness(1.08) !important;
+  box-shadow:
+    0 0 0 2px rgba(56, 189, 248, 0.72),
+    -3px 0 12px rgba(56, 189, 248, 0.45),
+    3px 0 12px rgba(244, 114, 182, 0.45),
+    inset 0 0 36px rgba(255, 255, 255, 0.25) !important;
+}
+
+.liquid-glass-window.glass-lens-active > .glass-lens-body {
+  opacity: 0.22;
+  filter: saturate(0.85);
+  transition: opacity 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* ============================================================
+   GLASISPECT UI 2: MATERIAL (Fine Grain / Leather / Brushed Metal)
+   ============================================================ */
+[data-ui-style='glasispect2-material'] {
+  --theme-radius: 16px;
+  --os-radius: 16px;
+  --os-glass-blur: 20px;
+  --os-glass-bg: rgba(24, 24, 29, 0.86);
+  --os-glass-border: rgba(255, 255, 255, 0.18);
+  --os-btn-bg: rgba(255, 255, 255, 0.07);
+  --os-btn-hover: rgba(255, 255, 255, 0.14);
+  --os-input-bg: rgba(12, 12, 16, 0.58);
+  --os-sidebar-bg: rgba(20, 20, 25, 0.76);
+}
+
+[data-theme='light'][data-ui-style='glasispect2-material'] {
+  --os-glass-bg: rgba(244, 241, 236, 0.9);
+  --os-glass-border: rgba(41, 37, 36, 0.16);
+  --os-input-bg: rgba(255, 255, 255, 0.82);
+  --os-sidebar-bg: rgba(235, 231, 224, 0.84);
+}
+
+[data-ui-style='glasispect2-material'] .liquid-glass-window,
+[data-ui-style='glasispect2-material'] .liquid-glass-card {
+  background-image:
+    repeating-linear-gradient(
+      115deg,
+      rgba(255, 255, 255, 0.035) 0px,
+      rgba(255, 255, 255, 0.035) 1px,
+      transparent 1px,
+      transparent 4px
+    ),
+    radial-gradient(circle at 20% 0%, rgba(255, 255, 255, 0.12), transparent 55%),
+    linear-gradient(165deg, rgba(39, 39, 46, 0.92) 0%, rgba(20, 20, 24, 0.94) 100%) !important;
+  backdrop-filter: blur(18px) saturate(135%) !important;
+  -webkit-backdrop-filter: blur(18px) saturate(135%) !important;
+  border-radius: 16px !important;
+  border: 1px solid rgba(255, 255, 255, 0.18) !important;
+  box-shadow:
+    0 24px 60px rgba(0, 0, 0, 0.62),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.45) !important;
+}
+
+[data-theme='light'][data-ui-style='glasispect2-material'] .liquid-glass-window,
+[data-theme='light'][data-ui-style='glasispect2-material'] .liquid-glass-card {
+  background-image:
+    repeating-linear-gradient(
+      115deg,
+      rgba(15, 23, 42, 0.025) 0px,
+      rgba(15, 23, 42, 0.025) 1px,
+      transparent 1px,
+      transparent 4px
+    ),
+    linear-gradient(165deg, rgba(250, 247, 242, 0.95) 0%, rgba(235, 230, 222, 0.94) 100%) !important;
+  border: 1px solid rgba(41, 37, 36, 0.16) !important;
+}
+
+/* ============================================================
+   GLASSIUM PHYSILYRICS™ MATERIAL TEXTURES
+   ============================================================ */
+.physilyric-neon {
+  color: #e0f2fe !important;
+  -webkit-text-fill-color: #e0f2fe !important;
+  text-shadow:
+    0 0 8px rgba(56, 189, 248, 0.95),
+    0 0 22px rgba(168, 85, 247, 0.85),
+    0 0 42px rgba(6, 182, 212, 0.65);
+}
+
+.physilyric-stone {
+  font-family: Georgia, 'Times New Roman', 'Noto Serif JP', serif !important;
+  letter-spacing: 0.04em;
+  background-image: linear-gradient(180deg, #e7e5e4 0%, #a8a29e 48%, #57534e 100%) !important;
+  -webkit-background-clip: text !important;
+  background-clip: text !important;
+  color: transparent !important;
+  -webkit-text-fill-color: transparent !important;
+  filter: drop-shadow(0 2px 1px rgba(0, 0, 0, 0.85)) drop-shadow(0 -1px 0 rgba(255, 255, 255, 0.3));
+}
+
+.physilyric-liquid {
+  background-image: linear-gradient(
+    135deg,
+    #ffffff 0%,
+    #cbd5e1 18%,
+    #38bdf8 36%,
+    #f8fafc 52%,
+    #818cf8 72%,
+    #e2e8f0 88%,
+    #ffffff 100%
+  ) !important;
+  background-size: 220% 220%;
+  -webkit-background-clip: text !important;
+  background-clip: text !important;
+  color: transparent !important;
+  -webkit-text-fill-color: transparent !important;
+  filter: drop-shadow(0 3px 8px rgba(56, 189, 248, 0.45)) drop-shadow(0 1px 1px rgba(255, 255, 255, 0.6));
+  animation: dockGradientFlow 4.5s ease infinite;
+}
+
+
 
 

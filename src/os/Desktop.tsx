@@ -343,6 +343,7 @@ export function Desktop() {
     deleteDeskNote,
     snapAllWindows5050,
     language,
+    addNotification,
   } = useOS();
 
   const isJa = language === 'ja';
@@ -352,6 +353,112 @@ export function Desktop() {
     const done = localStorage.getItem('glassium_setup_completed');
     return !done || !user;
   });
+
+  // Switch 2-style Staged Startup Choreography:
+  // 'wallpaper' (0.0s) -> 'dock' (0.5s) -> 'icons' (0.7s staggered 55ms) -> 'ready' (1.3s + device detection)
+  const [startupStage, setStartupStage] = useState<'ready' | 'black' | 'wallpaper' | 'dock' | 'icons'>('ready');
+  const [startupSequenceId, setStartupSequenceId] = useState(0);
+  const startupTimersRef = useRef<number[]>([]);
+
+  const runDeviceDetectionNotification = () => {
+    try {
+      const ua = navigator.userAgent || '';
+      const isTouch =
+        (typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches) ||
+        (navigator.maxTouchPoints || 0) > 1;
+
+      let deviceLabel = '';
+      let actionLabelJa = '';
+      let actionLabelEn = '';
+      let actionPayload: { type: 'set-shell-mode' | 'set-touch-mode'; value: string } | null = null;
+
+      if (isTouch) {
+        deviceLabel = isJa ? 'タッチパネル / タブレット端末' : 'Touchscreen / Tablet Device';
+        actionLabelJa = 'タブレットモードに切替';
+        actionLabelEn = 'Enable Tablet Mode';
+        actionPayload = { type: 'set-touch-mode', value: 'true' };
+      } else if (/CrOS/i.test(ua)) {
+        deviceLabel = 'ChromeOS';
+        actionLabelJa = 'ChromeOSモードに切替';
+        actionLabelEn = 'Switch to ChromeOS Mode';
+        actionPayload = { type: 'set-shell-mode', value: 'chromeos' };
+      } else if (/Macintosh|Mac OS X/i.test(ua)) {
+        deviceLabel = 'macOS';
+        actionLabelJa = 'macOSモードに切替';
+        actionLabelEn = 'Switch to macOS Mode';
+        actionPayload = { type: 'set-shell-mode', value: 'mac' };
+      } else if (/Windows/i.test(ua)) {
+        deviceLabel = 'Windows';
+        actionLabelJa = 'Windows 11モードに切替';
+        actionLabelEn = 'Switch to Windows 11 Mode';
+        actionPayload = { type: 'set-shell-mode', value: 'windows11' };
+      } else if (/Linux/i.test(ua)) {
+        deviceLabel = 'Linux';
+        actionLabelJa = 'Ubuntuモードに切替';
+        actionLabelEn = 'Switch to Ubuntu Mode';
+        actionPayload = { type: 'set-shell-mode', value: 'ubuntu' };
+      }
+
+      if (actionPayload) {
+        addNotification({
+          title: isJa ? `${deviceLabel} を検出しました` : `${deviceLabel} Detected`,
+          message: isJa
+            ? `お使いの環境（${deviceLabel}）に合わせてワンクリックで操作モードを最適化できます。`
+            : `We detected ${deviceLabel}. Switch to the matching interface mode with one click.`,
+          icon: isTouch ? 'Smartphone' : 'Monitor',
+          app: isJa ? 'デバイス最適化' : 'Device Optimizer',
+          actionLabel: isJa ? actionLabelJa : actionLabelEn,
+          actionPayload,
+        });
+        triggerDynamicIsland(
+          isJa ? `${deviceLabel} を検出` : `${deviceLabel} Detected`,
+          isJa ? '通知センターから対応モードへ切替可能' : 'Open Notification Center to switch mode',
+          isTouch ? 'Smartphone' : 'Monitor',
+          5200
+        );
+      }
+    } catch {
+      // Ignore userAgent/matchMedia inspection failures
+    }
+  };
+
+  const triggerStagedDesktopStartup = () => {
+    startupTimersRef.current.forEach((id) => window.clearTimeout(id));
+    startupTimersRef.current = [];
+    setStartupSequenceId((n) => n + 1);
+    setStartupStage('black');
+
+    const t0 = window.setTimeout(() => setStartupStage('wallpaper'), 40);
+    const t1 = window.setTimeout(() => setStartupStage('dock'), 500);
+    const t2 = window.setTimeout(() => setStartupStage('icons'), 700);
+    const t3 = window.setTimeout(() => {
+      setStartupStage('ready');
+      runDeviceDetectionNotification();
+    }, 1300);
+
+    startupTimersRef.current = [t0, t1, t2, t3];
+  };
+
+  useEffect(() => {
+    return () => {
+      startupTimersRef.current.forEach((id) => window.clearTimeout(id));
+    };
+  }, []);
+
+  const handleOobeComplete = (result: InitialSetupResult) => {
+    setUser(result.user);
+    setUiStyle(result.uiStyle);
+    setDesignEngine(result.designEngine);
+    if (result.shellMode) {
+      setShellMode(result.shellMode);
+    }
+    setTheme(result.theme);
+    setAccentColor(result.accentColor);
+    localStorage.setItem('glassium_setup_completed', 'true');
+    setSetupWizardOpen(false);
+    unlockSystem();
+    triggerStagedDesktopStartup();
+  };
 
   useEffect(() => {
     setSetupWizardActive(setupWizardOpen);
@@ -395,7 +502,7 @@ export function Desktop() {
     return localStorage.getItem('glassium_show_desktop_widget') === 'true';
   });
   const [showWhatsNewModal, setShowWhatsNewModal] = useState<boolean>(() => {
-    return localStorage.getItem('glassium_v5.0_u5_whats_new_dismissed') !== 'true';
+    return localStorage.getItem('glassium_v6.0_whats_new_dismissed') !== 'true';
   });
 
   useEffect(() => {
@@ -403,10 +510,12 @@ export function Desktop() {
     window.addEventListener('open-glassium-u3-notes', handleOpenReleaseNotes);
     window.addEventListener('open-glassium-u4-notes', handleOpenReleaseNotes);
     window.addEventListener('open-glassium-u5-notes', handleOpenReleaseNotes);
+    window.addEventListener('open-glassium-v6-notes', handleOpenReleaseNotes);
     return () => {
       window.removeEventListener('open-glassium-u3-notes', handleOpenReleaseNotes);
       window.removeEventListener('open-glassium-u4-notes', handleOpenReleaseNotes);
       window.removeEventListener('open-glassium-u5-notes', handleOpenReleaseNotes);
+      window.removeEventListener('open-glassium-v6-notes', handleOpenReleaseNotes);
     };
   }, []);
 
@@ -883,21 +992,7 @@ export function Desktop() {
               initialDesignEngine={designEngine}
               initialTheme={theme}
               initialAccent={accentColor}
-              onComplete={(result: InitialSetupResult) => {
-                setUser(result.user);
-                setUiStyle(result.uiStyle);
-                setDesignEngine(result.designEngine);
-                setTheme(result.theme);
-                setAccentColor(result.accentColor);
-                localStorage.setItem('glassium_setup_completed', 'true');
-                setSetupWizardOpen(false);
-                unlockSystem();
-                triggerDynamicIsland(
-                  isJa ? 'セットアップ完了' : 'Setup Complete',
-                  isJa ? `ようこそ、${result.user.name}さん` : `Welcome, ${result.user.name}`,
-                  'Sparkles'
-                );
-              }}
+              onComplete={handleOobeComplete}
             />
           )}
         </AnimatePresence>
@@ -930,9 +1025,16 @@ export function Desktop() {
         setContextMenu({ x, y });
       }}
     >
-      {/* Base wallpaper gradient */}
-      <div
-        className="absolute inset-0 animated-gradient"
+      {/* Base wallpaper gradient with Switch 2-style 0.0s zoom-in reveal */}
+      <motion.div
+        key={`wallpaper-stage-${startupSequenceId}`}
+        initial={startupStage === 'black' ? { opacity: 0, scale: 1.09 } : false}
+        animate={{
+          opacity: startupStage === 'black' ? 0 : 1,
+          scale: startupStage === 'black' ? 1.09 : 1,
+        }}
+        transition={{ duration: 0.65, ease: [0.22, 1, 0.36, 1] }}
+        className="absolute inset-0 animated-gradient bg-black"
         style={{ background: (WALLPAPERS[wallpaper] ?? WALLPAPERS.live2d).style }}
       />
 
@@ -1004,15 +1106,22 @@ export function Desktop() {
       {/* ========================================================
           1. MAC DESKTOP SHELL: Top Menu Bar + Magnified Bottom Dock
          ======================================================== */}
-      {shellMode === 'mac' && (
+      {shellMode === 'mac' && !setupWizardOpen && (
         <>
           {/* Mac Top Global Bar (Zero Border Line) */}
-          <div className="fixed top-0 inset-x-0 h-7 bg-black/40 backdrop-blur-xl shadow-[0_4px_20px_rgba(0,0,0,0.35)] z-40 px-4 flex items-center justify-between text-xs text-white/90">
+          <motion.div
+            initial={startupStage !== 'ready' ? { y: -32, opacity: 0 } : false}
+            animate={
+              startupStage === 'ready' ? { y: 0, opacity: 1 } : { y: -32, opacity: 0 }
+            }
+            transition={{ type: 'spring', stiffness: 320, damping: 28 }}
+            className="fixed top-0 inset-x-0 h-7 bg-black/40 backdrop-blur-xl shadow-[0_4px_20px_rgba(0,0,0,0.35)] z-40 px-4 flex items-center justify-between text-xs text-white/90"
+          >
             <div className="flex items-center gap-4">
               <div className="cursor-pointer hover:opacity-80" onClick={() => openApp('settings')}>
                 <AppLogo size={16} />
               </div>
-              <span className="font-bold tracking-tight">GlassiumOS 5 u5</span>
+              <span className="font-bold tracking-tight">GlassiumOS 6.0</span>
               <span className="text-white/60 hover:text-white cursor-pointer" onClick={() => openApp('explorer')}>
                 {isJa ? 'ファイル' : 'Files'}
               </span>
@@ -1038,7 +1147,7 @@ export function Desktop() {
                 <span className="tabular-nums font-mono">{timeStr}</span>
               </button>
             </div>
-          </div>
+          </motion.div>
 
           {/* Mac Magnified Bottom Dock */}
           <div className="fixed bottom-3 inset-x-0 flex justify-center z-40 pointer-events-none">
@@ -1094,7 +1203,7 @@ export function Desktop() {
       {/* ========================================================
           2. UBUNTU LINUX SHELL: Left Vertical Launcher + Top Activity Bar
          ======================================================== */}
-      {shellMode === 'ubuntu' && (
+      {shellMode === 'ubuntu' && !setupWizardOpen && (
         <>
           {/* Top Activity Bar */}
           <div className="fixed top-0 inset-x-0 h-7 bg-slate-950/80 backdrop-blur-md border-b border-white/10 z-40 px-3 flex items-center justify-between text-xs text-white">
@@ -1102,7 +1211,7 @@ export function Desktop() {
               <span className="font-semibold text-cyan-300 cursor-pointer" onClick={() => openApp('terminal')}>
                 {isJa ? 'アクティビティ' : 'Activities'}
               </span>
-              <span className="text-white/60">GlassiumOS 5</span>
+              <span className="text-white/60">GlassiumOS 6.0</span>
             </div>
             <div className="flex items-center gap-3">
               <span className="font-mono text-[11px]">{dateStr} {timeStr}</span>
@@ -1714,10 +1823,24 @@ export function Desktop() {
               const y = isDraggingThis ? draggingIcon.y : savedPos.y;
               const isSelected = selectedIconId === item.id;
 
+              const iconsVisible = startupStage === 'icons' || startupStage === 'ready';
+
               return (
-                <button
-                  key={item.id}
+                <motion.button
+                  key={`${item.id}-${startupSequenceId}`}
                   type="button"
+                  initial={startupSequenceId > 0 ? { opacity: 0, scale: 0.72, y: 18 } : false}
+                  animate={
+                    iconsVisible
+                      ? { opacity: 1, scale: 1, y: 0 }
+                      : { opacity: 0, scale: 0.72, y: 18 }
+                  }
+                  transition={{
+                    type: 'spring',
+                    stiffness: 420,
+                    damping: 22,
+                    delay: startupSequenceId > 0 && startupStage === 'icons' ? idx * 0.055 : 0,
+                  }}
                   onPointerDown={(e) => handleIconPointerDown(e, item.id, savedPos.x, savedPos.y)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
@@ -1772,7 +1895,7 @@ export function Desktop() {
                   >
                     {item.label}
                   </span>
-                </button>
+                </motion.button>
               );
             })}
 
@@ -2412,16 +2535,16 @@ export function Desktop() {
         )}
       </AnimatePresence>
 
-      {/* What's New Release Notes Modal (GlassiumOS 5 u5) */}
+      {/* What's New Release Notes Modal (GlassiumOS 6.0) */}
       <AnimatePresence>
-        {showWhatsNewModal && (
+        {showWhatsNewModal && !setupWizardOpen && (
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             className="fixed inset-0 z-[9999] bg-black/75 backdrop-blur-2xl flex items-center justify-center p-4 sm:p-6"
             onClick={() => {
-              localStorage.setItem('glassium_v5.0_u5_whats_new_dismissed', 'true');
+              localStorage.setItem('glassium_v6.0_whats_new_dismissed', 'true');
               setShowWhatsNewModal(false);
             }}
           >
@@ -2440,7 +2563,7 @@ export function Desktop() {
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
                       <h2 className="text-lg sm:text-xl font-bold tracking-tight">
-                        {isJa ? 'GlassiumOS 5 u5 更新履歴・アップデート一覧' : 'GlassiumOS 5 u5 Release Notes'}
+                        {isJa ? 'GlassiumOS 6.0 メジャーアップデート' : 'GlassiumOS 6.0 Major Release'}
                       </h2>
                       <span
                         className="px-2.5 py-0.5 rounded-md border text-[10px] font-mono font-bold"
@@ -2450,17 +2573,17 @@ export function Desktop() {
                           color: resolvedAccentHex,
                         }}
                       >
-                        UPDATE 5 · u5
+                        OS 6.0 · BUILD 600
                       </span>
                     </div>
                     <p className="text-xs text-white/60 font-mono mt-0.5">
-                      GlassiumOS 5 u5 · GlasispectUI Liquid Glass Edition
+                      GlassiumOS 6.0 · Glasispect UI 2 Glass & Material
                     </p>
                   </div>
                 </div>
                 <button
                   onClick={() => {
-                    localStorage.setItem('glassium_v5.0_u5_whats_new_dismissed', 'true');
+                    localStorage.setItem('glassium_v6.0_whats_new_dismissed', 'true');
                     setShowWhatsNewModal(false);
                   }}
                   className="p-1.5 text-white/60 hover:text-white transition cursor-pointer"
@@ -2659,17 +2782,17 @@ export function Desktop() {
               {/* Modal Footer */}
               <div className="pt-3 border-t border-white/10 flex items-center justify-between">
                 <span className="text-[11px] text-white/50 font-mono">
-                  GlassiumOS 5 u5
+                  GlassiumOS 6.0 · v6.0.0
                 </span>
                 <button
                   onClick={() => {
-                    localStorage.setItem('glassium_v5.0_u5_whats_new_dismissed', 'true');
+                    localStorage.setItem('glassium_v6.0_whats_new_dismissed', 'true');
                     setShowWhatsNewModal(false);
                   }}
                   style={{ backgroundColor: resolvedAccentHex }}
                   className="px-5 py-2 rounded-xl text-slate-950 font-black text-xs hover:brightness-110 transition cursor-pointer shadow-lg"
                 >
-                  {isJa ? 'GlassiumOS 5 u5 をはじめる' : 'Get Started'}
+                  {isJa ? 'GlassiumOS 6.0 をはじめる' : 'Get Started'}
                 </button>
               </div>
             </motion.div>
@@ -2700,18 +2823,20 @@ export function Desktop() {
         )}
       </AnimatePresence>
 
-      {/* Subtle Top Edge Sensor Indicator (always visible when top bar is tucked away) */}
-      <div
-        onMouseEnter={() => setIsMouseNearTop(true)}
-        className={`fixed top-0 left-1/2 -translate-x-1/2 z-[4499] h-3 w-48 flex items-start justify-center pt-1 cursor-pointer transition-opacity duration-300 ${
-          isMouseNearTop || isHoveringTopBar || Boolean(dynamicIslandEvent) || islandEventExpanded
-            ? 'opacity-0 pointer-events-none'
-            : 'opacity-75 hover:opacity-100'
-        }`}
-        title={isJa ? 'マウスを上に移動してトップバーを表示' : 'Move cursor to top to reveal top bar'}
-      >
-        <div className="h-1 w-20 rounded-full bg-white/35 shadow-[0_0_10px_rgba(255,255,255,0.4)]" />
-      </div>
+      {/* Subtle Top Edge Sensor Indicator (hidden during OOBE & before 1.3s status reveal) */}
+      {!setupWizardOpen && startupStage === 'ready' && (
+        <div
+          onMouseEnter={() => setIsMouseNearTop(true)}
+          className={`fixed top-0 left-1/2 -translate-x-1/2 z-[4499] h-3 w-48 flex items-start justify-center pt-1 cursor-pointer transition-opacity duration-300 ${
+            isMouseNearTop || isHoveringTopBar || Boolean(dynamicIslandEvent) || islandEventExpanded
+              ? 'opacity-0 pointer-events-none'
+              : 'opacity-75 hover:opacity-100'
+          }`}
+          title={isJa ? 'マウスを上に移動してトップバーを表示' : 'Move cursor to top to reveal top bar'}
+        >
+          <div className="h-1 w-20 rounded-full bg-white/35 shadow-[0_0_10px_rgba(255,255,255,0.4)]" />
+        </div>
+      )}
 
       <div
         onMouseEnter={() => {
@@ -2729,7 +2854,9 @@ export function Desktop() {
           setIslandEventExpanded(false);
         }}
         className={`fixed top-2.5 left-1/2 -translate-x-1/2 z-[4500] flex flex-wrap items-start justify-center gap-2 max-w-[96vw] select-none transition-all duration-300 ease-out ${
-          isMouseNearTop || isHoveringTopBar || Boolean(dynamicIslandEvent) || islandEventExpanded
+          !setupWizardOpen &&
+          startupStage === 'ready' &&
+          (isMouseNearTop || isHoveringTopBar || Boolean(dynamicIslandEvent) || islandEventExpanded)
             ? 'translate-y-0 opacity-100 pointer-events-auto'
             : '-translate-y-16 opacity-0 pointer-events-none'
         }`}
@@ -3789,10 +3916,24 @@ export function Desktop() {
         )}
       </AnimatePresence>
 
-      {/* Desktop Shell Mode Taskbar */}
-      {['windows', 'windows11', 'windows10', 'vista', 'xp', 'dex', 'chromeos', 'zorin'].includes(shellMode) && (
-        <Taskbar onLock={lockSystem} />
-      )}
+      {/* Desktop Shell Mode Taskbar (Hidden completely during OOBE; springs up at 0.5s during staged boot) */}
+      {!setupWizardOpen &&
+        ['windows', 'windows11', 'windows10', 'vista', 'xp', 'dex', 'chromeos', 'zorin'].includes(shellMode) && (
+          <motion.div
+            key={`taskbar-stage-${startupSequenceId}`}
+            initial={startupSequenceId > 0 ? { y: 76, opacity: 0 } : false}
+            animate={
+              startupStage === 'dock' || startupStage === 'icons' || startupStage === 'ready'
+                ? { y: 0, opacity: 1 }
+                : { y: 76, opacity: 0 }
+            }
+            transition={{ type: 'spring', stiffness: 320, damping: 26 }}
+            style={startupStage === 'ready' ? { transform: 'none' } : undefined}
+            className="fixed inset-0 pointer-events-none z-[5000] [&>*]:pointer-events-auto"
+          >
+            <Taskbar onLock={lockSystem} />
+          </motion.div>
+        )}
 
       {/* Notification Center Overlay */}
       <NotificationCenter isOpen={notifCenterOpen} onClose={() => setNotifCenterOpen(false)} />
@@ -3807,7 +3948,7 @@ export function Desktop() {
         userAvatar={user?.avatar}
       />
 
-      {/* Initial Setup Wizard */}
+      {/* Initial Setup Wizard (Pure Pitch-Black OOBE) */}
       <AnimatePresence>
         {setupWizardOpen && (
           <InitialSetupWizard
@@ -3816,21 +3957,7 @@ export function Desktop() {
             initialDesignEngine={designEngine}
             initialTheme={theme}
             initialAccent={accentColor}
-            onComplete={(result: InitialSetupResult) => {
-              setUser(result.user);
-              setUiStyle(result.uiStyle);
-              setDesignEngine(result.designEngine);
-              setTheme(result.theme);
-              setAccentColor(result.accentColor);
-              localStorage.setItem('glassium_setup_completed', 'true');
-              setSetupWizardOpen(false);
-              unlockSystem();
-              triggerDynamicIsland(
-                isJa ? 'セットアップ完了' : 'Setup Complete',
-                isJa ? `ようこそ、${result.user.name}さん` : `Welcome, ${result.user.name}`,
-                'Sparkles'
-              );
-            }}
+            onComplete={handleOobeComplete}
           />
         )}
       </AnimatePresence>

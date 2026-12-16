@@ -19,6 +19,7 @@ import { globalAudio } from './globalAudioManager';
 import { Glassium6BetaConfig, loadGlassium6BetaConfig } from './glasispectMaterialEngine';
 import { Glassium6TaskbarRenderer } from './Glassium6BetaOverlay';
 import { LiveClipTrayModal } from './LiveClipTrayModal';
+import { loadStealthCloakConfig, launchStealthAboutBlank } from './stealthLaunch';
 
 interface TaskbarProps {
   onLock?: () => void;
@@ -1526,6 +1527,26 @@ export function Taskbar(_props?: TaskbarProps) {
                   </span>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const res = launchStealthAboutBlank(loadStealthCloakConfig());
+                      triggerDynamicIsland(
+                        isJa ? 'ステルス起動' : 'Stealth Launch',
+                        isJa ? res.messageJa : res.messageEn,
+                        res.ok ? 'Shield' : 'AlertTriangle'
+                      );
+                    }}
+                    className={`px-2 py-1 rounded-xl text-[11px] font-bold flex items-center gap-1 transition cursor-pointer whitespace-nowrap ${
+                      isLight
+                        ? 'bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-700'
+                        : 'bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-400/30 text-indigo-200'
+                    }`}
+                    title={isJa ? 'about:blank ステルスタブで起動' : 'Launch in stealth about:blank tab'}
+                  >
+                    <Icon name="Shield" size={12} />
+                    <span>{isJa ? 'ステルス' : 'Stealth'}</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => {
