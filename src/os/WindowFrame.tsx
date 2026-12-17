@@ -3,6 +3,7 @@ import { WindowState, AppId, OSLanguage, getLocalizedAppTitle } from './types';
 import { useOS } from './OSContext';
 import { Icon } from './Icon';
 import { triggerLiquidGlassWave } from './LiquidGlassWaveEngine';
+import { WindowMorphProvider } from './WindowMorphDock';
 
 interface Props {
   win: WindowState;
@@ -514,37 +515,37 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
     return '!rounded-xl';
   };
 
-  // Determine titlebar height & background per shellMode
+  // Determine titlebar height & background per shellMode (Clean solid OS titlebar, non-glass)
   const getTitleBarClass = () => {
     if (isUbuntuMode) {
       return isLight
-        ? 'h-10 bg-[#e8e8e8]/85 backdrop-blur-md text-slate-800 border-b border-black/10 px-3'
-        : 'h-10 bg-[#2b2b2b]/85 backdrop-blur-md text-white border-b border-black/40 px-3';
+        ? 'h-10 bg-[#eceff4] text-slate-800 border-b border-slate-200 px-3'
+        : 'h-10 bg-[#1e2330] text-white border-b border-white/10 px-3';
     }
     if (isWin10Mode) {
       return isLight
-        ? 'h-8 bg-white/65 backdrop-blur-md text-slate-900 border-b border-slate-200/70 pl-3 pr-0'
-        : 'h-8 bg-zinc-900/65 backdrop-blur-md text-white border-b border-white/10 pl-3 pr-0';
+        ? 'h-9 bg-white text-slate-900 border-b border-slate-200 pl-3 pr-0'
+        : 'h-9 bg-[#121722] text-white border-b border-white/10 pl-3 pr-0';
     }
     if (isGlassium5Mode) {
       return isLight
-        ? 'h-9 bg-white/35 backdrop-blur-md text-slate-900 border-b border-white/40 pl-3.5 pr-0'
-        : 'h-9 bg-white/[0.04] backdrop-blur-md text-white border-b border-white/15 pl-3.5 pr-0';
+        ? 'h-10 bg-[#f4f6fa] text-slate-900 border-b border-slate-200/80 pl-3.5 pr-0'
+        : 'h-10 bg-[#111725] text-white border-b border-white/10 pl-3.5 pr-0';
     }
     if (isMacMode) {
       return isLight
-        ? 'h-10 bg-white/45 backdrop-blur-md text-slate-900 border-b border-slate-300/50 px-3.5'
-        : 'h-10 bg-white/[0.04] backdrop-blur-md text-white border-b border-white/10 px-3.5';
+        ? 'h-10 bg-[#f4f6fa] text-slate-900 border-b border-slate-200/80 px-3.5'
+        : 'h-10 bg-[#111725] text-white border-b border-white/10 px-3.5';
     }
     if (isDexOrChrome) {
       return isLight
-        ? 'h-11 bg-white/50 backdrop-blur-md text-slate-900 border-b border-slate-200/60 px-4'
-        : 'h-11 bg-slate-900/50 backdrop-blur-md text-white border-b border-white/10 px-4';
+        ? 'h-11 bg-[#f4f6fa] text-slate-900 border-b border-slate-200/80 px-4'
+        : 'h-11 bg-[#111725] text-white border-b border-white/10 px-4';
     }
     // Windows 11 default
     return isLight
-      ? 'h-10 bg-white/40 backdrop-blur-md text-slate-900 border-b border-slate-200/60 pl-3.5 pr-0'
-      : 'h-10 bg-white/[0.03] backdrop-blur-md text-white border-b border-white/10 pl-3.5 pr-0';
+      ? 'h-10 bg-[#f4f6fa] text-slate-900 border-b border-slate-200/80 pl-3.5 pr-0'
+      : 'h-10 bg-[#111725] text-white border-b border-white/10 pl-3.5 pr-0';
   };
 
   return (
@@ -604,41 +605,22 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
             : 'transition-[box-shadow,background-color] duration-200'
         } ${isFocused ? 'is-focused' : 'opacity-95'} ${glassLensActive ? 'glass-lens-active' : ''}`}
       >
-        {/* Glasispect UI 2: Glass — Optical Caustic Sheen, Curved Top Bevel & Glass Lens Aperture Ring */}
-        {isGlasispect2Glass && (
-          <>
-            <div
-              aria-hidden="true"
-              style={{
-                background: `radial-gradient(320px circle at ${lensCoords.x}% ${lensCoords.y}%, rgba(255,255,255,0.20), rgba(56,189,248,0.10) 36%, rgba(244,114,182,0.05) 58%, transparent 74%)`,
-              }}
-              className="pointer-events-none absolute inset-0 z-10 transition-opacity duration-200"
-            />
-            <div
-              aria-hidden="true"
-              style={{
-                background:
-                  'linear-gradient(180deg, rgba(255,255,255,0.34) 0%, rgba(186,230,253,0.10) 45%, transparent 100%)',
-              }}
-              className="pointer-events-none absolute inset-x-0 top-0 h-8 z-10 opacity-75"
-            />
-            {glassLensActive && (
-              <div
-                aria-hidden="true"
-                style={{
-                  left: `${lensCoords.px - 96}px`,
-                  top: `${lensCoords.py - 96}px`,
-                  width: '192px',
-                  height: '192px',
-                  boxShadow:
-                    '0 0 0 1.5px rgba(255,255,255,0.88), -2.5px 0 14px rgba(56,189,248,0.82), 2.5px 0 14px rgba(244,114,182,0.78), inset 0 0 28px rgba(186,230,253,0.38)',
-                  background:
-                    'radial-gradient(circle at 35% 30%, rgba(255,255,255,0.26) 0%, rgba(56,189,248,0.06) 52%, transparent 78%)',
-                }}
-                className="pointer-events-none absolute z-30 rounded-full transition-transform duration-75"
-              />
-            )}
-          </>
+        {/* Optional Alt-Hold Glass Lens Aperture Ring (only when explicitly activated) */}
+        {isGlasispect2Glass && glassLensActive && (
+          <div
+            aria-hidden="true"
+            style={{
+              left: `${lensCoords.px - 96}px`,
+              top: `${lensCoords.py - 96}px`,
+              width: '192px',
+              height: '192px',
+              boxShadow:
+                '0 0 0 1.5px rgba(255,255,255,0.88), -2.5px 0 14px rgba(56,189,248,0.82), 2.5px 0 14px rgba(244,114,182,0.78), inset 0 0 28px rgba(186,230,253,0.38)',
+              background:
+                'radial-gradient(circle at 35% 30%, rgba(255,255,255,0.26) 0%, rgba(56,189,248,0.06) 52%, transparent 78%)',
+            }}
+            className="pointer-events-none absolute z-30 rounded-full transition-transform duration-75"
+          />
         )}
         {/* Resize Handles */}
         {!win.maximized && (
@@ -654,11 +636,20 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
           </>
         )}
 
+        <WindowMorphProvider
+          windowId={win.id}
+          appId={win.appId}
+          title={displayTitle}
+          icon={win.icon}
+          maximized={win.maximized}
+          onMinimize={() => minimizeWindow(win.id)}
+          onToggleMaximize={() => toggleMaximize(win.id)}
+          onSnapLeft={() => applySnapLayout('left')}
+        >
         {/* Title Bar */}
         <div
           onPointerDown={startDrag}
           onDoubleClick={() => toggleMaximize(win.id)}
-          style={!isUbuntuMode ? { backgroundColor: 'var(--os-titlebar)' } : undefined}
           className={`relative flex shrink-0 items-center justify-between select-none transition-colors duration-200 ${getTitleBarClass()}`}
         >
           {/* Left Side: macOS Traffic Lights OR App Title */}
@@ -751,19 +742,7 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
             </div>
           )}
 
-          {/* Centered Title for macOS & Ubuntu */}
-          {(isMacMode || isUbuntuMode) && (
-            <div className="pointer-events-none absolute inset-x-24 flex items-center justify-center gap-2 overflow-hidden">
-              <Icon name={win.icon} size={13} className="shrink-0 text-[var(--os-accent)]" />
-              <span
-                className={`truncate text-xs font-medium tracking-wide ${
-                  isLight ? 'text-slate-800' : 'text-white/90'
-                }`}
-              >
-                {displayTitle}
-              </span>
-            </div>
-          )}
+          {/* Top-center space reserved for the universal WindowMorphDock compact pill */}
 
           {/* Right Side Window Controls */}
           {isMacMode ? (
@@ -1069,19 +1048,12 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
           )}
         </div>
 
-        {/* Top Specular Liquid Glass Edge Highlight */}
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 top-0 z-20 h-px bg-gradient-to-r from-transparent via-white/55 to-transparent"
-        />
-
-        {/* Window Content Container with Per-Shell Layout Class & Translucent Liquid Glass Surface */}
+        {/* Window Content Container with Solid Non-Glass OS Surface */}
         <div
           style={{
-            backgroundColor:
-              glassLensActive || isGlasispect2Glass ? 'transparent' : 'var(--os-surface)',
+            backgroundColor: glassLensActive ? 'transparent' : 'var(--os-surface-solid)',
           }}
-          className={`glass-lens-body window-body-shell-${shellMode} relative z-[2] flex-1 overflow-hidden transition-all duration-200`}
+          className={`glass-lens-body window-body-shell-${shellMode} relative z-[2] flex-1 overflow-hidden transition-colors duration-200`}
         >
           <WindowAppErrorBoundary
             appId={win.appId}
@@ -1092,6 +1064,7 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
             {children}
           </WindowAppErrorBoundary>
         </div>
+        </WindowMorphProvider>
       </div>
     </>
   );

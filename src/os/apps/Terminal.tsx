@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect } from 'react';
-import { LayoutGroup, motion } from 'framer-motion';
 import { useOS } from '../OSContext';
 import { Icon } from '../Icon';
+import { useWindowMorphDock } from '../WindowMorphDock';
 
 interface Line {
   type: 'input' | 'output';
@@ -15,14 +15,14 @@ const BG_PRESETS: { id: TerminalBgId; label: string; bgClass: string; textClass:
   {
     id: 'obsidian',
     label: 'Obsidian Black',
-    bgClass: 'bg-black/80 backdrop-blur-xl',
+    bgClass: 'bg-[#090c14]',
     textClass: 'text-emerald-300',
     promptClass: 'text-cyan-300',
   },
   {
     id: 'glasispect',
-    label: 'Glasispect Glass',
-    bgClass: 'bg-slate-950/45 backdrop-blur-2xl',
+    label: 'Glasispect Slate',
+    bgClass: 'bg-[#0f172a]',
     textClass: 'text-cyan-100',
     promptClass: 'text-cyan-400',
   },
@@ -166,7 +166,7 @@ export function TerminalApp() {
   const [bgId, setBgId] = useState<TerminalBgId>('obsidian');
   const [fontId, setFontId] = useState<TerminalFontId>('jetbrains');
   const [fontSize, setFontSize] = useState<number>(13);
-  const [dockMode, setDockMode] = useState<'bottom' | 'side'>('bottom');
+
 
   const inputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -517,200 +517,164 @@ export function TerminalApp() {
   };
 
   const quickCommands = ['glasispect', 'neofetch', 'matrix', 'fortune', 'clear'];
-  const termSpring = { type: 'spring' as const, stiffness: 410, damping: 32, mass: 0.85 };
+
+  const { dockMode, setDockMode } = useWindowMorphDock({
+    subtitle: `${activeBg.label} · ${fontSize}px`,
+    pillQuickActions: [
+      { id: 'term-q-neo', label: 'neofetch', icon: 'Terminal', onClick: () => runCommand('neofetch') },
+      { id: 'term-q-clear', label: 'clear', icon: 'Trash2', onClick: () => runCommand('clear') },
+    ],
+    items: [
+      ...quickCommands.map((qCmd) => ({
+        id: `term-cmd-${qCmd}`,
+        label: qCmd,
+        icon: qCmd === 'clear' ? 'Trash2' : qCmd === 'matrix' ? 'Code' : 'Terminal',
+        onClick: () => runCommand(qCmd),
+      })),
+      {
+        id: 'term-font-up',
+        label: isJa ? '文字サイズ拡大 (A+)' : 'Font Size +',
+        icon: 'Plus',
+        onClick: () => setFontSize((s) => Math.min(20, s + 1)),
+      },
+      {
+        id: 'term-font-down',
+        label: isJa ? '文字サイズ縮小 (A-)' : 'Font Size -',
+        icon: 'Minus',
+        onClick: () => setFontSize((s) => Math.max(11, s - 1)),
+      },
+    ],
+  });
 
   return (
-    <LayoutGroup id="terminal-hyperos-morph">
-      <div className={`relative flex flex-col h-full w-full min-w-0 min-h-0 ${activeBg.bgClass} ${activeBg.textClass} select-none overflow-hidden`}>
-        {/* Detached Floating Liquid Glass Customization Toolbar */}
-        <div className="mx-3 mt-2.5 mb-1.5 os-floating-glass-bar rounded-[20px] flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 text-[11px] shrink-0 z-20">
-          <div className="flex flex-wrap items-center gap-3">
-            {/* Background Color Selector */}
-            <div className="flex items-center gap-1.5">
-              <Icon name="Palette" size={12} className="opacity-75" />
-              <span className="opacity-70">{isJa ? '背景:' : 'Bg:'}</span>
-              <select
-                value={bgId}
-                onChange={(e) => setBgId(e.target.value as TerminalBgId)}
-                onClick={(e) => e.stopPropagation()}
-                className="os-glass-input rounded-lg px-2 py-0.5 text-[11px] outline-none cursor-pointer"
-              >
-                {BG_PRESETS.map((b) => (
-                  <option key={b.id} value={b.id} className={isLight ? 'bg-white text-slate-900' : 'bg-zinc-900 text-white'}>
-                    {b.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* Font Family Selector */}
-            <div className="flex items-center gap-1.5">
-              <Icon name="FileText" size={12} className="opacity-75" />
-              <span className="opacity-70">{isJa ? 'フォント:' : 'Font:'}</span>
-              <select
-                value={fontId}
-                onChange={(e) => setFontId(e.target.value as TerminalFontId)}
-                onClick={(e) => e.stopPropagation()}
-                className="os-glass-input rounded-lg px-2 py-0.5 text-[11px] outline-none cursor-pointer"
-              >
-                {FONT_PRESETS.map((f) => (
-                  <option key={f.id} value={f.id} className={isLight ? 'bg-white text-slate-900' : 'bg-zinc-900 text-white'}>
-                    {f.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* Font Size */}
-            <div className="hidden sm:flex items-center gap-1">
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setFontSize((s) => Math.max(11, s - 1));
-                }}
-                className="px-2 py-0.5 rounded-lg os-glass-btn text-[11px] cursor-pointer"
-              >
-                A-
-              </button>
-              <span className="font-mono text-[10px] opacity-75 px-1">{fontSize}px</span>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setFontSize((s) => Math.min(20, s + 1));
-                }}
-                className="px-2 py-0.5 rounded-lg os-glass-btn text-[11px] cursor-pointer"
-              >
-                A+
-              </button>
-            </div>
+    <div className={`relative flex flex-col h-full w-full min-w-0 min-h-0 ${activeBg.bgClass} ${activeBg.textClass} select-none overflow-hidden`}>
+      {/* Clean Non-Glass Customization Toolbar */}
+      <div className="mx-3 mt-2.5 mb-1.5 os-floating-glass-bar rounded-[16px] flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 text-[11px] shrink-0 z-20">
+        <div className="flex flex-wrap items-center gap-3">
+          {/* Background Color Selector */}
+          <div className="flex items-center gap-1.5">
+            <Icon name="Palette" size={12} className="opacity-75" />
+            <span className="opacity-70">{isJa ? '背景:' : 'Bg:'}</span>
+            <select
+              value={bgId}
+              onChange={(e) => setBgId(e.target.value as TerminalBgId)}
+              onClick={(e) => e.stopPropagation()}
+              className="os-glass-input rounded-lg px-2 py-0.5 text-[11px] outline-none cursor-pointer"
+            >
+              {BG_PRESETS.map((b) => (
+                <option key={b.id} value={b.id} className={isLight ? 'bg-white text-slate-900' : 'bg-zinc-900 text-white'}>
+                  {b.label}
+                </option>
+              ))}
+            </select>
           </div>
 
-          {/* Dock Morph Switcher */}
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              setDockMode((m) => (m === 'bottom' ? 'side' : 'bottom'));
-            }}
-            className="px-2.5 py-1 rounded-xl os-glass-btn flex items-center gap-1.5 text-[11px] cursor-pointer"
-            title={
-              dockMode === 'bottom'
-                ? isJa
-                  ? 'コマンドバーを右サイドドックへ変形'
-                  : 'Morph Command Bar to Side Dock'
-                : isJa
-                ? 'コマンドバーを下部バーへ変形'
-                : 'Morph Command Bar to Bottom Bar'
-            }
-          >
-            <Icon name="Layout" size={12} />
-            <span className="hidden md:inline">
-              {dockMode === 'bottom'
-                ? isJa
-                  ? 'サイドドック'
-                  : 'Side Dock'
-                : isJa
-                ? '下部バー'
-                : 'Bottom Bar'}
-            </span>
-          </button>
-        </div>
-
-        {/* Terminal Output & Input Area */}
-        <div
-          className={`flex-1 p-4 overflow-auto select-text ${dockMode === 'bottom' ? 'pb-16' : 'pr-24'}`}
-          style={{ fontFamily: activeFont.style, fontSize: `${fontSize}px` }}
-          ref={scrollRef}
-          onClick={() => inputRef.current?.focus()}
-        >
-          {lines.map((l, i) => (
-            <div key={i} className="whitespace-pre-wrap leading-relaxed">
-              {l.type === 'input' ? (
-                <span className={activeBg.promptClass}>{l.text}</span>
-              ) : (
-                <span>{l.text}</span>
-              )}
-            </div>
-          ))}
-          <div className="flex items-center mt-0.5">
-            <span className={`${activeBg.promptClass} whitespace-pre`}>{prompt()} </span>
-            <input
-              ref={inputRef}
-              autoFocus
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={onKeyDown}
-              style={{ fontFamily: activeFont.style, fontSize: `${fontSize}px` }}
-              className={`flex-1 bg-transparent outline-none border-none ${activeBg.textClass}`}
-              spellCheck={false}
-            />
+          {/* Font Family Selector */}
+          <div className="flex items-center gap-1.5">
+            <Icon name="FileText" size={12} className="opacity-75" />
+            <span className="opacity-70">{isJa ? 'フォント:' : 'Font:'}</span>
+            <select
+              value={fontId}
+              onChange={(e) => setFontId(e.target.value as TerminalFontId)}
+              onClick={(e) => e.stopPropagation()}
+              className="os-glass-input rounded-lg px-2 py-0.5 text-[11px] outline-none cursor-pointer"
+            >
+              {FONT_PRESETS.map((f) => (
+                <option key={f.id} value={f.id} className={isLight ? 'bg-white text-slate-900' : 'bg-zinc-900 text-white'}>
+                  {f.label}
+                </option>
+              ))}
+            </select>
           </div>
-        </div>
 
-        {/* HyperOS 4 Dynamic Morphing Quick Commands Bar (Bottom Floating Bar <-> Right-Edge Frosted Side Dock) */}
-        {dockMode === 'bottom' ? (
-          <motion.div
-            layout
-            layoutId="terminal-morph-dock"
-            transition={termSpring}
-            onClick={(e) => e.stopPropagation()}
-            className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 os-floating-glass-bar rounded-[22px] px-2.5 py-1.5 flex items-center gap-1.5 max-w-[94%] overflow-x-auto"
-          >
-            <Icon name="Terminal" size={13} className="opacity-70 ml-1 shrink-0" />
-            {quickCommands.map((qCmd) => (
-              <button
-                key={qCmd}
-                type="button"
-                onClick={() => runCommand(qCmd)}
-                className="px-2.5 py-1 rounded-xl os-glass-btn font-mono text-[10px] cursor-pointer whitespace-nowrap shrink-0"
-              >
-                {qCmd}
-              </button>
-            ))}
+          {/* Font Size */}
+          <div className="hidden sm:flex items-center gap-1">
             <button
               type="button"
-              onClick={() => setDockMode('side')}
-              className="w-7 h-7 rounded-xl os-glass-btn flex items-center justify-center shrink-0 cursor-pointer"
-              title={isJa ? '右サイドドックへ変形' : 'Morph to Side Dock'}
+              onClick={(e) => {
+                e.stopPropagation();
+                setFontSize((s) => Math.max(11, s - 1));
+              }}
+              className="px-2 py-0.5 rounded-lg os-glass-btn text-[11px] cursor-pointer"
             >
-              <Icon name="Layout" size={12} />
+              A-
             </button>
-          </motion.div>
-        ) : (
-          <motion.div
-            layout
-            layoutId="terminal-morph-dock"
-            transition={termSpring}
-            onClick={(e) => e.stopPropagation()}
-            className="absolute right-3 top-1/2 -translate-y-1/2 z-20 os-floating-glass-bar rounded-[24px] p-2 flex flex-col items-stretch gap-1.5 w-[96px]"
-          >
-            <div className="flex items-center justify-between px-1 pb-1 border-b border-current/15">
-              <Icon name="Terminal" size={13} className="opacity-75" />
-              <button
-                type="button"
-                onClick={() => setDockMode('bottom')}
-                className="w-6 h-6 rounded-lg os-glass-btn flex items-center justify-center cursor-pointer"
-                title={isJa ? '下部バーへ戻す' : 'Morph to Bottom Bar'}
-              >
-                <Icon name="X" size={11} />
-              </button>
-            </div>
-            {quickCommands.map((qCmd) => (
-              <button
-                key={qCmd}
-                type="button"
-                onClick={() => runCommand(qCmd)}
-                className="px-2 py-1.5 rounded-xl os-glass-btn font-mono text-[10px] text-left truncate cursor-pointer"
-              >
-                {qCmd}
-              </button>
-            ))}
-          </motion.div>
-        )}
+            <span className="font-mono text-[10px] opacity-75 px-1">{fontSize}px</span>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setFontSize((s) => Math.min(20, s + 1));
+              }}
+              className="px-2 py-0.5 rounded-lg os-glass-btn text-[11px] cursor-pointer"
+            >
+              A+
+            </button>
+          </div>
+        </div>
+
+        {/* Left Dock Morph Switcher */}
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            setDockMode(dockMode === 'pill' ? 'left' : 'pill');
+          }}
+          className="px-2.5 py-1 rounded-xl os-glass-btn flex items-center gap-1.5 text-[11px] cursor-pointer"
+          title={
+            dockMode === 'pill'
+              ? isJa
+                ? '左サイドドックへ展開'
+                : 'Open Left Side Dock'
+              : isJa
+              ? '上部ピルへ戻す'
+              : 'Return to Top Pill'
+          }
+        >
+          <Icon name="PanelLeft" size={12} />
+          <span className="hidden md:inline">
+            {dockMode === 'pill'
+              ? isJa
+                ? '左ドック'
+                : 'Left Dock'
+              : isJa
+              ? '上ピルへ'
+              : 'Top Pill'}
+          </span>
+        </button>
       </div>
-    </LayoutGroup>
+
+      {/* Terminal Output & Input Area */}
+      <div
+        className={`flex-1 p-4 overflow-auto select-text ${dockMode === 'left' ? 'pl-16' : ''}`}
+        style={{ fontFamily: activeFont.style, fontSize: `${fontSize}px` }}
+        ref={scrollRef}
+        onClick={() => inputRef.current?.focus()}
+      >
+        {lines.map((l, i) => (
+          <div key={i} className="whitespace-pre-wrap leading-relaxed">
+            {l.type === 'input' ? (
+              <span className={activeBg.promptClass}>{l.text}</span>
+            ) : (
+              <span>{l.text}</span>
+            )}
+          </div>
+        ))}
+        <div className="flex items-center mt-0.5">
+          <span className={`${activeBg.promptClass} whitespace-pre`}>{prompt()} </span>
+          <input
+            ref={inputRef}
+            autoFocus
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={onKeyDown}
+            style={{ fontFamily: activeFont.style, fontSize: `${fontSize}px` }}
+            className={`flex-1 bg-transparent outline-none border-none ${activeBg.textClass}`}
+            spellCheck={false}
+          />
+        </div>
+      </div>
+    </div>
   );
 }
 export default TerminalApp;

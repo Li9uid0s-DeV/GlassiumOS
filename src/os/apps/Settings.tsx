@@ -23,6 +23,7 @@ import {
 } from '../DynamicWorldWallpaper';
 import { WALLPAPERS, getWallpaperLabel } from '../wallpapers';
 import { Icon } from '../Icon';
+import { useWindowMorphDock } from '../WindowMorphDock';
 import {
   requestAIChat,
   AIProviderConfig,
@@ -2618,6 +2619,62 @@ export function SettingsApp() {
   const currentNavMeta = SIDEBAR_NAV.find((n) => n.id === activeCategory) || SIDEBAR_NAV[0];
   const isInSubView = systemSubView !== 'main' || personalSubView !== 'main' || accountsSubView !== 'main';
 
+  useWindowMorphDock({
+    subtitle: isJa ? currentNavMeta.labelJa : currentNavMeta.labelEn,
+    pillQuickActions: [
+      ...(isInSubView
+        ? [
+            {
+              id: 'set-back',
+              label: isJa ? '戻る' : 'Back',
+              icon: 'ArrowLeft',
+              onClick: () => {
+                playSound('click');
+                setSystemSubView('main');
+                setPersonalSubView('main');
+                setAccountsSubView('main');
+              },
+            },
+          ]
+        : []),
+      {
+        id: 'set-sidebar-toggle',
+        label: isSideNav ? (isJa ? 'サイドバーを隠す' : 'Hide Sidebar') : isJa ? 'サイドバーを表示' : 'Show Sidebar',
+        icon: 'PanelLeft',
+        active: isSideNav,
+        onClick: () => {
+          playSound('click');
+          setNavDockMode((m) => (m === 'side' ? 'bottom' : 'side'));
+        },
+      },
+    ],
+    items: [
+      ...SIDEBAR_NAV.map((nav) => ({
+        id: `set-cat-${nav.id}`,
+        label: isJa ? nav.labelJa : nav.labelEn,
+        icon: nav.icon,
+        active: activeCategory === nav.id,
+        onClick: () => {
+          playSound('click');
+          setActiveCategory(nav.id);
+          setSystemSubView('main');
+          setPersonalSubView('main');
+          setAccountsSubView('main');
+        },
+      })),
+      {
+        id: 'set-sidebar-toggle',
+        label: isSideNav ? (isJa ? 'サイドバーを隠す' : 'Hide Sidebar') : isJa ? '左サイドバー表示' : 'Show Sidebar',
+        icon: 'PanelLeft',
+        active: isSideNav,
+        onClick: () => {
+          playSound('click');
+          setNavDockMode((m) => (m === 'side' ? 'bottom' : 'side'));
+        },
+      },
+    ],
+  });
+
   return (
     <LayoutGroup id="settings-hyperos-morph">
       <div
@@ -2625,13 +2682,12 @@ export function SettingsApp() {
           isLight ? 'text-slate-900' : 'text-slate-100'
         }`}
       >
-        {/* Floating Liquid Glass Left Side Dock (Morphs smoothly to/from Bottom Floating Bar) */}
+        {/* Frosted Liquid Glass Left Sidebar */}
         {isSideNav && (
           <motion.div
             layout
-            layoutId="settings-morph-dock"
             transition={settingsSpring}
-            className="os-floating-glass-bar w-60 shrink-0 m-2.5 mr-0 rounded-[24px] px-3.5 py-4 flex flex-col justify-between z-20"
+            className="os-glass-sidebar w-60 shrink-0 m-2.5 mr-0 rounded-[24px] px-3.5 py-4 flex flex-col justify-between z-20"
           >
             <div className="space-y-4 overflow-y-auto pr-0.5 custom-scrollbar">
               {/* User Compact Profile */}
@@ -2668,10 +2724,10 @@ export function SettingsApp() {
                     playSound('click');
                     setNavDockMode('bottom');
                   }}
-                  title={isJa ? '下部フローティングバーへ変形' : 'Morph to Bottom Floating Bar'}
+                  title={isJa ? 'サイドバーを折りたたむ' : 'Collapse Sidebar'}
                   className="w-7 h-7 rounded-xl os-glass-btn flex items-center justify-center shrink-0 cursor-pointer"
                 >
-                  <Icon name="Layout" size={13} />
+                  <Icon name="PanelLeft" size={13} />
                 </button>
               </div>
 
@@ -2748,13 +2804,9 @@ export function SettingsApp() {
         )}
 
         {/* Main Content View Container */}
-        <div
-          className={`flex-1 overflow-y-auto px-6 py-4 custom-scrollbar relative ${
-            isSideNav ? '' : 'pb-24'
-          }`}
-        >
-          {/* Floating Liquid Glass Context Header Strip */}
-          <div className="sticky top-0 z-20 mb-5 os-floating-glass-bar rounded-[20px] px-4 py-2 flex items-center justify-between gap-3">
+        <div className="flex-1 overflow-y-auto px-6 py-4 custom-scrollbar relative">
+          {/* Clean Non-Glass Context Header Strip */}
+          <div className="sticky top-0 z-20 mb-5 os-floating-glass-bar rounded-[16px] px-4 py-2 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
               {isInSubView && (
                 <button
@@ -2790,22 +2842,22 @@ export function SettingsApp() {
               title={
                 isSideNav
                   ? isJa
-                    ? '下部フローティングバーへ変形'
-                    : 'Morph to Bottom Bar'
+                    ? '左サイドバーを折りたたむ'
+                    : 'Collapse Left Sidebar'
                   : isJa
-                  ? '左サイドドックへ変形'
-                  : 'Morph to Side Dock'
+                  ? '左サイドバーを表示'
+                  : 'Show Left Sidebar'
               }
             >
-              <Icon name="Layout" size={13} />
+              <Icon name="PanelLeft" size={13} />
               <span className="hidden sm:inline">
                 {isSideNav
                   ? isJa
-                    ? '下部バーへ変形'
-                    : 'Bottom Dock'
+                    ? 'サイドバーを隠す'
+                    : 'Hide Sidebar'
                   : isJa
-                  ? 'サイドドックへ変形'
-                  : 'Side Dock'}
+                  ? '左サイドバー'
+                  : 'Left Sidebar'}
               </span>
             </button>
           </div>
@@ -7346,77 +7398,6 @@ export function SettingsApp() {
           )}
         </AnimatePresence>
       </div>
-
-      {/* Morphed Bottom Floating Liquid Glass Navigation Bar */}
-      {!isSideNav && (
-        <motion.div
-          layout
-          layoutId="settings-morph-dock"
-          transition={settingsSpring}
-          className="absolute bottom-3 left-1/2 -translate-x-1/2 z-30 os-floating-glass-bar rounded-[24px] px-2.5 py-2 flex items-center gap-1 max-w-[94%] overflow-x-auto"
-        >
-          {SIDEBAR_NAV.map((nav) => {
-            const active = activeCategory === nav.id;
-            return (
-              <button
-                key={nav.id}
-                type="button"
-                onClick={() => {
-                  playSound('click');
-                  setActiveCategory(nav.id);
-                  setSystemSubView('main');
-                  setPersonalSubView('main');
-                  setAccountsSubView('main');
-                }}
-                title={isJa ? nav.labelJa : nav.labelEn}
-                className={`relative flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs transition-colors cursor-pointer shrink-0 ${
-                  active
-                    ? isLight
-                      ? 'text-slate-950 font-bold'
-                      : 'text-white font-bold'
-                    : isLight
-                    ? 'text-slate-600 hover:text-slate-950'
-                    : 'text-white/70 hover:text-white'
-                }`}
-              >
-                {active && (
-                  <motion.span
-                    layoutId="settings-active-nav-pill"
-                    transition={{ type: 'spring', stiffness: 450, damping: 34 }}
-                    className={`absolute inset-0 rounded-xl pointer-events-none ${
-                      isLight
-                        ? 'bg-white/85 border border-slate-900/10 shadow-sm'
-                        : 'bg-white/[0.14] border border-white/[0.18] shadow-sm'
-                    }`}
-                  />
-                )}
-                <span
-                  className={`relative z-10 w-6 h-6 rounded-lg bg-gradient-to-br ${nav.badgeGradient} border flex items-center justify-center shrink-0 ${nav.iconColor}`}
-                >
-                  <Icon name={nav.icon} size={13} />
-                </span>
-                {active && (
-                  <span className="relative z-10 whitespace-nowrap">
-                    {isJa ? nav.labelJa : nav.labelEn}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-          <div className={`w-px h-5 mx-1 shrink-0 ${isLight ? 'bg-slate-900/15' : 'bg-white/15'}`} />
-          <button
-            type="button"
-            onClick={() => {
-              playSound('click');
-              setNavDockMode('side');
-            }}
-            title={isJa ? '左サイドドックへ戻す' : 'Morph to Side Dock'}
-            className="w-8 h-8 rounded-xl os-glass-btn flex items-center justify-center shrink-0 cursor-pointer"
-          >
-            <Icon name="Layout" size={14} />
-          </button>
-        </motion.div>
-      )}
     </div>
     </LayoutGroup>
   );

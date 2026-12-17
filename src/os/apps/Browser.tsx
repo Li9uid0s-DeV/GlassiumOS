@@ -18,6 +18,7 @@ import {
   generateGcsStandaloneLauncherHtml,
 } from '../proxyService';
 import { useOS } from '../OSContext';
+import { useWindowMorphDock } from '../WindowMorphDock';
 import {
   BackendDiagnosticResult,
   backendFetch,
@@ -843,9 +844,47 @@ export function BrowserApp({ payload }: Props) {
   const isMinimalBar = browserLayoutMode === 'minimal';
   const dockSpring = { type: 'spring' as const, stiffness: 390, damping: 32, mass: 0.85 };
 
+  const activeTabObj = tabs.find((t) => t.id === activeTabId) || tabs[0];
+  useWindowMorphDock({
+    subtitle: activeTabObj?.title || (isJa ? 'ブラウザ' : 'Browser'),
+    pillQuickActions: [
+      { id: 'br-back', label: isJa ? '戻る' : 'Back', icon: 'ArrowLeft', onClick: goBack },
+      { id: 'br-reload', label: isJa ? '再読み込み' : 'Reload', icon: 'RotateCw', onClick: refreshPage },
+      { id: 'br-newtab', label: isJa ? '新しいタブ' : 'New Tab', icon: 'Plus', onClick: handleOpenNewTab },
+    ],
+    items: [
+      { id: 'br-back', label: isJa ? '戻る' : 'Back', icon: 'ArrowLeft', onClick: goBack },
+      { id: 'br-fwd', label: isJa ? '進む' : 'Forward', icon: 'ArrowRight', onClick: goForward },
+      { id: 'br-reload', label: isJa ? '再読み込み' : 'Reload', icon: 'RotateCw', onClick: refreshPage },
+      { id: 'br-home', label: isJa ? 'スタートページ' : 'Start Page', icon: 'Home', active: isStartPage, onClick: () => navigateTo('about:start') },
+      { id: 'br-newtab', label: isJa ? '新しいタブ' : 'New Tab', icon: 'Plus', badge: tabs.length, onClick: handleOpenNewTab },
+      {
+        id: 'br-sidebar',
+        label: isVerticalDock ? (isJa ? '上部バー表示' : 'Top Bar') : isJa ? '左サイドバー' : 'Left Sidebar',
+        icon: 'PanelLeft',
+        active: isVerticalDock,
+        onClick: () => setBrowserLayoutMode((m) => (m === 'vertical-dock' ? 'floating-top' : 'vertical-dock')),
+      },
+      {
+        id: 'br-bookmarks',
+        label: isJa ? 'ブックマーク' : 'Bookmarks',
+        icon: 'Star',
+        active: showBookmarksBar,
+        onClick: () => setShowBookmarksBar((v) => !v),
+      },
+      {
+        id: 'br-settings',
+        label: isJa ? 'ブラウザ設定' : 'Browser Settings',
+        icon: 'Settings',
+        active: showSettings,
+        onClick: () => setShowSettings((v) => !v),
+      },
+    ],
+  });
+
   const layoutModeItems = [
-    { id: 'floating-top' as const, icon: 'dock_to_top', label: isJa ? 'フローティング上部バー' : 'Floating Top Bar' },
-    { id: 'vertical-dock' as const, icon: 'dock_to_left', label: isJa ? '縦サイドドック' : 'Vertical Side Dock' },
+    { id: 'floating-top' as const, icon: 'dock_to_top', label: isJa ? '上部バー' : 'Top Bar' },
+    { id: 'vertical-dock' as const, icon: 'dock_to_left', label: isJa ? '左サイドバー' : 'Left Sidebar' },
     { id: 'minimal' as const, icon: 'minimize', label: isJa ? 'ミニマルモード' : 'Minimal Mode' },
   ];
 
@@ -853,20 +892,20 @@ export function BrowserApp({ payload }: Props) {
     <LayoutGroup id="browser-hyperos-morph">
       <div
         className={`flex h-full w-full min-w-0 min-h-0 select-none ${
-          isLight ? 'bg-slate-100/90 text-slate-900' : 'bg-zinc-950/95 text-white'
+          isLight ? 'bg-slate-100 text-slate-900' : 'bg-[#0b101d] text-white'
         } ${isVerticalDock ? 'flex-row' : 'flex-col'}`}
       >
-        {/* Unified Xiaomi HyperOS 4 Dynamic Morphing Floating Liquid Glass Bar / Vertical Side Dock */}
+        {/* Left Sidebar uses Frosted Liquid Glass; Top Bar uses clean non-glass surface */}
         <motion.div
           layout
           layoutId="browser-unified-dock"
           transition={dockSpring}
-          className={`os-floating-glass-bar shrink-0 z-20 ${
+          className={`${isVerticalDock ? 'os-glass-sidebar' : 'os-floating-glass-bar'} shrink-0 z-20 ${
             isVerticalDock
               ? 'w-[252px] m-2.5 mr-0 rounded-[24px] flex flex-col gap-2.5 p-2.5 min-h-0'
               : isMinimalBar
-              ? 'mx-3 mt-2.5 mb-1.5 rounded-[22px] flex items-center gap-2 px-3 py-1.5'
-              : 'mx-3 mt-2.5 mb-1.5 rounded-[24px] flex flex-col gap-2 p-2.5'
+              ? 'mx-3 mt-2.5 mb-1.5 rounded-[18px] flex items-center gap-2 px-3 py-1.5'
+              : 'mx-3 mt-2.5 mb-1.5 rounded-[18px] flex flex-col gap-2 p-2.5'
           }`}
         >
           {/* 1. Dynamic Spring Tabs Row + Real-time Layout Switcher */}

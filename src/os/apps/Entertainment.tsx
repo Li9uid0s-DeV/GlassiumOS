@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
-import { LayoutGroup, motion } from 'framer-motion';
 import { backendFetch, resolveBackendUrl } from '../backendConfig';
 import { useOS } from '../OSContext';
+import { useWindowMorphDock } from '../WindowMorphDock';
 
 export type EntertainmentTab = 'movies' | 'anime' | 'youtube' | 'shorts';
 export type StreamingProvider = 'toustream' | 'mapple-fun' | 'vidlink' | 'streamex' | 'flixhd' | 'mapletv' | 'youtube';
@@ -660,7 +660,7 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
   const { language, theme } = useOS();
   const isJa = language === 'ja';
   const isLight = theme === 'light';
-  const [forceSideDock, setForceSideDock] = useState(false);
+
   const savedState = useMemo(() => {
     try {
       const raw = localStorage.getItem(ENT_STATE_KEY);
@@ -999,79 +999,118 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
   };
 
   const activeShort = shortsList[activeShortIndex] ?? shortsList[0];
-  const isSideDock = isPlayingCinema || activeTab === 'shorts' || forceSideDock;
-  const entSpring = { type: 'spring' as const, stiffness: 400, damping: 32, mass: 0.85 };
 
   const entTabs: Array<{ id: EntertainmentTab; icon: string; label: string }> = [
-    { id: 'movies', icon: 'movie', label: isJa ? '映画・ドラマ' : 'Movies & TV' },
-    { id: 'anime', icon: 'auto_awesome', label: isJa ? 'アニメ' : 'Anime' },
-    { id: 'youtube', icon: 'play_circle', label: isJa ? 'YouTube' : 'YouTube' },
-    { id: 'shorts', icon: 'phone_android', label: 'Shorts' },
+    { id: 'movies', icon: 'Film', label: isJa ? '映画・ドラマ' : 'Movies & TV' },
+    { id: 'anime', icon: 'Sparkles', label: isJa ? 'アニメ' : 'Anime' },
+    { id: 'youtube', icon: 'Play', label: 'YouTube' },
+    { id: 'shorts', icon: 'Smartphone', label: 'Shorts' },
   ];
 
-  return (
-    <LayoutGroup id="entertainment-hyperos-morph">
-      <div
-        className={`h-full w-full flex flex-col select-none overflow-hidden font-sans relative ${
-          isLight ? 'bg-slate-100/90 text-slate-900' : 'bg-[#0b0f19] text-white'
-        }`}
-      >
-        {/* Detached Floating Liquid Glass Top Header */}
-        <header className="mx-3 mt-2.5 mb-1.5 os-floating-glass-bar rounded-[22px] px-4 py-2 flex items-center justify-between gap-3 shrink-0 z-20">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-rose-600 via-purple-600 to-indigo-600 flex items-center justify-center shadow-lg shadow-rose-900/30 shrink-0">
-              <span className="material-symbols-rounded text-lg text-white">tv</span>
-            </div>
-            <div className="min-w-0">
-              <h1 className="text-sm font-bold tracking-tight truncate">
-                Glassium Entertainment
-              </h1>
-              <p className="text-[10px] opacity-55 -mt-0.5 truncate">
-                toustream.xyz · mapple.fun · StreameX · FlixHD · YouTube & Shorts
-              </p>
-            </div>
-          </div>
+  const activeEntMeta = entTabs.find((t) => t.id === activeTab) || entTabs[0];
+  const { dockMode, setDockMode } = useWindowMorphDock({
+    subtitle: activeEntMeta.label,
+    pillQuickActions: [
+      {
+        id: 'ent-q-movies',
+        label: isJa ? '映画・ドラマ' : 'Movies',
+        icon: 'Film',
+        active: activeTab === 'movies',
+        onClick: () => {
+          setActiveTab('movies');
+          setIsPlayingCinema(false);
+        },
+      },
+      {
+        id: 'ent-q-shorts',
+        label: 'Shorts',
+        icon: 'Smartphone',
+        active: activeTab === 'shorts',
+        onClick: () => setActiveTab('shorts'),
+      },
+    ],
+    items: entTabs.map((tab) => ({
+      id: `ent-tab-${tab.id}`,
+      label: tab.label,
+      icon: tab.icon,
+      active: activeTab === tab.id,
+      onClick: () => {
+        setActiveTab(tab.id);
+        if (tab.id === 'movies' || tab.id === 'anime') setIsPlayingCinema(false);
+      },
+    })),
+  });
 
-          {/* Right: Provider Switcher + Dock Morph Toggle */}
-          <div className="flex items-center gap-2 shrink-0">
-            <label className="text-[11px] opacity-60 hidden sm:inline">
-              {isJa ? 'サーバー:' : 'Server:'}
-            </label>
-            <select
-              value={provider}
-              onChange={(e) => setProvider(e.target.value as StreamingProvider)}
-              className="os-glass-input text-xs font-semibold rounded-xl px-2.5 py-1.5 outline-none cursor-pointer"
-            >
-              {(Object.keys(PROVIDER_METADATA) as StreamingProvider[]).map((provKey) => (
-                <option
-                  key={provKey}
-                  value={provKey}
-                  className={isLight ? 'bg-white text-slate-900' : 'bg-zinc-900 text-white'}
-                >
-                  {isJa ? PROVIDER_METADATA[provKey].name : PROVIDER_METADATA[provKey].nameEn}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              onClick={() => setForceSideDock((v) => !v)}
-              className="w-8 h-8 rounded-xl os-glass-btn flex items-center justify-center cursor-pointer"
-              title={
-                isSideDock
-                  ? isJa
-                    ? 'ナビゲーションを下部バーへ変形'
-                    : 'Morph Navigation to Bottom Bar'
-                  : isJa
-                  ? 'ナビゲーションを左サイドドックへ変形'
-                  : 'Morph Navigation to Side Dock'
-              }
-            >
-              <span className="material-symbols-rounded text-[16px]">
-                {isSideDock ? 'dock_to_bottom' : 'dock_to_left'}
-              </span>
-            </button>
+  // Auto-morph to Left Frosted Side Dock during cinema playback or Shorts
+  useEffect(() => {
+    if (isPlayingCinema || activeTab === 'shorts') {
+      setDockMode('left');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isPlayingCinema, activeTab]);
+
+  return (
+    <div
+      className={`h-full w-full flex flex-col select-none overflow-hidden font-sans relative ${
+        isLight ? 'bg-slate-100 text-slate-900' : 'bg-[#0b0f19] text-white'
+      }`}
+    >
+      {/* Clean Non-Glass Top Header */}
+      <header className="mx-3 mt-2.5 mb-1.5 os-floating-glass-bar rounded-[16px] px-4 py-2 flex items-center justify-between gap-3 shrink-0 z-20">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-rose-600 via-purple-600 to-indigo-600 flex items-center justify-center shadow-lg shadow-rose-900/30 shrink-0">
+            <span className="material-symbols-rounded text-lg text-white">tv</span>
           </div>
-        </header>
+          <div className="min-w-0">
+            <h1 className="text-sm font-bold tracking-tight truncate">
+              Glassium Entertainment
+            </h1>
+            <p className="text-[10px] opacity-55 -mt-0.5 truncate">
+              toustream.xyz · mapple.fun · StreameX · FlixHD · YouTube & Shorts
+            </p>
+          </div>
+        </div>
+
+        {/* Right: Provider Switcher + Left Dock Toggle */}
+        <div className="flex items-center gap-2 shrink-0">
+          <label className="text-[11px] opacity-60 hidden sm:inline">
+            {isJa ? 'サーバー:' : 'Server:'}
+          </label>
+          <select
+            value={provider}
+            onChange={(e) => setProvider(e.target.value as StreamingProvider)}
+            className="os-glass-input text-xs font-semibold rounded-xl px-2.5 py-1.5 outline-none cursor-pointer"
+          >
+            {(Object.keys(PROVIDER_METADATA) as StreamingProvider[]).map((provKey) => (
+              <option
+                key={provKey}
+                value={provKey}
+                className={isLight ? 'bg-white text-slate-900' : 'bg-zinc-900 text-white'}
+              >
+                {isJa ? PROVIDER_METADATA[provKey].name : PROVIDER_METADATA[provKey].nameEn}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            onClick={() => setDockMode(dockMode === 'pill' ? 'left' : 'pill')}
+            className="w-8 h-8 rounded-xl os-glass-btn flex items-center justify-center cursor-pointer"
+            title={
+              dockMode === 'left'
+                ? isJa
+                  ? '上部ピルへ戻す'
+                  : 'Return to Top Pill'
+                : isJa
+                ? '左サイドドックへ展開'
+                : 'Open Left Side Dock'
+            }
+          >
+            <span className="material-symbols-rounded text-[16px]">
+              {dockMode === 'left' ? 'dock_to_top' : 'dock_to_left'}
+            </span>
+          </button>
+        </div>
+      </header>
 
         {/* ===================================================================
             MAIN CONTENT AREA
@@ -1548,87 +1587,7 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
             </div>
           </div>
         )}
-        </div>
-
-        {/* HyperOS 4 Dynamic Morphing Navigation Dock (Bottom Floating Bar <-> Left-Edge Frosted Side Dock during Playback / Shorts) */}
-        {isSideDock ? (
-          <motion.nav
-            layout
-            layoutId="entertainment-morph-dock"
-            transition={entSpring}
-            className="absolute left-3 top-1/2 -translate-y-1/2 z-30 os-floating-glass-bar rounded-[24px] p-1.5 flex flex-col items-center gap-1.5"
-          >
-            {entTabs.map((tab) => {
-              const active = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => {
-                    setActiveTab(tab.id);
-                    if (tab.id === 'movies' || tab.id === 'anime') setIsPlayingCinema(false);
-                  }}
-                  title={tab.label}
-                  className={`relative w-10 h-10 rounded-xl flex items-center justify-center transition-colors cursor-pointer ${
-                    active ? (isLight ? 'text-rose-700' : 'text-white') : 'opacity-65 hover:opacity-100'
-                  }`}
-                >
-                  {active && (
-                    <motion.span
-                      layoutId="entertainment-active-tab-pill"
-                      transition={{ type: 'spring', stiffness: 450, damping: 32 }}
-                      className={`absolute inset-0 rounded-xl pointer-events-none ${
-                        isLight
-                          ? 'bg-white/90 border border-rose-500/30 shadow-sm'
-                          : 'bg-rose-500/28 border border-rose-400/45 shadow-sm'
-                      }`}
-                    />
-                  )}
-                  <span className="relative z-10 material-symbols-rounded text-[19px]">{tab.icon}</span>
-                </button>
-              );
-            })}
-          </motion.nav>
-        ) : (
-          <motion.nav
-            layout
-            layoutId="entertainment-morph-dock"
-            transition={entSpring}
-            className="absolute bottom-3 left-1/2 -translate-x-1/2 z-30 os-floating-glass-bar rounded-[24px] p-1.5 flex items-center gap-1"
-          >
-            {entTabs.map((tab) => {
-              const active = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => {
-                    setActiveTab(tab.id);
-                    if (tab.id === 'movies' || tab.id === 'anime') setIsPlayingCinema(false);
-                  }}
-                  className={`relative px-3.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
-                    active ? (isLight ? 'text-slate-950' : 'text-white') : 'opacity-65 hover:opacity-100'
-                  }`}
-                >
-                  {active && (
-                    <motion.span
-                      layoutId="entertainment-active-tab-pill"
-                      transition={{ type: 'spring', stiffness: 450, damping: 32 }}
-                      className={`absolute inset-0 rounded-xl pointer-events-none ${
-                        isLight
-                          ? 'bg-white/90 border border-slate-900/10 shadow-sm'
-                          : 'bg-white/16 border border-white/22 shadow-sm'
-                      }`}
-                    />
-                  )}
-                  <span className="relative z-10 material-symbols-rounded text-[16px]">{tab.icon}</span>
-                  <span className="relative z-10">{tab.label}</span>
-                </button>
-              );
-            })}
-          </motion.nav>
-        )}
       </div>
-    </LayoutGroup>
+    </div>
   );
 }

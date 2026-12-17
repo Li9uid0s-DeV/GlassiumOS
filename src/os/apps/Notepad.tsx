@@ -1,9 +1,10 @@
 import { useState, useEffect, useMemo } from 'react';
-import { motion, AnimatePresence, LayoutGroup } from 'framer-motion';
+import { motion, AnimatePresence } from 'framer-motion';
 import { useOS } from '../OSContext';
 import { Icon } from '../Icon';
 import { requestAIChat } from '../aiClient';
 import { WordCountDiffView } from './ExtraAppsSuite';
+import { useWindowMorphDock } from '../WindowMorphDock';
 
 interface Props {
   initialTab?: string;
@@ -451,7 +452,7 @@ export function NotepadApp({ initialTab, payload }: Props) {
   const { saveFile, language, theme } = useOS();
   const isJa = language === 'ja';
   const isLight = theme === 'light';
-  const [forceSideDock, setForceSideDock] = useState(false);
+
 
   const [notes, setNotes] = useState<MemoNote[]>(() => {
     try {
@@ -760,16 +761,39 @@ export function NotepadApp({ initialTab, payload }: Props) {
   // Current theme config
   const currentTheme = BG_THEMES[bgColor] || BG_THEMES.dark;
 
-  const isSideDock = viewMode === 'editor' || forceSideDock;
-  const noteSpring = { type: 'spring' as const, stiffness: 400, damping: 32, mass: 0.85 };
+  useWindowMorphDock({
+    subtitle: viewMode === 'editor' ? title || (isJa ? '無題のメモ' : 'Untitled') : isJa ? 'メモ帳' : 'Notepad',
+    pillQuickActions:
+      viewMode === 'editor'
+        ? [
+            { id: 'np-q-ai', label: isJa ? 'AIアシスタント' : 'AI Assistant', icon: 'Sparkles', onClick: () => setShowAiModal(true) },
+            { id: 'np-q-save', label: isJa ? 'エクスポート' : 'Export', icon: 'Save', onClick: () => setShowSaveModal(true) },
+          ]
+        : [
+            { id: 'np-q-new', label: isJa ? '新規メモ' : 'New Note', icon: 'Plus', onClick: () => handleCreateNew('blank') },
+          ],
+    items:
+      viewMode === 'editor'
+        ? [
+            { id: 'np-ai', label: isJa ? 'AIアシスタント' : 'AI Assistant', icon: 'Sparkles', onClick: () => setShowAiModal(true) },
+            { id: 'np-chart', label: isJa ? 'SVGグラフ挿入' : 'Insert Chart', icon: 'Activity', onClick: () => setShowChartModal(true) },
+            { id: 'np-img', label: isJa ? '画像挿入' : 'Insert Image', icon: 'ImageIcon', onClick: () => setShowImageModal(true) },
+            { id: 'np-export', label: isJa ? 'エクスポート' : 'Export', icon: 'Save', onClick: () => setShowSaveModal(true) },
+            { id: 'np-dash', label: isJa ? '一覧へ戻る' : 'All Notes', icon: 'Grid3x3', onClick: () => setViewMode('dashboard') },
+          ]
+        : [
+            { id: 'np-new', label: isJa ? '新規メモ' : 'New Note', icon: 'Plus', onClick: () => handleCreateNew('blank') },
+            { id: 'np-tpl', label: isJa ? 'テンプレート' : 'Templates', icon: 'Grid3x3', onClick: () => setShowTemplateModal(true) },
+            { id: 'np-wc', label: isJa ? '文字数・差分解析' : 'Word Count', icon: 'Layers', active: viewMode === 'wordcount', onClick: () => setViewMode('wordcount') },
+          ],
+  });
 
   return (
-    <LayoutGroup id="notepad-hyperos-morph">
-      <div
-        className={`relative flex h-full w-full min-w-0 min-h-0 flex-col font-sans overflow-hidden ${
-          isLight ? 'bg-slate-100/90 text-slate-900' : 'bg-zinc-950/90 text-white'
-        }`}
-      >
+    <div
+      className={`relative flex h-full w-full min-w-0 min-h-0 flex-col font-sans overflow-hidden ${
+        isLight ? 'bg-slate-100 text-slate-900' : 'bg-[#0b101d] text-white'
+      }`}
+    >
         {/* Dynamic Status / Notification Banner */}
         <AnimatePresence>
           {aiStatusMsg && (
@@ -1646,121 +1670,7 @@ export function NotepadApp({ initialTab, payload }: Props) {
         </div>
       )}
 
-      {/* HyperOS 4 Dynamic Morphing Action Dock (Bottom Floating Bar in Dashboard <-> Right-Edge Side Dock in Editor) */}
-      {isSideDock ? (
-        <motion.div
-          layout
-          layoutId="notepad-morph-dock"
-          transition={noteSpring}
-          className="absolute right-3 top-1/2 -translate-y-1/2 z-30 os-floating-glass-bar rounded-[24px] p-1.5 flex flex-col items-center gap-1.5"
-        >
-          {viewMode === 'editor' ? (
-            <>
-              <button
-                type="button"
-                onClick={() => setShowAiModal(true)}
-                className="w-9 h-9 rounded-xl bg-violet-500/25 border border-violet-400/40 flex items-center justify-center cursor-pointer"
-                title={isJa ? 'AIアシスタント' : 'AI Assistant'}
-              >
-                <Icon name="Sparkles" size={15} className="text-violet-300" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowChartModal(true)}
-                className="w-9 h-9 rounded-xl os-glass-btn flex items-center justify-center cursor-pointer"
-                title={isJa ? 'SVGグラフを挿入' : 'Insert Chart'}
-              >
-                <Icon name="Activity" size={15} />
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowImageModal(true)}
-                className="w-9 h-9 rounded-xl os-glass-btn flex items-center justify-center cursor-pointer"
-                title={isJa ? '画像を挿入' : 'Insert Image'}
-              >
-                <Icon name="ImageIcon" size={15} />
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowSaveModal(true)}
-                className="w-9 h-9 rounded-xl os-glass-btn flex items-center justify-center cursor-pointer"
-                title={isJa ? 'エクスポート' : 'Export'}
-              >
-                <Icon name="Save" size={15} />
-              </button>
-            </>
-          ) : (
-            <>
-              <button
-                type="button"
-                onClick={() => handleCreateNew('blank')}
-                className="w-9 h-9 rounded-xl bg-cyan-500/25 border border-cyan-400/40 flex items-center justify-center cursor-pointer"
-                title={isJa ? '新規メモ' : 'New Note'}
-              >
-                <Icon name="Plus" size={15} />
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowTemplateModal(true)}
-                className="w-9 h-9 rounded-xl os-glass-btn flex items-center justify-center cursor-pointer"
-                title={isJa ? 'テンプレート' : 'Templates'}
-              >
-                <Icon name="Grid3x3" size={15} />
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode('wordcount')}
-                className="w-9 h-9 rounded-xl os-glass-btn flex items-center justify-center cursor-pointer"
-                title={isJa ? '文字数・差分解析' : 'Word Count'}
-              >
-                <Icon name="Layers" size={15} />
-              </button>
-              <button
-                type="button"
-                onClick={() => setForceSideDock(false)}
-                className="w-9 h-7 rounded-xl os-glass-btn flex items-center justify-center opacity-70 hover:opacity-100 cursor-pointer"
-                title={isJa ? '下部バーへ戻す' : 'Morph to Bottom Bar'}
-              >
-                <Icon name="X" size={12} />
-              </button>
-            </>
-          )}
-        </motion.div>
-      ) : (
-        <motion.div
-          layout
-          layoutId="notepad-morph-dock"
-          transition={noteSpring}
-          className="absolute bottom-3 left-1/2 -translate-x-1/2 z-30 os-floating-glass-bar rounded-[22px] px-2.5 py-1.5 flex items-center gap-1.5 text-[11px]"
-        >
-          <button
-            type="button"
-            onClick={() => handleCreateNew('blank')}
-            className="px-2.5 py-1 rounded-xl bg-cyan-500/20 border border-cyan-400/35 flex items-center gap-1.5 font-semibold cursor-pointer whitespace-nowrap"
-          >
-            <Icon name="Plus" size={13} />
-            <span>{isJa ? '新規メモ' : 'New Note'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowTemplateModal(true)}
-            className="px-2.5 py-1 rounded-xl os-glass-btn flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-          >
-            <Icon name="Grid3x3" size={13} />
-            <span>{isJa ? 'テンプレート' : 'Templates'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setForceSideDock(true)}
-            className="w-7 h-7 rounded-xl os-glass-btn flex items-center justify-center cursor-pointer"
-            title={isJa ? '右サイドドックへ変形' : 'Morph to Side Dock'}
-          >
-            <Icon name="Layout" size={13} />
-          </button>
-        </motion.div>
-      )}
     </div>
-    </LayoutGroup>
   );
 }
 

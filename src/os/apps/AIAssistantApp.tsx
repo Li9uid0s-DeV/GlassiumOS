@@ -1,8 +1,8 @@
 import { useState, useRef, useEffect, useMemo } from 'react';
-import { LayoutGroup, motion } from 'framer-motion';
 import { Icon } from '../Icon';
 import { useOS } from '../OSContext';
 import { requestAIChat } from '../aiClient';
+import { useWindowMorphDock } from '../WindowMorphDock';
 
 interface Message {
   id: string;
@@ -90,7 +90,6 @@ export function AIAssistantApp() {
   const [searchQuery, setSearchQuery] = useState('');
   const [senderFilter, setSenderFilter] = useState<'all' | 'user' | 'assistant'>('all');
   const [isThinking, setIsThinking] = useState(false);
-  const [dockMode, setDockMode] = useState<'bar' | 'side'>('bar');
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -191,17 +190,37 @@ export function AIAssistantApp() {
   };
 
   const templates = isJa ? TEMPLATES_JA : TEMPLATES_EN;
-  const aiSpring = { type: 'spring' as const, stiffness: 400, damping: 32, mass: 0.85 };
+
+  const { dockMode, setDockMode } = useWindowMorphDock({
+    subtitle: isThinking ? (isJa ? '思考中...' : 'Thinking...') : isJa ? 'AI アシスタント' : 'AI Assistant',
+    pillQuickActions: [
+      { id: 'ai-q-clear', label: isJa ? '履歴をクリア' : 'Clear Chat', icon: 'Trash2', onClick: clearChat },
+    ],
+    items: [
+      ...templates.map((t, idx) => ({
+        id: `ai-tpl-${idx}`,
+        label: t.label,
+        icon: 'Sparkles',
+        onClick: () => handleSend(t.prompt),
+      })),
+      {
+        id: 'ai-clear',
+        label: isJa ? '履歴クリア' : 'Clear History',
+        icon: 'Trash2',
+        danger: true,
+        onClick: clearChat,
+      },
+    ],
+  });
 
   return (
-    <LayoutGroup id="ai-assistant-hyperos-morph">
-      <div
-        className={`h-full w-full flex flex-col select-none overflow-hidden relative ${
-          isLight ? 'bg-slate-100/80 text-slate-900' : 'bg-zinc-950/75 text-white'
-        }`}
-      >
-        {/* Detached Floating Liquid Glass Header with Search & Filter */}
-        <div className="mx-3 mt-2.5 mb-1.5 os-floating-glass-bar rounded-[22px] px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5 shrink-0 z-20">
+    <div
+      className={`h-full w-full flex flex-col select-none overflow-hidden relative ${
+        isLight ? 'bg-slate-100 text-slate-900' : 'bg-[#0b101d] text-white'
+      }`}
+    >
+      {/* Clean Non-Glass Header with Search & Filter */}
+      <div className="mx-3 mt-2.5 mb-1.5 os-floating-glass-bar rounded-[16px] px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5 shrink-0 z-20">
           <div className="flex items-center gap-2.5 shrink-0">
             <div
               className={`w-8 h-8 rounded-xl border flex items-center justify-center ${
@@ -293,19 +312,19 @@ export function AIAssistantApp() {
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
-              onClick={() => setDockMode((m) => (m === 'bar' ? 'side' : 'bar'))}
+              onClick={() => setDockMode(dockMode === 'pill' ? 'left' : 'pill')}
               className="p-2 rounded-xl os-glass-btn cursor-pointer"
               title={
-                dockMode === 'bar'
+                dockMode === 'pill'
                   ? isJa
-                    ? 'プロンプトをサイドドックへ変形'
-                    : 'Morph Prompts to Side Dock'
+                    ? '左サイドドックへ展開'
+                    : 'Open Left Side Dock'
                   : isJa
-                  ? 'プロンプトを水平バーへ変形'
-                  : 'Morph Prompts to Top Bar'
+                  ? '上部ピルへ戻す'
+                  : 'Return to Top Pill'
               }
             >
-              <Icon name="Layout" size={14} />
+              <Icon name="PanelLeft" size={14} />
             </button>
             <button
               onClick={clearChat}
@@ -317,31 +336,10 @@ export function AIAssistantApp() {
           </div>
         </div>
 
-        {/* Workspace Area: Horizontal Floating Prompt Bar OR Morphed Right-Edge Side Dock + Messages */}
-        <div className={`flex-1 flex min-h-0 relative overflow-hidden ${dockMode === 'side' ? 'flex-row' : 'flex-col'}`}>
-          {/* Floating Horizontal Quick Prompts Bar */}
-          {dockMode === 'bar' && (
-            <motion.div
-              layout
-              layoutId="ai-morph-dock"
-              transition={aiSpring}
-              className="mx-3 mb-1.5 os-floating-glass-bar rounded-[18px] px-3 py-2 flex items-center gap-2 overflow-x-auto scrollbar-none shrink-0 z-10"
-            >
-              <Icon name="Sparkles" size={13} className={isLight ? 'text-sky-600 shrink-0' : 'text-cyan-300 shrink-0'} />
-              {templates.map((t, idx) => (
-                <button
-                  key={idx}
-                  onClick={() => handleSend(t.prompt)}
-                  className="px-3 py-1 rounded-xl os-glass-btn text-xs whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  {t.label}
-                </button>
-              ))}
-            </motion.div>
-          )}
-
+        {/* Workspace Area */}
+        <div className="flex-1 flex flex-col min-h-0 relative overflow-hidden">
           {/* Chat Messages */}
-          <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
+          <div className={`flex-1 overflow-y-auto px-5 py-4 space-y-4 ${dockMode === 'left' ? 'pl-16' : ''}`}>
             {filteredMessages.length === 0 ? (
               <div className="h-full min-h-[180px] flex flex-col items-center justify-center text-center p-6 space-y-3">
                 <div className="w-11 h-11 rounded-2xl os-floating-glass-bar flex items-center justify-center">
@@ -431,44 +429,10 @@ export function AIAssistantApp() {
 
             <div ref={messagesEndRef} />
           </div>
-
-          {/* Morphed Right-Edge Frosted Side Dock for Quick Prompts */}
-          {dockMode === 'side' && (
-            <motion.div
-              layout
-              layoutId="ai-morph-dock"
-              transition={aiSpring}
-              className="w-52 shrink-0 my-1.5 mr-3 os-floating-glass-bar rounded-[22px] p-3 flex flex-col gap-2 overflow-y-auto z-10"
-            >
-              <div className="flex items-center justify-between pb-1.5 border-b border-current/10">
-                <span className="text-[11px] font-bold flex items-center gap-1.5">
-                  <Icon name="Sparkles" size={13} className={isLight ? 'text-sky-600' : 'text-cyan-300'} />
-                  <span>{isJa ? 'クイック指示' : 'Quick Prompts'}</span>
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setDockMode('bar')}
-                  className="w-6 h-6 rounded-lg os-glass-btn flex items-center justify-center cursor-pointer"
-                  title={isJa ? '水平バーへ戻す' : 'Morph to Top Bar'}
-                >
-                  <Icon name="X" size={11} />
-                </button>
-              </div>
-              {templates.map((t, idx) => (
-                <button
-                  key={idx}
-                  onClick={() => handleSend(t.prompt)}
-                  className="w-full text-left px-3 py-2 rounded-xl os-glass-btn text-xs cursor-pointer"
-                >
-                  {t.label}
-                </button>
-              ))}
-            </motion.div>
-          )}
         </div>
 
-        {/* Detached Floating Liquid Glass Input Composer */}
-        <div className="mx-3 mb-2.5 mt-1 os-floating-glass-bar rounded-[24px] p-2.5 shrink-0 z-20">
+        {/* Clean Non-Glass Input Composer */}
+        <div className="mx-3 mb-2.5 mt-1 os-floating-glass-bar rounded-[18px] p-2.5 shrink-0 z-20">
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -503,6 +467,5 @@ export function AIAssistantApp() {
           </form>
         </div>
       </div>
-    </LayoutGroup>
   );
 }

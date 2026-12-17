@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { motion, LayoutGroup } from 'framer-motion';
 import { useOS } from '../OSContext';
 import { VirtualFile, VirtualFolder, VirtualNode } from '../fileSystem';
 import { Icon } from '../Icon';
+import { useWindowMorphDock, WindowDockItem } from '../WindowMorphDock';
 
 interface Props {
   payload?: { folderPath?: string[] };
@@ -72,9 +72,8 @@ export function FileExplorerApp({ payload }: Props) {
   const [showNewFolderInput, setShowNewFolderInput] = useState(false);
   const [newFolderName, setNewFolderName] = useState(() => (isJa ? '新しいフォルダ' : 'New Folder'));
 
-  // View Mode (Standard Grid vs Rich Gallery) & Manual Side-Dock Morph Toggle
+  // View Mode (Standard Grid vs Rich Gallery)
   const [viewMode, setViewMode] = useState<'grid' | 'gallery'>('grid');
-  const [forceSideDock, setForceSideDock] = useState(false);
 
   // Resolve current physical folder
   let current: VirtualFolder = fileSystem;
@@ -127,6 +126,98 @@ export function FileExplorerApp({ payload }: Props) {
       openFileNode(node);
     }
   };
+
+  // Register unified Top-Center Compact Pill <-> Left Frosted Liquid Glass Side Dock
+  const explorerDockItems: WindowDockItem[] = [];
+  if (selectedNode) {
+    explorerDockItems.push(
+      { id: 'fe-open', label: isJa ? '開く' : 'Open', icon: 'ExternalLink', onClick: () => enterNode(selectedNode) },
+      { id: 'fe-look', label: isJa ? 'プレビュー' : 'Quick Look', icon: 'Eye', onClick: () => setQuickLookNode(selectedNode) }
+    );
+    if (!isRecycleBin) {
+      explorerDockItems.push({
+        id: 'fe-stage',
+        label: isJa ? '一時保管' : 'Stage File',
+        icon: 'Layers',
+        onClick: () => stageToDropZone(selectedNode, path.slice(1)),
+      });
+    }
+    if (!isRecycleBin && selectedNode.kind === 'file') {
+      explorerDockItems.push({
+        id: 'fe-trash',
+        label: isJa ? 'ゴミ箱へ' : 'Delete',
+        icon: 'Trash2',
+        danger: true,
+        onClick: () => {
+          recycleFile(path.slice(1), selectedNode.id);
+          setSelectedNode(null);
+        },
+      });
+    }
+  }
+  if (!isRecycleBin) {
+    explorerDockItems.push({
+      id: 'fe-newfolder',
+      label: isJa ? '新規フォルダ' : 'New Folder',
+      icon: 'FolderPlus',
+      onClick: () => setShowNewFolderInput((v) => !v),
+    });
+  }
+  explorerDockItems.push(
+    {
+      id: 'fe-view',
+      label: viewMode === 'grid' ? (isJa ? 'ギャラリー' : 'Gallery') : isJa ? 'グリッド' : 'Grid',
+      icon: viewMode === 'grid' ? 'ImageIcon' : 'LayoutGrid',
+      active: viewMode === 'gallery',
+      onClick: () => setViewMode((m) => (m === 'grid' ? 'gallery' : 'grid')),
+    },
+    {
+      id: 'fe-drop',
+      label: isJa ? 'ドロップゾーン' : 'Drop Zone',
+      icon: 'Layers',
+      active: dropZoneOpen,
+      badge: dropZoneItems.length || undefined,
+      onClick: () => setDropZoneOpen((v) => !v),
+    },
+    {
+      id: 'fe-home',
+      label: isJa ? 'PC トップ' : 'This PC',
+      icon: 'HardDrive',
+      active: path.length === 1 && !activeTagBinder,
+      onClick: () => navigateTo(ROOT_PATH),
+    },
+    {
+      id: 'fe-docs',
+      label: isJa ? 'ドキュメント' : 'Documents',
+      icon: 'FileText',
+      active: path[1] === 'Documents',
+      onClick: () => navigateTo([...ROOT_PATH, 'Documents']),
+    },
+    {
+      id: 'fe-pics',
+      label: isJa ? 'ピクチャ' : 'Pictures',
+      icon: 'ImageIcon',
+      active: path[1] === 'Pictures',
+      onClick: () => navigateTo([...ROOT_PATH, 'Pictures']),
+    }
+  );
+
+  useWindowMorphDock({
+    subtitle: selectedNode ? selectedNode.name : path[path.length - 1],
+    pillQuickActions: [
+      ...(!isRecycleBin
+        ? [{ id: 'fe-q-new', label: isJa ? '新規フォルダ' : 'New Folder', icon: 'FolderPlus', onClick: () => setShowNewFolderInput((v) => !v) }]
+        : []),
+      {
+        id: 'fe-q-view',
+        label: viewMode === 'grid' ? (isJa ? 'ギャラリー表示' : 'Gallery') : isJa ? 'グリッド表示' : 'Grid',
+        icon: viewMode === 'grid' ? 'ImageIcon' : 'LayoutGrid',
+        active: viewMode === 'gallery',
+        onClick: () => setViewMode((m) => (m === 'grid' ? 'gallery' : 'grid')),
+      },
+    ],
+    items: explorerDockItems,
+  });
 
   // Toggle a tag on a file anywhere in the VFS
   const toggleFileTag = (fileId: string, tag: string) => {
@@ -1282,176 +1373,6 @@ export function FileExplorerApp({ payload }: Props) {
             </div>
           )}
 
-          {/* HyperOS 4 Dynamic Morphing Liquid Glass Action Bar <-> Right-Edge Frosted Side Dock */}
-          <LayoutGroup id="file-explorer-dock-group">
-            {selectedNode || forceSideDock ? (
-              <motion.div
-                layout
-                layoutId="file-explorer-action-dock"
-                transition={{ type: 'spring', stiffness: 410, damping: 32, mass: 0.85 }}
-                onClick={(e) => e.stopPropagation()}
-                className="absolute right-3 top-1/2 -translate-y-1/2 z-30 os-floating-glass-bar rounded-[24px] p-2 flex flex-col items-center gap-1.5 w-[56px]"
-              >
-                <div
-                  className={`w-9 h-9 rounded-xl border flex items-center justify-center ${
-                    isLight
-                      ? 'bg-sky-500/18 border-sky-500/40 text-sky-700'
-                      : 'bg-cyan-500/20 border-cyan-400/40 text-cyan-300'
-                  }`}
-                  title={selectedNode ? selectedNode.name : isJa ? 'サイドドック' : 'Side Dock'}
-                >
-                  <Icon
-                    name={
-                      selectedNode
-                        ? selectedNode.kind === 'folder'
-                          ? 'Folder'
-                          : selectedNode.type === 'image'
-                          ? 'ImageIcon'
-                          : 'FileText'
-                        : viewMode === 'gallery'
-                        ? 'ImageIcon'
-                        : 'Layers'
-                    }
-                    size={16}
-                  />
-                </div>
-                <div className={`w-6 h-px my-0.5 ${isLight ? 'bg-slate-900/15' : 'bg-white/15'}`} />
-                {selectedNode ? (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => enterNode(selectedNode)}
-                      className="w-9 h-9 rounded-xl os-glass-btn flex items-center justify-center cursor-pointer"
-                      title={isJa ? '開く' : 'Open'}
-                    >
-                      <Icon name="ExternalLink" size={15} />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setQuickLookNode(selectedNode)}
-                      className="w-9 h-9 rounded-xl os-glass-btn flex items-center justify-center cursor-pointer"
-                      title={isJa ? '拡大プレビュー' : 'Quick Look'}
-                    >
-                      <Icon name="Eye" size={15} />
-                    </button>
-                    {!isRecycleBin && (
-                      <button
-                        type="button"
-                        onClick={() => stageToDropZone(selectedNode, path.slice(1))}
-                        className="w-9 h-9 rounded-xl os-glass-btn flex items-center justify-center cursor-pointer"
-                        title={isJa ? 'ドロップゾーンへ一時保管' : 'Stage to Drop Zone'}
-                      >
-                        <Icon name="Layers" size={15} />
-                      </button>
-                    )}
-                    {!isRecycleBin && selectedNode.kind === 'file' && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          recycleFile(path.slice(1), selectedNode.id);
-                          setSelectedNode(null);
-                        }}
-                        className="w-9 h-9 rounded-xl bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/35 flex items-center justify-center text-rose-400 cursor-pointer transition-colors"
-                        title={isJa ? 'ゴミ箱へ移動' : 'Move to Recycle Bin'}
-                      >
-                        <Icon name="Trash2" size={15} />
-                      </button>
-                    )}
-                  </>
-                ) : (
-                  <>
-                    {!isRecycleBin && (
-                      <button
-                        type="button"
-                        onClick={() => setShowNewFolderInput((v) => !v)}
-                        className="w-9 h-9 rounded-xl os-glass-btn flex items-center justify-center cursor-pointer"
-                        title={isJa ? '新規フォルダ' : 'New Folder'}
-                      >
-                        <Icon name="FolderPlus" size={15} />
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setViewMode((m) => (m === 'grid' ? 'gallery' : 'grid'))}
-                      className="w-9 h-9 rounded-xl os-glass-btn flex items-center justify-center cursor-pointer"
-                      title={viewMode === 'grid' ? (isJa ? 'ギャラリー表示' : 'Gallery View') : isJa ? 'グリッド表示' : 'Grid View'}
-                    >
-                      <Icon name={viewMode === 'grid' ? 'ImageIcon' : 'LayoutGrid'} size={15} />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setDropZoneOpen((v) => !v)}
-                      className="w-9 h-9 rounded-xl os-glass-btn flex items-center justify-center cursor-pointer"
-                      title={isJa ? 'ドロップゾーン' : 'Drop Zone'}
-                    >
-                      <Icon name="Layers" size={15} />
-                    </button>
-                  </>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedNode(null);
-                    setForceSideDock(false);
-                  }}
-                  className="w-9 h-7 rounded-xl os-glass-btn flex items-center justify-center opacity-70 hover:opacity-100 cursor-pointer mt-0.5"
-                  title={isJa ? '下部バーへ戻す' : 'Morph to Bottom Bar'}
-                >
-                  <Icon name="X" size={13} />
-                </button>
-              </motion.div>
-            ) : (
-              <motion.div
-                layout
-                layoutId="file-explorer-action-dock"
-                transition={{ type: 'spring', stiffness: 410, damping: 32, mass: 0.85 }}
-                className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 os-floating-glass-bar rounded-[22px] px-3 py-1.5 flex items-center gap-2 text-[11px]"
-              >
-                {!isRecycleBin && (
-                  <button
-                    type="button"
-                    onClick={() => setShowNewFolderInput((v) => !v)}
-                    className="px-2.5 py-1 rounded-xl os-glass-btn flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                  >
-                    <Icon name="FolderPlus" size={13} />
-                    <span>{isJa ? '新規フォルダ' : 'New Folder'}</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setViewMode((m) => (m === 'grid' ? 'gallery' : 'grid'))}
-                  className={`px-2.5 py-1 rounded-xl border flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
-                    viewMode === 'gallery'
-                      ? isLight
-                        ? 'bg-sky-500/18 border-sky-500/35 text-sky-900'
-                        : 'bg-cyan-500/20 border-cyan-400/40 text-cyan-200'
-                      : 'os-glass-btn'
-                  }`}
-                >
-                  <Icon name={viewMode === 'gallery' ? 'ImageIcon' : 'LayoutGrid'} size={13} />
-                  <span>{viewMode === 'gallery' ? (isJa ? 'ギャラリー' : 'Gallery') : isJa ? 'グリッド' : 'Grid'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDropZoneOpen((v) => !v)}
-                  className="px-2.5 py-1 rounded-xl os-glass-btn flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                >
-                  <Icon name="Layers" size={13} />
-                  <span>
-                    {isJa ? 'ドロップゾーン' : 'Drop Zone'} ({dropZoneItems.length})
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setForceSideDock(true)}
-                  className="px-2 py-1 rounded-xl os-glass-btn flex items-center gap-1 cursor-pointer whitespace-nowrap"
-                  title={isJa ? '右サイドドックへ変形' : 'Morph to Side Dock'}
-                >
-                  <Icon name="Layout" size={13} />
-                </button>
-              </motion.div>
-            )}
-          </LayoutGroup>
         </div>
 
         {/* Floating Subtle Status Strip */}
