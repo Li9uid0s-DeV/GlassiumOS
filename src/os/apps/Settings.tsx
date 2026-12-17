@@ -89,6 +89,7 @@ import {
   loadGlasispect2GlassSettings,
   saveGlasispect2GlassSettings,
   Glasispect2GlassSettings,
+  DEFAULT_GLASS2_SETTINGS,
   GLASS2_CFG_EVENT,
 } from '../LiquidGlassWaveEngine';
 
@@ -1913,8 +1914,8 @@ export function SettingsApp() {
             </h3>
             <p className="text-[11px] opacity-60 mt-0.5">
               {isJa
-                ? '立体的な 2.5D すりガラスアイコンを全モード標準搭載。ワンクリックで旧アイコンへ戻すこともできます。'
-                : 'Crafted 2.5D Frosted Glass icons are enabled across all modes, with 1-click revert to classic icons anytime.'}
+                ? '多彩なシルエットと鮮やかな多層グラデーションの 2.5D フロストガラスアイコンを全モード標準搭載。旧アイコンにもワンクリックで戻せます。'
+                : 'Varied silhouettes with rich multi-stop gradient 2.5D frosted glass across all modes, with 1-click revert to classic icons anytime.'}
             </p>
           </div>
           {betaCfg.iconStyle !== 'classic' && (
@@ -1938,8 +1939,8 @@ export function SettingsApp() {
                 id: 'frosted-25d' as Glassium6IconStyle,
                 titleJa: '2.5D すりガラス（標準）',
                 titleEn: '2.5D Frosted Glass',
-                subJa: '立体厚み・斜光ベベル・背景が透ける繊細なすりガラス',
-                subEn: 'Extruded 2.5D depth, angled bevel light & translucent frost',
+                subJa: '多彩な造形・多色グラデーション透過の 2.5D フロストガラス',
+                subEn: 'Distinct silhouettes & multi-hue gradient frosted glass',
               },
               {
                 id: 'classic' as Glassium6IconStyle,
@@ -5943,16 +5944,396 @@ export function SettingsApp() {
                       })}
                     </div>
 
-                    {/* Dedicated Optical Tuning when Glasispect UI 2: Glass is Active */}
+                    {/* Dedicated Liquid Glass Distortion & Optical Studio when Glasispect UI 2: Glass is Active */}
                     {uiStyle === 'glasispect2-glass' && (
-                      <div className="pt-3 border-t border-current/10 space-y-3.5">
+                      <div className="pt-4 border-t border-current/10 space-y-5">
+                        {/* Header + Reset */}
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <div className="text-[13px] font-bold tracking-tight">
+                              {isJa
+                                ? 'Liquid Glass ゆがみ・光学詳細カスタマイズ'
+                                : 'Liquid Glass Distortion & Optical Studio'}
+                            </div>
+                            <div className="text-[11px] opacity-60">
+                              {isJa
+                                ? 'SVG #glass-distortion のゆがみ度・周波数・ブラー・ティント・角丸をリアルタイム調整'
+                                : 'Tune SVG #glass-distortion scale, frequency, smoothness, blur, tint & radius live'}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              playSound('click');
+                              updateGlass2Cfg({ ...DEFAULT_GLASS2_SETTINGS });
+                            }}
+                            className="px-3 py-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.14] border border-white/15 text-[11px] font-semibold transition cursor-pointer whitespace-nowrap"
+                          >
+                            {isJa ? 'デフォルトに戻す' : 'Reset Defaults'}
+                          </button>
+                        </div>
+
+                        {/* Live Interactive Liquid Glass Preview Stage */}
+                        <div
+                          className="relative overflow-hidden rounded-2xl p-5 sm:p-6 flex items-center justify-center border border-white/15"
+                          style={{
+                            background:
+                              'linear-gradient(125deg, #0f172a 0%, #1d4ed8 32%, #7c3aed 64%, #db2777 100%)',
+                          }}
+                        >
+                          {/* Geometric refraction reference grid behind the Liquid Glass card */}
+                          <div
+                            aria-hidden="true"
+                            className="pointer-events-none absolute inset-0 opacity-45"
+                            style={{
+                              backgroundImage:
+                                'linear-gradient(to right, rgba(255,255,255,0.34) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.34) 1px, transparent 1px)',
+                              backgroundSize: '26px 26px',
+                            }}
+                          />
+                          <div
+                            aria-hidden="true"
+                            className="pointer-events-none absolute -top-10 -left-10 w-44 h-44 rounded-full blur-2xl bg-cyan-300/60"
+                          />
+                          <div
+                            aria-hidden="true"
+                            className="pointer-events-none absolute -bottom-12 -right-8 w-48 h-48 rounded-full blur-2xl bg-amber-300/55"
+                          />
+
+                          {/* Live Liquid Glass Card using exact ::before + ::after (#glass-distortion) */}
+                          <div className="liquid-glass-preview-card w-full max-w-[360px] overflow-hidden">
+                            <div
+                              className="relative z-10 p-5 flex flex-col gap-4 text-white"
+                              style={{ textShadow: '0 1px 3px rgba(0,0,0,0.28)' }}
+                            >
+                              <div className="flex items-start justify-between">
+                                <div className="flex items-center gap-3">
+                                  <div className="w-9 h-9 rounded-full bg-white/10 border-2 border-sky-400 flex items-center justify-center shrink-0">
+                                    <Icon name="User" size={16} className="text-sky-300" />
+                                  </div>
+                                  <div className="leading-tight">
+                                    <div className="text-[13px] font-semibold">Glasispect UI 2</div>
+                                    <div className="text-[11px] opacity-75">
+                                      {isJa ? 'ライブ光学プレビュー' : 'Live Optical Preview'}
+                                    </div>
+                                  </div>
+                                </div>
+                                <Icon name="Bell" size={16} className="opacity-65" />
+                              </div>
+
+                              <div className="text-center space-y-1">
+                                <div className="text-[15px] font-bold">
+                                  {isJa ? 'Liquid Glass 屈折レンズ' : 'Liquid Glass Refraction'}
+                                </div>
+                                <div className="text-[11px] opacity-80 font-mono tabular-nums">
+                                  scale {glass2Cfg.distortionScale} · freq{' '}
+                                  {glass2Cfg.noiseFrequency.toFixed(3)} · blur {glass2Cfg.backdropBlur}px
+                                </div>
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  playSound('click');
+                                  updateGlass2Cfg({
+                                    noiseSeed: Math.floor(1 + Math.random() * 199),
+                                  });
+                                }}
+                                className="liquid-glass-btn w-full py-2 px-4 rounded-lg text-xs font-semibold text-white cursor-pointer"
+                              >
+                                {isJa ? 'ゆがみパターンをランダム更新' : 'Shuffle Distortion Pattern'}
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Quick Optical Presets */}
+                        <div className="space-y-2">
+                          <div className="text-[11px] font-bold opacity-75">
+                            {isJa ? 'プリセット（ワンクリック適用）' : 'Optical Presets'}
+                          </div>
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                            {(
+                              [
+                                {
+                                  id: 'clear',
+                                  ja: 'Liquid Clear (標準)',
+                                  en: 'Liquid Clear',
+                                  patch: {
+                                    distortionScale: 85,
+                                    noiseFrequency: 0.012,
+                                    noiseSmoothness: 2,
+                                    noiseOctaves: 2,
+                                    noiseSeed: 92,
+                                    backdropBlur: 0,
+                                    tintOpacity: 6,
+                                    tintColor: '#ffffff',
+                                    innerGlow: 70,
+                                    outerGlow: 32,
+                                    borderRadius: 28,
+                                  },
+                                },
+                                {
+                                  id: 'soft',
+                                  ja: 'Soft Frosted',
+                                  en: 'Soft Frosted',
+                                  patch: {
+                                    distortionScale: 45,
+                                    noiseFrequency: 0.010,
+                                    noiseSmoothness: 3.5,
+                                    noiseOctaves: 2,
+                                    backdropBlur: 12,
+                                    tintOpacity: 16,
+                                    tintColor: '#e0f2fe',
+                                    innerGlow: 65,
+                                    outerGlow: 28,
+                                    borderRadius: 24,
+                                  },
+                                },
+                                {
+                                  id: 'deep',
+                                  ja: 'Deep Wave (強ゆがみ)',
+                                  en: 'Deep Wave',
+                                  patch: {
+                                    distortionScale: 135,
+                                    noiseFrequency: 0.018,
+                                    noiseSmoothness: 1.5,
+                                    noiseOctaves: 3,
+                                    backdropBlur: 0,
+                                    tintOpacity: 8,
+                                    tintColor: '#ffffff',
+                                    innerGlow: 82,
+                                    outerGlow: 44,
+                                    borderRadius: 30,
+                                  },
+                                },
+                                {
+                                  id: 'crystal',
+                                  ja: 'Crystal Lens',
+                                  en: 'Crystal Lens',
+                                  patch: {
+                                    distortionScale: 28,
+                                    noiseFrequency: 0.006,
+                                    noiseSmoothness: 4,
+                                    noiseOctaves: 1,
+                                    backdropBlur: 4,
+                                    tintOpacity: 10,
+                                    tintColor: '#ffffff',
+                                    innerGlow: 75,
+                                    outerGlow: 30,
+                                    borderRadius: 28,
+                                  },
+                                },
+                              ] as const
+                            ).map((preset) => (
+                              <button
+                                key={preset.id}
+                                type="button"
+                                onClick={() => {
+                                  playSound('click');
+                                  updateGlass2Cfg(preset.patch);
+                                }}
+                                className="px-3 py-2 rounded-xl bg-white/[0.05] hover:bg-white/[0.12] border border-white/12 text-[11px] font-semibold transition cursor-pointer text-left truncate"
+                              >
+                                {isJa ? preset.ja : preset.en}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        {/* Section 1: SVG Distortion Parameters */}
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                          {/* Distortion Scale */}
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between text-xs">
+                              <span className="font-semibold">
+                                {isJa ? 'ゆがみ度（Scale）' : 'Distortion Scale'}
+                              </span>
+                              <span className="font-mono tabular-nums text-[11px] opacity-75">
+                                {glass2Cfg.distortionScale}
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={0}
+                              max={160}
+                              step={1}
+                              value={glass2Cfg.distortionScale}
+                              onChange={(e) =>
+                                updateGlass2Cfg({ distortionScale: Number(e.target.value) })
+                              }
+                              className="w-full accent-sky-400 cursor-pointer"
+                            />
+                          </div>
+
+                          {/* Noise Frequency */}
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between text-xs">
+                              <span className="font-semibold">
+                                {isJa ? '波の細かさ（Frequency）' : 'Wave Frequency'}
+                              </span>
+                              <span className="font-mono tabular-nums text-[11px] opacity-75">
+                                {glass2Cfg.noiseFrequency.toFixed(3)}
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={0.003}
+                              max={0.04}
+                              step={0.001}
+                              value={glass2Cfg.noiseFrequency}
+                              onChange={(e) =>
+                                updateGlass2Cfg({ noiseFrequency: Number(e.target.value) })
+                              }
+                              className="w-full accent-sky-400 cursor-pointer"
+                            />
+                          </div>
+
+                          {/* Noise Smoothness (stdDeviation) */}
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between text-xs">
+                              <span className="font-semibold">
+                                {isJa ? 'ゆがみの滑らかさ（Smoothness）' : 'Distortion Smoothness'}
+                              </span>
+                              <span className="font-mono tabular-nums text-[11px] opacity-75">
+                                {glass2Cfg.noiseSmoothness.toFixed(1)}
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={0}
+                              max={8}
+                              step={0.5}
+                              value={glass2Cfg.noiseSmoothness}
+                              onChange={(e) =>
+                                updateGlass2Cfg({ noiseSmoothness: Number(e.target.value) })
+                              }
+                              className="w-full accent-sky-400 cursor-pointer"
+                            />
+                          </div>
+
+                          {/* Backdrop Blur */}
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between text-xs">
+                              <span className="font-semibold">
+                                {isJa ? '背景ブラー量（Backdrop Blur）' : 'Backdrop Blur'}
+                              </span>
+                              <span className="font-mono tabular-nums text-[11px] opacity-75">
+                                {glass2Cfg.backdropBlur}px
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={0}
+                              max={32}
+                              step={1}
+                              value={glass2Cfg.backdropBlur}
+                              onChange={(e) =>
+                                updateGlass2Cfg({ backdropBlur: Number(e.target.value) })
+                              }
+                              className="w-full accent-sky-400 cursor-pointer"
+                            />
+                          </div>
+
+                          {/* Tint Opacity */}
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between text-xs">
+                              <span className="font-semibold">
+                                {isJa ? 'ガラスのティント濃度（不透明度）' : 'Glass Tint Opacity'}
+                              </span>
+                              <span className="font-mono tabular-nums text-[11px] opacity-75">
+                                {glass2Cfg.tintOpacity}%
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={0}
+                              max={60}
+                              step={1}
+                              value={glass2Cfg.tintOpacity}
+                              onChange={(e) =>
+                                updateGlass2Cfg({ tintOpacity: Number(e.target.value) })
+                              }
+                              className="w-full accent-sky-400 cursor-pointer"
+                            />
+                          </div>
+
+                          {/* Corner Radius */}
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between text-xs">
+                              <span className="font-semibold">
+                                {isJa ? '角丸の大きさ（Radius）' : 'Corner Radius'}
+                              </span>
+                              <span className="font-mono tabular-nums text-[11px] opacity-75">
+                                {glass2Cfg.borderRadius}px
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={10}
+                              max={36}
+                              step={1}
+                              value={glass2Cfg.borderRadius}
+                              onChange={(e) =>
+                                updateGlass2Cfg({ borderRadius: Number(e.target.value) })
+                              }
+                              className="w-full accent-sky-400 cursor-pointer"
+                            />
+                          </div>
+
+                          {/* Inner Specular Highlight */}
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between text-xs">
+                              <span className="font-semibold">
+                                {isJa ? '内側ハイライト光沢' : 'Inner Edge Highlight'}
+                              </span>
+                              <span className="font-mono tabular-nums text-[11px] opacity-75">
+                                {glass2Cfg.innerGlow}%
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={0}
+                              max={100}
+                              step={1}
+                              value={glass2Cfg.innerGlow}
+                              onChange={(e) =>
+                                updateGlass2Cfg({ innerGlow: Number(e.target.value) })
+                              }
+                              className="w-full accent-sky-400 cursor-pointer"
+                            />
+                          </div>
+
+                          {/* Outer Glow & Prism Edge */}
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between text-xs">
+                              <span className="font-semibold">
+                                {isJa ? '外側グロー光沢' : 'Outer Rim Glow'}
+                              </span>
+                              <span className="font-mono tabular-nums text-[11px] opacity-75">
+                                {glass2Cfg.outerGlow}%
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={0}
+                              max={100}
+                              step={1}
+                              value={glass2Cfg.outerGlow}
+                              onChange={(e) =>
+                                updateGlass2Cfg({ outerGlow: Number(e.target.value) })
+                              }
+                              className="w-full accent-sky-400 cursor-pointer"
+                            />
+                          </div>
+
+                          {/* Prism Chromatic Edge */}
                           <div className="space-y-1.5">
                             <div className="flex items-center justify-between text-xs">
                               <span className="font-semibold">
                                 {isJa ? 'プリズム色収差エッジ強度' : 'Prism Chromatic Edge Intensity'}
                               </span>
-                              <span className="font-mono text-[11px] opacity-70">
+                              <span className="font-mono tabular-nums text-[11px] opacity-75">
                                 {glass2Cfg.prismIntensity}%
                               </span>
                             </div>
@@ -5960,6 +6341,7 @@ export function SettingsApp() {
                               type="range"
                               min={0}
                               max={100}
+                              step={1}
                               value={glass2Cfg.prismIntensity}
                               onChange={(e) =>
                                 updateGlass2Cfg({ prismIntensity: Number(e.target.value) })
@@ -5968,62 +6350,105 @@ export function SettingsApp() {
                             />
                           </div>
 
+                          {/* Seed + Shuffle */}
                           <div className="space-y-1.5">
                             <div className="flex items-center justify-between text-xs">
                               <span className="font-semibold">
-                                {isJa ? '流体レンズ屈折・ブラー強度' : 'Fluid Lens Refraction Strength'}
+                                {isJa ? 'ゆがみパターン（Seed）' : 'Distortion Seed'}
                               </span>
-                              <span className="font-mono text-[11px] opacity-70">
-                                {glass2Cfg.refractionStrength}%
-                              </span>
+                              <div className="flex items-center gap-2">
+                                <span className="font-mono tabular-nums text-[11px] opacity-75">
+                                  #{glass2Cfg.noiseSeed}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateGlass2Cfg({
+                                      noiseSeed: Math.floor(1 + Math.random() * 199),
+                                    })
+                                  }
+                                  className="px-2 py-0.5 rounded-md bg-white/10 hover:bg-white/20 text-[10px] font-semibold cursor-pointer"
+                                >
+                                  {isJa ? 'ランダム' : 'Random'}
+                                </button>
+                              </div>
                             </div>
                             <input
                               type="range"
-                              min={20}
-                              max={100}
-                              value={glass2Cfg.refractionStrength}
+                              min={1}
+                              max={200}
+                              step={1}
+                              value={glass2Cfg.noiseSeed}
                               onChange={(e) =>
-                                updateGlass2Cfg({ refractionStrength: Number(e.target.value) })
+                                updateGlass2Cfg({ noiseSeed: Number(e.target.value) })
                               }
                               className="w-full accent-sky-400 cursor-pointer"
                             />
                           </div>
                         </div>
 
+                        {/* Tint Color Swatches & Octaves Row */}
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                          <label className="flex items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 bg-white/[0.04] border border-white/10 cursor-pointer">
+                          <div className="rounded-xl px-3.5 py-2.5 bg-white/[0.04] border border-white/10 flex items-center justify-between gap-3">
                             <div>
                               <div className="text-xs font-semibold">
-                                {isJa ? 'カーソル液体波紋 ＆ 光沢コースティクス' : 'Cursor Liquid Ripples & Caustics'}
+                                {isJa ? 'ガラスのティント色' : 'Glass Tint Color'}
                               </div>
-                              <div className="text-[10px] opacity-55">
-                                {isJa ? 'ポインター移動・クリック時に光学波紋を生成' : 'Emit fluid optical ripples on move and click'}
+                              <div className="text-[10px] opacity-55 font-mono">
+                                {glass2Cfg.tintColor.toUpperCase()}
                               </div>
                             </div>
-                            <input
-                              type="checkbox"
-                              checked={glass2Cfg.cursorRipples}
-                              onChange={(e) => updateGlass2Cfg({ cursorRipples: e.target.checked })}
-                              className="w-4 h-4 accent-sky-400 cursor-pointer"
-                            />
-                          </label>
+                            <div className="flex items-center gap-1.5">
+                              {['#ffffff', '#bae6fd', '#ddd6fe', '#fbcfe8', '#0f172a'].map((hex) => (
+                                <button
+                                  key={hex}
+                                  type="button"
+                                  onClick={() => updateGlass2Cfg({ tintColor: hex })}
+                                  title={hex}
+                                  className={`w-5 h-5 rounded-full border cursor-pointer transition ${
+                                    glass2Cfg.tintColor.toLowerCase() === hex
+                                      ? 'ring-2 ring-sky-400 border-white scale-110'
+                                      : 'border-white/30 hover:scale-105'
+                                  }`}
+                                  style={{ backgroundColor: hex }}
+                                />
+                              ))}
+                              <input
+                                type="color"
+                                value={glass2Cfg.tintColor}
+                                onChange={(e) => updateGlass2Cfg({ tintColor: e.target.value })}
+                                aria-label="Custom tint color"
+                                className="w-6 h-6 rounded-md bg-transparent border border-white/20 cursor-pointer"
+                              />
+                            </div>
+                          </div>
 
-                          <label className="flex items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 bg-white/[0.04] border border-white/10 cursor-pointer">
+                          <div className="rounded-xl px-3.5 py-2.5 bg-white/[0.04] border border-white/10 flex items-center justify-between gap-3">
                             <div>
                               <div className="text-xs font-semibold">
-                                {isJa ? '発光エッジ粒子（クリスタルパーティクル）' : 'Luminous Edge Crystal Particles'}
+                                {isJa ? 'ゆがみの複雑さ（Octaves）' : 'Turbulence Octaves'}
                               </div>
                               <div className="text-[10px] opacity-55">
-                                {isJa ? '液体ウェーブの縁と空間に光の粒子を放出' : 'Emit sparkling crystal particles along liquid wavefronts'}
+                                {isJa ? '数値が高いほど微細な揺らぎ' : 'Higher adds finer ripples'}
                               </div>
                             </div>
-                            <input
-                              type="checkbox"
-                              checked={glass2Cfg.edgeParticles}
-                              onChange={(e) => updateGlass2Cfg({ edgeParticles: e.target.checked })}
-                              className="w-4 h-4 accent-sky-400 cursor-pointer"
-                            />
-                          </label>
+                            <div className="flex items-center gap-1">
+                              {[1, 2, 3, 4].map((oct) => (
+                                <button
+                                  key={oct}
+                                  type="button"
+                                  onClick={() => updateGlass2Cfg({ noiseOctaves: oct })}
+                                  className={`w-7 h-7 rounded-lg text-xs font-mono font-bold transition cursor-pointer ${
+                                    glass2Cfg.noiseOctaves === oct
+                                      ? 'bg-sky-400 text-slate-950'
+                                      : 'bg-white/10 hover:bg-white/20'
+                                  }`}
+                                >
+                                  {oct}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
                         </div>
 
                         <div className="rounded-xl px-3.5 py-2.5 bg-sky-500/10 border border-sky-400/25 text-[11px] leading-relaxed flex items-center gap-2.5">

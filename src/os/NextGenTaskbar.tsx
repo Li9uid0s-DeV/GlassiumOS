@@ -370,18 +370,10 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
     }
     if (isGlass2) {
       return {
-        backgroundImage: isLight
-          ? `radial-gradient(240px circle at ${barMouse.x}% ${barMouse.y}%, rgba(255,255,255,0.88) 0%, rgba(186,230,253,0.34) 45%, transparent 72%), linear-gradient(155deg, rgba(255,255,255,0.72) 0%, rgba(241,245,249,0.52) 55%, rgba(224,242,254,0.56) 100%)`
-          : `radial-gradient(240px circle at ${barMouse.x}% ${barMouse.y}%, rgba(255,255,255,0.28) 0%, rgba(56,189,248,0.16) 44%, transparent 74%), linear-gradient(155deg, rgba(255,255,255,0.18) 0%, rgba(12,20,38,0.46) 52%, rgba(56,189,248,0.14) 100%)`,
-        backdropFilter: 'blur(28px) saturate(240%) contrast(1.08) brightness(1.06)',
-        WebkitBackdropFilter: 'blur(28px) saturate(240%) contrast(1.08) brightness(1.06)',
-        border: isLight
-          ? '1px solid rgba(255,255,255,0.92)'
-          : '1px solid rgba(255,255,255,0.40)',
-        boxShadow: isLight
-          ? '0 18px 46px rgba(15,23,42,0.16), -1.75px 0 0 rgba(56,189,248,0.56), 1.75px 0 0 rgba(244,114,182,0.50), inset 0 1.5px 1px rgba(255,255,255,0.98), inset 0 -1px 1px rgba(56,189,248,0.32)'
-          : '0 22px 58px rgba(2,6,23,0.56), -1.85px 0 0 rgba(56,189,248,0.62), 1.85px 0 0 rgba(244,114,182,0.56), inset 0 1.5px 1px rgba(255,255,255,0.78), inset 0 -1.5px 1.5px rgba(56,189,248,0.36)',
-      };
+        // Glass 2 surface uses .glass2-liquid-surface (::before tint + ::after #glass-distortion)
+        '--lens-x': `${barMouse.x}%`,
+        '--lens-y': `${barMouse.y}%`,
+      } as React.CSSProperties;
     }
     // Classic Glasispect UI (Zero Border Line)
     return {
@@ -613,10 +605,8 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.96 }}
             transition={{ duration: 0.16 }}
-            className={`${popoverAnchorClass} z-[5400] w-[min(92vw,440px)] rounded-3xl p-4 border backdrop-blur-2xl shadow-2xl ${
-              isLight
-                ? 'bg-white/92 border-slate-900/12 text-slate-900'
-                : 'bg-slate-950/90 border-white/18 text-white'
+            className={`liquid-glass-menu ${popoverAnchorClass} z-[5400] w-[min(92vw,440px)] p-4 ${
+              isLight ? 'text-slate-900' : 'text-white'
             }`}
           >
             <div className="flex items-center gap-2.5 px-3 py-2 rounded-2xl border border-white/15 bg-black/20">
@@ -702,10 +692,8 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
             initial={{ opacity: 0, y: 12, scale: 0.96 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 8, scale: 0.96 }}
-            className={`${popoverAnchorClass} z-[5450] w-[min(92vw,420px)] rounded-2xl p-4 border backdrop-blur-2xl shadow-2xl ${
-              isLight
-                ? 'bg-white/95 border-slate-300 text-slate-900'
-                : 'bg-slate-950/92 border-white/16 text-white'
+            className={`liquid-glass-menu ${popoverAnchorClass} z-[5450] w-[min(92vw,420px)] p-4 ${
+              isLight ? 'text-slate-900' : 'text-white'
             }`}
           >
             <div className="flex items-center justify-between pb-2 mb-2 border-b border-white/10">
@@ -735,10 +723,8 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
             initial={{ opacity: 0, y: 12, scale: 0.96 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 8, scale: 0.96 }}
-            className={`${popoverAnchorClass} z-[5450] w-[min(92vw,380px)] rounded-3xl p-4 border backdrop-blur-2xl shadow-2xl ${
-              isLight
-                ? 'bg-white/95 border-slate-300 text-slate-900'
-                : 'bg-slate-950/92 border-white/16 text-white'
+            className={`liquid-glass-menu ${popoverAnchorClass} z-[5450] w-[min(92vw,380px)] p-4 ${
+              isLight ? 'text-slate-900' : 'text-white'
             }`}
           >
             <div className="flex items-center justify-between mb-3">
@@ -809,6 +795,8 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
             pointerEvents: isVisible ? 'auto' : 'none',
           }}
           className={`relative select-none flex items-center justify-between ${
+            isGlass2 ? 'glass2-liquid-surface' : ''
+          } ${
             isVertical
               ? `flex-col py-2.5 px-1.5 gap-2 ${effectiveFloating ? 'rounded-[22px] w-[60px]' : 'w-[60px] h-full'}`
               : `flex-row px-3 py-1.5 gap-2.5 ${effectiveFloating ? 'rounded-[22px] h-[54px]' : 'h-[50px] w-full'}`

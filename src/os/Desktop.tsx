@@ -1990,10 +1990,8 @@ export function Desktop() {
             transition={{ duration: 0.12 }}
             style={{ position: 'fixed', left: contextMenu.x, top: contextMenu.y, zIndex: 9999 }}
             onPointerDown={(e) => e.stopPropagation()}
-            className={`w-60 rounded-xl backdrop-blur-2xl border shadow-2xl p-1.5 text-xs ${
-              theme === 'light'
-                ? 'bg-white/95 border-slate-200 text-slate-900'
-                : 'bg-slate-900/90 border-white/15 text-white/90'
+            className={`liquid-glass-menu w-60 p-2 text-xs ${
+              theme === 'light' ? 'text-slate-900' : 'text-white'
             }`}
           >
             {/* Quick Icon Size Selector */}

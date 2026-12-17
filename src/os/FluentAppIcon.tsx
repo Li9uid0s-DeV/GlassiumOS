@@ -238,49 +238,193 @@ export function FluentAppIcon({
   size = 24,
   className = "",
   onClick,
+  variant = "classic",
 }: {
   name?: string;
   appId?: string;
   size?: number;
   className?: string;
   onClick?: () => void;
+  variant?: "classic" | "frosted-25d";
 }) {
   const rawId = useId().replace(/:/g, "");
   const type: FluentIconType = resolveFluentIconType(name ?? appId ?? "") ?? "browser";
+  const isFrosted = variant === "frosted-25d";
   const sh = `fsh-${rawId}`;
   const bsh = `fbsh-${rawId}`;
   const g1 = `fg1-${rawId}`;
   const g2 = `fg2-${rawId}`;
   const rim = `frim-${rawId}`;
   const gl = `fgl-${rawId}`;
+  const frostFilterId = `f25glass-${rawId}`;
 
   return (
     <svg
       width={size}
       height={size}
-      viewBox="0 0 48 48"
+      viewBox={isFrosted ? "-2 -2 53 55" : "0 0 48 48"}
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
       className={`shrink-0 select-none overflow-visible ${className}`}
       onClick={onClick}
     >
       <defs>
-        <filter id={`${sh}`} x="-25%" y="-25%" width="150%" height="155%" filterUnits="userSpaceOnUse">
-          <feDropShadow dx="0" dy="2.4" stdDeviation="2.2" floodColor="#020617" floodOpacity="0.45" />
-        </filter>
-        <filter id={`${bsh}`} x="-30%" y="-30%" width="160%" height="165%" filterUnits="userSpaceOnUse">
-          <feDropShadow dx="1" dy="3.2" stdDeviation="2.5" floodColor="#020617" floodOpacity="0.55" />
-        </filter>
+        {isFrosted ? (
+          <>
+            {/* Sharp pass-through for base shape so 2.5D extrusion & Fresnel glass rim stay razor-crisp */}
+            <filter id={`${sh}`} x="-10%" y="-10%" width="120%" height="120%" filterUnits="userSpaceOnUse">
+              <feOffset dx="0" dy="0" />
+            </filter>
+            {/* Tight internal elevation shadow so overlapping badges float above the frosted glass base */}
+            <filter id={`${bsh}`} x="-20%" y="-20%" width="140%" height="145%" filterUnits="userSpaceOnUse">
+              <feDropShadow dx="0.8" dy="1.7" stdDeviation="1.05" floodColor="#020617" floodOpacity="0.34" />
+            </filter>
+
+            {/* Commercial-Grade 2.5D Frosted Glass Sculpture Pipeline:
+                1. Ground Ambient Occlusion + Colored Transmitted Caustic Glow
+                2. Seamless 5-Step Physical 2.5D Extruded Frosted Acrylic Side-Wall + Refracted Bottom Rim
+                3. Translucent Frosted Milk-Glass Front Face (preserves iconic colors with frosted depth)
+                4. Fine Acid-Etched Sandblasted Glass Micro-Grain
+                5. 3D Curved Studio Bevel Specular Highlight (feSpecularLighting)
+                6. Edge-Lit Milky-White Fresnel Perimeter Rim + Top-Left Chamfer Catchlight Lip */}
+            <filter
+              id={frostFilterId}
+              x="-10"
+              y="-10"
+              width="68"
+              height="72"
+              filterUnits="userSpaceOnUse"
+              colorInterpolationFilters="sRGB"
+            >
+              {/* Stage 1: Soft Ground Contact Shadow */}
+              <feOffset in="SourceAlpha" dx="1.8" dy="5.0" result="aoOff" />
+              <feGaussianBlur in="aoOff" stdDeviation="2.5" result="aoBlur" />
+              <feFlood floodColor="#020617" floodOpacity="0.46" result="aoCol" />
+              <feComposite in="aoCol" in2="aoBlur" operator="in" result="groundAO" />
+
+              {/* Stage 2: Colored Transmitted Caustic Bounce Glow */}
+              <feOffset in="SourceGraphic" dx="1.4" dy="4.1" result="cOff" />
+              <feGaussianBlur in="cOff" stdDeviation="2.7" result="cBlur" />
+              <feColorMatrix
+                in="cBlur"
+                type="matrix"
+                values="1.18 0 0 0 0.05  0 1.18 0 0 0.05  0 0 1.18 0 0.06  0 0 0 0.50 0"
+                result="causticGlow"
+              />
+
+              {/* Stage 3: Unified Seamless 2.5D Machined Frosted Acrylic Side-Wall (subtracted behind front face so front stays genuinely translucent) */}
+              <feColorMatrix
+                in="SourceGraphic"
+                type="matrix"
+                values="0.52 0 0 0 0.20  0 0.56 0 0 0.24  0 0 0.64 0 0.30  0 0 0 1 0"
+                result="edgeTone"
+              />
+              <feOffset in="edgeTone" dx="2.00" dy="4.20" result="exBottomBase" />
+              <feColorMatrix
+                in="exBottomBase"
+                type="matrix"
+                values="1.15 0 0 0 0.34  0 1.18 0 0 0.38  0 0 1.24 0 0.44  0 0 0 0.85 0"
+                result="exBottomRim"
+              />
+              <feOffset in="edgeTone" dx="1.75" dy="3.65" result="ex5" />
+              <feOffset in="edgeTone" dx="1.40" dy="2.92" result="ex4" />
+              <feOffset in="edgeTone" dx="1.05" dy="2.19" result="ex3" />
+              <feOffset in="edgeTone" dx="0.70" dy="1.46" result="ex2" />
+              <feOffset in="edgeTone" dx="0.35" dy="0.73" result="ex1" />
+              <feMerge result="extrusionStack">
+                <feMergeNode in="exBottomRim" />
+                <feMergeNode in="ex5" />
+                <feMergeNode in="ex4" />
+                <feMergeNode in="ex3" />
+                <feMergeNode in="ex2" />
+                <feMergeNode in="ex1" />
+              </feMerge>
+              <feComposite in="extrusionStack" in2="SourceAlpha" operator="out" result="sideWallRaw" />
+              <feColorMatrix
+                in="sideWallRaw"
+                type="matrix"
+                values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 0.86 0"
+                result="sideWallOnly"
+              />
+
+              {/* Stage 4: Genuine Translucent Frosted Milk-Glass Front Face (preserves iconic colors with airy frost translucency) */}
+              <feColorMatrix
+                in="SourceGraphic"
+                type="matrix"
+                values="0.80 0 0 0 0.21  0 0.80 0 0 0.21  0 0 0.84 0 0.24  0 0 0 0.80 0"
+                result="frostedCore"
+              />
+
+              {/* Stage 5: Acid-Etched Sandblasted Glass Frost Micro-Grain (R-channel driven for crisp cross-browser grain) */}
+              <feTurbulence type="fractalNoise" baseFrequency="0.82" numOctaves={2} seed={17} result="rawNoise" />
+              <feColorMatrix
+                in="rawNoise"
+                type="matrix"
+                values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0.22 0 0 0 0"
+                result="whiteGrain"
+              />
+              <feComposite in="whiteGrain" in2="SourceAlpha" operator="in" result="clippedGrain" />
+
+              {/* Stage 6: 3D Curved Studio Pillow-Bevel Specular Highlight */}
+              <feGaussianBlur in="SourceAlpha" stdDeviation="2.1" result="heightMap" />
+              <feSpecularLighting
+                in="heightMap"
+                surfaceScale="5.0"
+                specularConstant="1.12"
+                specularExponent="18"
+                lightingColor="#ffffff"
+                result="specRaw"
+              >
+                <feDistantLight azimuth="226" elevation="45" />
+              </feSpecularLighting>
+              <feComposite in="specRaw" in2="SourceAlpha" operator="in" result="specHighlight" />
+
+              {/* Stage 7: Edge-Lit Frosted Acrylic Fresnel Perimeter Rim */}
+              <feMorphology in="SourceAlpha" operator="erode" radius="1.2" result="erodedA" />
+              <feComposite in="SourceAlpha" in2="erodedA" operator="out" result="rimMask" />
+              <feFlood floodColor="#ffffff" floodOpacity="0.82" result="rimWhite" />
+              <feComposite in="rimWhite" in2="rimMask" operator="in" result="fresnelRim" />
+
+              {/* Stage 8: Top-Left Chamfered Glass Studio Catchlight Lip */}
+              <feOffset in="SourceAlpha" dx="1.45" dy="1.65" result="lipShift" />
+              <feComposite in="SourceAlpha" in2="lipShift" operator="out" result="lipMask" />
+              <feFlood floodColor="#ffffff" floodOpacity="0.94" result="lipWhite" />
+              <feComposite in="lipWhite" in2="lipMask" operator="in" result="topBevelLip" />
+
+              {/* Stage 9: Studio Composite */}
+              <feMerge>
+                <feMergeNode in="groundAO" />
+                <feMergeNode in="causticGlow" />
+                <feMergeNode in="sideWallOnly" />
+                <feMergeNode in="frostedCore" />
+                <feMergeNode in="clippedGrain" />
+                <feMergeNode in="specHighlight" />
+                <feMergeNode in="fresnelRim" />
+                <feMergeNode in="topBevelLip" />
+              </feMerge>
+            </filter>
+          </>
+        ) : (
+          <>
+            <filter id={`${sh}`} x="-25%" y="-25%" width="150%" height="155%" filterUnits="userSpaceOnUse">
+              <feDropShadow dx="0" dy="2.4" stdDeviation="2.2" floodColor="#020617" floodOpacity="0.45" />
+            </filter>
+            <filter id={`${bsh}`} x="-30%" y="-30%" width="160%" height="165%" filterUnits="userSpaceOnUse">
+              <feDropShadow dx="1" dy="3.2" stdDeviation="2.5" floodColor="#020617" floodOpacity="0.55" />
+            </filter>
+          </>
+        )}
         <linearGradient id={`${rim}`} x1="8" y1="4" x2="36" y2="40" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#ffffff" stopOpacity="0.75" />
-          <stop offset="50%" stopColor="#ffffff" stopOpacity="0.25" />
-          <stop offset="100%" stopColor="#ffffff" stopOpacity="0.05" />
+          <stop offset="0%" stopColor="#ffffff" stopOpacity={isFrosted ? "0.96" : "0.75"} />
+          <stop offset="50%" stopColor="#ffffff" stopOpacity={isFrosted ? "0.52" : "0.25"} />
+          <stop offset="100%" stopColor="#ffffff" stopOpacity={isFrosted ? "0.22" : "0.05"} />
         </linearGradient>
         <linearGradient id={`${gl}`} x1="6" y1="6" x2="42" y2="42" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#ffffff" stopOpacity="0.65" />
-          <stop offset="100%" stopColor="#ffffff" stopOpacity="0.12" />
+          <stop offset="0%" stopColor="#ffffff" stopOpacity={isFrosted ? "0.86" : "0.65"} />
+          <stop offset="100%" stopColor="#ffffff" stopOpacity={isFrosted ? "0.30" : "0.12"} />
         </linearGradient>
       </defs>
+      <g filter={isFrosted ? `url(#${frostFilterId})` : undefined}>
       {type === "browser" && (
         <>
         <defs>
@@ -1429,6 +1573,7 @@ export function FluentAppIcon({
         <rect x="26.5" y="15" width="4.5" height="18" rx="2" fill="#ffffff" />
         </>
       )}
+      </g>
     </svg>
   );
 }

@@ -136,7 +136,7 @@ export const LiveClipTrayModal: React.FC<{ isOpen: boolean; onClose: () => void 
       initial={{ opacity: 0, scale: 0.94, y: 10 }}
       animate={{ opacity: 1, scale: 1, y: 0 }}
       exit={{ opacity: 0, scale: 0.94, y: 10 }}
-      className="fixed bottom-16 right-4 z-[5400] w-88 max-w-[92vw] rounded-3xl bg-slate-900/90 backdrop-blur-3xl border border-white/20 p-5 shadow-2xl text-white select-none"
+      className="liquid-glass-menu fixed bottom-16 right-4 z-[5400] w-88 max-w-[92vw] p-5 text-white select-none"
     >
       <div className="flex items-center justify-between pb-3 border-b border-white/10 mb-4">
         <div className="flex items-center gap-2">

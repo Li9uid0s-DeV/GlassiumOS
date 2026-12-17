@@ -68,25 +68,72 @@ export interface Glasispect2GlassSettings {
   prismIntensity: number; // 0..100
   cursorRipples: boolean;
   edgeParticles: boolean;
-  refractionStrength: number; // 0..100
+  refractionStrength: number; // 0..100 (legacy alias kept synced)
+  /** SVG feDisplacementMap scale (0..160, default 85) */
+  distortionScale: number;
+  /** SVG feTurbulence baseFrequency (0.003..0.040, default 0.012) */
+  noiseFrequency: number;
+  /** SVG feTurbulence numOctaves (1..4, default 2) */
+  noiseOctaves: number;
+  /** SVG feTurbulence seed (1..200, default 92) */
+  noiseSeed: number;
+  /** SVG feGaussianBlur stdDeviation on noise map (0..8, default 2) */
+  noiseSmoothness: number;
+  /** CSS backdrop-filter blur in px on ::after (0..32, default 2) */
+  backdropBlur: number;
+  /** CSS tint opacity percentage on ::before (0..60, default 10) */
+  tintOpacity: number;
+  /** CSS tint hex color on ::before (default #ffffff) */
+  tintColor: string;
+  /** Inner specular inset shadow opacity percentage (0..100, default 70) */
+  innerGlow: number;
+  /** Outer glass rim glow opacity percentage (0..100, default 32) */
+  outerGlow: number;
+  /** Window/card border radius in px (10..36, default 28) */
+  borderRadius: number;
 }
 
-const GLASS2_CFG_KEY = 'glassium_os6_glasispect2_glass_cfg_v1';
+const GLASS2_CFG_KEY = 'glassium_os6_glasispect2_glass_cfg_v2';
 export const GLASS2_CFG_EVENT = 'glassium-glass2-cfg-changed';
 
 export const DEFAULT_GLASS2_SETTINGS: Glasispect2GlassSettings = {
-  prismIntensity: 85,
-  cursorRipples: true,
-  edgeParticles: true,
-  refractionStrength: 80,
+  prismIntensity: 80,
+  cursorRipples: false,
+  edgeParticles: false,
+  refractionStrength: 65,
+  distortionScale: 55,
+  noiseFrequency: 0.01,
+  noiseOctaves: 2,
+  noiseSeed: 92,
+  noiseSmoothness: 2,
+  backdropBlur: 4,
+  tintOpacity: 0,
+  tintColor: '#232323',
+  innerGlow: 70,
+  outerGlow: 30,
+  borderRadius: 28,
 };
+
+function parseTintRgb(hex: string): string {
+  const safe = typeof hex === 'string' && hex.trim() ? hex.trim().replace('#', '') : 'ffffff';
+  const full =
+    safe.length === 3
+      ? safe
+          .split('')
+          .map((c) => c + c)
+          .join('')
+      : safe.padEnd(6, 'f').slice(0, 6);
+  const n = parseInt(full, 16);
+  if (Number.isNaN(n)) return '255, 255, 255';
+  return `${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}`;
+}
 
 export function loadGlasispect2GlassSettings(): Glasispect2GlassSettings {
   try {
     const raw = localStorage.getItem(GLASS2_CFG_KEY);
     if (!raw) return DEFAULT_GLASS2_SETTINGS;
     const parsed = JSON.parse(raw) as Partial<Glasispect2GlassSettings>;
-    return { ...DEFAULT_GLASS2_SETTINGS, ...parsed };
+    return { ...DEFAULT_GLASS2_SETTINGS, ...parsed, cursorRipples: false };
   } catch {
     return DEFAULT_GLASS2_SETTINGS;
   }
@@ -218,6 +265,12 @@ export const LiquidGlassWaveOverlay: React.FC = () => {
       '--glass2-refract-scale',
       String(Math.round((glassCfg.refractionStrength / 100) * 18))
     );
+    root.style.setProperty('--glass2-blur', `${glassCfg.backdropBlur}px`);
+    root.style.setProperty('--glass2-tint-rgb', parseTintRgb(glassCfg.tintColor));
+    root.style.setProperty('--glass2-tint-opacity', String((glassCfg.tintOpacity / 100).toFixed(3)));
+    root.style.setProperty('--glass2-inner-opacity', String((glassCfg.innerGlow / 100).toFixed(2)));
+    root.style.setProperty('--glass2-outer-opacity', String((glassCfg.outerGlow / 100).toFixed(2)));
+    root.style.setProperty('--glass2-radius', `${glassCfg.borderRadius}px`);
   }, [glassCfg]);
 
   useEffect(() => {
@@ -341,10 +394,6 @@ export const LiquidGlassWaveOverlay: React.FC = () => {
       { length: 8 },
       () => new THREE.Vector4(0.5, 0.5, 9.0, 0.0)
     );
-    let rippleWriteIdx = 0;
-    let lastMoveRippleMs = 0;
-    let lastMoveRippleX = -999;
-    let lastMoveRippleY = -999;
 
     const emissiveUniforms = {
       uResolution: { value: new THREE.Vector2(width, height) },
@@ -742,49 +791,11 @@ export const LiquidGlassWaveOverlay: React.FC = () => {
       oobeAmbientRef.current = Boolean(detail?.active);
     };
 
-    const spawnGlassRipple = (clientX: number, clientY: number, strength: number) => {
-      if (prefersReduced || uiStyleRef.current !== 'glasispect2-glass' || !glassCfgRef.current.cursorRipples) {
-        return;
-      }
-      const u = Math.max(0.0, Math.min(1.0, clientX / Math.max(1, width)));
-      const v = Math.max(0.0, Math.min(1.0, 1.0 - clientY / Math.max(1, height)));
-      rippleSlots[rippleWriteIdx].set(u, v, 0.0, strength);
-      rippleWriteIdx = (rippleWriteIdx + 1) % rippleSlots.length;
-    };
-
     const handlePointerMove = (e: PointerEvent) => {
       pointer.tu = e.clientX / Math.max(1, width);
       pointer.tv = 1.0 - e.clientY / Math.max(1, height);
       document.documentElement.style.setProperty('--glass2-pointer-x', `${e.clientX}px`);
       document.documentElement.style.setProperty('--glass2-pointer-y', `${e.clientY}px`);
-
-      if (uiStyleRef.current === 'glasispect2-glass' && glassCfgRef.current.cursorRipples && !prefersReduced) {
-        const nowMs = performance.now();
-        const distMoved = Math.hypot(e.clientX - lastMoveRippleX, e.clientY - lastMoveRippleY);
-        if (nowMs - lastMoveRippleMs > 95 && distMoved > 26) {
-          lastMoveRippleMs = nowMs;
-          lastMoveRippleX = e.clientX;
-          lastMoveRippleY = e.clientY;
-          spawnGlassRipple(e.clientX, e.clientY, 0.42);
-        }
-      }
-    };
-
-    const handlePointerDown = (e: PointerEvent) => {
-      if (uiStyleRef.current !== 'glasispect2-glass' || prefersReduced) {
-        return;
-      }
-      if (glassCfgRef.current.cursorRipples) {
-        spawnGlassRipple(e.clientX, e.clientY, 1.05);
-      }
-      if (glassCfgRef.current.edgeParticles) {
-        const ndcX = (e.clientX / Math.max(1, width)) * 2.0 - 1.0;
-        const ndcY = (1.0 - e.clientY / Math.max(1, height)) * 2.0 - 1.0;
-        for (let i = 0; i < 14; i++) {
-          const ang = (i / 14) * Math.PI * 2.0 + Math.random() * 0.35;
-          spawnInwardMicroParticle(ndcX, ndcY, Math.cos(ang), Math.sin(ang), 0.55);
-        }
-      }
     };
 
     const handleResize = () => {
@@ -826,7 +837,6 @@ export const LiquidGlassWaveOverlay: React.FC = () => {
     window.addEventListener(LIQUID_WAVE_EVENT, handleTriggerWave);
     window.addEventListener(OOBE_AMBIENT_EVENT, handleOobeAmbient);
     window.addEventListener('pointermove', handlePointerMove, { passive: true });
-    window.addEventListener('pointerdown', handlePointerDown, { passive: true });
     window.addEventListener('resize', handleResize);
 
     // ------------------------------------------------------------------------
@@ -846,13 +856,10 @@ export const LiquidGlassWaveOverlay: React.FC = () => {
       pointer.u += (pointer.tu - pointer.u) * Math.min(1, dt * 8.0);
       pointer.v += (pointer.tv - pointer.v) * Math.min(1, dt * 8.0);
 
-      const isGlass2 = uiStyleRef.current === 'glasispect2-glass';
-      const cfg = glassCfgRef.current;
-      const wantAmbient =
-        !prefersReduced &&
-        (oobeAmbientRef.current || (isGlass2 && cfg.edgeParticles) || activeBurn !== null);
+      // Golden ambient dust is shown strictly during OOBE and never across the normal desktop screen
+      const wantAmbient = !prefersReduced && oobeAmbientRef.current;
 
-      const targetAmbient = wantAmbient ? (oobeAmbientRef.current ? 1.0 : isGlass2 ? Math.max(0.45, cfg.prismIntensity / 100) : 0.72) : 0.0;
+      const targetAmbient = wantAmbient ? 1.0 : 0.0;
       ambientOpacitySmooth += (targetAmbient - ambientOpacitySmooth) * Math.min(1, dt * 3.0);
 
       let burnActiveNow = false;
@@ -1027,31 +1034,15 @@ export const LiquidGlassWaveOverlay: React.FC = () => {
         depthAttr.needsUpdate = true;
       }
 
-      // Advance GLSL Fluid Cursor Ripples
-      let hasActiveRipple = false;
-      for (let i = 0; i < rippleSlots.length; i++) {
-        const slot = rippleSlots[i];
-        if (slot.w > 0.004 && slot.z < 1.38) {
-          slot.z += dt;
-          if (slot.z >= 1.38) {
-            slot.w = 0.0;
-          } else {
-            hasActiveRipple = true;
-          }
-        }
-      }
-
       particleUniforms.uTime.value = elapsedSec;
       emissiveUniforms.uTime.value = elapsedSec;
       emissiveUniforms.uPointerUv.value.set(pointer.u, pointer.v);
-      emissiveUniforms.uCursorHaloStrength.value =
-        isGlass2 && cfg.cursorRipples && !prefersReduced ? cfg.prismIntensity / 100 : 0.0;
+      emissiveUniforms.uCursorHaloStrength.value = 0.0;
 
       const hasVisibleWork =
         burnActiveNow ||
         activeBurnParticleCount > 0 ||
-        ambientOpacitySmooth > 0.004 ||
-        hasActiveRipple;
+        ambientOpacitySmooth > 0.004;
 
       if (hasVisibleWork) {
         if (canvasEl.style.visibility !== 'visible') {
@@ -1113,7 +1104,6 @@ export const LiquidGlassWaveOverlay: React.FC = () => {
       window.removeEventListener(LIQUID_WAVE_EVENT, handleTriggerWave);
       window.removeEventListener(OOBE_AMBIENT_EVENT, handleOobeAmbient);
       window.removeEventListener('pointermove', handlePointerMove);
-      window.removeEventListener('pointerdown', handlePointerDown);
       window.removeEventListener('resize', handleResize);
 
       quadGeom.dispose();

@@ -1,65 +1,88 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import {
+  GLASS2_CFG_EVENT,
+  Glasispect2GlassSettings,
+  loadGlasispect2GlassSettings,
+} from './LiquidGlassWaveEngine';
 
 export function GlassFilters() {
-  const lightRef = useRef<SVGFEPointLightElement>(null);
   const glass2LightRef = useRef<SVGFEPointLightElement>(null);
+  const [glassCfg, setGlassCfg] = useState<Glasispect2GlassSettings>(() =>
+    loadGlasispect2GlassSettings()
+  );
+
+  useEffect(() => {
+    const handleCfgChange = () => {
+      setGlassCfg(loadGlasispect2GlassSettings());
+    };
+    window.addEventListener(GLASS2_CFG_EVENT, handleCfgChange);
+    return () => {
+      window.removeEventListener(GLASS2_CFG_EVENT, handleCfgChange);
+    };
+  }, []);
 
   useEffect(() => {
     const handlePointerMove = (e: PointerEvent) => {
-      const x = String(e.clientX);
-      const y = String(e.clientY);
-      if (lightRef.current) {
-        lightRef.current.setAttribute('x', x);
-        lightRef.current.setAttribute('y', y);
-      }
       if (glass2LightRef.current) {
-        glass2LightRef.current.setAttribute('x', x);
-        glass2LightRef.current.setAttribute('y', y);
+        glass2LightRef.current.setAttribute('x', String(e.clientX));
+        glass2LightRef.current.setAttribute('y', String(e.clientY));
       }
     };
 
     window.addEventListener('pointermove', handlePointerMove, { passive: true });
-
     return () => {
       window.removeEventListener('pointermove', handlePointerMove);
     };
   }, []);
 
+  const fVal = Number(glassCfg.noiseFrequency.toFixed(3));
+  const freqStr = `${fVal} ${fVal}`;
+
   return (
-    <svg style={{ position: 'absolute', width: 0, height: 0, overflow: 'hidden', pointerEvents: 'none' }} aria-hidden="true">
+    <svg
+      width="0"
+      height="0"
+      style={{ position: 'absolute', width: 0, height: 0, overflow: 'hidden', pointerEvents: 'none' }}
+      aria-hidden="true"
+    >
       <defs>
-        {/* Dynamic SVG Liquid Glass Specular & Refraction Filter */}
-        <filter id="glass-distortion" x="-20%" y="-20%" width="140%" height="140%" colorInterpolationFilters="sRGB">
-          <feTurbulence type="fractalNoise" baseFrequency="0.016" numOctaves={2} result="noise" />
+        {/* Unified Liquid Glass Distortion Filter (#glass-distortion) */}
+        <filter id="glass-distortion" x="0%" y="0%" width="100%" height="100%">
+          <feTurbulence
+            type="fractalNoise"
+            baseFrequency={freqStr}
+            numOctaves={glassCfg.noiseOctaves}
+            seed={glassCfg.noiseSeed}
+            result="noise"
+          />
+          <feGaussianBlur
+            in="noise"
+            stdDeviation={glassCfg.noiseSmoothness}
+            result="blurred"
+          />
           <feDisplacementMap
             in="SourceGraphic"
-            in2="noise"
-            scale={0}
+            in2="blurred"
+            scale={glassCfg.distortionScale}
             xChannelSelector="R"
             yChannelSelector="G"
-            result="displaced"
           />
-          <feSpecularLighting
-            in="displaced"
-            surfaceScale="2.5"
-            specularConstant="0.9"
-            specularExponent="20"
-            lightingColor="#ffffff"
-            result="specLight"
-          >
-            <fePointLight ref={lightRef} x="300" y="300" z="90" />
-          </feSpecularLighting>
-          <feComposite in="displaced" in2="specLight" operator="arithmetic" k1="0" k2="1" k3="0.2" k4="0" />
         </filter>
 
-        {/* Glasispect UI 2: Glass Strong Curved-Lens Optical Refraction & Specular Caustics Filter */}
+        {/* Secondary Specular Caustics Refraction Filter */}
         <filter id="glasispect2-lens-refract" x="-15%" y="-15%" width="130%" height="130%" colorInterpolationFilters="sRGB">
-          <feTurbulence type="fractalNoise" baseFrequency="0.0072 0.0095" numOctaves={2} seed={7} result="lensNoise" />
-          <feGaussianBlur in="lensNoise" stdDeviation="2.8" result="smoothLens" />
+          <feTurbulence
+            type="fractalNoise"
+            baseFrequency={freqStr}
+            numOctaves={glassCfg.noiseOctaves}
+            seed={glassCfg.noiseSeed}
+            result="lensNoise"
+          />
+          <feGaussianBlur in="lensNoise" stdDeviation={glassCfg.noiseSmoothness} result="smoothLens" />
           <feDisplacementMap
             in="SourceGraphic"
             in2="smoothLens"
-            scale={16}
+            scale={Math.round(glassCfg.distortionScale * 0.45)}
             xChannelSelector="R"
             yChannelSelector="G"
             result="refracted"

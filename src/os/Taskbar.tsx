@@ -4,7 +4,7 @@ import { ClipboardCopy } from 'lucide-react';
 import { useOS } from './OSContext';
 import { TASKBAR_APPS, AppId, getLocalizedAppTitle } from './types';
 import { Icon } from './Icon';
-import { StartMenu } from './StartMenu';
+import { StartMenu, StartMenuAnchor } from './StartMenu';
 import { AIAssistant } from './AIAssistant';
 import { AppLogo } from './AppLogo';
 import { requestAIChat } from './aiClient';
@@ -135,7 +135,7 @@ export function Taskbar(_props?: TaskbarProps) {
   const startBtnRef = useRef<HTMLButtonElement>(null);
   const searchContainerRef = useRef<HTMLDivElement>(null);
   const searchDropdownRef = useRef<HTMLDivElement>(null);
-  const [startPos, setStartPos] = useState<{ x: number; width: number } | null>(null);
+  const [startPos, setStartPos] = useState<StartMenuAnchor | null>(null);
 
   // Live Music State for Quick Controls
   const [musicState, setMusicState] = useState<MusicPlayerState | null>(() => getMusicState());
@@ -203,7 +203,18 @@ export function Taskbar(_props?: TaskbarProps) {
     const target = btnEl ?? startBtnRef.current;
     if (target) {
       const rect = target.getBoundingClientRect();
-      setStartPos({ x: rect.left, width: rect.width });
+      if (rect.width > 0 || rect.height > 0) {
+        setStartPos({
+          x: rect.left,
+          y: rect.top,
+          width: rect.width,
+          height: rect.height,
+          top: rect.top,
+          bottom: rect.bottom,
+          left: rect.left,
+          right: rect.right,
+        });
+      }
     }
   }, []);
 
@@ -264,7 +275,12 @@ export function Taskbar(_props?: TaskbarProps) {
   }, [searchQuery, language]);
 
   const handleStartClick = (btnEl?: HTMLButtonElement | React.MouseEvent<HTMLButtonElement> | null) => {
-    const el = btnEl instanceof HTMLButtonElement ? btnEl : undefined;
+    const el =
+      btnEl instanceof HTMLButtonElement
+        ? btnEl
+        : btnEl && 'currentTarget' in btnEl && btnEl.currentTarget instanceof HTMLButtonElement
+        ? btnEl.currentTarget
+        : undefined;
     updateStartPos(el);
     setSearchFocused(false);
     setTrayOpen(false);
@@ -1241,10 +1257,8 @@ export function Taskbar(_props?: TaskbarProps) {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 8, scale: 0.98 }}
             transition={{ duration: 0.14 }}
-            className={`fixed bottom-14 left-3 z-[5200] w-64 rounded-xl backdrop-blur-2xl border p-2 overflow-hidden shadow-2xl ${
-              isLight
-                ? 'bg-white/95 border-slate-900/12 text-slate-900'
-                : 'bg-slate-900/90 border-white/15 text-white'
+            className={`liquid-glass-menu fixed bottom-14 left-3 z-[5200] w-64 p-2 overflow-hidden ${
+              isLight ? 'text-slate-900' : 'text-white'
             }`}
           >
             <div className="px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider opacity-45">
@@ -1293,10 +1307,8 @@ export function Taskbar(_props?: TaskbarProps) {
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 14, scale: 0.96 }}
               transition={{ type: 'spring', stiffness: 420, damping: 30 }}
-              className={`fixed bottom-14 right-3 z-[5200] w-[360px] sm:w-[390px] max-w-[calc(100vw-24px)] rounded-3xl p-4 backdrop-blur-3xl border shadow-[0_24px_80px_rgba(0,0,0,0.65)] space-y-3.5 select-none ${
-                isLight
-                  ? 'bg-white/95 border-slate-900/15 text-slate-900'
-                  : 'bg-slate-950/92 border-white/15 text-white'
+              className={`liquid-glass-menu fixed bottom-14 right-3 z-[5200] w-[360px] sm:w-[390px] max-w-[calc(100vw-24px)] p-4 space-y-3.5 select-none ${
+                isLight ? 'text-slate-900' : 'text-white'
               }`}
             >
               {/* Top Header */}
@@ -1703,7 +1715,9 @@ export function Taskbar(_props?: TaskbarProps) {
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 16, scale: 0.95 }}
               transition={{ type: 'spring', damping: 25, stiffness: 300 }}
-              className="fixed right-3 bottom-14 z-[5300] w-80 p-4 rounded-3xl bg-slate-900/90 backdrop-blur-2xl shadow-[0_24px_64px_rgba(0,0,0,0.6)] text-white select-none flex flex-col gap-3"
+              className={`liquid-glass-menu fixed right-3 bottom-14 z-[5300] w-80 p-4 select-none flex flex-col gap-3 ${
+                isLight ? 'text-slate-900' : 'text-white'
+              }`}
             >
               <div className="flex items-center justify-between pb-2">
                 <div className="text-sm font-bold flex items-center gap-2">

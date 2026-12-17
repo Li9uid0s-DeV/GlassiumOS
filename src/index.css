@@ -1695,201 +1695,216 @@ input[type='range'].glass-slider::-moz-range-thumb {
 }
 
 /* ============================================================
-   GLASISPECT UI 2: GLASS (High-Transparency Fluid Optical Glass)
-   - Curved-lens optical refraction & dynamic chromatic dispersion prism rim
-   - Live pointer-tracked caustic sheen & Glass Lens see-through aperture
-   - Shared CSS variables across all apps, dock, inputs & buttons
+   GLASISPECT UI 2: GLASS (True SVG #glass-distortion Liquid Glass)
+   - Dedicated ::before tint & inner highlight layer + ::after backdrop-filter & url(#glass-distortion)
+   - Fully customizable distortion scale, turbulence frequency, smoothness, blur, tint, glows & radius
+   - Compatible with chromatic prism edge dispersion & Glass Lens optical aperture
    ============================================================ */
 [data-ui-style='glasispect2-glass'] {
-  --theme-radius: 24px;
-  --os-radius: 24px;
-  --os-glass-blur: calc(22px + var(--glass2-refract-scale, 14) * 1.1px);
-  --os-glass-bg: rgba(12, 20, 38, 0.34);
-  --os-glass-border: rgba(255, 255, 255, 0.36);
-  --os-btn-bg: rgba(255, 255, 255, 0.11);
-  --os-btn-hover: rgba(255, 255, 255, 0.22);
+  --theme-radius: var(--glass2-radius, 28px);
+  --os-radius: var(--glass2-radius, 28px);
+  --os-glass-blur: var(--glass2-blur, 2px);
+  --os-glass-bg: rgba(var(--glass2-tint-rgb, 255, 255, 255), var(--glass2-tint-opacity, 0.10));
+  --os-glass-border: rgba(255, 255, 255, 0.28);
+  --os-surface: rgba(10, 16, 30, calc(0.16 + var(--glass2-tint-opacity, 0.10) * 0.72));
+  --os-surface-elevated: rgba(15, 23, 42, calc(0.24 + var(--glass2-tint-opacity, 0.10) * 0.65));
+  --os-surface-panel: rgba(255, 255, 255, 0.08);
+  --os-surface-hover: rgba(255, 255, 255, 0.16);
+  --os-titlebar: rgba(10, 16, 30, calc(0.14 + var(--glass2-tint-opacity, 0.10) * 0.55));
+  --os-btn-bg: rgba(255, 255, 255, 0.10);
+  --os-btn-hover: rgba(255, 255, 255, 0.20);
   --os-input-bg: rgba(255, 255, 255, 0.08);
-  --os-sidebar-bg: rgba(10, 18, 34, 0.30);
+  --os-sidebar-bg: rgba(10, 18, 34, 0.20);
 }
 
 [data-theme='light'][data-ui-style='glasispect2-glass'] {
-  --os-glass-bg: rgba(255, 255, 255, 0.48);
-  --os-glass-border: rgba(255, 255, 255, 0.88);
-  --os-btn-bg: rgba(255, 255, 255, 0.56);
-  --os-btn-hover: rgba(255, 255, 255, 0.82);
-  --os-input-bg: rgba(255, 255, 255, 0.58);
-  --os-sidebar-bg: rgba(255, 255, 255, 0.42);
+  --os-glass-bg: rgba(var(--glass2-tint-rgb, 255, 255, 255), calc(0.24 + var(--glass2-tint-opacity, 0.10)));
+  --os-glass-border: rgba(255, 255, 255, 0.78);
+  --os-surface: rgba(255, 255, 255, calc(0.26 + var(--glass2-tint-opacity, 0.10) * 0.7));
+  --os-surface-elevated: rgba(255, 255, 255, calc(0.38 + var(--glass2-tint-opacity, 0.10) * 0.55));
+  --os-surface-panel: rgba(255, 255, 255, 0.34);
+  --os-surface-hover: rgba(255, 255, 255, 0.54);
+  --os-titlebar: rgba(255, 255, 255, 0.26);
+  --os-btn-bg: rgba(255, 255, 255, 0.42);
+  --os-btn-hover: rgba(255, 255, 255, 0.68);
+  --os-input-bg: rgba(255, 255, 255, 0.44);
+  --os-sidebar-bg: rgba(255, 255, 255, 0.28);
 }
 
+/* Core Liquid Glass Surface (Windows, Cards, Floating Dock, Widgets) */
 [data-ui-style='glasispect2-glass'] .liquid-glass-window,
-[data-ui-style='glasispect2-glass'] .liquid-glass-card {
-  background:
-    radial-gradient(
-      620px circle at var(--lens-x, 22%) var(--lens-y, 12%),
-      rgba(255, 255, 255, 0.22) 0%,
-      rgba(56, 189, 248, 0.09) 34%,
-      transparent 68%
-    ),
-    linear-gradient(
-      148deg,
-      rgba(255, 255, 255, 0.19) 0%,
-      rgba(15, 23, 42, 0.34) 44%,
-      rgba(56, 189, 248, 0.11) 78%,
-      rgba(244, 114, 182, 0.09) 100%
-    ) !important;
-  backdrop-filter:
-    blur(calc(22px + var(--glass2-refract-scale, 16) * 1.25px))
-    saturate(calc(205% + var(--glass2-refract-scale, 16) * 5%))
-    contrast(1.10)
-    brightness(1.09) !important;
-  -webkit-backdrop-filter:
-    blur(calc(22px + var(--glass2-refract-scale, 16) * 1.25px))
-    saturate(calc(205% + var(--glass2-refract-scale, 16) * 5%))
-    contrast(1.10)
-    brightness(1.09) !important;
-  border-radius: 24px !important;
-  border: 1px solid rgba(255, 255, 255, 0.44) !important;
+[data-ui-style='glasispect2-glass'] .liquid-glass-card,
+[data-ui-style='glasispect2-glass'] .glass2-liquid-surface,
+.liquid-glass-preview-card {
+  position: relative;
+  isolation: isolate;
+  background: transparent !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border-radius: var(--glass2-radius, 28px) !important;
+  border: 1px solid rgba(255, 255, 255, calc(0.22 + var(--glass2-inner-opacity, 0.70) * 0.26)) !important;
   box-shadow:
-    0 34px 90px rgba(2, 6, 23, 0.58),
-    -2.2px 0 0 rgba(56, 189, 248, calc(0.68 * var(--glass2-prism-opacity, 0.85))),
-    2.2px 0 0 rgba(244, 114, 182, calc(0.62 * var(--glass2-prism-opacity, 0.85))),
-    0 -1.5px 0 rgba(255, 255, 255, 0.82),
-    0 1.5px 0 rgba(129, 140, 248, calc(0.54 * var(--glass2-prism-opacity, 0.85))),
-    inset 0 2px 1.5px rgba(255, 255, 255, 0.84),
-    inset 0 -2px 2px rgba(56, 189, 248, calc(0.42 * var(--glass2-prism-opacity, 0.85))),
-    inset 2px 0 1.5px rgba(186, 230, 253, 0.34),
-    inset -2px 0 1.5px rgba(251, 207, 232, calc(0.32 * var(--glass2-prism-opacity, 0.85))) !important;
-  transition: box-shadow 0.25s cubic-bezier(0.22, 1, 0.36, 1), backdrop-filter 0.25s ease;
+    0px 0px 21px -8px rgba(255, 255, 255, var(--glass2-outer-opacity, 0.32)),
+    0 24px 64px rgba(2, 6, 23, 0.42),
+    -1.8px 0 0 rgba(56, 189, 248, calc(0.58 * var(--glass2-prism-opacity, 0.80))),
+    1.8px 0 0 rgba(244, 114, 182, calc(0.52 * var(--glass2-prism-opacity, 0.80))) !important;
+  transition: box-shadow 0.22s cubic-bezier(0.22, 1, 0.36, 1), border-radius 0.2s ease;
 }
 
-/* Prismatic dispersion ring along the outer beveled edge of Glass 2 windows */
-[data-ui-style='glasispect2-glass'] .liquid-glass-window::before {
+[data-ui-style='glasispect2-glass'] .liquid-glass-window.\!rounded-none {
+  border-radius: 0px !important;
+}
+
+[data-ui-style='glasispect2-glass'] .liquid-glass-window {
+  position: fixed;
+}
+
+/* Layer 1 (::before): Tint & Inner Highlight Shadow */
+[data-ui-style='glasispect2-glass'] .liquid-glass-window::before,
+[data-ui-style='glasispect2-glass'] .liquid-glass-card::before,
+[data-ui-style='glasispect2-glass'] .glass2-liquid-surface::before,
+.liquid-glass-preview-card::before {
   content: '';
   position: absolute;
   inset: 0;
+  z-index: 0;
   border-radius: inherit;
-  padding: 1.75px;
-  pointer-events: none;
-  z-index: 41;
-  opacity: var(--glass2-prism-opacity, 0.85);
-  background: conic-gradient(
-    from var(--lens-angle, 135deg),
-    rgba(255, 255, 255, 0.98) 0deg,
-    rgba(56, 189, 248, 0.94) 58deg,
-    rgba(129, 140, 248, 0.72) 132deg,
-    rgba(244, 114, 182, 0.92) 208deg,
-    rgba(251, 191, 36, 0.62) 275deg,
-    rgba(255, 255, 255, 0.98) 360deg
+  box-shadow:
+    inset 0 0 14px -4px rgba(255, 255, 255, var(--glass2-inner-opacity, 0.70)),
+    inset 0 1.5px 2px rgba(255, 255, 255, calc(var(--glass2-inner-opacity, 0.70) * 0.85)),
+    inset 0 -1.5px 2px rgba(56, 189, 248, calc(0.32 * var(--glass2-prism-opacity, 0.80)));
+  background-color: rgba(
+    var(--glass2-tint-rgb, 255, 255, 255),
+    var(--glass2-tint-opacity, 0.10)
   );
-  -webkit-mask:
-    linear-gradient(#fff 0 0) content-box,
-    linear-gradient(#fff 0 0);
-  -webkit-mask-composite: xor;
-  mask:
-    linear-gradient(#fff 0 0) content-box,
-    linear-gradient(#fff 0 0);
-  mask-composite: exclude;
+  pointer-events: none;
+}
+
+/* Layer 2 (::after): Real-Time SVG #glass-distortion + Backdrop Blur Layer */
+[data-ui-style='glasispect2-glass'] .liquid-glass-window::after,
+[data-ui-style='glasispect2-glass'] .liquid-glass-card::after,
+[data-ui-style='glasispect2-glass'] .glass2-liquid-surface::after,
+.liquid-glass-preview-card::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  backdrop-filter: blur(var(--glass2-blur, 2px)) saturate(135%);
+  -webkit-backdrop-filter: blur(var(--glass2-blur, 2px)) saturate(135%);
+  filter: url(#glass-distortion);
+  -webkit-filter: url(#glass-distortion);
+  isolation: isolate;
+  pointer-events: none;
+}
+
+/* Ensure crisp text legibility on distorted Liquid Glass surfaces */
+[data-ui-style='glasispect2-glass'] .liquid-glass-window > *,
+[data-ui-style='glasispect2-glass'] .liquid-glass-card > *,
+[data-ui-style='glasispect2-glass'] .glass2-liquid-surface > * {
+  position: relative;
+  z-index: 2;
+}
+
+[data-theme='dark'][data-ui-style='glasispect2-glass'] .liquid-glass-window {
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
 }
 
 [data-theme='light'][data-ui-style='glasispect2-glass'] .liquid-glass-window,
-[data-theme='light'][data-ui-style='glasispect2-glass'] .liquid-glass-card {
-  background:
-    radial-gradient(
-      620px circle at var(--lens-x, 22%) var(--lens-y, 12%),
-      rgba(255, 255, 255, 0.86) 0%,
-      rgba(186, 230, 253, 0.32) 38%,
-      transparent 70%
-    ),
-    linear-gradient(
-      148deg,
-      rgba(255, 255, 255, 0.72) 0%,
-      rgba(241, 245, 249, 0.46) 50%,
-      rgba(186, 230, 253, 0.32) 82%,
-      rgba(251, 207, 232, 0.24) 100%
-    ) !important;
-  border: 1px solid rgba(255, 255, 255, 0.88) !important;
+[data-theme='light'][data-ui-style='glasispect2-glass'] .liquid-glass-card,
+[data-theme='light'][data-ui-style='glasispect2-glass'] .glass2-liquid-surface {
+  border: 1px solid rgba(255, 255, 255, 0.85) !important;
   box-shadow:
-    0 28px 68px rgba(15, 23, 42, 0.16),
-    -1.75px 0 0 rgba(56, 189, 248, calc(0.55 * var(--glass2-prism-opacity, 0.85))),
-    1.75px 0 0 rgba(244, 114, 182, calc(0.48 * var(--glass2-prism-opacity, 0.85))),
-    inset 0 2px 1px rgba(255, 255, 255, 0.98),
-    inset 0 -1.5px 1px rgba(56, 189, 248, 0.32) !important;
+    0px 0px 21px -6px rgba(255, 255, 255, calc(var(--glass2-outer-opacity, 0.32) * 1.4)),
+    0 20px 52px rgba(15, 23, 42, 0.14),
+    -1.6px 0 0 rgba(56, 189, 248, calc(0.48 * var(--glass2-prism-opacity, 0.80))),
+    1.6px 0 0 rgba(244, 114, 182, calc(0.42 * var(--glass2-prism-opacity, 0.80))) !important;
 }
 
+[data-theme='light'][data-ui-style='glasispect2-glass'] .liquid-glass-window::before,
+[data-theme='light'][data-ui-style='glasispect2-glass'] .liquid-glass-card::before,
+[data-theme='light'][data-ui-style='glasispect2-glass'] .glass2-liquid-surface::before {
+  background-color: rgba(
+    var(--glass2-tint-rgb, 255, 255, 255),
+    calc(0.22 + var(--glass2-tint-opacity, 0.10))
+  );
+}
+
+/* Taskbar & Dock Liquid Glass Surface */
 [data-ui-style='glasispect2-glass'] .liquid-glass-taskbar {
-  background: linear-gradient(
-    180deg,
-    rgba(255, 255, 255, 0.17) 0%,
-    rgba(15, 23, 42, 0.40) 58%,
-    rgba(56, 189, 248, 0.12) 100%
-  ) !important;
-  backdrop-filter:
-    blur(calc(26px + var(--glass2-refract-scale, 14) * 1.1px))
-    saturate(250%)
-    contrast(1.06) !important;
-  -webkit-backdrop-filter:
-    blur(calc(26px + var(--glass2-refract-scale, 14) * 1.1px))
-    saturate(250%)
-    contrast(1.06) !important;
-  border: 1px solid rgba(255, 255, 255, 0.38) !important;
+  isolation: isolate;
+  background: transparent !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border: 1px solid rgba(255, 255, 255, 0.34) !important;
   box-shadow:
-    0 16px 48px rgba(2, 6, 23, 0.52),
-    -1.5px 0 0 rgba(56, 189, 248, calc(0.52 * var(--glass2-prism-opacity, 0.85))),
-    1.5px 0 0 rgba(244, 114, 182, calc(0.48 * var(--glass2-prism-opacity, 0.85))),
-    inset 0 1.5px 1px rgba(255, 255, 255, 0.72),
-    inset 0 -1px 1px rgba(56, 189, 248, 0.30) !important;
+    0px 0px 21px -8px rgba(255, 255, 255, var(--glass2-outer-opacity, 0.32)),
+    0 16px 46px rgba(2, 6, 23, 0.44),
+    -1.5px 0 0 rgba(56, 189, 248, calc(0.50 * var(--glass2-prism-opacity, 0.80))),
+    1.5px 0 0 rgba(244, 114, 182, calc(0.44 * var(--glass2-prism-opacity, 0.80))) !important;
 }
 
-[data-theme='light'][data-ui-style='glasispect2-glass'] .liquid-glass-taskbar {
-  background: linear-gradient(
-    180deg,
-    rgba(255, 255, 255, 0.78) 0%,
-    rgba(241, 245, 249, 0.58) 65%,
-    rgba(224, 242, 254, 0.52) 100%
-  ) !important;
-  border: 1px solid rgba(255, 255, 255, 0.92) !important;
-  box-shadow:
-    0 16px 40px rgba(15, 23, 42, 0.16),
-    -1.5px 0 0 rgba(56, 189, 248, calc(0.52 * var(--glass2-prism-opacity, 0.85))),
-    1.5px 0 0 rgba(244, 114, 182, calc(0.42 * var(--glass2-prism-opacity, 0.85))),
-    inset 0 1.5px 1px rgba(255, 255, 255, 0.98) !important;
-}
-
-[data-ui-style='glasispect2-glass'] .os-glass-btn {
-  background: linear-gradient(
-    155deg,
-    rgba(255, 255, 255, 0.19) 0%,
-    rgba(255, 255, 255, 0.08) 100%
+[data-ui-style='glasispect2-glass'] .liquid-glass-taskbar::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 12px -4px rgba(255, 255, 255, var(--glass2-inner-opacity, 0.70));
+  background-color: rgba(
+    var(--glass2-tint-rgb, 255, 255, 255),
+    var(--glass2-tint-opacity, 0.10)
   );
-  border: 1px solid rgba(255, 255, 255, 0.32);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.52),
-    -1px 0 0 rgba(56, 189, 248, 0.25),
-    1px 0 0 rgba(244, 114, 182, 0.22);
+  pointer-events: none;
 }
 
-[data-ui-style='glasispect2-glass'] .os-glass-btn:hover {
-  background: linear-gradient(
-    155deg,
-    rgba(255, 255, 255, 0.29) 0%,
-    rgba(56, 189, 248, 0.16) 100%
-  );
-  border-color: rgba(255, 255, 255, 0.55);
+[data-ui-style='glasispect2-glass'] .liquid-glass-taskbar::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  backdrop-filter: blur(var(--glass2-blur, 2px)) saturate(140%);
+  -webkit-backdrop-filter: blur(var(--glass2-blur, 2px)) saturate(140%);
+  filter: url(#glass-distortion);
+  -webkit-filter: url(#glass-distortion);
+  isolation: isolate;
+  pointer-events: none;
+}
+
+/* Translucent Glass Buttons matching Liquid Glass Card style */
+[data-ui-style='glasispect2-glass'] .os-glass-btn,
+.liquid-glass-btn {
+  background: rgba(255, 255, 255, 0.10);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   box-shadow:
-    0 0 18px rgba(56, 189, 248, 0.28),
-    inset 0 1px 0 rgba(255, 255, 255, 0.78);
+    0 4px 6px rgba(0, 0, 0, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  transition: all 0.2s ease;
+}
+
+[data-ui-style='glasispect2-glass'] .os-glass-btn:hover,
+.liquid-glass-btn:hover {
+  background: rgba(255, 255, 255, 0.20);
+  border-color: rgba(255, 255, 255, 0.44);
+  box-shadow:
+    0 6px 14px rgba(0, 0, 0, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.72);
 }
 
 /* Glass Lens Optical See-Through Mode (Hold Alt or Toggle Lens Button) */
+.liquid-glass-window.glass-lens-active::before {
+  background-color: rgba(255, 255, 255, 0.02) !important;
+}
+
+.liquid-glass-window.glass-lens-active::after {
+  backdrop-filter: blur(0px) saturate(145%) !important;
+  -webkit-backdrop-filter: blur(0px) saturate(145%) !important;
+}
+
 .liquid-glass-window.glass-lens-active {
-  background: radial-gradient(
-    240px circle at var(--lens-x, 50%) var(--lens-y, 50%),
-    rgba(255, 255, 255, 0.06) 0%,
-    rgba(56, 189, 248, 0.08) 46%,
-    rgba(15, 23, 42, 0.22) 100%
-  ) !important;
-  backdrop-filter: blur(2.5px) saturate(155%) brightness(1.06) !important;
-  -webkit-backdrop-filter: blur(2.5px) saturate(155%) brightness(1.06) !important;
   box-shadow:
     0 0 0 2px rgba(125, 211, 252, 0.85),
     -3.5px 0 18px rgba(56, 189, 248, 0.55),
@@ -1899,7 +1914,7 @@ input[type='range'].glass-slider::-moz-range-thumb {
 }
 
 .liquid-glass-window.glass-lens-active > .glass-lens-body {
-  opacity: 0.16;
+  opacity: 0.14;
   filter: saturate(0.8);
   transition: opacity 0.22s cubic-bezier(0.22, 1, 0.36, 1), filter 0.22s ease;
 }
@@ -2037,6 +2052,95 @@ input[type='range'].glass-slider::-moz-range-thumb {
   animation: dockGradientFlow 4.5s ease infinite;
 }
 
+/* ============================================================
+   UNIFIED LIQUID GLASS MENU SURFACE (Start Menu & All OS Menus)
+   Exact 3-layer SVG #glass-distortion Liquid Glass specification
+   ============================================================ */
+.liquid-glass-menu {
+  border-radius: 28px;
+  isolation: isolate;
+  background: transparent !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border: 1px solid rgba(255, 255, 255, 0.16) !important;
+  box-shadow:
+    0px 0px 21px -8px rgba(255, 255, 255, 0.3),
+    0 20px 54px rgba(0, 0, 0, 0.32) !important;
+  color: #ffffff;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+}
 
+.liquid-glass-menu::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0px -9px rgba(255, 255, 255, 0.7);
+  background-color: rgba(35, 35, 35, 0);
+  pointer-events: none;
+}
 
+.liquid-glass-menu::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  filter: url(#glass-distortion);
+  -webkit-filter: url(#glass-distortion);
+  isolation: isolate;
+  pointer-events: none;
+}
 
+.liquid-glass-menu > * {
+  position: relative;
+  z-index: 10;
+}
+
+[data-theme='light'] .liquid-glass-menu {
+  color: #0f172a;
+  text-shadow: 0 1px 2px rgba(255, 255, 255, 0.45);
+  border: 1px solid rgba(255, 255, 255, 0.45) !important;
+  box-shadow:
+    0px 0px 21px -8px rgba(255, 255, 255, 0.55),
+    0 18px 46px rgba(15, 23, 42, 0.14) !important;
+}
+
+[data-theme='light'] .liquid-glass-menu::before {
+  background-color: rgba(255, 255, 255, 0.18);
+  box-shadow: inset 0 0 0px -9px rgba(255, 255, 255, 0.85);
+}
+
+.liquid-glass-menu-btn {
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: inherit;
+  border-radius: 10px;
+  font-weight: 600;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+  transition: all 0.2s ease;
+}
+
+.liquid-glass-menu-btn:hover {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.liquid-glass-menu-btn:focus {
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.4);
+}
+
+[data-theme='light'] .liquid-glass-menu-btn {
+  background: rgba(15, 23, 42, 0.08);
+  border-color: rgba(15, 23, 42, 0.16);
+}
+
+[data-theme='light'] .liquid-glass-menu-btn:hover {
+  background: rgba(15, 23, 42, 0.14);
+}

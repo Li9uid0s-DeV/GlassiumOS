@@ -193,7 +193,7 @@ export function AIAssistant() {
                   animate={{ opacity: 1, x: 0 }}
                   exit={{ opacity: 0, x: 80 }}
                   transition={{ type: 'spring', stiffness: 360, damping: 28 }}
-                  className="liquid-glass-card fixed top-3 right-3 bottom-14 z-[5200] w-84 sm:w-96 max-w-[calc(100vw-24px)] flex flex-col justify-between p-4 shadow-2xl"
+                  className="liquid-glass-menu fixed top-3 right-3 bottom-14 z-[5200] w-84 sm:w-96 max-w-[calc(100vw-24px)] flex flex-col justify-between p-4"
                 >
               {/* Header */}
               <div className="flex items-center justify-between pb-2.5 border-b border-white/10 shrink-0">

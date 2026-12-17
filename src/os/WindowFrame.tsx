@@ -1077,8 +1077,11 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
 
         {/* Window Content Container with Per-Shell Layout Class & Translucent Liquid Glass Surface */}
         <div
-          style={{ backgroundColor: glassLensActive ? 'transparent' : 'var(--os-surface)' }}
-          className={`glass-lens-body window-body-shell-${shellMode} relative flex-1 overflow-hidden transition-all duration-200`}
+          style={{
+            backgroundColor:
+              glassLensActive || isGlasispect2Glass ? 'transparent' : 'var(--os-surface)',
+          }}
+          className={`glass-lens-body window-body-shell-${shellMode} relative z-[2] flex-1 overflow-hidden transition-all duration-200`}
         >
           <WindowAppErrorBoundary
             appId={win.appId}

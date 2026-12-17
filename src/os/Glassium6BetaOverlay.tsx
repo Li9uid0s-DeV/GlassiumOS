@@ -624,8 +624,8 @@ export const Glassium6TaskbarRenderer: React.FC<Glassium6TaskbarRendererProps> =
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 12, scale: 0.96 }}
             style={useGlasispectSurface && glasispectStyle ? glasispectStyle : undefined}
-            className={`fixed bottom-16 left-1/2 -translate-x-1/2 z-[5300] w-80 sm:w-96 rounded-3xl p-3.5 backdrop-blur-3xl border shadow-2xl ${
-              isLight ? 'bg-white/95 border-slate-300 text-slate-900' : 'bg-slate-950/95 border-white/20 text-white'
+            className={`liquid-glass-menu fixed bottom-16 left-1/2 -translate-x-1/2 z-[5300] w-80 sm:w-96 p-3.5 ${
+              isLight ? 'text-slate-900' : 'text-white'
             }`}
           >
             <div className="flex items-center gap-2 pb-2.5 border-b border-current/10">
@@ -675,8 +675,8 @@ export const Glassium6TaskbarRenderer: React.FC<Glassium6TaskbarRendererProps> =
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 14, scale: 0.96 }}
             style={useGlasispectSurface && glasispectStyle ? glasispectStyle : undefined}
-            className={`fixed bottom-16 left-1/2 -translate-x-1/2 z-[5300] w-[360px] sm:w-[420px] max-w-[92vw] rounded-3xl p-4 backdrop-blur-3xl border shadow-2xl space-y-3 ${
-              isLight ? 'bg-white/95 border-slate-300 text-slate-900' : 'bg-slate-950/95 border-white/20 text-white'
+            className={`liquid-glass-menu fixed bottom-16 left-1/2 -translate-x-1/2 z-[5300] w-[360px] sm:w-[420px] max-w-[92vw] p-4 space-y-3 ${
+              isLight ? 'text-slate-900' : 'text-white'
             }`}
           >
             <div className="flex items-center justify-between border-b border-current/10 pb-2.5">
