@@ -11,6 +11,7 @@ import {
   GLASISPECT_MATERIALS,
   Glassium6BetaConfig,
   buildGlasispectSurfaceStyle,
+  isGemstoneMaterial,
   materialAcousticSynth,
   saveGlassium6BetaConfig,
 } from './glasispectMaterialEngine';
@@ -284,6 +285,7 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
   // Ctrl + Drag to relocate Dock / Taskbar to Side Dock (Left / Right) or Top / Bottom
   const [ctrlDragTarget, setCtrlDragTarget] = useState<TaskbarEdgePosition | null>(null);
   const ctrlDragActiveRef = useRef(false);
+  const pointerReorderSuppressClickRef = useRef(false);
 
   const [edgeHovered, setEdgeHovered] = useState(false);
   const [barHovered, setBarHovered] = useState(false);
@@ -595,12 +597,27 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
 
   // Surface styling per flagship UI model
   const activeMaterial = GLASISPECT_MATERIALS[betaCfg.activeMaterial] || GLASISPECT_MATERIALS.ruby;
+  const isActiveGemstone = isMaterial2 && isGemstoneMaterial(activeMaterial.id);
   const barSurfaceStyle: React.CSSProperties = useMemo(() => {
     if (isMaterial2) {
+      const refW = isVertical ? 60 : 620;
+      const refH = isVertical ? 480 : 58;
+      const localX = Math.round((barMouse.x / 100) * refW);
+      const localY = Math.round((barMouse.y / 100) * refH);
       return {
-        ...buildGlasispectSurfaceStyle(betaCfg.activeMaterial, isLight, betaCfg.diffuseLightIntensity),
-        backdropFilter: 'blur(24px) saturate(165%)',
-        WebkitBackdropFilter: 'blur(24px) saturate(165%)',
+        ...buildGlasispectSurfaceStyle(
+          activeMaterial,
+          localX,
+          localY,
+          betaCfg.diffuseLightIntensity,
+          isLight
+        ),
+        backdropFilter: isActiveGemstone
+          ? 'blur(26px) saturate(195%) contrast(1.06)'
+          : 'blur(22px) saturate(155%)',
+        WebkitBackdropFilter: isActiveGemstone
+          ? 'blur(26px) saturate(195%) contrast(1.06)'
+          : 'blur(22px) saturate(155%)',
       };
     }
     if (isGlass2) {
@@ -619,7 +636,16 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
         ? '0 14px 36px rgba(15,23,42,0.12), inset 0 1px 0 rgba(255,255,255,0.9)'
         : '0 16px 42px rgba(0,0,0,0.52), inset 0 1px 0 rgba(255,255,255,0.16)',
     };
-  }, [isMaterial2, isGlass2, isLight, betaCfg.activeMaterial, betaCfg.diffuseLightIntensity, barMouse]);
+  }, [
+    isMaterial2,
+    isGlass2,
+    isLight,
+    isVertical,
+    isActiveGemstone,
+    activeMaterial,
+    betaCfg.diffuseLightIntensity,
+    barMouse,
+  ]);
 
   // Positioning & hide-slide animation offsets per edge (auto-expands to max viewport width/height, then scrolls)
   const containerPosClass = useMemo(() => {
@@ -682,40 +708,74 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
     const isHovered = hoveredAppId === appId;
     const isDropTarget = dragOverAppId === appId && draggedAppId !== appId;
 
+    const handleTilePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+      if (!isPinned || isInstalled || e.ctrlKey || e.button !== 0 || ctrlDragTarget) return;
+      const pointerId = e.pointerId;
+      const startX = e.clientX;
+      const startY = e.clientY;
+      let dragging = false;
+      let targetAppId: AppId | null = null;
+
+      const cleanup = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onCancel);
+      };
+
+      const onMove = (ev: PointerEvent) => {
+        if (ev.pointerId !== pointerId) return;
+        const dist = Math.hypot(ev.clientX - startX, ev.clientY - startY);
+        if (!dragging && dist >= 12) {
+          dragging = true;
+          pointerReorderSuppressClickRef.current = true;
+          setDraggedAppId(appId as AppId);
+        }
+        if (dragging) {
+          const el = document.elementFromPoint(ev.clientX, ev.clientY);
+          const tile = el?.closest('[data-dock-pinned-app-id]') as HTMLElement | null;
+          const hoveredId = tile?.getAttribute('data-dock-pinned-app-id') as AppId | null;
+          targetAppId = hoveredId && hoveredId !== appId ? hoveredId : null;
+          setDragOverAppId(targetAppId);
+        }
+      };
+
+      const onUp = (ev: PointerEvent) => {
+        if (ev.pointerId !== pointerId) return;
+        cleanup();
+        if (dragging) {
+          if (targetAppId && targetAppId !== appId) {
+            reorderPinnedApps(appId as AppId, targetAppId);
+          }
+          setDraggedAppId(null);
+          setDragOverAppId(null);
+          window.setTimeout(() => {
+            pointerReorderSuppressClickRef.current = false;
+          }, 120);
+        }
+      };
+
+      const onCancel = (ev: PointerEvent) => {
+        if (ev.pointerId !== pointerId) return;
+        cleanup();
+        if (dragging) {
+          setDraggedAppId(null);
+          setDragOverAppId(null);
+          window.setTimeout(() => {
+            pointerReorderSuppressClickRef.current = false;
+          }, 120);
+        }
+      };
+
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onCancel);
+    };
+
     return (
       <div
         key={`${isInstalled ? 'inst-' : ''}${appId}`}
-        draggable={isPinned && !isInstalled && !ctrlDragTarget}
-        onDragStart={(e) => {
-          if (!isPinned || isInstalled || e.ctrlKey) {
-            e.preventDefault();
-            return;
-          }
-          setDraggedAppId(appId as AppId);
-          e.dataTransfer.effectAllowed = 'move';
-          e.dataTransfer.setData('text/plain', appId);
-        }}
-        onDragOver={(e) => {
-          if (!isPinned || isInstalled || !draggedAppId) return;
-          e.preventDefault();
-          e.dataTransfer.dropEffect = 'move';
-          if (dragOverAppId !== appId) setDragOverAppId(appId as AppId);
-        }}
-        onDragLeave={() => {
-          if (dragOverAppId === appId) setDragOverAppId(null);
-        }}
-        onDrop={(e) => {
-          e.preventDefault();
-          if (draggedAppId && isPinned && !isInstalled) {
-            reorderPinnedApps(draggedAppId, appId as AppId);
-          }
-          setDraggedAppId(null);
-          setDragOverAppId(null);
-        }}
-        onDragEnd={() => {
-          setDraggedAppId(null);
-          setDragOverAppId(null);
-        }}
+        data-dock-pinned-app-id={isPinned && !isInstalled ? appId : undefined}
+        onPointerDown={handleTilePointerDown}
         onContextMenu={(e) => {
           if (isInstalled) return;
           e.preventDefault();
@@ -743,8 +803,9 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
       >
         <button
           type="button"
+          draggable={false}
           onClick={(e) => {
-            if (e.ctrlKey) return;
+            if (e.ctrlKey || pointerReorderSuppressClickRef.current) return;
             playTactileClick();
             if (isInstalled) onInstalledAppClick(appId);
             else onAppClick(appId as AppId);
@@ -1324,7 +1385,7 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
             setHoveredAppId(null);
           }}
           onMouseMove={(e) => {
-            if (!isGlass2 || !barRef.current) return;
+            if ((!isGlass2 && !isMaterial2) || !barRef.current) return;
             const rect = barRef.current.getBoundingClientRect();
             setBarMouse({
               x: ((e.clientX - rect.left) / Math.max(1, rect.width)) * 100,
@@ -1352,6 +1413,57 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
                 }`
           } ${isLight ? 'text-slate-900' : 'text-white'}`}
         >
+          {/* Gemstone Internal Total Reflection (TIR) + Spectral Prism Fire & 4-Point Starburst */}
+          {isActiveGemstone && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 overflow-hidden"
+              style={{ borderRadius: effectiveFloating ? 22 : 0 }}
+            >
+              {/* Subtle SVG #gem-refraction backdrop depth */}
+              <div
+                className="absolute inset-0 opacity-45"
+                style={{
+                  backdropFilter: 'blur(6px)',
+                  WebkitBackdropFilter: 'blur(6px)',
+                  filter: 'url(#gem-refraction)',
+                  WebkitFilter: 'url(#gem-refraction)',
+                }}
+              />
+              {/* Cursor-tracked spectral caustic ribbon */}
+              <div
+                className="absolute inset-0 transition-opacity duration-300"
+                style={{
+                  opacity: barHovered ? 0.92 : 0.42,
+                  background:
+                    activeMaterial.id === 'diamond'
+                      ? `radial-gradient(circle 120px at ${barMouse.x}% ${barMouse.y}%, rgba(255,255,255,0.68), rgba(125,211,252,0.28) 28%, rgba(244,114,182,0.18) 52%, transparent 74%)`
+                      : `radial-gradient(circle 115px at ${barMouse.x}% ${barMouse.y}%, rgba(255,255,255,0.48), rgba(${activeMaterial.secondaryRgb.join(',')},0.32) 32%, rgba(56,189,248,0.14) 56%, transparent 76%)`,
+                  mixBlendMode: 'screen',
+                }}
+              />
+              {/* 4-Point Diamond / Ruby Starburst Glint at Pointer */}
+              {barHovered && (
+                <div
+                  className="absolute -translate-x-1/2 -translate-y-1/2"
+                  style={{
+                    left: `${barMouse.x}%`,
+                    top: `${barMouse.y}%`,
+                    width: activeMaterial.id === 'diamond' ? 46 : 36,
+                    height: activeMaterial.id === 'diamond' ? 46 : 36,
+                    background:
+                      'linear-gradient(90deg, transparent 43%, rgba(255,255,255,0.92) 50%, transparent 57%), linear-gradient(0deg, transparent 43%, rgba(255,255,255,0.92) 50%, transparent 57%)',
+                    filter:
+                      activeMaterial.id === 'diamond'
+                        ? 'drop-shadow(0 0 6px rgba(186,230,253,0.95)) drop-shadow(0 0 10px rgba(244,114,182,0.6))'
+                        : `drop-shadow(0 0 6px rgba(${activeMaterial.secondaryRgb.join(',')},0.9))`,
+                    opacity: Math.min(1, 0.55 + (betaCfg.diffuseLightIntensity / 100) * 0.45),
+                  }}
+                />
+              )}
+            </div>
+          )}
+
           {/* Left / Top Section: Start + Search + TaskView */}
           <div className={`flex items-center gap-1.5 shrink-0 ${isVertical ? 'flex-col' : 'flex-row'}`}>
             <button

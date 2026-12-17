@@ -901,6 +901,7 @@ export type UIStyle =
   | 'glasispect2-glass'
   | 'glasispect2-material'
   | 'glassium'
+  | 'glasispect-genui'
   | 'macos'
   | 'one-ui'
   | 'miui'
@@ -925,35 +926,46 @@ export const UI_STYLES: UIStyleInfo[] = [
   {
     id: 'glasispect2-glass',
     name: 'Glasispect UI 2: Glass',
-    sub: 'Optical Prism & Glass Lens · OS 6',
+    sub: 'Optical Prism & Full Liquid Glass · OS 6',
     category: 'authentic',
     accent: '#38bdf8',
-    badge: 'OS 6 Flagship',
+    badge: 'UI 2: Glass',
     previewGradient: 'linear-gradient(135deg, rgba(56,189,248,0.88), rgba(129,140,248,0.82), rgba(244,114,182,0.72))',
-    description: '高透明流体ガラス、強いレンズ屈折、プリズム色収差光沢、カーソル波紋、およびAltキー透過レンズ（Glass Lens）を搭載した正統進化UI。',
-    descriptionEn: 'Ultra-transparent fluid glass with prism chromatic edges, cursor ripples, and Alt-key Glass Lens see-through optics.',
+    description: '高透明流体ガラスウィンドウ、SVG屈折レンズ、プリズム色収差光沢、およびAltキー透過レンズ（Glass Lens）を搭載した専用ガラスUIモード。',
+    descriptionEn: 'Dedicated refractive Liquid Glass UI mode with translucent optical windows, prism edges, and Alt-key Glass Lens.',
   },
   {
     id: 'glasispect2-material',
     name: 'Glasispect UI 2: Material',
-    sub: 'Ruby · Leather · Brushed Metal · Smart Hide',
+    sub: 'Ruby & Diamond Gems · Leather · Metal · Stone',
     category: 'authentic',
     accent: '#e11d48',
     badge: 'OS 6 Pro',
-    previewGradient: 'linear-gradient(135deg, #4c0519 0%, #be123c 48%, #fb7185 100%)',
-    description: 'ルビー（標準）・レザー・ヘアライン金属・12種マテリアルの実在感ある微細質感、音響合成、上下左右4辺配置、Smart Hideを完全統合したプロ仕様UI。',
-    descriptionEn: 'Flagship Ruby (default), leather, brushed metal & 12 tactile materials with material acoustics, 4-edge placement, and Smart Overlap Hide.',
+    previewGradient: 'linear-gradient(135deg, #4c0519 0%, #be123c 48%, #e0f2fe 100%)',
+    description: 'ルビー＆ダイヤモンド二大宝石の多面体光学屈折をはじめ、本革・ヘアライン金属・彫刻玄武岩など全13種PBR質感、物理音響、4辺配置＆Smart HideをドックとフローティングUI中心に統合。',
+    descriptionEn: 'Dual flagship Ruby & Diamond multi-facet gem optics plus leather, brushed metal, carved stone & 13 PBR surfaces on Dock and floating panels with acoustics, 4-edge placement, and Smart Hide.',
   },
   {
     id: 'glassium',
-    name: 'Glasispect UI',
-    sub: 'Zero Border Line · Classic Liquid Glass',
+    name: 'Glasispect UI（初代）',
+    sub: 'Solid Window + Sidebar Liquid Glass · 1st Gen',
     category: 'authentic',
     accent: '#06b6d4',
-    badge: 'Classic',
-    previewGradient: 'linear-gradient(135deg, rgba(6,182,212,0.8), rgba(99,102,241,0.8))',
-    description: '初代 Glasispect UI。枠線を排したZero Border Lineと洗練された液体ガラス屈折サーフェス。',
-    descriptionEn: 'First-generation Glasispect UI featuring Zero Border Line surfaces and crisp liquid glass refraction.',
+    badge: '1st Gen',
+    previewGradient: 'linear-gradient(135deg, rgba(6,182,212,0.85), rgba(59,130,246,0.8), rgba(15,23,42,0.9))',
+    description: '初代 Glasispect UI。視認性の高いソリッドウィンドウに、サイドバー・左ドック・上中央ピルのみすりガラスを融合した標準UI。',
+    descriptionEn: 'First-generation Glasispect UI combining crisp solid windows with frosted Liquid Glass sidebars, left dock, and top-center pills.',
+  },
+  {
+    id: 'glasispect-genui',
+    name: 'Glasispect UI: Generative',
+    sub: '1st-Gen Solid Base + Live json-render Desktop Canvas',
+    category: 'authentic',
+    accent: '#0ea5e9',
+    badge: 'GenUI',
+    previewGradient: 'linear-gradient(135deg, rgba(14,165,233,0.86), rgba(6,182,212,0.72), rgba(15,23,42,0.92))',
+    description: '初代 Glasispect UI（ソリッドウィンドウ＋すりガラスサイドバー＆左ドック）をベースに、vercel-labs/json-render 駆動の Generative UI キャンバスをデスクトップ直結で統合した専用UIモード。',
+    descriptionEn: 'Built on 1st-Gen Glasispect UI (solid windows + frosted sidebars & left dock), adding a live desktop Generative UI canvas powered by vercel-labs/json-render.',
   },
   {
     id: 'macos',

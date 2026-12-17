@@ -104,7 +104,7 @@ export const Glassium6MaterialLightOverlay: React.FC = () => {
     uiStyle === 'glasispect2-material' ||
     (cfg.betaEnabled && cfg.uiDesignStyle === 'glasispect-material');
 
-  // Sync active Material 2 PBR colors to root CSS custom properties so windows & cards reflect Ruby (or chosen material)
+  // Sync active Material 2 PBR colors & category to root CSS custom properties for Dock & Floating Panels
   useEffect(() => {
     const activeMat = GLASISPECT_MATERIALS[cfg.activeMaterial] || GLASISPECT_MATERIALS.ruby;
     const root = document.documentElement;
@@ -114,6 +114,7 @@ export const Glassium6MaterialLightOverlay: React.FC = () => {
     root.style.setProperty('--mat2-specular', String(activeMat.specularIntensity.toFixed(2)));
     root.setAttribute('data-material-id', activeMat.id);
     root.setAttribute('data-material-pattern', activeMat.surfacePattern);
+    root.setAttribute('data-material-category', activeMat.category);
   }, [cfg.activeMaterial, uiStyle]);
 
   useEffect(() => {
@@ -123,6 +124,9 @@ export const Glassium6MaterialLightOverlay: React.FC = () => {
       (cfg.taskbarVariant !== 'glassium5-default' && cfg.dockSurfaceStyle === 'glasispect-material');
 
     if (!isMaterialActive) return;
+
+    let rafId = 0;
+    let pendingPos: { x: number; y: number; speed: number } | null = null;
 
     const handlePointerDown = () => {
       setCursor((prev) => ({ ...prev, isDown: true }));
@@ -143,13 +147,27 @@ export const Glassium6MaterialLightOverlay: React.FC = () => {
       const dist = Math.hypot(dx, dy);
       const speed = (dist / dt) * 16;
       lastPosRef.current = { x: e.clientX, y: e.clientY, t: now };
+      pendingPos = { x: e.clientX, y: e.clientY, speed };
 
-      setCursor((prev) => ({
-        x: e.clientX,
-        y: e.clientY,
-        speed,
-        isDown: prev.isDown,
-      }));
+      if (!rafId) {
+        rafId = requestAnimationFrame(() => {
+          rafId = 0;
+          if (!pendingPos) return;
+          const p = pendingPos;
+          const root = document.documentElement;
+          const pctX = Math.round((p.x / Math.max(1, window.innerWidth)) * 100);
+          const pctY = Math.round((p.y / Math.max(1, window.innerHeight)) * 100);
+          root.style.setProperty('--mat2-mx', `${pctX}%`);
+          root.style.setProperty('--mat2-my', `${pctY}%`);
+          root.style.setProperty('--mat2-angle', `${Math.round((p.x + p.y) * 0.25) % 360}deg`);
+          setCursor((prev) => ({
+            x: p.x,
+            y: p.y,
+            speed: p.speed,
+            isDown: prev.isDown,
+          }));
+        });
+      }
 
       // Play material friction/drag sound when dragging with mouse button pressed
       if (e.buttons > 0 && dist > 4 && soundEnabled && cfg.materialSoundEnabled) {
@@ -161,6 +179,7 @@ export const Glassium6MaterialLightOverlay: React.FC = () => {
     window.addEventListener('pointerup', handlePointerUp, { passive: true });
     window.addEventListener('pointermove', handlePointerMove, { passive: true });
     return () => {
+      if (rafId) cancelAnimationFrame(rafId);
       window.removeEventListener('pointerdown', handlePointerDown);
       window.removeEventListener('pointerup', handlePointerUp);
       window.removeEventListener('pointermove', handlePointerMove);
@@ -186,6 +205,9 @@ export const Glassium6MaterialLightOverlay: React.FC = () => {
   const [r2, g2, b2] = mat.secondaryRgb;
   const intensity = (cfg.diffuseLightIntensity / 100) * mat.specularIntensity;
   const lobeCount = mat.scatterLobes;
+  const isGem = mat.category === 'gemstone';
+  const isDiamond = mat.id === 'diamond';
+  const starAngle = Math.round((cursor.x * 0.18 + cursor.y * 0.12) % 360);
 
   return (
     <div className="pointer-events-none fixed inset-0 z-[45] overflow-hidden select-none">
@@ -194,22 +216,59 @@ export const Glassium6MaterialLightOverlay: React.FC = () => {
         style={{
           left: cursor.x,
           top: cursor.y,
-          width: Math.round(320 + mat.roughness * 260),
-          height: Math.round(320 + mat.roughness * 260),
+          width: Math.round(300 + mat.roughness * 260),
+          height: Math.round(300 + mat.roughness * 260),
           transform: 'translate(-50%, -50%)',
-          background: `radial-gradient(circle, rgba(255,255,255,${(0.22 * intensity).toFixed(3)}) 0%, rgba(${r2},${g2},${b2},${(0.18 * intensity).toFixed(3)}) 28%, rgba(${r1},${g1},${b1},${(0.08 * intensity).toFixed(3)}) 58%, transparent 78%)`,
+          background: isDiamond
+            ? `radial-gradient(circle, rgba(255,255,255,${(0.24 * intensity).toFixed(3)}) 0%, rgba(56,189,248,${(0.14 * intensity).toFixed(3)}) 28%, rgba(244,114,182,${(0.10 * intensity).toFixed(3)}) 52%, transparent 76%)`
+            : `radial-gradient(circle, rgba(255,255,255,${(0.22 * intensity).toFixed(3)}) 0%, rgba(${r2},${g2},${b2},${(0.18 * intensity).toFixed(3)}) 28%, rgba(${r1},${g1},${b1},${(0.08 * intensity).toFixed(3)}) 58%, transparent 78%)`,
           mixBlendMode: 'screen',
         }}
-        className="fixed rounded-full transition-transform duration-75"
+        className="fixed rounded-full"
       />
 
-      {/* Multi-lobe Diffuse Reflection Rays / Caustics around the Mouse Light Source */}
+      {/* Gemstone 4-Point Prismatic Starburst Specular Highlight (Ruby, Diamond & Cut Gems) */}
+      {isGem && (
+        <div
+          style={{
+            left: cursor.x,
+            top: cursor.y,
+            width: isDiamond ? 132 : 104,
+            height: isDiamond ? 132 : 104,
+            transform: `translate(-50%, -50%) rotate(${starAngle}deg)`,
+            mixBlendMode: 'screen',
+            opacity: Math.min(0.85, 0.32 + intensity * 0.48),
+          }}
+          className="fixed"
+        >
+          <div
+            className="absolute inset-x-0 top-1/2 -translate-y-1/2 h-[2px] rounded-full"
+            style={{
+              background: isDiamond
+                ? 'linear-gradient(90deg, transparent, rgba(56,189,248,0.85), #ffffff, rgba(244,114,182,0.85), transparent)'
+                : `linear-gradient(90deg, transparent, rgba(${r2},${g2},${b2},0.85), #ffffff, rgba(${r2},${g2},${b2},0.85), transparent)`,
+            }}
+          />
+          <div
+            className="absolute inset-y-0 left-1/2 -translate-x-1/2 w-[2px] rounded-full"
+            style={{
+              background: isDiamond
+                ? 'linear-gradient(180deg, transparent, rgba(253,224,71,0.8), #ffffff, rgba(129,140,248,0.85), transparent)'
+                : `linear-gradient(180deg, transparent, rgba(${r2},${g2},${b2},0.8), #ffffff, rgba(${r2},${g2},${b2},0.8), transparent)`,
+            }}
+          />
+        </div>
+      )}
+
+      {/* Multi-lobe Prismatic Caustic Dispersion around the Mouse Light Source */}
       {Array.from({ length: lobeCount }).map((_, idx) => {
         const angleRad = (idx * (Math.PI * 2)) / lobeCount + (cursor.x + cursor.y) * 0.0025;
-        const radius = (42 + idx * 14) * (1 - mat.roughness * 0.35);
+        const radius = (44 + idx * 14) * (1 - mat.roughness * 0.35);
         const lx = cursor.x + Math.cos(angleRad) * radius;
         const ly = cursor.y + Math.sin(angleRad) * radius;
-        const size = Math.round(28 + (idx % 3) * 18 + mat.roughness * 36);
+        const size = Math.round(26 + (idx % 3) * 18 + mat.roughness * 34);
+        const spectrumPalette = ['56,189,248', '244,114,182', '253,224,71', '129,140,248', '52,211,153'];
+        const prismRgb = spectrumPalette[idx % spectrumPalette.length];
         return (
           <div
             key={idx}
@@ -219,11 +278,12 @@ export const Glassium6MaterialLightOverlay: React.FC = () => {
               width: size,
               height: size,
               transform: `translate(-50%, -50%) rotate(${Math.round((angleRad * 180) / Math.PI)}deg)`,
-              background:
-                mat.id === 'diamond'
-                  ? `radial-gradient(circle, rgba(${idx % 2 === 0 ? '56,189,248' : '244,114,182'},${(0.28 * intensity).toFixed(3)}) 0%, transparent 72%)`
-                  : `radial-gradient(circle, rgba(${r2},${g2},${b2},${(0.24 * intensity).toFixed(3)}) 0%, rgba(${r1},${g1},${b1},${(0.08 * intensity).toFixed(3)}) 55%, transparent 75%)`,
-              borderRadius: mat.surfacePattern === 'facets' ? '22%' : '9999px',
+              background: isDiamond
+                ? `radial-gradient(circle, rgba(${prismRgb},${(0.32 * intensity).toFixed(3)}) 0%, rgba(255,255,255,${(0.14 * intensity).toFixed(3)}) 38%, transparent 72%)`
+                : isGem
+                ? `radial-gradient(circle, rgba(${idx % 3 === 0 ? prismRgb : `${r2},${g2},${b2}`},${(0.26 * intensity).toFixed(3)}) 0%, rgba(${r1},${g1},${b1},${(0.09 * intensity).toFixed(3)}) 55%, transparent 75%)`
+                : `radial-gradient(circle, rgba(${r2},${g2},${b2},${(0.22 * intensity).toFixed(3)}) 0%, rgba(${r1},${g1},${b1},${(0.08 * intensity).toFixed(3)}) 55%, transparent 75%)`,
+              borderRadius: mat.surfacePattern === 'facets' ? '18%' : '9999px',
               mixBlendMode: 'screen',
             }}
             className="fixed"

@@ -46,21 +46,29 @@ import { GlasiusCard } from './GlasiusCard';
 import { InitialSetupWizard, InitialSetupResult } from './InitialSetupWizard';
 import { DesktopOverlaySuite } from './DesktopOverlaySuite';
 import { Glassium6MaterialLightOverlay } from './Glassium6BetaOverlay';
+import { GlasispectGenUIDesktopSurface } from './genui/GlasispectGenUIDesktopSurface';
 import { auth, db, doc, getDoc, onAuthStateChanged } from './firebaseService';
 import { SettingsApp } from './apps/Settings';
 
-// Automatic one-shot retry for dynamic chunks so transient network/SW hiccups never break app launch
+// Automatic multi-retry for dynamic chunks so transient network/SW hiccups never break app launch
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function lazyWithRetry<T extends React.ComponentType<any>>(
   factory: () => Promise<{ default: T }>
 ) {
   return lazy(async () => {
-    try {
-      return await factory();
-    } catch {
-      await new Promise((r) => setTimeout(r, 350));
-      return await factory();
+    const delays = [300, 700, 1200];
+    let lastError: unknown;
+    for (let attempt = 0; attempt <= delays.length; attempt += 1) {
+      try {
+        return await factory();
+      } catch (err) {
+        lastError = err;
+        if (attempt < delays.length) {
+          await new Promise((r) => setTimeout(r, delays[attempt]));
+        }
+      }
     }
+    throw lastError;
   });
 }
 
@@ -189,10 +197,10 @@ function renderApp(appId: string, payload?: unknown) {
 }
 
 class WindowErrorBoundary extends Component<
-  { children: ReactNode; appTitle?: string; language?: OSLanguage },
+  { children: ReactNode; appTitle?: string; language?: OSLanguage; resetKey?: number },
   { hasError: boolean; errorMsg: string; isChunkError: boolean }
 > {
-  constructor(props: { children: ReactNode; appTitle?: string; language?: OSLanguage }) {
+  constructor(props: { children: ReactNode; appTitle?: string; language?: OSLanguage; resetKey?: number }) {
     super(props);
     this.state = { hasError: false, errorMsg: '', isChunkError: false };
   }
@@ -201,6 +209,12 @@ class WindowErrorBoundary extends Component<
     const msg = error?.message || 'Unexpected application error';
     const isChunkError = /dynamically imported module|loading chunk|failed to fetch|importing a module/i.test(msg);
     return { hasError: true, errorMsg: msg, isChunkError };
+  }
+
+  componentDidUpdate(prevProps: { resetKey?: number }) {
+    if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ hasError: false, errorMsg: '', isChunkError: false });
+    }
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {
@@ -824,6 +838,8 @@ export function Desktop() {
   const iconPreset = DESKTOP_ICON_SIZE_PRESETS[desktopIconSize] ?? DESKTOP_ICON_SIZE_PRESETS.medium;
   const useDarkDesktopText = isWallpaperBright;
 
+  const desktopIconDraggedRef = useRef(false);
+
   const handleIconPointerDown = (
     e: React.PointerEvent<HTMLButtonElement>,
     appId: string,
@@ -834,9 +850,10 @@ export function Desktop() {
     e.stopPropagation();
     setSelectedIconId(appId);
     setContextMenu(null);
+    desktopIconDraggedRef.current = false;
 
     const activePointerId = e.pointerId;
-    const dragThreshold = e.pointerType === 'touch' ? 14 : 9;
+    const dragThreshold = e.pointerType === 'touch' ? 18 : 14;
     const startClientX = e.clientX;
     const startClientY = e.clientY;
     let moved = false;
@@ -855,6 +872,7 @@ export function Desktop() {
       const dy = ev.clientY - startClientY;
       if (!moved && Math.hypot(dx, dy) > dragThreshold) {
         moved = true;
+        desktopIconDraggedRef.current = true;
       }
       if (moved) {
         const vw = window.innerWidth;
@@ -871,8 +889,9 @@ export function Desktop() {
       setDraggingIcon(null);
       if (moved) {
         updateDesktopIconPosition(appId, latestX, latestY);
-      } else {
-        handleAppClick(appId);
+        window.setTimeout(() => {
+          desktopIconDraggedRef.current = false;
+        }, 140);
       }
     };
 
@@ -880,6 +899,11 @@ export function Desktop() {
       if (ev.pointerId !== activePointerId) return;
       cleanup();
       setDraggingIcon(null);
+      if (moved) {
+        window.setTimeout(() => {
+          desktopIconDraggedRef.current = false;
+        }, 140);
+      }
     };
 
     window.addEventListener('pointermove', onMove);
@@ -1842,7 +1866,13 @@ export function Desktop() {
                     damping: 22,
                     delay: startupSequenceId > 0 && startupStage === 'icons' ? idx * 0.055 : 0,
                   }}
+                  draggable={false}
                   onPointerDown={(e) => handleIconPointerDown(e, item.id, savedPos.x, savedPos.y)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (desktopIconDraggedRef.current) return;
+                    handleAppClick(item.id);
+                  }}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
@@ -2275,7 +2305,7 @@ export function Desktop() {
         const localizedTitle = getLocalizedAppTitle(win.appId, language, win.title);
         const isLightTheme = theme === 'light';
         return (
-          <WindowErrorBoundary key={win.id} appTitle={localizedTitle} language={language}>
+          <WindowErrorBoundary key={win.id} appTitle={localizedTitle} language={language} resetKey={win.zIndex}>
             <WindowFrame
               win={win}
               isHidden={Boolean(win.closed || win.minimized || ((win.desktopId || 'desk-1') !== activeDesktopId))}
@@ -3961,6 +3991,9 @@ export function Desktop() {
           />
         )}
       </AnimatePresence>
+
+      {/* Glasispect UI: Generative Desktop Surface (1st-Gen Base + vercel-labs/json-render) */}
+      {!setupWizardOpen && <GlasispectGenUIDesktopSurface />}
 
       {/* 【BETA】GlassiumOS 6 future: Glasispect UI 2: Material Mouse-Light Diffuse Reflection & Material Acoustics */}
       <Glassium6MaterialLightOverlay />

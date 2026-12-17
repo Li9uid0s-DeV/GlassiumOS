@@ -100,6 +100,37 @@ export function GlassFilters() {
           <feComposite in="refracted" in2="causticLight" operator="arithmetic" k1="0" k2="1" k3="0.28" k4="0" />
         </filter>
 
+        {/* Glasispect UI 2: Material — Gemstone Internal Total Reflection (TIR) & Facet Refraction Filter */}
+        <filter id="gem-refraction" x="-12%" y="-12%" width="124%" height="124%" colorInterpolationFilters="sRGB">
+          <feTurbulence
+            type="turbulence"
+            baseFrequency="0.018 0.026"
+            numOctaves={3}
+            seed={42}
+            result="gemNoise"
+          />
+          <feGaussianBlur in="gemNoise" stdDeviation="1.1" result="gemSmooth" />
+          <feDisplacementMap
+            in="SourceGraphic"
+            in2="gemSmooth"
+            scale={36}
+            xChannelSelector="R"
+            yChannelSelector="B"
+            result="gemTir"
+          />
+          <feSpecularLighting
+            in="gemSmooth"
+            surfaceScale="6.5"
+            specularConstant="1.45"
+            specularExponent="48"
+            lightingColor="#ffffff"
+            result="gemSpark"
+          >
+            <fePointLight x="420" y="260" z="140" />
+          </feSpecularLighting>
+          <feComposite in="gemTir" in2="gemSpark" operator="arithmetic" k1="0" k2="1" k3="0.24" k4="0" />
+        </filter>
+
         {/* 2.5D Frosted Glass Icon Fine Micro-Scatter Texture Filter */}
         <filter id="frosted-25d-grain" x="0%" y="0%" width="100%" height="100%">
           <feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves={2} stitchTiles="stitch" result="grain" />

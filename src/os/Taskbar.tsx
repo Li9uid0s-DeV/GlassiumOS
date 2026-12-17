@@ -330,7 +330,13 @@ export function Taskbar(_props?: TaskbarProps) {
     setStartOpen(!startOpen);
   };
 
-  const handleAppClick = (appId: AppId) => {
+  const handleAppClick = (rawAppId: AppId) => {
+    const appId: AppId = rawAppId === 'sysmon' ? 'taskmanager' : rawAppId;
+    setStartOpen(false);
+    setTrayOpen(false);
+    setSearchFocused(false);
+    setCalendarOpen(false);
+    setLiveClipOpen(false);
     const wins = currentDesktopWindows.filter((w) => w.appId === appId);
     if (wins.length === 0) {
       openApp(appId);
@@ -349,6 +355,11 @@ export function Taskbar(_props?: TaskbarProps) {
   };
 
   const handleInstalledAppClick = (appId: string) => {
+    setStartOpen(false);
+    setTrayOpen(false);
+    setSearchFocused(false);
+    setCalendarOpen(false);
+    setLiveClipOpen(false);
     const wins = currentDesktopWindows.filter((w) => w.appId === appId);
     if (wins.length === 0) {
       launchInstalledApp(appId);

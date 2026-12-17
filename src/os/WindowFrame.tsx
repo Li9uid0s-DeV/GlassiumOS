@@ -515,8 +515,13 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
     return '!rounded-xl';
   };
 
-  // Determine titlebar height & background per shellMode (Clean solid OS titlebar, non-glass)
+  // Determine titlebar height & background per shellMode (Solid in 1st-Gen & standard shells; optical translucent ONLY in Glasispect UI 2: Glass)
   const getTitleBarClass = () => {
+    if (isGlasispect2Glass) {
+      return isLight
+        ? 'h-10 bg-white/35 text-slate-900 border-b border-white/50 pl-3.5 pr-0 backdrop-blur-md'
+        : 'h-10 bg-slate-950/32 text-white border-b border-white/15 pl-3.5 pr-0 backdrop-blur-md';
+    }
     if (isUbuntuMode) {
       return isLight
         ? 'h-10 bg-[#eceff4] text-slate-800 border-b border-slate-200 px-3'
@@ -605,6 +610,50 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
             : 'transition-[box-shadow,background-color] duration-200'
         } ${isFocused ? 'is-focused' : 'opacity-95'} ${glassLensActive ? 'glass-lens-active' : ''}`}
       >
+        {/* Glasispect UI 2: Glass Optical Caustic Sheen & Top Specular Bevel (ONLY in UI 2: Glass mode) */}
+        {isGlasispect2Glass && (
+          <>
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 z-[1]"
+              style={{
+                background: isLight
+                  ? `radial-gradient(360px circle at ${lensCoords.x}% ${lensCoords.y}%, rgba(255,255,255,0.42), rgba(56,189,248,0.08) 42%, transparent 72%)`
+                  : `radial-gradient(380px circle at ${lensCoords.x}% ${lensCoords.y}%, rgba(255,255,255,0.16), rgba(56,189,248,0.08) 42%, transparent 72%)`,
+              }}
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 top-0 z-[3] h-[1.5px]"
+              style={{
+                background:
+                  'linear-gradient(90deg, transparent 4%, rgba(56,189,248,0.55) 22%, rgba(255,255,255,0.92) 50%, rgba(244,114,182,0.55) 78%, transparent 96%)',
+              }}
+            />
+          </>
+        )}
+        {/* Glasispect UI 2: Glass Optical Caustic Sheen & Top Specular Bevel (ONLY in UI 2: Glass mode) */}
+        {isGlasispect2Glass && (
+          <>
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 z-[1]"
+              style={{
+                background: isLight
+                  ? `radial-gradient(360px circle at ${lensCoords.x}% ${lensCoords.y}%, rgba(255,255,255,0.42), rgba(56,189,248,0.08) 42%, transparent 72%)`
+                  : `radial-gradient(380px circle at ${lensCoords.x}% ${lensCoords.y}%, rgba(255,255,255,0.16), rgba(56,189,248,0.08) 42%, transparent 72%)`,
+              }}
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 top-0 z-[3] h-[1.5px]"
+              style={{
+                background:
+                  'linear-gradient(90deg, transparent 4%, rgba(56,189,248,0.55) 22%, rgba(255,255,255,0.92) 50%, rgba(244,114,182,0.55) 78%, transparent 96%)',
+              }}
+            />
+          </>
+        )}
         {/* Optional Alt-Hold Glass Lens Aperture Ring (only when explicitly activated) */}
         {isGlasispect2Glass && glassLensActive && (
           <div
@@ -1048,10 +1097,16 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
           )}
         </div>
 
-        {/* Window Content Container with Solid Non-Glass OS Surface */}
+        {/* Window Content Container (Solid Non-Glass in 1st-Gen & standard modes; translucent optical glass ONLY in Glasispect UI 2: Glass) */}
         <div
           style={{
-            backgroundColor: glassLensActive ? 'transparent' : 'var(--os-surface-solid)',
+            backgroundColor: glassLensActive
+              ? 'transparent'
+              : isGlasispect2Glass
+              ? isLight
+                ? 'rgba(255, 255, 255, 0.56)'
+                : 'rgba(12, 18, 32, 0.54)'
+              : 'var(--os-surface-solid)',
           }}
           className={`glass-lens-body window-body-shell-${shellMode} relative z-[2] flex-1 overflow-hidden transition-colors duration-200`}
         >

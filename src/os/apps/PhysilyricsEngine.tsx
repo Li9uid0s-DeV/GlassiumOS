@@ -1,62 +1,142 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import { motion } from 'framer-motion';
 
-export type PhysilyricsMaterial = 'standard' | 'neon' | 'stone' | 'liquid';
-export type PhysilyricsParticleMode = 'auto' | 'snow' | 'rain' | 'stardust' | 'none';
-export type PhysilyricsExitMode = 'auto' | 'normal' | 'shatter' | 'ascend' | 'fall';
+export type PhysilyricsMaterial =
+  | 'standard'
+  | 'neon'
+  | 'stone'
+  | 'liquid'
+  | 'hologram'
+  | 'frosted-ice'
+  | 'gold-leaf';
 
-export type ResolvedParticleMode = 'snow' | 'rain' | 'stardust' | 'none';
+export type PhysilyricsParticleMode =
+  | 'auto'
+  | 'snow'
+  | 'rain'
+  | 'stardust'
+  | 'sakura'
+  | 'fireflies'
+  | 'none';
+
+export type PhysilyricsExitMode =
+  | 'auto'
+  | 'normal'
+  | 'shatter'
+  | 'ascend'
+  | 'fall'
+  | 'evaporate'
+  | 'glitch'
+  | 'paper-burn'
+  | 'gravity-flip';
+
+export type PhysilyricsIntensity = 'minimal' | 'balanced' | 'cinematic';
+
+export type ResolvedParticleMode =
+  | 'snow'
+  | 'rain'
+  | 'stardust'
+  | 'sakura'
+  | 'fireflies'
+  | 'none';
+
 export type ResolvedExitEffect =
   | 'normal'
   | 'star-strike'
   | 'snow-crumble'
+  | 'petal-scatter'
+  | 'hourglass-sand'
+  | 'wave-dissolve'
+  | 'thunder-burn'
+  | 'heart-ripple'
+  | 'ice-shatter'
+  | 'paper-burn'
   | 'shatter'
   | 'ascend'
-  | 'fall';
+  | 'fall'
+  | 'evaporate'
+  | 'glitch'
+  | 'gravity-flip';
+
+export type ActiveLineOverlayKind = 'none' | 'snow' | 'ice' | 'heart';
 
 export interface PhysilyricsConfig {
   material: PhysilyricsMaterial;
   particles: PhysilyricsParticleMode;
   exitMode: PhysilyricsExitMode;
+  intensity: PhysilyricsIntensity;
 }
 
-const STORAGE_KEY = 'glassium_os6_physilyrics_cfg_v1';
+const STORAGE_KEY = 'glassium_os6_physilyrics_cfg_v2';
+const LEGACY_STORAGE_KEY = 'glassium_os6_physilyrics_cfg_v1';
 
 export const DEFAULT_PHYSILYRICS_CONFIG: PhysilyricsConfig = {
   material: 'standard',
   particles: 'auto',
   exitMode: 'auto',
+  intensity: 'balanced',
 };
+
+const VALID_MATERIALS: ReadonlySet<string> = new Set([
+  'standard',
+  'neon',
+  'stone',
+  'liquid',
+  'hologram',
+  'frosted-ice',
+  'gold-leaf',
+]);
+
+const VALID_PARTICLES: ReadonlySet<string> = new Set([
+  'auto',
+  'snow',
+  'rain',
+  'stardust',
+  'sakura',
+  'fireflies',
+  'none',
+]);
+
+const VALID_EXITS: ReadonlySet<string> = new Set([
+  'auto',
+  'normal',
+  'shatter',
+  'ascend',
+  'fall',
+  'evaporate',
+  'glitch',
+  'paper-burn',
+  'gravity-flip',
+]);
+
+const VALID_INTENSITIES: ReadonlySet<string> = new Set([
+  'minimal',
+  'balanced',
+  'cinematic',
+]);
 
 export function loadPhysilyricsConfig(): PhysilyricsConfig {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(LEGACY_STORAGE_KEY);
     if (!raw) return DEFAULT_PHYSILYRICS_CONFIG;
     const parsed = JSON.parse(raw) as Partial<PhysilyricsConfig>;
     return {
       material:
-        parsed.material === 'neon' ||
-        parsed.material === 'stone' ||
-        parsed.material === 'liquid' ||
-        parsed.material === 'standard'
-          ? parsed.material
+        parsed.material && VALID_MATERIALS.has(parsed.material)
+          ? (parsed.material as PhysilyricsMaterial)
           : 'standard',
       particles:
-        parsed.particles === 'snow' ||
-        parsed.particles === 'rain' ||
-        parsed.particles === 'stardust' ||
-        parsed.particles === 'none' ||
-        parsed.particles === 'auto'
-          ? parsed.particles
+        parsed.particles && VALID_PARTICLES.has(parsed.particles)
+          ? (parsed.particles as PhysilyricsParticleMode)
           : 'auto',
       exitMode:
-        parsed.exitMode === 'normal' ||
-        parsed.exitMode === 'shatter' ||
-        parsed.exitMode === 'ascend' ||
-        parsed.exitMode === 'fall' ||
-        parsed.exitMode === 'auto'
-          ? parsed.exitMode
+        parsed.exitMode && VALID_EXITS.has(parsed.exitMode)
+          ? (parsed.exitMode as PhysilyricsExitMode)
           : 'auto',
+      intensity:
+        parsed.intensity && VALID_INTENSITIES.has(parsed.intensity)
+          ? (parsed.intensity as PhysilyricsIntensity)
+          : 'balanced',
     };
   } catch {
     return DEFAULT_PHYSILYRICS_CONFIG;
@@ -79,17 +159,83 @@ export function getPhysilyricsMaterialClass(material: PhysilyricsMaterial): stri
       return 'physilyric-stone';
     case 'liquid':
       return 'physilyric-liquid';
+    case 'hologram':
+      return 'physilyric-hologram';
+    case 'frosted-ice':
+      return 'physilyric-frosted-ice';
+    case 'gold-leaf':
+      return 'physilyric-gold-leaf';
     default:
       return '';
   }
 }
 
+/* ============================================================================
+   Word Trigger Matchers (9 Semantic Categories)
+   ============================================================================ */
+
 export function hasStarTrigger(text: string): boolean {
-  return /\b(star|stars|starlight|meteor|shooting star)\b|星|流星|星座/i.test(text);
+  return /\b(star|stars|starlight|meteor|shooting star|comet|galaxy)\b|星|流星|星座|星屑/i.test(text);
 }
 
 export function hasSnowTrigger(text: string): boolean {
-  return /\b(snow|snowing|snowfall|winter|frost)\b|雪|粉雪|吹雪/i.test(text);
+  return /\b(snow|snowing|snowfall|snowflake|blizzard)\b|雪|粉雪|吹雪/i.test(text);
+}
+
+export function hasFlowerTrigger(text: string): boolean {
+  return /\b(flower|flowers|sakura|petal|petals|bloom|blooming|blossom)\b|花|桜|花びら|舞う|咲く/i.test(text);
+}
+
+export function hasTimeTrigger(text: string): boolean {
+  return /\b(time|clock|second|seconds|memory|memories|hourglass|sand)\b|時間|時計|秒|記憶|砂時計/i.test(text);
+}
+
+export function hasWaveTrigger(text: string): boolean {
+  return /\b(wave|waves|ocean|sea|water|melt|melting|tide)\b|波|海|水|溶ける|水面/i.test(text);
+}
+
+export function hasThunderTrigger(text: string): boolean {
+  return /\b(thunder|lightning|flash|spark|sparks|bolt)\b|雷|稲妻|光|閃光/i.test(text);
+}
+
+export function hasHeartTrigger(text: string): boolean {
+  return /\b(heart|heartbeat|beat|pulse|love|voice)\b|鼓動|心臓|愛|声/i.test(text);
+}
+
+export function hasIceTrigger(text: string): boolean {
+  return /\b(ice|frost|freeze|freezing|frozen|cold|winter)\b|氷|冬|凍る|冷たい|霜/i.test(text);
+}
+
+export function hasFireTrigger(text: string): boolean {
+  return /\b(fire|flame|flames|burn|burning|ember|blaze)\b|炎|火|燃える|焔/i.test(text);
+}
+
+function detectWordTriggerEffect(text: string): ResolvedExitEffect | null {
+  if (hasStarTrigger(text)) return 'star-strike';
+  if (hasSnowTrigger(text)) return 'snow-crumble';
+  if (hasFlowerTrigger(text)) return 'petal-scatter';
+  if (hasThunderTrigger(text)) return 'thunder-burn';
+  if (hasFireTrigger(text)) return 'paper-burn';
+  if (hasIceTrigger(text)) return 'ice-shatter';
+  if (hasWaveTrigger(text)) return 'wave-dissolve';
+  if (hasTimeTrigger(text)) return 'hourglass-sand';
+  if (hasHeartTrigger(text)) return 'heart-ripple';
+  return null;
+}
+
+export function resolveActiveLineOverlay(
+  exitMode: PhysilyricsExitMode,
+  lineText: string,
+  trackTitle: string
+): ActiveLineOverlayKind {
+  if (exitMode !== 'auto') return 'none';
+  if (hasSnowTrigger(lineText)) return 'snow';
+  if (hasIceTrigger(lineText)) return 'ice';
+  if (hasHeartTrigger(lineText)) return 'heart';
+  if (hasSnowTrigger(trackTitle) && !detectWordTriggerEffect(lineText)) return 'snow';
+  if (hasIceTrigger(trackTitle) && !detectWordTriggerEffect(lineText)) return 'ice';
+  if (hasHeartTrigger(trackTitle) && !detectWordTriggerEffect(lineText)) return 'heart';
+  return 'none';
 }
 
 export function resolveAmbientParticleMode(
@@ -99,9 +245,13 @@ export function resolveAmbientParticleMode(
 ): ResolvedParticleMode {
   if (mode !== 'auto') return mode;
   const corpus = `${trackTitle} ${allLyricsText}`;
-  if (hasSnowTrigger(corpus)) return 'snow';
+  if (hasFlowerTrigger(corpus)) return 'sakura';
+  if (hasSnowTrigger(corpus) || hasIceTrigger(corpus)) return 'snow';
   if (/\b(rain|raining|storm|drizzle|tears|umbrella)\b|雨|涙|しずく|嵐/i.test(corpus)) {
     return 'rain';
+  }
+  if (/\b(firefly|fireflies|forest|summer|glow|twilight)\b|蛍|森|夏|夕暮れ/i.test(corpus)) {
+    return 'fireflies';
   }
   if (hasStarTrigger(corpus) || /\b(night|sky|moon|galaxy|dream|light)\b|夜|空|月|光|宇宙/i.test(corpus)) {
     return 'stardust';
@@ -115,23 +265,36 @@ export function resolveLineExitEffect(
   trackTitle: string
 ): ResolvedExitEffect {
   if (exitMode === 'auto') {
-    const combined = `${lineText} ${trackTitle}`;
-    if (hasStarTrigger(lineText) || (hasStarTrigger(trackTitle) && !hasSnowTrigger(lineText))) {
-      return 'star-strike';
-    }
-    if (hasSnowTrigger(combined)) {
-      return 'snow-crumble';
-    }
+    const lineMatch = detectWordTriggerEffect(lineText);
+    if (lineMatch) return lineMatch;
+    const titleMatch = detectWordTriggerEffect(trackTitle);
+    if (titleMatch) return titleMatch;
     return 'normal';
   }
   return exitMode;
 }
 
+export function getExitDurationMs(effect: ResolvedExitEffect, intensity: PhysilyricsIntensity): number {
+  const base =
+    effect === 'normal'
+      ? 480
+      : effect === 'thunder-burn' || effect === 'glitch'
+      ? 860
+      : effect === 'petal-scatter' || effect === 'hourglass-sand' || effect === 'wave-dissolve' || effect === 'paper-burn' || effect === 'gravity-flip'
+      ? 1120
+      : 980;
+  if (intensity === 'minimal') return Math.round(base * 0.85);
+  if (intensity === 'cinematic') return Math.round(base * 1.12);
+  return base;
+}
+
 /* ============================================================================
-   1. Lightweight Ambient Particle Canvas (Snow / Rain / Stardust)
+   1. Lightweight Single-Canvas Ambient Particle Engine
+      (Snow / Rain / Stardust / Sakura / Fireflies)
    ============================================================================ */
 interface AmbientCanvasProps {
   mode: ResolvedParticleMode;
+  intensity?: PhysilyricsIntensity;
   accentHex?: string;
 }
 
@@ -143,6 +306,7 @@ interface SnowFlake {
   vy: number;
   alpha: number;
   wobble: number;
+  depth: number;
 }
 
 interface RainDrop {
@@ -169,11 +333,38 @@ interface StardustOrb {
   vx: number;
   vy: number;
   phase: number;
+  warm: boolean;
+}
+
+interface SakuraPetal {
+  x: number;
+  y: number;
+  size: number;
+  vx: number;
+  vy: number;
+  rot: number;
+  vRot: number;
+  tilt: number;
+  vTilt: number;
+  swayPhase: number;
+  alpha: number;
+  shade: number;
+}
+
+interface Firefly {
+  x: number;
+  y: number;
+  r: number;
+  angle: number;
+  speed: number;
+  phase: number;
+  pulseSpeed: number;
   hue: number;
 }
 
 export const PhysilyricsAmbientCanvas: React.FC<AmbientCanvasProps> = ({
   mode,
+  intensity = 'balanced',
   accentHex = '#38bdf8',
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -184,6 +375,18 @@ export const PhysilyricsAmbientCanvas: React.FC<AmbientCanvasProps> = ({
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
+
+    const reducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const densityMul = reducedMotion
+      ? 0.35
+      : intensity === 'minimal'
+      ? 0.5
+      : intensity === 'cinematic'
+      ? 1.5
+      : 1;
+    const glowMul = intensity === 'minimal' ? 0.72 : intensity === 'cinematic' ? 1.25 : 1;
 
     let rafId = 0;
     let width = 1;
@@ -207,28 +410,29 @@ export const PhysilyricsAmbientCanvas: React.FC<AmbientCanvasProps> = ({
 
     const flakes: SnowFlake[] =
       mode === 'snow'
-        ? Array.from({ length: 64 }, () => {
-            const depth = 0.4 + Math.random() * 0.9;
+        ? Array.from({ length: Math.round(58 * densityMul) }, () => {
+            const depth = 0.25 + Math.random() * 1.15;
             return {
               x: Math.random() * width,
               y: Math.random() * height,
-              r: 1.4 + depth * 2.8,
-              vx: (Math.random() - 0.5) * 0.5,
-              vy: 0.55 + depth * 1.15,
-              alpha: 0.25 + depth * 0.55,
+              r: 1.2 + depth * 3.2,
+              vx: (Math.random() - 0.5) * 0.45,
+              vy: 0.45 + depth * 1.15,
+              alpha: 0.2 + Math.min(0.68, depth * 0.52),
               wobble: Math.random() * Math.PI * 2,
+              depth,
             };
           })
         : [];
 
     const drops: RainDrop[] =
       mode === 'rain'
-        ? Array.from({ length: 78 }, () => ({
-            x: Math.random() * (width + 140),
+        ? Array.from({ length: Math.round(74 * densityMul) }, () => ({
+            x: Math.random() * (width + 160),
             y: Math.random() * height,
-            len: 12 + Math.random() * 18,
+            len: 12 + Math.random() * 19,
             vx: -2.4 - Math.random() * 1.4,
-            vy: 11 + Math.random() * 6,
+            vy: 11.5 + Math.random() * 6.5,
             alpha: 0.16 + Math.random() * 0.36,
           }))
         : [];
@@ -236,14 +440,46 @@ export const PhysilyricsAmbientCanvas: React.FC<AmbientCanvasProps> = ({
 
     const orbs: StardustOrb[] =
       mode === 'stardust'
-        ? Array.from({ length: 42 }, () => ({
+        ? Array.from({ length: Math.round(44 * densityMul) }, () => ({
             x: Math.random() * width,
             y: Math.random() * height,
-            r: 1.8 + Math.random() * 5.2,
+            r: 1.6 + Math.random() * 5.2,
             vx: (Math.random() - 0.5) * 0.28,
-            vy: -0.15 - Math.random() * 0.35,
+            vy: -0.14 - Math.random() * 0.34,
             phase: Math.random() * Math.PI * 2,
-            hue: 185 + Math.random() * 85,
+            warm: Math.random() > 0.38,
+          }))
+        : [];
+
+    const petals: SakuraPetal[] =
+      mode === 'sakura'
+        ? Array.from({ length: Math.round(34 * densityMul) }, () => ({
+            x: Math.random() * width,
+            y: Math.random() * height,
+            size: 4.5 + Math.random() * 5.5,
+            vx: 0.45 + Math.random() * 0.7,
+            vy: 0.65 + Math.random() * 0.85,
+            rot: Math.random() * Math.PI * 2,
+            vRot: (Math.random() - 0.5) * 0.045,
+            tilt: Math.random() * Math.PI * 2,
+            vTilt: 0.03 + Math.random() * 0.04,
+            swayPhase: Math.random() * Math.PI * 2,
+            alpha: 0.45 + Math.random() * 0.45,
+            shade: Math.random(),
+          }))
+        : [];
+
+    const fireflies: Firefly[] =
+      mode === 'fireflies'
+        ? Array.from({ length: Math.round(32 * densityMul) }, () => ({
+            x: Math.random() * width,
+            y: Math.random() * height,
+            r: 2.2 + Math.random() * 3.6,
+            angle: Math.random() * Math.PI * 2,
+            speed: 0.25 + Math.random() * 0.45,
+            phase: Math.random() * Math.PI * 2,
+            pulseSpeed: 1.1 + Math.random() * 1.6,
+            hue: 48 + Math.random() * 34,
           }))
         : [];
 
@@ -255,22 +491,25 @@ export const PhysilyricsAmbientCanvas: React.FC<AmbientCanvasProps> = ({
 
       if (mode === 'snow') {
         for (const f of flakes) {
-          f.wobble += 0.02;
-          f.x += f.vx + Math.sin(f.wobble) * 0.45;
+          f.wobble += 0.018;
+          f.x += f.vx + Math.sin(f.wobble) * (0.35 + f.depth * 0.25);
           f.y += f.vy;
-          if (f.y > height + 8) {
-            f.y = -8;
+          if (f.y > height + 12) {
+            f.y = -12;
             f.x = Math.random() * width;
           }
-          if (f.x < -10) f.x = width + 10;
-          if (f.x > width + 10) f.x = -10;
+          if (f.x < -12) f.x = width + 12;
+          if (f.x > width + 12) f.x = -12;
 
-          const grad = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, f.r * 1.8);
-          grad.addColorStop(0, `rgba(255,255,255,${f.alpha.toFixed(2)})`);
+          // Depth-of-field bokeh softness increases for near foreground flakes
+          const blurRadius = f.r * (f.depth > 1.05 ? 2.5 : 1.75);
+          const grad = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, blurRadius);
+          grad.addColorStop(0, `rgba(255,255,255,${Math.min(0.95, f.alpha * glowMul).toFixed(2)})`);
+          grad.addColorStop(0.55, `rgba(224,242,254,${(f.alpha * 0.42).toFixed(2)})`);
           grad.addColorStop(1, 'rgba(219,234,254,0)');
           ctx.fillStyle = grad;
           ctx.beginPath();
-          ctx.arc(f.x, f.y, f.r * 1.8, 0, Math.PI * 2);
+          ctx.arc(f.x, f.y, blurRadius, 0, Math.PI * 2);
           ctx.fill();
         }
       } else if (mode === 'rain') {
@@ -279,19 +518,19 @@ export const PhysilyricsAmbientCanvas: React.FC<AmbientCanvasProps> = ({
           d.x += d.vx;
           d.y += d.vy;
           if (d.y > height - 6) {
-            if (splashes.length < 28) {
+            if (splashes.length < Math.round(32 * densityMul)) {
               splashes.push({
                 x: d.x,
                 y: height - 4 - Math.random() * 6,
                 r: 1.5,
-                maxR: 9 + Math.random() * 10,
-                alpha: 0.45,
+                maxR: 9 + Math.random() * 11,
+                alpha: 0.48 * glowMul,
               });
             }
             d.y = -20 - Math.random() * 60;
-            d.x = Math.random() * (width + 140);
+            d.x = Math.random() * (width + 160);
           }
-          ctx.strokeStyle = `rgba(186,230,253,${d.alpha.toFixed(2)})`;
+          ctx.strokeStyle = `rgba(186,230,253,${Math.min(0.8, d.alpha * glowMul).toFixed(2)})`;
           ctx.lineWidth = 1.1;
           ctx.beginPath();
           ctx.moveTo(d.x, d.y);
@@ -307,31 +546,96 @@ export const PhysilyricsAmbientCanvas: React.FC<AmbientCanvasProps> = ({
             splashes.splice(i, 1);
             continue;
           }
-          ctx.strokeStyle = `rgba(224,242,254,${sp.alpha.toFixed(2)})`;
+          ctx.strokeStyle = `rgba(224,242,254,${Math.max(0, sp.alpha).toFixed(2)})`;
           ctx.lineWidth = 0.9;
           ctx.beginPath();
-          ctx.ellipse(sp.x, sp.y, sp.r, sp.r * 0.35, 0, 0, Math.PI * 2);
+          ctx.ellipse(sp.x, sp.y, sp.r, sp.r * 0.34, 0, 0, Math.PI * 2);
           ctx.stroke();
         }
       } else if (mode === 'stardust') {
         for (const o of orbs) {
-          o.x += o.vx;
+          o.x += o.vx + Math.sin(t * 0.6 + o.phase) * 0.12;
           o.y += o.vy;
-          if (o.y < -12) {
-            o.y = height + 12;
+          if (o.y < -14) {
+            o.y = height + 14;
             o.x = Math.random() * width;
           }
-          if (o.x < -12) o.x = width + 12;
-          if (o.x > width + 12) o.x = -12;
+          if (o.x < -14) o.x = width + 14;
+          if (o.x > width + 14) o.x = -14;
 
-          const twinkle = 0.35 + 0.55 * (0.5 + 0.5 * Math.sin(t * 2.1 + o.phase));
+          const twinkle = (0.32 + 0.58 * (0.5 + 0.5 * Math.sin(t * 2.1 + o.phase))) * glowMul;
           const grad = ctx.createRadialGradient(o.x, o.y, 0, o.x, o.y, o.r * 2.8);
-          grad.addColorStop(0, `hsla(${o.hue}, 95%, 88%, ${(twinkle * 0.85).toFixed(2)})`);
-          grad.addColorStop(0.45, `hsla(${o.hue}, 90%, 68%, ${(twinkle * 0.32).toFixed(2)})`);
-          grad.addColorStop(1, 'rgba(0,0,0,0)');
+          if (o.warm) {
+            grad.addColorStop(0, `rgba(255, 248, 220, ${Math.min(0.95, twinkle * 0.88).toFixed(2)})`);
+            grad.addColorStop(0.42, `rgba(251, 191, 36, ${Math.min(0.6, twinkle * 0.38).toFixed(2)})`);
+            grad.addColorStop(1, 'rgba(251, 191, 36, 0)');
+          } else {
+            grad.addColorStop(0, `rgba(255, 255, 255, ${Math.min(0.95, twinkle * 0.86).toFixed(2)})`);
+            grad.addColorStop(0.45, `rgba(186, 230, 253, ${Math.min(0.55, twinkle * 0.32).toFixed(2)})`);
+            grad.addColorStop(1, 'rgba(0,0,0,0)');
+          }
           ctx.fillStyle = grad;
           ctx.beginPath();
           ctx.arc(o.x, o.y, o.r * 2.8, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (mode === 'sakura') {
+        const gust = Math.sin(t * 0.7) * 0.45;
+        for (const p of petals) {
+          p.swayPhase += 0.025;
+          p.rot += p.vRot;
+          p.tilt += p.vTilt;
+          p.x += p.vx + gust + Math.sin(p.swayPhase) * 0.85;
+          p.y += p.vy + Math.cos(p.swayPhase * 0.8) * 0.2;
+          if (p.y > height + 16) {
+            p.y = -16;
+            p.x = Math.random() * width;
+          }
+          if (p.x > width + 20) p.x = -20;
+          if (p.x < -20) p.x = width + 20;
+
+          ctx.save();
+          ctx.translate(p.x, p.y);
+          ctx.rotate(p.rot);
+          ctx.scale(1, Math.max(0.28, Math.abs(Math.cos(p.tilt))));
+          const s = p.size;
+          const grad = ctx.createLinearGradient(-s, -s, s, s);
+          grad.addColorStop(0, `rgba(255, 241, 246, ${Math.min(0.95, p.alpha * glowMul).toFixed(2)})`);
+          grad.addColorStop(
+            0.55,
+            p.shade > 0.5
+              ? `rgba(251, 182, 206, ${(p.alpha * 0.88).toFixed(2)})`
+              : `rgba(249, 168, 212, ${(p.alpha * 0.85).toFixed(2)})`
+          );
+          grad.addColorStop(1, `rgba(244, 114, 182, ${(p.alpha * 0.52).toFixed(2)})`);
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.moveTo(0, -s);
+          ctx.bezierCurveTo(s * 0.9, -s * 0.65, s * 0.85, s * 0.55, 0, s);
+          ctx.bezierCurveTo(-s * 0.85, s * 0.55, -s * 0.9, -s * 0.65, 0, -s);
+          ctx.fill();
+          ctx.restore();
+        }
+      } else if (mode === 'fireflies') {
+        for (const ff of fireflies) {
+          ff.angle += (Math.sin(t * 0.9 + ff.phase) * 0.035);
+          ff.x += Math.cos(ff.angle) * ff.speed;
+          ff.y += Math.sin(ff.angle) * ff.speed - 0.08;
+          if (ff.x < -20) ff.x = width + 20;
+          if (ff.x > width + 20) ff.x = -20;
+          if (ff.y < -20) ff.y = height + 20;
+          if (ff.y > height + 20) ff.y = -20;
+
+          const pulse = Math.pow(0.5 + 0.5 * Math.sin(t * ff.pulseSpeed + ff.phase), 2.2);
+          const alpha = Math.min(0.96, (0.14 + pulse * 0.82) * glowMul);
+          const halo = ff.r * (3.2 + pulse * 2.4);
+          const grad = ctx.createRadialGradient(ff.x, ff.y, 0, ff.x, ff.y, halo);
+          grad.addColorStop(0, `hsla(${ff.hue}, 100%, 92%, ${alpha.toFixed(2)})`);
+          grad.addColorStop(0.32, `hsla(${ff.hue}, 95%, 64%, ${(alpha * 0.58).toFixed(2)})`);
+          grad.addColorStop(1, `hsla(${ff.hue}, 90%, 50%, 0)`);
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(ff.x, ff.y, halo, 0, Math.PI * 2);
           ctx.fill();
         }
       }
@@ -344,7 +648,7 @@ export const PhysilyricsAmbientCanvas: React.FC<AmbientCanvasProps> = ({
       cancelAnimationFrame(rafId);
       ro.disconnect();
     };
-  }, [mode, accentHex]);
+  }, [mode, intensity, accentHex]);
 
   if (mode === 'none') return null;
 
@@ -358,26 +662,44 @@ export const PhysilyricsAmbientCanvas: React.FC<AmbientCanvasProps> = ({
 };
 
 /* ============================================================================
-   2. Active Snow Accumulation Cap (grows on top of letters during snow lyrics)
+   2. Active Singing-Line Overlays (ONLY rendered on the 1 active singing line)
    ============================================================================ */
 export const SnowAccumulationCap: React.FC<{ progress: number }> = ({ progress }) => {
   const clamped = Math.max(0.08, Math.min(1, progress));
   return (
     <div
       aria-hidden="true"
-      className="pointer-events-none absolute -top-2 left-0 right-4 h-3 overflow-hidden"
-      style={{ opacity: Math.min(0.95, 0.25 + clamped * 0.75) }}
+      className="pointer-events-none absolute -top-2 left-0 right-4 h-3.5 overflow-hidden z-10"
+      style={{ opacity: Math.min(0.96, 0.28 + clamped * 0.72) }}
     >
       <div
-        className="h-full rounded-full transition-all duration-300"
+        className="h-full rounded-full transition-[width] duration-300"
         style={{
           width: `${Math.round(clamped * 100)}%`,
           background:
-            'radial-gradient(ellipse at 20% 100%, rgba(255,255,255,0.95) 0%, rgba(224,242,254,0.85) 55%, transparent 72%), radial-gradient(ellipse at 55% 100%, rgba(255,255,255,0.92) 0%, rgba(224,242,254,0.75) 60%, transparent 76%), radial-gradient(ellipse at 85% 100%, rgba(255,255,255,0.9) 0%, rgba(219,234,254,0.7) 58%, transparent 75%)',
-          filter: 'drop-shadow(0 2px 6px rgba(186,230,253,0.75))',
+            'radial-gradient(ellipse at 18% 100%, rgba(255,255,255,0.96) 0%, rgba(224,242,254,0.88) 54%, transparent 72%), radial-gradient(ellipse at 52% 100%, rgba(255,255,255,0.94) 0%, rgba(224,242,254,0.78) 60%, transparent 76%), radial-gradient(ellipse at 86% 100%, rgba(255,255,255,0.92) 0%, rgba(219,234,254,0.72) 58%, transparent 75%)',
+          filter: 'drop-shadow(0 2px 6px rgba(186,230,253,0.78))',
         }}
       />
     </div>
+  );
+};
+
+export const FrostCrystalCap: React.FC<{ progress: number }> = ({ progress }) => {
+  const clamped = Math.max(0.1, Math.min(1, progress));
+  return (
+    <div
+      aria-hidden="true"
+      className="pointer-events-none absolute inset-x-0 -inset-y-1 rounded-2xl overflow-hidden z-10"
+      style={{
+        opacity: Math.min(0.85, clamped * 0.88),
+        background:
+          'repeating-linear-gradient(60deg, rgba(224,242,254,0.16) 0px, transparent 6px, rgba(56,189,248,0.12) 12px, transparent 18px), repeating-linear-gradient(-60deg, rgba(255,255,255,0.14) 0px, transparent 9px)',
+        maskImage: `linear-gradient(90deg, black ${Math.round(clamped * 100)}%, transparent ${Math.min(100, Math.round(clamped * 100) + 18)}%)`,
+        WebkitMaskImage: `linear-gradient(90deg, black ${Math.round(clamped * 100)}%, transparent ${Math.min(100, Math.round(clamped * 100) + 18)}%)`,
+        boxShadow: 'inset 0 0 18px rgba(186,230,253,0.34)',
+      }}
+    />
   );
 };
 
@@ -389,17 +711,17 @@ interface ExitLineProps {
   effect: ResolvedExitEffect;
   materialClass: string;
   fontSizeClass: string;
+  intensity?: PhysilyricsIntensity;
 }
 
-function splitTokensForPhysics(text: string): string[] {
+function splitTokensForPhysics(text: string, maxTokens: number): string[] {
   const trimmed = text.trim();
   if (!trimmed) return [];
-  // Keep particle count lightweight (max 24 fragments)
   const chars = Array.from(trimmed);
-  if (chars.length <= 24) return chars;
+  if (chars.length <= maxTokens) return chars;
   const words = trimmed.split(/(\s+)/).filter(Boolean);
-  if (words.length <= 24) return words;
-  const chunkSize = Math.ceil(chars.length / 22);
+  if (words.length <= maxTokens) return words;
+  const chunkSize = Math.ceil(chars.length / Math.max(8, maxTokens - 2));
   const chunks: string[] = [];
   for (let i = 0; i < chars.length; i += chunkSize) {
     chunks.push(chars.slice(i, i + chunkSize).join(''));
@@ -412,15 +734,18 @@ export const PhysilyricsExitLine: React.FC<ExitLineProps> = ({
   effect,
   materialClass,
   fontSizeClass,
+  intensity = 'balanced',
 }) => {
-  const tokens = useMemo(() => splitTokensForPhysics(text), [text]);
+  const maxTokens = intensity === 'minimal' ? 16 : intensity === 'cinematic' ? 30 : 22;
+  const amp = intensity === 'minimal' ? 0.68 : intensity === 'cinematic' ? 1.28 : 1;
+  const tokens = useMemo(() => splitTokensForPhysics(text, maxTokens), [text, maxTokens]);
 
   if (effect === 'normal') {
     return (
       <motion.div
         initial={{ opacity: 1, y: 0 }}
-        animate={{ opacity: 0.45, y: -4 }}
-        transition={{ duration: 0.45, ease: 'easeOut' }}
+        animate={{ opacity: 0.42, y: -4 }}
+        transition={{ duration: 0.44, ease: 'easeOut' }}
         className={`font-extrabold tracking-tight leading-[1.22] text-white/80 ${fontSizeClass} ${materialClass}`}
       >
         {text}
@@ -428,55 +753,193 @@ export const PhysilyricsExitLine: React.FC<ExitLineProps> = ({
     );
   }
 
+  const auxCount = intensity === 'minimal' ? 3 : intensity === 'cinematic' ? 8 : 5;
+
   return (
-    <div className="relative overflow-visible">
-      {/* Star Strike: Shooting stars streak down across the lyric line */}
+    <div
+      className="relative overflow-visible"
+      style={effect === 'gravity-flip' ? { perspective: '760px' } : undefined}
+    >
+      {/* 1. Star Strike: Shooting stars streak down across the lyric line */}
       {effect === 'star-strike' && (
-        <div className="pointer-events-none absolute -inset-x-6 -top-8 -bottom-6 overflow-visible z-20">
-          {[0, 1, 2, 3].map((idx) => (
+        <div className="pointer-events-none absolute -inset-x-6 -top-10 -bottom-6 overflow-visible z-20">
+          {Array.from({ length: auxCount }).map((_, idx) => (
             <motion.span
               key={idx}
               initial={{
-                x: `${15 + idx * 22}%`,
-                y: -48 - idx * 14,
+                x: `${10 + idx * (82 / Math.max(1, auxCount))}%`,
+                y: -52 - idx * 12,
                 opacity: 0,
                 scaleX: 0.4,
               }}
               animate={{
-                x: `${-10 + idx * 20}%`,
-                y: 52,
+                x: `${-14 + idx * (78 / Math.max(1, auxCount))}%`,
+                y: 56 * amp,
                 opacity: [0, 1, 1, 0],
-                scaleX: [0.6, 1.4, 0.2],
+                scaleX: [0.6, 1.45 * amp, 0.2],
               }}
               transition={{
-                duration: 0.65,
-                delay: idx * 0.06,
+                duration: 0.62,
+                delay: idx * 0.055,
                 ease: 'easeIn',
               }}
-              className="absolute block w-16 h-[2.5px] rounded-full bg-gradient-to-r from-transparent via-amber-200 to-white shadow-[0_0_16px_rgba(253,224,71,0.95)]"
+              className="absolute block w-20 h-[2.5px] rounded-full bg-gradient-to-r from-transparent via-amber-200 to-white shadow-[0_0_18px_rgba(253,224,71,0.95)]"
               style={{ rotate: '-36deg' }}
             />
           ))}
         </div>
       )}
 
-      {/* Snow Crumble: Heavy snow crust tilts & slides off as line collapses */}
+      {/* 2. Snow Crumble: Heavy snow crust tilts & slides off */}
       {effect === 'snow-crumble' && (
         <motion.div
-          initial={{ opacity: 0.95, y: 0, rotate: 0 }}
-          animate={{ opacity: 0, y: 44, rotate: 9 }}
-          transition={{ duration: 0.85, ease: [0.45, 0, 0.85, 0.4] }}
-          className="pointer-events-none absolute -top-2 left-0 right-4 h-3 rounded-full bg-gradient-to-r from-white/95 via-sky-100/90 to-white/80 blur-[0.5px] z-20"
+          initial={{ opacity: 0.96, y: 0, rotate: 0 }}
+          animate={{ opacity: 0, y: 48 * amp, rotate: 10 * amp }}
+          transition={{ duration: 0.88, ease: [0.45, 0, 0.85, 0.4] }}
+          className="pointer-events-none absolute -top-2 left-0 right-4 h-3.5 rounded-full bg-gradient-to-r from-white/95 via-sky-100/90 to-white/80 blur-[0.5px] z-20"
         />
       )}
 
-      {/* Animated fragments */}
+      {/* 3. Wave Dissolve: Translucent rising water wave sweeping up */}
+      {effect === 'wave-dissolve' && (
+        <motion.div
+          aria-hidden="true"
+          initial={{ y: 42, opacity: 0 }}
+          animate={{ y: -26, opacity: [0, 0.88, 0.65, 0] }}
+          transition={{ duration: 1.02, ease: [0.22, 1, 0.36, 1] }}
+          className="pointer-events-none absolute -inset-x-4 -inset-y-2 z-20 overflow-hidden rounded-2xl"
+        >
+          <svg viewBox="0 0 400 80" preserveAspectRatio="none" className="w-full h-full">
+            <defs>
+              <linearGradient id="phys-wave-grad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="rgba(186,230,253,0.75)" />
+                <stop offset="45%" stopColor="rgba(56,189,248,0.34)" />
+                <stop offset="100%" stopColor="rgba(14,165,233,0)" />
+              </linearGradient>
+            </defs>
+            <path
+              d="M0,24 Q50,4 100,24 T200,24 T300,24 T400,24 L400,80 L0,80 Z"
+              fill="url(#phys-wave-grad)"
+            />
+          </svg>
+        </motion.div>
+      )}
+
+      {/* 4. Thunder Burn: Jagged SVG lightning bolt + white-hot flash */}
+      {effect === 'thunder-burn' && (
+        <>
+          <motion.div
+            aria-hidden="true"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: [0, 0.95, 0.15, 0.72, 0] }}
+            transition={{ duration: 0.52, times: [0, 0.14, 0.32, 0.48, 1] }}
+            className="pointer-events-none absolute -inset-x-6 -inset-y-3 rounded-2xl bg-gradient-to-r from-sky-200/30 via-white/75 to-cyan-200/30 blur-md z-20"
+          />
+          <motion.svg
+            aria-hidden="true"
+            viewBox="0 0 500 60"
+            preserveAspectRatio="none"
+            initial={{ opacity: 0, pathLength: 0 }}
+            animate={{ opacity: [0, 1, 1, 0] }}
+            transition={{ duration: 0.48, times: [0, 0.12, 0.55, 1] }}
+            className="pointer-events-none absolute -inset-x-4 top-1/2 -translate-y-1/2 w-[calc(100%+2rem)] h-12 z-30 drop-shadow-[0_0_16px_rgba(224,242,254,0.98)]"
+          >
+            <polyline
+              points="0,30 62,18 118,40 185,12 246,38 318,16 382,42 448,20 500,30"
+              fill="none"
+              stroke="#ffffff"
+              strokeWidth="3.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+            <polyline
+              points="0,30 62,18 118,40 185,12 246,38 318,16 382,42 448,20 500,30"
+              fill="none"
+              stroke="#38bdf8"
+              strokeWidth="7"
+              strokeOpacity="0.45"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </motion.svg>
+        </>
+      )}
+
+      {/* 5. Heart Ripple: Expanding concentric sonic wave rings */}
+      {effect === 'heart-ripple' && (
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-visible z-20">
+          {[0, 1, 2].map((ring) => (
+            <motion.span
+              key={ring}
+              initial={{ scale: 0.25, opacity: 0.9 }}
+              animate={{ scale: (2.2 + ring * 0.65) * amp, opacity: 0 }}
+              transition={{ duration: 0.85, delay: ring * 0.11, ease: 'easeOut' }}
+              className="absolute w-32 h-14 rounded-full border-2 border-rose-300/80 shadow-[0_0_20px_rgba(244,63,94,0.65)]"
+            />
+          ))}
+        </div>
+      )}
+
+      {/* 6. Paper Burn: Golden ember front sweeping across the line */}
+      {effect === 'paper-burn' && (
+        <div className="pointer-events-none absolute inset-0 overflow-visible z-20">
+          <motion.div
+            initial={{ left: '-4%', opacity: 0 }}
+            animate={{ left: '104%', opacity: [0, 1, 1, 0] }}
+            transition={{ duration: 0.88, ease: 'easeInOut' }}
+            className="absolute -inset-y-2 w-10 rounded-full bg-gradient-to-r from-transparent via-amber-400/90 to-orange-500/40 blur-md"
+          />
+          {Array.from({ length: auxCount + 2 }).map((_, idx) => (
+            <motion.span
+              key={idx}
+              initial={{ left: `${idx * 14}%`, y: 12, opacity: 0, scale: 0.5 }}
+              animate={{
+                left: `${idx * 14 + 12}%`,
+                y: -38 * amp - (idx % 3) * 14,
+                opacity: [0, 1, 0],
+                scale: [0.6, 1.2, 0.2],
+              }}
+              transition={{ duration: 0.82, delay: idx * 0.065, ease: 'easeOut' }}
+              className="absolute w-1.5 h-1.5 rounded-full bg-amber-300 shadow-[0_0_10px_rgba(251,146,60,0.95)]"
+            />
+          ))}
+        </div>
+      )}
+
+      {/* 7. Glitch: Chromatic RGB split horizontal ghost ribbons */}
+      {effect === 'glitch' && (
+        <>
+          <motion.div
+            aria-hidden="true"
+            initial={{ x: 0, opacity: 0.85 }}
+            animate={{ x: [-8 * amp, 12 * amp, -16 * amp, 22 * amp], opacity: [0.85, 0.7, 0.45, 0] }}
+            transition={{ duration: 0.72, ease: 'easeInOut' }}
+            className={`pointer-events-none absolute inset-0 font-extrabold tracking-tight leading-[1.22] text-cyan-400/75 mix-blend-screen ${fontSizeClass}`}
+            style={{ clipPath: 'inset(0% 0% 52% 0%)' }}
+          >
+            {text}
+          </motion.div>
+          <motion.div
+            aria-hidden="true"
+            initial={{ x: 0, opacity: 0.85 }}
+            animate={{ x: [8 * amp, -12 * amp, 18 * amp, -24 * amp], opacity: [0.85, 0.7, 0.45, 0] }}
+            transition={{ duration: 0.72, ease: 'easeInOut' }}
+            className={`pointer-events-none absolute inset-0 font-extrabold tracking-tight leading-[1.22] text-fuchsia-400/75 mix-blend-screen ${fontSizeClass}`}
+            style={{ clipPath: 'inset(48% 0% 0% 0%)' }}
+          >
+            {text}
+          </motion.div>
+        </>
+      )}
+
+      {/* Animated Token Fragments */}
       <div
         className={`font-extrabold tracking-tight leading-[1.22] flex flex-wrap ${fontSizeClass} ${materialClass}`}
       >
         {tokens.map((tok, i) => {
           const seed = ((i * 73 + 19) % 100) / 100; // deterministic 0..1
           const signed = seed * 2 - 1; // -1..1
+          const frac = tokens.length > 1 ? i / (tokens.length - 1) : 0;
 
           if (effect === 'star-strike') {
             return (
@@ -484,18 +947,18 @@ export const PhysilyricsExitLine: React.FC<ExitLineProps> = ({
                 key={i}
                 initial={{ y: 0, x: 0, rotate: 0, opacity: 1, scale: 1 }}
                 animate={{
-                  y: 68 + seed * 42,
-                  x: signed * 22,
-                  rotate: signed * 38,
+                  y: (68 + seed * 44) * amp,
+                  x: signed * 24 * amp,
+                  rotate: signed * 42 * amp,
                   opacity: 0,
-                  scale: 0.72,
+                  scale: 0.68,
                 }}
                 transition={{
-                  duration: 0.85,
-                  delay: 0.14 + (i % 7) * 0.03,
+                  duration: 0.86,
+                  delay: 0.14 + (i % 7) * 0.028,
                   ease: [0.55, 0.05, 0.9, 0.35],
                 }}
-                className="inline-block whitespace-pre text-amber-100 drop-shadow-[0_0_12px_rgba(253,224,71,0.75)]"
+                className="inline-block whitespace-pre text-amber-100 drop-shadow-[0_0_12px_rgba(253,224,71,0.78)]"
               >
                 {tok}
               </motion.span>
@@ -508,17 +971,198 @@ export const PhysilyricsExitLine: React.FC<ExitLineProps> = ({
                 key={i}
                 initial={{ y: 0, rotate: 0, opacity: 1 }}
                 animate={{
-                  y: 52 + seed * 32,
-                  x: 8 + seed * 14,
-                  rotate: 12 + seed * 26,
+                  y: (54 + seed * 34) * amp,
+                  x: (8 + seed * 14) * amp,
+                  rotate: (12 + seed * 26) * amp,
                   opacity: 0,
                 }}
                 transition={{
                   duration: 0.92,
-                  delay: i * 0.018,
+                  delay: i * 0.016,
                   ease: [0.5, 0.02, 0.85, 0.35],
                 }}
                 className="inline-block whitespace-pre text-sky-50 drop-shadow-[0_-3px_6px_rgba(224,242,254,0.85)]"
+              >
+                {tok}
+              </motion.span>
+            );
+          }
+
+          if (effect === 'petal-scatter') {
+            return (
+              <motion.span
+                key={i}
+                initial={{ y: 0, x: 0, rotate: 0, rotateY: 0, opacity: 1, scale: 1 }}
+                animate={{
+                  y: [0, -10 * amp, (26 + seed * 24) * amp, (68 + seed * 38) * amp],
+                  x: [0, signed * 18 * amp, -signed * 26 * amp, signed * 46 * amp],
+                  rotate: [0, signed * 28, signed * 75, signed * 135],
+                  rotateY: [0, 120, 260],
+                  scale: [1, 0.88, 0.65, 0.42],
+                  opacity: [1, 0.95, 0.65, 0],
+                }}
+                transition={{
+                  duration: 1.08,
+                  delay: i * 0.022,
+                  ease: 'easeInOut',
+                }}
+                className="inline-block whitespace-pre text-pink-100 drop-shadow-[0_0_12px_rgba(244,114,182,0.8)]"
+              >
+                {tok}
+              </motion.span>
+            );
+          }
+
+          if (effect === 'hourglass-sand') {
+            return (
+              <motion.span
+                key={i}
+                initial={{ y: 0, x: 0, opacity: 1, scale: 1, filter: 'blur(0px)' }}
+                animate={{
+                  y: (52 + seed * 48) * amp,
+                  x: signed * 14 * amp,
+                  scale: 0.35 + seed * 0.25,
+                  opacity: 0,
+                  filter: 'blur(2.5px)',
+                }}
+                transition={{
+                  duration: 0.98,
+                  delay: frac * 0.36 + seed * 0.08,
+                  ease: [0.42, 0, 0.9, 0.45],
+                }}
+                className="inline-block whitespace-pre text-amber-200/95 drop-shadow-[0_6px_8px_rgba(217,119,6,0.65)]"
+              >
+                {tok}
+              </motion.span>
+            );
+          }
+
+          if (effect === 'wave-dissolve') {
+            return (
+              <motion.span
+                key={i}
+                initial={{ y: 0, skewX: 0, opacity: 1, filter: 'blur(0px)' }}
+                animate={{
+                  y: [0, -8 * amp, 10 * amp, 26 * amp],
+                  skewX: [0, signed * 14 * amp, -signed * 18 * amp],
+                  scaleY: [1, 1.15, 0.68],
+                  opacity: [1, 0.85, 0.35, 0],
+                  filter: ['blur(0px)', 'blur(1px)', 'blur(6px)'],
+                }}
+                transition={{
+                  duration: 1.02,
+                  delay: frac * 0.24,
+                  ease: 'easeInOut',
+                }}
+                className="inline-block whitespace-pre text-cyan-100 drop-shadow-[0_0_14px_rgba(56,189,248,0.85)]"
+              >
+                {tok}
+              </motion.span>
+            );
+          }
+
+          if (effect === 'thunder-burn') {
+            return (
+              <motion.span
+                key={i}
+                initial={{ opacity: 1, scale: 1, filter: 'brightness(1)' }}
+                animate={{
+                  opacity: [1, 1, 0.65, 0],
+                  scale: [1, 1.08, 0.96, 0.88],
+                  y: [0, -2, 8 * amp, 22 * amp],
+                  filter: ['brightness(1)', 'brightness(3.2)', 'brightness(0.45) blur(2px)', 'brightness(0.2) blur(5px)'],
+                }}
+                transition={{
+                  duration: 0.82,
+                  delay: (i % 5) * 0.02,
+                  times: [0, 0.16, 0.45, 1],
+                }}
+                className="inline-block whitespace-pre text-sky-50 drop-shadow-[0_0_18px_rgba(125,211,252,0.95)]"
+              >
+                {tok}
+              </motion.span>
+            );
+          }
+
+          if (effect === 'heart-ripple') {
+            return (
+              <motion.span
+                key={i}
+                initial={{ scale: 1, x: 0, y: 0, opacity: 1, filter: 'blur(0px)' }}
+                animate={{
+                  scale: [1, 1.18 * amp, 0.55],
+                  x: (frac - 0.5) * 84 * amp,
+                  y: signed * 22 * amp,
+                  opacity: [1, 0.9, 0],
+                  filter: ['blur(0px)', 'blur(0.5px)', 'blur(4px)'],
+                }}
+                transition={{
+                  duration: 0.88,
+                  delay: Math.abs(frac - 0.5) * 0.18,
+                  ease: 'easeOut',
+                }}
+                className="inline-block whitespace-pre text-rose-100 drop-shadow-[0_0_16px_rgba(251,113,133,0.9)]"
+              >
+                {tok}
+              </motion.span>
+            );
+          }
+
+          if (effect === 'ice-shatter') {
+            return (
+              <motion.span
+                key={i}
+                initial={{ y: 0, x: 0, rotate: 0, scale: 1, opacity: 1 }}
+                animate={{
+                  y: (72 + seed * 56) * amp,
+                  x: signed * 56 * amp,
+                  rotate: signed * 125 * amp,
+                  scale: 0.45 + seed * 0.35,
+                  opacity: 0,
+                }}
+                transition={{
+                  duration: 0.86,
+                  delay: (i % 6) * 0.02,
+                  ease: [0.35, 0.05, 0.95, 0.25],
+                }}
+                className="inline-block whitespace-pre text-sky-100 drop-shadow-[0_0_12px_rgba(125,211,252,0.95)]"
+                style={{
+                  clipPath:
+                    i % 3 === 0
+                      ? 'polygon(50% 0%, 100% 38%, 82% 100%, 10% 85%, 0% 24%)'
+                      : i % 3 === 1
+                      ? 'polygon(8% 0%, 96% 12%, 88% 100%, 0% 82%)'
+                      : 'polygon(0% 14%, 100% 0%, 92% 90%, 18% 100%)',
+                }}
+              >
+                {tok}
+              </motion.span>
+            );
+          }
+
+          if (effect === 'paper-burn') {
+            return (
+              <motion.span
+                key={i}
+                initial={{ y: 0, opacity: 1, scale: 1, filter: 'brightness(1)' }}
+                animate={{
+                  y: [0, -10 * amp, -34 * amp],
+                  x: signed * 14 * amp,
+                  rotate: signed * 18,
+                  scale: [1, 1.04, 0.55],
+                  opacity: [1, 0.9, 0],
+                  filter: [
+                    'brightness(1)',
+                    'brightness(1.9) sepia(1) hue-rotate(-25deg) saturate(4)',
+                    'brightness(0.35) blur(3px)',
+                  ],
+                }}
+                transition={{
+                  duration: 0.92,
+                  delay: frac * 0.42,
+                  ease: 'easeOut',
+                }}
+                className="inline-block whitespace-pre text-amber-100 drop-shadow-[0_0_14px_rgba(249,115,22,0.9)]"
               >
                 {tok}
               </motion.span>
@@ -531,18 +1175,18 @@ export const PhysilyricsExitLine: React.FC<ExitLineProps> = ({
                 key={i}
                 initial={{ y: 0, x: 0, rotate: 0, scale: 1, opacity: 1 }}
                 animate={{
-                  y: 78 + seed * 56,
-                  x: signed * 48,
-                  rotate: signed * 95,
-                  scale: 0.55 + seed * 0.35,
+                  y: (78 + seed * 56) * amp,
+                  x: signed * 48 * amp,
+                  rotate: signed * 98 * amp,
+                  scale: 0.52 + seed * 0.34,
                   opacity: 0,
                 }}
                 transition={{
                   duration: 0.88,
-                  delay: (i % 5) * 0.025,
+                  delay: (i % 5) * 0.024,
                   ease: [0.45, 0.05, 0.95, 0.25],
                 }}
-                className="inline-block whitespace-pre text-cyan-100 drop-shadow-[0_0_8px_rgba(186,230,253,0.8)]"
+                className="inline-block whitespace-pre text-cyan-100 drop-shadow-[0_0_8px_rgba(186,230,253,0.85)]"
                 style={{
                   clipPath:
                     i % 2 === 0
@@ -561,18 +1205,90 @@ export const PhysilyricsExitLine: React.FC<ExitLineProps> = ({
                 key={i}
                 initial={{ y: 0, x: 0, opacity: 1, scale: 1, filter: 'blur(0px)' }}
                 animate={{
-                  y: -58 - seed * 46,
-                  x: signed * 26,
+                  y: (-60 - seed * 48) * amp,
+                  x: signed * 26 * amp,
                   opacity: 0,
-                  scale: 0.45,
+                  scale: 0.42,
                   filter: 'blur(4px)',
                 }}
                 transition={{
-                  duration: 0.95,
+                  duration: 0.96,
                   delay: i * 0.02,
                   ease: 'easeOut',
                 }}
-                className="inline-block whitespace-pre text-cyan-200 drop-shadow-[0_0_16px_rgba(56,189,248,0.95)]"
+                className="inline-block whitespace-pre text-cyan-100 drop-shadow-[0_0_16px_rgba(56,189,248,0.95)]"
+              >
+                {tok}
+              </motion.span>
+            );
+          }
+
+          if (effect === 'evaporate') {
+            return (
+              <motion.span
+                key={i}
+                initial={{ y: 0, x: 0, scale: 1, opacity: 1, filter: 'blur(0px)' }}
+                animate={{
+                  y: (-28 - seed * 24) * amp,
+                  x: signed * 28 * amp,
+                  scale: 1.28 + seed * 0.28,
+                  opacity: 0,
+                  filter: `blur(${Math.round(10 * amp)}px)`,
+                }}
+                transition={{
+                  duration: 1.04,
+                  delay: i * 0.018,
+                  ease: 'easeOut',
+                }}
+                className="inline-block whitespace-pre text-slate-100/90"
+              >
+                {tok}
+              </motion.span>
+            );
+          }
+
+          if (effect === 'glitch') {
+            return (
+              <motion.span
+                key={i}
+                initial={{ x: 0, skewX: 0, opacity: 1 }}
+                animate={{
+                  x: [0, signed * 14 * amp, -signed * 20 * amp, signed * 32 * amp],
+                  skewX: [0, signed * 26, -signed * 30, 0],
+                  opacity: [1, 0.85, 0.35, 0],
+                }}
+                transition={{
+                  duration: 0.72,
+                  delay: (i % 4) * 0.035,
+                  ease: 'easeInOut',
+                }}
+                className="inline-block whitespace-pre text-white drop-shadow-[-2px_0_0_rgba(56,189,248,0.85)]"
+              >
+                {tok}
+              </motion.span>
+            );
+          }
+
+          if (effect === 'gravity-flip') {
+            return (
+              <motion.span
+                key={i}
+                initial={{ x: 0, y: 0, z: 0, rotateX: 0, rotateY: 0, rotateZ: 0, scale: 1, opacity: 1 }}
+                animate={{
+                  x: signed * 48 * amp,
+                  y: (-32 - seed * 36) * amp,
+                  rotateX: signed * 150 * amp,
+                  rotateY: (seed - 0.5) * 210 * amp,
+                  rotateZ: signed * 95 * amp,
+                  scale: 0.28,
+                  opacity: 0,
+                }}
+                transition={{
+                  duration: 1.08,
+                  delay: i * 0.018,
+                  ease: [0.22, 0.85, 0.36, 1],
+                }}
+                className="inline-block whitespace-pre text-indigo-100 drop-shadow-[0_0_12px_rgba(129,140,248,0.75)]"
               >
                 {tok}
               </motion.span>
@@ -585,12 +1301,12 @@ export const PhysilyricsExitLine: React.FC<ExitLineProps> = ({
               key={i}
               initial={{ y: 0, opacity: 1 }}
               animate={{
-                y: 66 + seed * 36,
-                rotate: signed * 16,
+                y: (66 + seed * 38) * amp,
+                rotate: signed * 18 * amp,
                 opacity: 0,
               }}
               transition={{
-                duration: 0.78,
+                duration: 0.8,
                 delay: i * 0.015,
                 ease: [0.55, 0.05, 0.9, 0.35],
               }}
@@ -606,7 +1322,7 @@ export const PhysilyricsExitLine: React.FC<ExitLineProps> = ({
 };
 
 /* ============================================================================
-   4. Physilyrics Compact Settings Panel
+   4. Physilyrics Settings Panel (7 Materials · 7 Particles · 9 Exits · 3 Intensities)
    ============================================================================ */
 interface SettingsPanelProps {
   config: PhysilyricsConfig;
@@ -623,11 +1339,19 @@ export const PhysilyricsSettingsPanel: React.FC<SettingsPanelProps> = ({
   accentHex = '#38bdf8',
   compact = false,
 }) => {
-  const materials: Array<{ id: PhysilyricsMaterial; labelJa: string; labelEn: string }> = [
-    { id: 'standard', labelJa: '標準ガラス', labelEn: 'Standard' },
-    { id: 'neon', labelJa: 'ネオン発光', labelEn: 'Neon' },
-    { id: 'stone', labelJa: '石材彫刻', labelEn: 'Stone' },
-    { id: 'liquid', labelJa: 'クローム液体', labelEn: 'Liquid' },
+  const materials: Array<{
+    id: PhysilyricsMaterial;
+    labelJa: string;
+    labelEn: string;
+    swatch: string;
+  }> = [
+    { id: 'standard', labelJa: '標準ガラス', labelEn: 'Standard', swatch: 'linear-gradient(135deg,#ffffff,#cbd5e1)' },
+    { id: 'neon', labelJa: 'ネオン', labelEn: 'Neon', swatch: 'linear-gradient(135deg,#38bdf8,#a855f7)' },
+    { id: 'stone', labelJa: '石材彫刻', labelEn: 'Stone', swatch: 'linear-gradient(135deg,#d6d3d1,#57534e)' },
+    { id: 'liquid', labelJa: 'クローム液体', labelEn: 'Liquid', swatch: 'linear-gradient(135deg,#f8fafc,#38bdf8,#818cf8)' },
+    { id: 'hologram', labelJa: 'ホログラム', labelEn: 'Hologram', swatch: 'linear-gradient(135deg,#f472b6,#38bdf8,#34d399,#facc15)' },
+    { id: 'frosted-ice', labelJa: '氷結フロスト', labelEn: 'Frosted Ice', swatch: 'linear-gradient(135deg,#e0f2fe,#7dd3fc,#bae6fd)' },
+    { id: 'gold-leaf', labelJa: '金箔', labelEn: 'Gold Leaf', swatch: 'linear-gradient(135deg,#fef08a,#d97706,#fef3c7)' },
   ];
 
   const particles: Array<{ id: PhysilyricsParticleMode; labelJa: string; labelEn: string }> = [
@@ -635,26 +1359,38 @@ export const PhysilyricsSettingsPanel: React.FC<SettingsPanelProps> = ({
     { id: 'snow', labelJa: '降雪', labelEn: 'Snow' },
     { id: 'rain', labelJa: '雨粒', labelEn: 'Rain' },
     { id: 'stardust', labelJa: '星屑', labelEn: 'Stardust' },
+    { id: 'sakura', labelJa: '桜吹雪', labelEn: 'Sakura' },
+    { id: 'fireflies', labelJa: '蛍の光', labelEn: 'Fireflies' },
     { id: 'none', labelJa: 'オフ', labelEn: 'None' },
   ];
 
   const exits: Array<{ id: PhysilyricsExitMode; labelJa: string; labelEn: string }> = [
-    { id: 'auto', labelJa: '自動（単語連動）', labelEn: 'Auto (Word)' },
+    { id: 'auto', labelJa: '自動（9種単語連動）', labelEn: 'Auto (9 Word Triggers)' },
     { id: 'normal', labelJa: '通常', labelEn: 'Normal' },
     { id: 'shatter', labelJa: 'ガラス割れ', labelEn: 'Shatter' },
     { id: 'ascend', labelJa: '光粒子・上昇', labelEn: 'Ascend' },
     { id: 'fall', labelJa: '重力落下', labelEn: 'Fall' },
+    { id: 'evaporate', labelJa: '霧散・蒸発', labelEn: 'Evaporate' },
+    { id: 'glitch', labelJa: 'デジタル崩壊', labelEn: 'Glitch' },
+    { id: 'paper-burn', labelJa: '紙の燃焼', labelEn: 'Paper Burn' },
+    { id: 'gravity-flip', labelJa: '無重力浮遊', labelEn: 'Gravity Flip' },
+  ];
+
+  const intensities: Array<{ id: PhysilyricsIntensity; labelJa: string; labelEn: string }> = [
+    { id: 'minimal', labelJa: 'ミニマル', labelEn: 'Minimal' },
+    { id: 'balanced', labelJa: 'バランス', labelEn: 'Balanced' },
+    { id: 'cinematic', labelJa: 'シネマティック', labelEn: 'Cinematic' },
   ];
 
   return (
     <div
       className={`${
         compact
-          ? 'px-5 py-3 border-b border-white/[0.1] bg-black/65 backdrop-blur-2xl space-y-2.5'
-          : 'rounded-2xl apple-liquid-glass border border-white/15 p-5 space-y-4'
+          ? 'px-5 py-3.5 border-b border-white/[0.1] bg-black/70 backdrop-blur-2xl space-y-3 max-h-[52vh] overflow-y-auto'
+          : 'rounded-2xl border border-white/15 bg-white/[0.04] p-5 space-y-4'
       }`}
     >
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <span
             className="material-symbols-rounded text-base"
@@ -666,17 +1402,17 @@ export const PhysilyricsSettingsPanel: React.FC<SettingsPanelProps> = ({
             Glassium Physilyrics™
           </span>
         </div>
-        <span className="text-[10px] text-white/55">
+        <span className="text-[11px] text-white/55">
           {isJa
-            ? '歌詞と物理演出のリアルタイム制御'
-            : 'Real-time physical lyric engine'}
+            ? '現在行＆直前終了行のみ物理演算 · 60fps軽量設計'
+            : 'Active & exiting line only · 60fps lightweight'}
         </span>
       </div>
 
-      {/* 1. Lyric Material */}
-      <div className="space-y-1">
-        <div className="text-[10px] font-semibold text-white/60">
-          {isJa ? 'フォント質感' : 'Lyric Material'}
+      {/* 1. Lyric Material (7 optical textures) */}
+      <div className="space-y-1.5">
+        <div className="text-[11px] font-semibold text-white/65">
+          {isJa ? 'フォント質感（Lyric Material）' : 'Lyric Material'}
         </div>
         <div className="flex flex-wrap gap-1.5">
           {materials.map((m) => {
@@ -687,23 +1423,28 @@ export const PhysilyricsSettingsPanel: React.FC<SettingsPanelProps> = ({
                 type="button"
                 onClick={() => onChange({ ...config, material: m.id })}
                 style={active ? { backgroundColor: accentHex, borderColor: accentHex } : undefined}
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer whitespace-nowrap ${
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition cursor-pointer whitespace-nowrap ${
                   active
                     ? 'text-slate-950 shadow-sm'
-                    : 'bg-white/[0.07] border-white/10 text-white/80 hover:bg-white/15'
+                    : 'bg-white/[0.07] border-white/10 text-white/85 hover:bg-white/15'
                 }`}
               >
-                {isJa ? m.labelJa : m.labelEn}
+                <span
+                  aria-hidden="true"
+                  className="w-2.5 h-2.5 rounded-full shrink-0 border border-black/25"
+                  style={{ background: m.swatch }}
+                />
+                <span>{isJa ? m.labelJa : m.labelEn}</span>
               </button>
             );
           })}
         </div>
       </div>
 
-      {/* 2. Ambient Particles */}
-      <div className="space-y-1">
-        <div className="text-[10px] font-semibold text-white/60">
-          {isJa ? '背景パーティクル' : 'Ambient Particles'}
+      {/* 2. Ambient Particles (7 single-canvas modes) */}
+      <div className="space-y-1.5">
+        <div className="text-[11px] font-semibold text-white/65">
+          {isJa ? '背景パーティクル（単一Canvas）' : 'Ambient Particles'}
         </div>
         <div className="flex flex-wrap gap-1.5">
           {particles.map((p) => {
@@ -714,10 +1455,10 @@ export const PhysilyricsSettingsPanel: React.FC<SettingsPanelProps> = ({
                 type="button"
                 onClick={() => onChange({ ...config, particles: p.id })}
                 style={active ? { backgroundColor: accentHex, borderColor: accentHex } : undefined}
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer whitespace-nowrap ${
+                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition cursor-pointer whitespace-nowrap ${
                   active
                     ? 'text-slate-950 shadow-sm'
-                    : 'bg-white/[0.07] border-white/10 text-white/80 hover:bg-white/15'
+                    : 'bg-white/[0.07] border-white/10 text-white/85 hover:bg-white/15'
                 }`}
               >
                 {isJa ? p.labelJa : p.labelEn}
@@ -727,10 +1468,10 @@ export const PhysilyricsSettingsPanel: React.FC<SettingsPanelProps> = ({
         </div>
       </div>
 
-      {/* 3. Exit Transition */}
-      <div className="space-y-1">
-        <div className="text-[10px] font-semibold text-white/60">
-          {isJa ? '歌詞の消え方（歌唱終了行のみ発動）' : 'Exit Transition (Active Finished Line Only)'}
+      {/* 3. Exit Transition (Auto 9 Word Triggers + 8 Manual Modes) */}
+      <div className="space-y-1.5">
+        <div className="text-[11px] font-semibold text-white/65">
+          {isJa ? '歌詞の消え方（歌唱終了1行のみ発動）' : 'Exit Transition (Finished Line Only)'}
         </div>
         <div className="flex flex-wrap gap-1.5">
           {exits.map((ex) => {
@@ -741,10 +1482,10 @@ export const PhysilyricsSettingsPanel: React.FC<SettingsPanelProps> = ({
                 type="button"
                 onClick={() => onChange({ ...config, exitMode: ex.id })}
                 style={active ? { backgroundColor: accentHex, borderColor: accentHex } : undefined}
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer whitespace-nowrap ${
+                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition cursor-pointer whitespace-nowrap ${
                   active
                     ? 'text-slate-950 shadow-sm'
-                    : 'bg-white/[0.07] border-white/10 text-white/80 hover:bg-white/15'
+                    : 'bg-white/[0.07] border-white/10 text-white/85 hover:bg-white/15'
                 }`}
               >
                 {isJa ? ex.labelJa : ex.labelEn}
@@ -753,12 +1494,46 @@ export const PhysilyricsSettingsPanel: React.FC<SettingsPanelProps> = ({
           })}
         </div>
         {config.exitMode === 'auto' && (
-          <p className="text-[10px] text-white/45 pt-0.5 leading-relaxed">
+          <p className="text-[10px] text-white/50 pt-0.5 leading-relaxed">
             {isJa
-              ? '「星 / Star」で流れ星衝突落下、「雪 / Snow」で文字への積雪＆崩落が自動発動します。'
-              : 'Auto triggers shooting-star impact on "Star" and snow accumulation crumble on "Snow".'}
+              ? '単語連動：星(流星衝突) · 雪(積雪崩落) · 桜/花(花びら散華) · 時間/記憶(砂時計) · 波/海(水面溶解) · 雷/光(稲妻焼切) · 鼓動/愛(音波紋) · 氷/冬(氷片砕散) · 炎/火(燃焼灰化)'
+              : 'Word Triggers: Star · Snow · Sakura/Flower · Time/Memory · Wave/Sea · Thunder/Flash · Heart/Love · Ice/Frost · Fire/Flame'}
           </p>
         )}
+      </div>
+
+      {/* 4. Physics & Particle Intensity Preset (Minimal / Balanced / Cinematic) */}
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-semibold text-white/65">
+            {isJa ? '演出強度プリセット' : 'Physics Intensity'}
+          </span>
+          <span className="text-[10px] text-white/45">
+            {config.intensity === 'minimal'
+              ? isJa ? '控えめ・超軽量' : 'Subtle & ultra-light'
+              : config.intensity === 'cinematic'
+              ? isJa ? '高密度・光学強演出' : 'High-density optical drama'
+              : isJa ? '視認性と迫力の両立' : 'Balanced readability & physics'}
+          </span>
+        </div>
+        <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-white/[0.06] border border-white/10">
+          {intensities.map((lvl) => {
+            const active = config.intensity === lvl.id;
+            return (
+              <button
+                key={lvl.id}
+                type="button"
+                onClick={() => onChange({ ...config, intensity: lvl.id })}
+                style={active ? { backgroundColor: accentHex } : undefined}
+                className={`px-3 py-1 rounded-lg text-[11px] font-semibold transition cursor-pointer whitespace-nowrap ${
+                  active ? 'text-slate-950 shadow-sm' : 'text-white/75 hover:text-white'
+                }`}
+              >
+                {isJa ? lvl.labelJa : lvl.labelEn}
+              </button>
+            );
+          })}
+        </div>
       </div>
     </div>
   );

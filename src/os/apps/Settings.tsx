@@ -68,6 +68,8 @@ import {
   Glassium6BetaConfig,
   TaskbarVariant as Glassium6TaskbarVariant,
   GlasispectIconStyle as Glassium6IconStyle,
+  buildGlasispectSurfaceStyle,
+  isGemstoneMaterial,
   loadGlassium6BetaConfig,
   saveGlassium6BetaConfig,
   materialAcousticSynth,
@@ -547,22 +549,67 @@ const SPACE_3D_PRESETS: {
 interface ShellModeOption {
   id: ShellMode;
   labelJa: string;
+  key?: string;
+  targetUiStyle?: 'glassium' | 'glasispect-genui' | 'glasispect2-glass' | 'glasispect2-material';
+  badgeJa?: string;
+  badgeEn?: string;
   labelEn: string;
   descJa: string;
   descEn: string;
-  mockupType: 'gl5' | 'win11' | 'win10' | 'win8' | 'ubuntu' | 'mac' | 'dex' | 'chromeos';
+  mockupType: 'gl5' | 'glass2' | 'material2' | 'win11' | 'win10' | 'win8' | 'ubuntu' | 'mac' | 'dex' | 'chromeos';
 }
 
 const SHELL_MODES: ShellModeOption[] = [
   {
+    key: 'glasispect-v1',
     id: 'windows',
-    labelJa: 'Glasispect UI（GlassiumOS 6 標準）',
-    labelEn: 'Glasispect UI (GlassiumOS 6 Standard)',
-    descJa: '直線と余白による GlasispectUI ミニマルデザイン・タスクバーAIオムニバー統合',
-    descEn: 'Crisp GlasispectUI minimal geometry with integrated taskbar AI omnibar',
+    targetUiStyle: 'glassium',
+    badgeJa: '初代 UI',
+    badgeEn: '1st Gen',
+    labelJa: 'Glasispect UI（初代）',
+    labelEn: 'Glasispect UI (1st Gen)',
+    descJa: 'ソリッドで見やすいウィンドウに、サイドバー・左ドック・上中央ピルのみすりガラスを組み合わせた初代UI',
+    descEn: 'Original first-generation UI with crisp solid windows and frosted glass only on sidebars, left dock & top-center pill',
     mockupType: 'gl5',
   },
   {
+    key: 'glasispect-genui',
+    id: 'windows',
+    targetUiStyle: 'glasispect-genui',
+    badgeJa: 'GenUI · 初代ベース',
+    badgeEn: 'GenUI · 1st Gen Base',
+    labelJa: 'Glasispect UI: Generative',
+    labelEn: 'Glasispect UI: Generative',
+    descJa: '初代 Glasispect UI（ソリッドウィンドウ＋すりガラスサイドバー）をベースに、json-render 駆動の Generative UI をデスクトップ直結で搭載',
+    descEn: 'Built on 1st-Gen Glasispect UI with a live desktop Generative UI workspace powered by vercel-labs/json-render',
+    mockupType: 'gl5',
+  },
+  {
+    key: 'glasispect2-glass',
+    id: 'windows',
+    targetUiStyle: 'glasispect2-glass',
+    badgeJa: 'Glass 2',
+    badgeEn: 'Glass 2',
+    labelJa: 'Glasispect UI 2: Glass',
+    labelEn: 'Glasispect UI 2: Glass',
+    descJa: 'ウィンドウ全体にSVG屈折リキッドガラス・プリズム光沢・Alt透過レンズ（Glass Lens）を適用する光学ガラスUI',
+    descEn: 'Dedicated refractive Liquid Glass UI with translucent optical windows, prism edges & Alt-key Glass Lens',
+    mockupType: 'glass2',
+  },
+  {
+    key: 'glasispect2-material',
+    id: 'windows',
+    targetUiStyle: 'glasispect2-material',
+    badgeJa: 'Material 2',
+    badgeEn: 'Material 2',
+    labelJa: 'Glasispect UI 2: Material',
+    labelEn: 'Glasispect UI 2: Material',
+    descJa: 'ルビー・レザー・ブラッシュメタル質感と音響合成・4辺Smart Hideを備えたマテリアルUI',
+    descEn: 'Tactile Ruby, leather & brushed metal surfaces with material acoustics and 4-edge Smart Hide',
+    mockupType: 'material2',
+  },
+  {
+    key: 'windows11',
     id: 'windows11',
     labelJa: 'Windows 11',
     labelEn: 'Windows 11',
@@ -571,6 +618,7 @@ const SHELL_MODES: ShellModeOption[] = [
     mockupType: 'win11',
   },
   {
+    key: 'windows10',
     id: 'windows10',
     labelJa: 'Windows 10',
     labelEn: 'Windows 10',
@@ -579,6 +627,7 @@ const SHELL_MODES: ShellModeOption[] = [
     mockupType: 'win10',
   },
   {
+    key: 'windows8',
     id: 'windows8',
     labelJa: 'Windows 8.1',
     labelEn: 'Windows 8.1',
@@ -587,6 +636,7 @@ const SHELL_MODES: ShellModeOption[] = [
     mockupType: 'win8',
   },
   {
+    key: 'ubuntu',
     id: 'ubuntu',
     labelJa: 'Ubuntu デスクトップ',
     labelEn: 'Ubuntu Desktop',
@@ -595,6 +645,7 @@ const SHELL_MODES: ShellModeOption[] = [
     mockupType: 'ubuntu',
   },
   {
+    key: 'mac',
     id: 'mac',
     labelJa: 'macOS',
     labelEn: 'macOS',
@@ -603,6 +654,7 @@ const SHELL_MODES: ShellModeOption[] = [
     mockupType: 'mac',
   },
   {
+    key: 'dex',
     id: 'dex',
     labelJa: 'DeX ワークステーション',
     labelEn: 'DeX Workstation',
@@ -611,6 +663,7 @@ const SHELL_MODES: ShellModeOption[] = [
     mockupType: 'dex',
   },
   {
+    key: 'chromeos',
     id: 'chromeos',
     labelJa: 'ChromeOS',
     labelEn: 'ChromeOS',
@@ -929,19 +982,20 @@ function ShellMockupDiagram({ type }: { type: ShellModeOption['mockupType'] }) {
         className="w-full h-16 p-2 flex flex-col justify-between overflow-hidden relative"
         style={{ background: 'linear-gradient(135deg, #020617 0%, #0f172a 100%)' }}
       >
-        <div className="self-center w-28 h-8 bg-slate-900 border-t-2 border-cyan-400 p-1 grid grid-cols-2 gap-1">
-          <div className="border-r border-white/10 pr-1 flex flex-col justify-between">
-            <div className="h-1 w-full bg-cyan-400/70" />
-            <div className="h-1 w-3/4 bg-white/30" />
+        <div className="self-center w-28 h-8 rounded-md bg-slate-900 border border-white/15 p-1 flex gap-1 relative">
+          <div className="absolute -top-1 left-1/2 -translate-x-1/2 w-6 h-1 rounded-full bg-white/60" />
+          <div className="w-6 rounded bg-white/15 backdrop-blur-sm border border-white/20 p-0.5 flex flex-col gap-0.5">
+            <div className="h-1 w-full bg-cyan-400/80 rounded-sm" />
+            <div className="h-1 w-3/4 bg-white/35 rounded-sm" />
           </div>
-          <div className="flex flex-col justify-between">
-            <div className="h-1 w-full bg-white/30" />
-            <div className="h-1 w-2/3 bg-white/20" />
+          <div className="flex-1 flex flex-col justify-between py-0.5">
+            <div className="h-1 w-4/5 bg-white/35 rounded-sm" />
+            <div className="h-1 w-3/5 bg-white/20 rounded-sm" />
           </div>
         </div>
-        <div className="w-full h-3 bg-slate-950 border-t border-white/15 flex items-center justify-between px-2">
+        <div className="w-full h-3 bg-slate-950/90 border-t border-white/15 flex items-center justify-between px-2">
           <div className="flex items-center gap-1">
-            <div className="w-2 h-2 bg-cyan-400" />
+            <div className="w-2 h-2 rounded-sm bg-cyan-400" />
             <div className="w-10 h-1 bg-cyan-400/50" />
           </div>
           <div className="flex items-center gap-1">
@@ -949,6 +1003,59 @@ function ShellMockupDiagram({ type }: { type: ShellModeOption['mockupType'] }) {
             <div className="w-2 h-2 bg-white/20" />
           </div>
           <div className="w-4 h-1 bg-white/30" />
+        </div>
+      </div>
+    );
+  }
+
+  if (type === 'glass2') {
+    return (
+      <div
+        className="w-full h-16 p-2 flex flex-col justify-between overflow-hidden relative"
+        style={{
+          background:
+            'linear-gradient(135deg, #0ea5e9 0%, #6366f1 52%, #ec4899 100%)',
+        }}
+      >
+        <div
+          className="self-center w-28 h-8 rounded-xl bg-white/20 backdrop-blur-md border border-white/65 p-1.5 flex flex-col justify-between"
+          style={{
+            boxShadow:
+              'inset 0 1px 1px rgba(255,255,255,0.85), -1.5px 0 0 rgba(56,189,248,0.8), 1.5px 0 0 rgba(244,114,182,0.8)',
+          }}
+        >
+          <div className="h-1 w-1/2 rounded-full bg-white/85" />
+          <div className="flex gap-1">
+            <div className="h-2.5 flex-1 rounded-md bg-white/25 border border-white/35" />
+            <div className="h-2.5 flex-1 rounded-md bg-white/18 border border-white/30" />
+          </div>
+        </div>
+        <div className="self-center w-24 h-2.5 rounded-full bg-white/25 border border-white/60 flex items-center justify-center gap-1.5 px-2">
+          <div className="w-1.5 h-1.5 rounded-full bg-white" />
+          <div className="w-1.5 h-1.5 rounded-full bg-sky-200" />
+          <div className="w-1.5 h-1.5 rounded-full bg-pink-200" />
+        </div>
+      </div>
+    );
+  }
+
+  if (type === 'material2') {
+    return (
+      <div
+        className="w-full h-16 p-2 flex flex-col justify-between overflow-hidden relative"
+        style={{
+          background:
+            'linear-gradient(135deg, #4c0519 0%, #9f1239 55%, #e11d48 100%)',
+        }}
+      >
+        <div className="self-center w-28 h-8 rounded-xl bg-rose-950/75 border border-rose-300/35 p-1.5 flex flex-col justify-between">
+          <div className="h-1 w-2/3 rounded-full bg-rose-200/80" />
+          <div className="h-2 w-full rounded bg-rose-400/25" />
+        </div>
+        <div className="self-center w-24 h-2.5 rounded-full bg-rose-950/85 border border-rose-300/40 flex items-center justify-center gap-1.5 px-2">
+          <div className="w-1.5 h-1.5 rounded-full bg-rose-400" />
+          <div className="w-1.5 h-1.5 rounded-full bg-white/70" />
+          <div className="w-1.5 h-1.5 rounded-full bg-amber-200/70" />
         </div>
       </div>
     );
@@ -1262,6 +1369,11 @@ export function SettingsApp() {
   const [nextGenBarCfg, setNextGenBarCfg] = useState<NextGenTaskbarLayoutConfig>(() =>
     loadNextGenTaskbarConfig()
   );
+  const [matPreviewPos, setMatPreviewPos] = useState<{ x: number; y: number; active: boolean }>({
+    x: 180,
+    y: 44,
+    active: false,
+  });
 
   useEffect(() => {
     const onBetaChanged = () => setBetaCfg(loadGlassium6BetaConfig());
@@ -1310,7 +1422,7 @@ export function SettingsApp() {
   };
 
   const handleSelectUiModel = (
-    target: 'glasispect2-glass' | 'glasispect2-material' | 'glassium',
+    target: 'glasispect2-glass' | 'glasispect2-material' | 'glassium' | 'glasispect-genui',
     e: React.MouseEvent<HTMLButtonElement>
   ) => {
     playSound('click');
@@ -1323,6 +1435,8 @@ export function SettingsApp() {
         ? { primary: '#38bdf8', secondary: '#f7d57e', intensity: 1.35 }
         : target === 'glasispect2-material'
         ? { primary: '#e11d48', secondary: '#f7d57e', intensity: 1.3 }
+        : target === 'glasispect-genui'
+        ? { primary: '#0ea5e9', secondary: '#38bdf8', intensity: 1.25 }
         : { primary: '#06b6d4', secondary: '#f7d57e', intensity: 1.2 };
 
     const departingStyleId = shellMode !== 'windows' ? shellMode : uiStyle;
@@ -1338,6 +1452,7 @@ export function SettingsApp() {
       durationMs: 4000,
       intensity: palette.intensity,
       onSweepMidpoint: () => {
+        setShellMode('windows');
         setUiStyle(target);
         if (target === 'glasispect2-glass') {
           setDesignEngine('liquid-glass');
@@ -1752,7 +1867,15 @@ export function SettingsApp() {
     }, 120);
   };
 
-  const handleSelectShellMode = (smId: ShellMode, e?: React.MouseEvent<HTMLButtonElement>) => {
+  const handleSelectShellMode = (
+    smId: ShellMode,
+    e?: React.MouseEvent<HTMLButtonElement>,
+    targetUiStyle?: 'glassium' | 'glasispect-genui' | 'glasispect2-glass' | 'glasispect2-material'
+  ) => {
+    if (smId === 'windows' && targetUiStyle && e) {
+      handleSelectUiModel(targetUiStyle, e);
+      return;
+    }
     playSound('click');
     const rect = e?.currentTarget?.getBoundingClientRect();
     const originX =
@@ -1777,25 +1900,39 @@ export function SettingsApp() {
       ubuntu: '#f97316',
       chromeos: '#10b981',
       dex: '#6366f1',
-      windows: '#38bdf8',
+      windows: '#06b6d4',
     };
 
     triggerLiquidGlassWave({
       originX,
       originY,
       oldStyleId: departingStyleId,
-      newStyleId: smId,
+      newStyleId: targetUiStyle || smId,
       colorHex: shellAccentMap[smId] || '#f7d57e',
       secondaryHex: '#f7d57e',
       durationMs: 4000,
       intensity: 1.3,
       onSweepMidpoint: () => {
         setShellMode(smId);
-        if (smId === 'mac') setUiStyle('macos');
-        else if (smId === 'dex') setUiStyle('one-ui');
-        else if (smId === 'chromeos') setUiStyle('material3');
-        else if (uiStyle !== 'glasispect2-glass' && uiStyle !== 'glasispect2-material') {
+        if (smId === 'mac') {
+          setUiStyle('macos');
+          updateBetaCfg({ betaEnabled: false, uiDesignStyle: 'glass-ui' });
+        } else if (smId === 'dex') {
+          setUiStyle('one-ui');
+          updateBetaCfg({ betaEnabled: false, uiDesignStyle: 'glass-ui' });
+        } else if (smId === 'chromeos') {
+          setUiStyle('material3');
+          updateBetaCfg({ betaEnabled: false, uiDesignStyle: 'glass-ui' });
+        } else if (smId === 'windows') {
+          const nextModel = targetUiStyle || 'glassium';
+          setUiStyle(nextModel);
+          updateBetaCfg({
+            betaEnabled: nextModel === 'glasispect2-material',
+            uiDesignStyle: nextModel === 'glasispect2-material' ? 'glasispect-material' : 'glass-ui',
+          });
+        } else {
           setUiStyle('glassium');
+          updateBetaCfg({ betaEnabled: false, uiDesignStyle: 'glass-ui' });
         }
       },
     });
@@ -2135,6 +2272,27 @@ export function SettingsApp() {
     const gemstoneMaterials = GLASISPECT_MATERIAL_LIST.filter((m) => m.category === 'gemstone');
     const physicalMaterials = GLASISPECT_MATERIAL_LIST.filter((m) => m.category === 'natural');
     const isCloudFog = betaCfg.taskbarVariant === 'cloud-fog';
+    const isPreviewGem = isGemstoneMaterial(activeMat.id);
+    const previewSurfaceStyle = buildGlasispectSurfaceStyle(
+      activeMat,
+      matPreviewPos.x,
+      matPreviewPos.y,
+      betaCfg.diffuseLightIntensity,
+      isLight
+    );
+
+    const selectMaterial = (matId: GlasispectMaterialId) => {
+      updateBetaCfg({
+        betaEnabled: true,
+        uiDesignStyle: 'glasispect-material',
+        dockSurfaceStyle: 'glasispect-material',
+        activeMaterial: matId,
+      });
+      if (uiStyle !== 'glasispect2-material') {
+        setUIStyle('glasispect2-material');
+      }
+      materialAcousticSynth.playClick(matId);
+    };
 
     return (
       <div className={`${cardSurfaceClass} p-5 space-y-5 border border-rose-400/35`}>
@@ -2142,23 +2300,108 @@ export function SettingsApp() {
         <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-white/10">
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="px-2.5 py-0.5 rounded-md bg-gradient-to-r from-rose-500/30 to-amber-500/25 border border-rose-400/45 text-rose-200 text-[10px] font-mono font-bold">
-                Glasispect UI 2: Material Studio
+              <span className="px-2.5 py-0.5 rounded-md bg-gradient-to-r from-rose-500/30 to-sky-500/25 border border-rose-400/45 text-rose-100 text-[10px] font-mono font-bold">
+                Glasispect UI 2: Material — Official Studio
               </span>
-              <span className="text-[11px] opacity-65 font-mono">
-                {isJa ? `適用中: ${activeMat.nameJa}` : `Active: ${activeMat.nameEn}`}
+              <span className="text-[11px] opacity-70 font-mono">
+                {isJa ? `適用中: ${activeMat.nameJa} (n=${activeMat.refractionIndex.toFixed(2)})` : `Active: ${activeMat.nameEn} (n=${activeMat.refractionIndex.toFixed(2)})`}
               </span>
             </div>
             <h3 className="text-sm font-bold tracking-tight">
               {isJa
-                ? '物質質感・物理音響・4辺 Smart Hide タスクバー統合カスタマイズ'
-                : 'Unified Tactile Materials, Acoustics & 4-Edge Smart Hide Taskbar Studio'}
+                ? '二大宝石光学（ルビー＆ダイヤモンド）・本革・金属・石材＆公式ドック統合スタジオ'
+                : 'Dual Flagship Gemstones (Ruby & Diamond), Leather, Metal, Stone & Official Dock Studio'}
             </h3>
             <p className="text-[11px] opacity-65 leading-relaxed">
               {isJa
-                ? 'ルビー（標準）をはじめとする宝石・本革・ヘアライン金属・自然素材12種の物理質感、クリック＆ドラッグ音響、上下左右4辺配置・Smart Hide・ピン留めアプリ・Cloud/Fog を一元設定できます。'
-                : 'Configure Ruby (default) and 12 tactile gemstone/leather/metal/natural finishes, procedural acoustics, 4-edge placement, Smart Hide, pinned apps, and Cloud/Fog in one place.'}
+                ? 'クリムゾンルビー＆プリズマティックダイヤモンドの多面体ファセット屈折・分光ファイアをはじめ、本革・ヘアライン鉄・彫刻玄武岩など全13種のPBR質感をドック・サイドバー・フローティングパネル中心に適用します（ウィンドウ本文は見やすく保持）。'
+                : 'Applies multi-facet Ruby & Diamond TIR optics, pebble-grain leather, brushed metal, carved basalt stone and 13 PBR finishes primarily to the Dock, sidebars, and floating panels while keeping window interiors crisp and readable.'}
             </p>
+          </div>
+        </div>
+
+        {/* Live Cursor-Tracked PBR Optical & Acoustic Inspection Stage */}
+        <div
+          onMouseMove={(e) => {
+            const rect = e.currentTarget.getBoundingClientRect();
+            setMatPreviewPos({
+              x: Math.round(e.clientX - rect.left),
+              y: Math.round(e.clientY - rect.top),
+              active: true,
+            });
+          }}
+          onMouseLeave={() => setMatPreviewPos((prev) => ({ ...prev, active: false }))}
+          onClick={() => materialAcousticSynth.playClick(activeMat.id)}
+          style={previewSurfaceStyle}
+          className="relative rounded-2xl p-4 overflow-hidden cursor-pointer select-none transition-shadow duration-300"
+        >
+          {isPreviewGem && (
+            <>
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 opacity-40"
+                style={{
+                  filter: 'url(#gem-refraction)',
+                  WebkitFilter: 'url(#gem-refraction)',
+                }}
+              />
+              {matPreviewPos.active && (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2"
+                  style={{
+                    left: matPreviewPos.x,
+                    top: matPreviewPos.y,
+                    width: activeMat.id === 'diamond' ? 54 : 42,
+                    height: activeMat.id === 'diamond' ? 54 : 42,
+                    background:
+                      'linear-gradient(90deg, transparent 43%, rgba(255,255,255,0.95) 50%, transparent 57%), linear-gradient(0deg, transparent 43%, rgba(255,255,255,0.95) 50%, transparent 57%)',
+                    filter:
+                      activeMat.id === 'diamond'
+                        ? 'drop-shadow(0 0 8px rgba(186,230,253,0.95)) drop-shadow(0 0 14px rgba(244,114,182,0.65))'
+                        : `drop-shadow(0 0 8px rgba(${activeMat.secondaryRgb.join(',')},0.92))`,
+                  }}
+                />
+              )}
+            </>
+          )}
+          <div className="relative z-10 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="text-[10px] uppercase tracking-[0.18em] font-mono opacity-80">
+                {isJa ? 'LIVE PBR 光学プレビュー（カーソル移動で屈折・クリックで音響試聴）' : 'LIVE PBR OPTICAL STAGE (MOVE CURSOR TO REFRACT · CLICK FOR ACOUSTICS)'}
+              </div>
+              <div className="text-base font-bold mt-0.5 flex items-center gap-2">
+                <span>{activeMat.badgeEmoji}</span>
+                <span>{isJa ? activeMat.nameJa : activeMat.nameEn}</span>
+                <span className="text-[11px] font-mono opacity-75">
+                  IOR {activeMat.refractionIndex.toFixed(2)} · {isJa ? `粗さ ${Math.round(activeMat.roughness * 100)}%` : `Rough ${Math.round(activeMat.roughness * 100)}%`}
+                </span>
+              </div>
+              <div className="text-[11px] opacity-85 mt-0.5">
+                {isJa ? activeMat.subtitleJa : activeMat.subtitleEn}
+              </div>
+            </div>
+            {/* Dual Flagship Quick Switcher: Crimson Ruby vs Prismatic Diamond */}
+            <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+              {(['ruby', 'diamond'] as GlasispectMaterialId[]).map((flagId) => {
+                const fm = GLASISPECT_MATERIALS[flagId];
+                const isSelected = betaCfg.activeMaterial === flagId;
+                return (
+                  <button
+                    key={flagId}
+                    type="button"
+                    onClick={() => selectMaterial(flagId)}
+                    className={`px-3 py-1.5 rounded-xl text-[11px] font-bold transition cursor-pointer border ${
+                      isSelected
+                        ? 'bg-white text-slate-950 border-white shadow-md'
+                        : 'bg-black/35 hover:bg-black/50 text-white border-white/25'
+                    }`}
+                  >
+                    {fm.badgeEmoji} {isJa ? (flagId === 'ruby' ? 'ルビー (標準)' : 'ダイヤモンド (透明結晶)') : flagId === 'ruby' ? 'Ruby (Default)' : 'Diamond (Crystal)'}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
 
@@ -2177,14 +2420,14 @@ export function SettingsApp() {
           {renderNextGenBarControls()}
         </div>
 
-        {/* 2. Glasispect UI 2: Material — 12 Materials (6 Gemstones + 6 Physical/Natural) & Acoustic Synth */}
+        {/* 2. Glasispect UI 2: Material — 13 Materials (6 Gemstones + 7 Physical/Natural) & Acoustic Synth */}
         <div className="pt-3 border-t border-white/10 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h4 className="text-xs font-bold">
                 {isJa
-                  ? '2. Glasispect UI 2 マテリアル — 乱反射＆物理サウンド（全12種）'
-                  : '2. Glasispect UI 2 Material — Optical Scatter & Acoustics (12 Presets)'}
+                  ? '2. Glasispect UI 2 マテリアル — 乱反射＆物理サウンド（全13種）'
+                  : '2. Glasispect UI 2 Material — Optical Scatter & Acoustics (13 Presets)'}
               </h4>
               <p className="text-[11px] opacity-60">
                 {isJa
@@ -2213,24 +2456,19 @@ export function SettingsApp() {
           {/* Gemstones (6) */}
           <div className="space-y-1.5">
             <div className="text-[11px] font-bold text-fuchsia-300">
-              {isJa ? '宝石マテリアル（光学屈折・高音クリスタル共鳴）' : 'Gemstone Materials (Optical Refraction & Crystal Chimes)'}
+              {isJa
+                ? '宝石マテリアル（二大フラッグシップ：ルビー＆ダイヤモンド＋光学屈折・高音クリスタル共鳴）'
+                : 'Gemstone Materials (Dual Flagships: Ruby & Diamond + TIR Refraction & Crystal Chimes)'}
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
               {gemstoneMaterials.map((mat) => {
                 const selected = betaCfg.activeMaterial === mat.id;
+                const isFlagship = mat.id === 'ruby' || mat.id === 'diamond';
                 return (
                   <button
                     key={mat.id}
                     type="button"
-                    onClick={() => {
-                      updateBetaCfg({
-                        betaEnabled: true,
-                        uiDesignStyle: 'glasispect-material',
-                        dockSurfaceStyle: 'glasispect-material',
-                        activeMaterial: mat.id as GlasispectMaterialId,
-                      });
-                      materialAcousticSynth.playClick(mat.id);
-                    }}
+                    onClick={() => selectMaterial(mat.id as GlasispectMaterialId)}
                     className={`p-2.5 rounded-xl border text-left transition cursor-pointer relative overflow-hidden ${
                       selected
                         ? 'border-white ring-2 ring-[var(--os-accent)] shadow-lg'
@@ -2240,12 +2478,12 @@ export function SettingsApp() {
                       background: `linear-gradient(135deg, rgba(${mat.rgb.join(', ')}, 0.42), rgba(${mat.secondaryRgb.join(', ')}, 0.25))`,
                     }}
                   >
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold">
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-xs font-bold truncate">
                         {mat.badgeEmoji} {isJa ? mat.nameJa : mat.nameEn}
                       </span>
-                      <span className="text-[9px] font-mono opacity-80">
-                        n={mat.refractionIndex.toFixed(2)}
+                      <span className="text-[9px] font-mono opacity-85 shrink-0">
+                        {isFlagship ? '★ ' : ''}n={mat.refractionIndex.toFixed(2)}
                       </span>
                     </div>
                     <div className="text-[10px] opacity-80 mt-1 line-clamp-1">
@@ -2260,12 +2498,12 @@ export function SettingsApp() {
             </div>
           </div>
 
-          {/* Physical / Natural Materials (6: Iron, Leather, Water, Ice, Leaf, Wood) */}
+          {/* Physical / Natural Materials (7: Iron, Leather, Stone, Water, Ice, Leaf, Wood) */}
           <div className="space-y-1.5 pt-1">
             <div className="text-[11px] font-bold text-emerald-300">
               {isJa
-                ? '自然・物理マテリアル（鉄・革・水・氷・葉・木）'
-                : 'Natural & Physical Materials (Iron, Leather, Water, Ice, Leaf, Timber)'}
+                ? '自然・物理マテリアル（ヘアライン鉄・本革・彫刻玄武岩・水・氷・葉・木）'
+                : 'Natural & Physical Materials (Brushed Iron, Leather, Carved Stone, Water, Ice, Leaf, Timber)'}
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
               {physicalMaterials.map((mat) => {
@@ -2274,15 +2512,7 @@ export function SettingsApp() {
                   <button
                     key={mat.id}
                     type="button"
-                    onClick={() => {
-                      updateBetaCfg({
-                        betaEnabled: true,
-                        uiDesignStyle: 'glasispect-material',
-                        dockSurfaceStyle: 'glasispect-material',
-                        activeMaterial: mat.id as GlasispectMaterialId,
-                      });
-                      materialAcousticSynth.playClick(mat.id);
-                    }}
+                    onClick={() => selectMaterial(mat.id as GlasispectMaterialId)}
                     className={`p-2.5 rounded-xl border text-left transition cursor-pointer relative overflow-hidden ${
                       selected
                         ? 'border-white ring-2 ring-[var(--os-accent)] shadow-lg'
@@ -5829,7 +6059,16 @@ export function SettingsApp() {
                         </div>
                       </div>
                       <div className="flex items-center gap-2.5 shrink-0">
-                        <span className="text-[11px] font-medium opacity-45">{shellMode}</span>
+                        <span className="text-[11px] font-medium opacity-55">
+                          {(() => {
+                            const activeOpt = SHELL_MODES.find((sm) =>
+                              sm.targetUiStyle
+                                ? shellMode === 'windows' && uiStyle === sm.targetUiStyle
+                                : shellMode === sm.id
+                            );
+                            return activeOpt ? (isJa ? activeOpt.labelJa : activeOpt.labelEn) : shellMode;
+                          })()}
+                        </span>
                         <Icon
                           name="ChevronRight"
                           size={15}
@@ -6027,16 +6266,34 @@ export function SettingsApp() {
                       )}
                     </div>
 
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
                       {(
                         [
                           {
+                            id: 'glassium' as const,
+                            title: isJa ? 'Glasispect UI（初代）' : 'Glasispect UI (1st Gen)',
+                            subJa: 'ソリッドウィンドウ＋サイドバー＆上ピルのみすりガラスの初代UI',
+                            subEn: 'Solid windows + frosted glass on sidebars, left dock & top pill',
+                            previewBg:
+                              'linear-gradient(135deg, rgba(6,182,212,0.52), rgba(59,130,246,0.4), rgba(15,23,42,0.86))',
+                            borderActive: 'border-cyan-400 ring-1 ring-cyan-400/50',
+                          },
+                          {
+                            id: 'glasispect-genui' as const,
+                            title: 'Glasispect UI: Generative',
+                            subJa: '初代UIベース＋json-render駆動の動的Generative UIキャンバス直結',
+                            subEn: '1st-Gen solid base + live vercel-labs/json-render desktop canvas',
+                            previewBg:
+                              'linear-gradient(135deg, rgba(14,165,233,0.62), rgba(6,182,212,0.42), rgba(15,23,42,0.92))',
+                            borderActive: 'border-sky-400 ring-1 ring-sky-400/50',
+                          },
+                          {
                             id: 'glasispect2-glass' as const,
                             title: 'Glasispect UI 2: Glass',
-                            subJa: '光学プリズム・屈折レンズ・Glass Lens',
-                            subEn: 'Optical prism, fluid refraction & Glass Lens',
+                            subJa: '全ウィンドウ屈折リキッドガラス・プリズム光沢・Glass Lens',
+                            subEn: 'Full refractive Liquid Glass windows, prism edges & Glass Lens',
                             previewBg:
-                              'linear-gradient(135deg, rgba(56,189,248,0.42), rgba(99,102,241,0.34), rgba(244,114,182,0.36))',
+                              'linear-gradient(135deg, rgba(56,189,248,0.48), rgba(99,102,241,0.4), rgba(244,114,182,0.42))',
                             borderActive: 'border-sky-400 ring-1 ring-sky-400/50',
                           },
                           {
@@ -6048,18 +6305,9 @@ export function SettingsApp() {
                               'linear-gradient(135deg, rgba(136,19,55,0.92), rgba(225,29,72,0.72), rgba(251,113,133,0.48))',
                             borderActive: 'border-rose-400 ring-1 ring-rose-400/50',
                           },
-                          {
-                            id: 'glassium' as const,
-                            title: 'Glasispect UI',
-                            subJa: '初代 Zero Border Line ガラスUI',
-                            subEn: 'Classic first-generation Liquid Glass UI',
-                            previewBg:
-                              'linear-gradient(135deg, rgba(6,182,212,0.45), rgba(59,130,246,0.35), rgba(15,23,42,0.75))',
-                            borderActive: 'border-cyan-400 ring-1 ring-cyan-400/50',
-                          },
                         ] as const
                       ).map((model) => {
-                        const active = uiStyle === model.id;
+                        const active = shellMode === 'windows' && uiStyle === model.id;
                         return (
                           <button
                             key={model.id}
@@ -6648,9 +6896,10 @@ export function SettingsApp() {
                     <div className="flex flex-wrap gap-2">
                       {(
                         [
+                          { id: 'glassium' as const, label: isJa ? 'Glasispect UI（初代）' : 'Glasispect UI (1st Gen)' },
+                          { id: 'glasispect-genui' as const, label: 'Glasispect UI: Generative' },
                           { id: 'glasispect2-glass' as const, label: 'Glasispect UI 2: Glass' },
                           { id: 'glasispect2-material' as const, label: 'Glasispect UI 2: Material' },
-                          { id: 'glassium' as const, label: 'Glasispect UI' },
                         ] as const
                       ).map((m) => (
                         <button
@@ -6658,7 +6907,7 @@ export function SettingsApp() {
                           type="button"
                           onClick={(e) => handleSelectUiModel(m.id, e)}
                           className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
-                            uiStyle === m.id
+                            shellMode === 'windows' && uiStyle === m.id
                               ? 'bg-sky-500/25 border-sky-400 text-sky-200 shadow-sm'
                               : 'bg-white/[0.04] border-white/15 hover:bg-white/[0.09]'
                           }`}
@@ -6671,13 +6920,15 @@ export function SettingsApp() {
 
                   <div className={`${cardSurfaceClass} divide-y ${dividerClass}`}>
                     {SHELL_MODES.map((sm) => {
-                      const selected = shellMode === sm.id;
+                      const selected = sm.targetUiStyle
+                        ? shellMode === 'windows' && uiStyle === sm.targetUiStyle
+                        : shellMode === sm.id;
                       return (
                         <button
-                          key={sm.id}
+                          key={sm.key ?? sm.id}
                           type="button"
-                          onClick={(e) => handleSelectShellMode(sm.id, e)}
-                          className={`w-full py-3.5 px-4 text-left transition flex items-center gap-4 ${
+                          onClick={(e) => handleSelectShellMode(sm.id, e, sm.targetUiStyle)}
+                          className={`w-full py-3.5 px-4 text-left transition flex items-center gap-4 cursor-pointer ${
                             selected ? 'bg-[var(--os-accent)]/10' : rowHoverClass
                           }`}
                         >
@@ -6685,10 +6936,17 @@ export function SettingsApp() {
                             <ShellMockupDiagram type={sm.mockupType} />
                           </div>
                           <div className="flex-1 min-w-0">
-                            <div className={`text-[13px] font-bold tracking-tight ${selected ? 'text-[var(--os-accent)]' : ''}`}>
-                              {isJa ? sm.labelJa : sm.labelEn}
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className={`text-[13px] font-bold tracking-tight ${selected ? 'text-[var(--os-accent)]' : ''}`}>
+                                {isJa ? sm.labelJa : sm.labelEn}
+                              </span>
+                              {(sm.badgeJa || sm.badgeEn) && (
+                                <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-white/10 opacity-75">
+                                  {isJa ? sm.badgeJa : sm.badgeEn}
+                                </span>
+                              )}
                             </div>
-                            <div className="text-[11px] opacity-50 mt-0.5">{isJa ? sm.descJa : sm.descEn}</div>
+                            <div className="text-[11px] opacity-55 mt-0.5">{isJa ? sm.descJa : sm.descEn}</div>
                           </div>
                           {selected && <Icon name="CheckCircle2" size={18} className="text-[var(--os-accent)] shrink-0" />}
                         </button>

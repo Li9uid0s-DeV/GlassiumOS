@@ -2305,22 +2305,34 @@ export function enrichLyricsWithWordTiming(lines: LyricLine[], fallbackDuration 
 
 export interface MusicSettingsConfig {
   streamingQuality: 'lossless' | '320' | '192' | '128';
-  sourceSite: 'auto' | 'monochrome' | 'netease' | 'saavn' | 'kuwo';
+  sourceSite:
+    | 'tidal-auto'
+    | 'tidal-strict'
+    | 'official-piped'
+    | 'auto'
+    | 'monochrome'
+    | 'netease'
+    | 'saavn'
+    | 'kuwo';
   downloadQuality: 'flac' | '320' | '192' | '128';
   mvQuality: '2160p' | '1080p' | '720p' | '480p';
   dolbyAtmosEnabled: boolean;
   dolbyAtmosPreset: 'theater' | 'studio' | 'binaural';
+  customTidalProxies: string[];
+  strictOfficialOnly: boolean;
 }
 
 const MUSIC_SETTINGS_STORAGE_KEY = 'glassium_music_settings_v2';
 
 export const DEFAULT_MUSIC_SETTINGS: MusicSettingsConfig = {
   streamingQuality: '320',
-  sourceSite: 'auto',
+  sourceSite: 'tidal-auto',
   downloadQuality: '320',
   mvQuality: '1080p',
   dolbyAtmosEnabled: false,
   dolbyAtmosPreset: 'theater',
+  customTidalProxies: [],
+  strictOfficialOnly: true,
 };
 
 export function getMusicSettings(): MusicSettingsConfig {
@@ -2329,9 +2341,21 @@ export function getMusicSettings(): MusicSettingsConfig {
     const raw = window.localStorage.getItem(MUSIC_SETTINGS_STORAGE_KEY);
     if (!raw) return DEFAULT_MUSIC_SETTINGS;
     const parsed = JSON.parse(raw) as Partial<MusicSettingsConfig>;
+    // Upgrade legacy default 'auto'/'monochrome' to 'tidal-auto' seamlessly
+    const rawSource = parsed.sourceSite;
+    const resolvedSource: MusicSettingsConfig['sourceSite'] =
+      rawSource === 'tidal-strict' || rawSource === 'official-piped' || rawSource === 'tidal-auto'
+        ? rawSource
+        : 'tidal-auto';
+    const customProxies = Array.isArray(parsed.customTidalProxies)
+      ? parsed.customTidalProxies
+          .map((u) => String(u || '').trim())
+          .filter((u) => /^https?:\/\//i.test(u))
+          .slice(0, 8)
+      : [];
     return {
       streamingQuality: parsed.streamingQuality || DEFAULT_MUSIC_SETTINGS.streamingQuality,
-      sourceSite: parsed.sourceSite || DEFAULT_MUSIC_SETTINGS.sourceSite,
+      sourceSite: resolvedSource,
       downloadQuality: parsed.downloadQuality || DEFAULT_MUSIC_SETTINGS.downloadQuality,
       mvQuality: parsed.mvQuality || DEFAULT_MUSIC_SETTINGS.mvQuality,
       dolbyAtmosEnabled:
@@ -2339,6 +2363,11 @@ export function getMusicSettings(): MusicSettingsConfig {
           ? parsed.dolbyAtmosEnabled
           : DEFAULT_MUSIC_SETTINGS.dolbyAtmosEnabled,
       dolbyAtmosPreset: parsed.dolbyAtmosPreset || DEFAULT_MUSIC_SETTINGS.dolbyAtmosPreset,
+      customTidalProxies: customProxies,
+      strictOfficialOnly:
+        typeof parsed.strictOfficialOnly === 'boolean'
+          ? parsed.strictOfficialOnly
+          : DEFAULT_MUSIC_SETTINGS.strictOfficialOnly,
     };
   } catch {
     return DEFAULT_MUSIC_SETTINGS;
@@ -2361,13 +2390,80 @@ export function saveMusicSettings(next: Partial<MusicSettingsConfig>): MusicSett
   return merged;
 }
 
-export function buildTrackDownloadUrl(
-  track: { id?: string; monoTrackId?: string | number; title: string; artist: string },
+export function buildOfficialPlayUrl(
+  track: {
+    id?: string;
+    monoTrackId?: string | number;
+    title: string;
+    artist: string;
+    duration?: number;
+  },
   settings?: MusicSettingsConfig
 ): string {
   const cfg = settings || getMusicSettings();
   const raw = String(track.monoTrackId || track.id || '').trim();
-  const isItunes = /^(?:mono-itunes-|itunes-|album-|single-|artist-)/i.test(raw);
+  const isNonNumeric = /^(?:mono-itunes-|itunes-|album-|single-|artist-|genui-)/i.test(raw);
+  const cleanId = isNonNumeric
+    ? ''
+    : raw
+        .replace(/^mono-live-gd-/, '')
+        .replace(/^mono-gd-/, '')
+        .replace(/^mono-live-tf-/, '')
+        .replace(/^mono-live-/, '')
+        .trim();
+  const numericId = /^\d+$/.test(cleanId) ? cleanId : '';
+  const brVal =
+    cfg.streamingQuality === 'lossless'
+      ? 999
+      : Number(cfg.streamingQuality) || 320;
+  const params = new URLSearchParams();
+  if (numericId) params.set('id', numericId);
+  params.set('title', track.title);
+  params.set('artist', track.artist);
+  params.set('br', String(brVal));
+  params.set('quality', cfg.streamingQuality);
+  params.set('source', cfg.sourceSite);
+  params.set('strict', cfg.strictOfficialOnly ? '1' : '0');
+  if (track.duration && track.duration > 40) {
+    params.set('duration', String(Math.round(track.duration)));
+  }
+  if (cfg.customTidalProxies.length > 0) {
+    params.set('proxies', cfg.customTidalProxies.join(','));
+  }
+  return `/api/music/play?${params.toString()}`;
+}
+
+export interface TidalProxyNodeHealth {
+  url: string;
+  custom: boolean;
+  ok: boolean;
+  status: number;
+  latencyMs: number;
+  error?: string;
+}
+
+export async function testTidalProxyHealth(
+  customProxies?: string[]
+): Promise<{ nodes: TidalProxyNodeHealth[] }> {
+  const cfg = getMusicSettings();
+  const proxies = customProxies ?? cfg.customTidalProxies;
+  const qs = proxies.length > 0 ? `?proxies=${encodeURIComponent(proxies.join(','))}` : '';
+  const res = await backendFetch(`/api/music/tidal-health${qs}`, {
+    signal: AbortSignal.timeout(12000),
+  });
+  if (!res.ok) {
+    throw new Error(`Tidal Proxy health check failed (HTTP ${res.status})`);
+  }
+  return (await res.json()) as { nodes: TidalProxyNodeHealth[] };
+}
+
+export function buildTrackDownloadUrl(
+  track: { id?: string; monoTrackId?: string | number; title: string; artist: string; duration?: number },
+  settings?: MusicSettingsConfig
+): string {
+  const cfg = settings || getMusicSettings();
+  const raw = String(track.monoTrackId || track.id || '').trim();
+  const isItunes = /^(?:mono-itunes-|itunes-|album-|single-|artist-|genui-)/i.test(raw);
   const cleanId = isItunes
     ? ''
     : raw
@@ -2377,7 +2473,17 @@ export function buildTrackDownloadUrl(
         .replace(/^mono-live-/, '')
         .trim();
   const numericId = /^\d+$/.test(cleanId) ? cleanId : '';
-  return `/api/music/download?id=${encodeURIComponent(numericId)}&title=${encodeURIComponent(track.title)}&artist=${encodeURIComponent(track.artist)}&quality=${encodeURIComponent(cfg.downloadQuality)}&source=${encodeURIComponent(cfg.sourceSite)}`;
+  const params = new URLSearchParams();
+  if (numericId) params.set('id', numericId);
+  params.set('title', track.title);
+  params.set('artist', track.artist);
+  params.set('quality', cfg.downloadQuality);
+  params.set('source', cfg.sourceSite);
+  params.set('strict', cfg.strictOfficialOnly ? '1' : '0');
+  if (cfg.customTidalProxies.length > 0) {
+    params.set('proxies', cfg.customTidalProxies.join(','));
+  }
+  return `/api/music/download?${params.toString()}`;
 }
 
 export function parseLrcLyrics(lrcText: string, fallbackDuration = 180): LyricLine[] {
@@ -2703,12 +2809,22 @@ interface GdStudioClientTrackItem {
   source?: string;
 }
 
-// Resolve an exact full-length audio stream URL for the specified track (NEVER returns an unrelated song)
+// Resolve an exact official full-length audio stream URL (Tidal Proxy primary -> Official Piped/Invidious fallback)
 export async function resolveFullLengthAudioStream(
   title: string,
   artist: string,
-  monoTrackId?: string | number
-): Promise<{ audioUrl: string; proxyAudioUrl?: string; format: string; bitrate: string; isPreview?: boolean } | null> {
+  monoTrackId?: string | number,
+  duration?: number
+): Promise<{
+  audioUrl: string;
+  proxyAudioUrl?: string;
+  format: string;
+  bitrate: string;
+  provider?: string;
+  providerNode?: string;
+  officialVerified?: boolean;
+  isPreview?: boolean;
+} | null> {
   const settings = getMusicSettings();
   const brVal =
     settings.streamingQuality === 'lossless'
@@ -2724,18 +2840,32 @@ export async function resolveFullLengthAudioStream(
         .trim()
     : '';
 
-  // 1. Try local backend /api/music/info first (resolves exact GDStudio/Saavn/NetEase full-length stream)
+  const params = new URLSearchParams();
+  if (/^\d+$/.test(cleanId)) params.set('id', cleanId);
+  params.set('title', title);
+  params.set('artist', artist);
+  params.set('br', String(brVal));
+  params.set('quality', settings.streamingQuality);
+  params.set('source', settings.sourceSite);
+  params.set('strict', settings.strictOfficialOnly ? '1' : '0');
+  if (duration && duration > 40) params.set('duration', String(Math.round(duration)));
+  if (settings.customTidalProxies.length > 0) {
+    params.set('proxies', settings.customTidalProxies.join(','));
+  }
+
   try {
-    const infoRes = await backendFetch(
-      `/api/music/info?id=${encodeURIComponent(cleanId)}&title=${encodeURIComponent(title)}&artist=${encodeURIComponent(artist)}&br=${brVal}&source=${encodeURIComponent(settings.sourceSite)}`,
-      { signal: AbortSignal.timeout(6000) }
-    );
+    const infoRes = await backendFetch(`/api/music/info?${params.toString()}`, {
+      signal: AbortSignal.timeout(9000),
+    });
     if (infoRes.ok) {
       const infoData = (await infoRes.json()) as {
         audioUrl?: string;
         proxyAudioUrl?: string;
         format?: string;
         bitrate?: string;
+        provider?: string;
+        providerNode?: string;
+        officialVerified?: boolean;
         isPreview?: boolean;
       };
       if (infoData?.audioUrl && infoData.audioUrl.startsWith('http')) {
@@ -2744,11 +2874,21 @@ export async function resolveFullLengthAudioStream(
             infoData.audioUrl.includes('mzstatic.com') ||
             infoData.audioUrl.includes('itunes.apple.com')
         );
+        if (settings.strictOfficialOnly && isPreview) {
+          return null;
+        }
         return {
           audioUrl: infoData.audioUrl,
           proxyAudioUrl: infoData.proxyAudioUrl,
-          format: infoData.format || (isPreview ? 'iTunes 256kbps AAC Preview' : 'api.monochrome.tf Full-Length Stream'),
-          bitrate: infoData.bitrate || (isPreview ? '256 kbps AAC Preview (30s)' : `${brVal === 999 ? 'Lossless FLAC / 320' : brVal} kbps Full Track`),
+          format: infoData.format || 'Tidal Proxy Official Stream',
+          bitrate:
+            infoData.bitrate ||
+            (settings.streamingQuality === 'lossless'
+              ? 'FLAC Lossless · Official'
+              : `${brVal} kbps HIGH · Official`),
+          provider: infoData.provider,
+          providerNode: infoData.providerNode,
+          officialVerified: infoData.officialVerified !== false,
           isPreview,
         };
       }

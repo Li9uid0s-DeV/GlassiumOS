@@ -2172,15 +2172,15 @@ export function OSProvider({ children }: { children: ReactNode }) {
   }, [playSound]);
 
   const focusWindow = useCallback((id: string) => {
-    zCounter.current += 1;
-    const z = zCounter.current;
-    setWindows((ws) =>
-      ws.map((w) => {
+    setWindows((ws) => {
+      const nextZ = ws.reduce((m, w) => Math.max(m, w.zIndex || 60), zCounter.current) + 1;
+      zCounter.current = nextZ;
+      return ws.map((w) => {
         if (w.id !== id) return w;
         const safeRect = w.maximized ? {} : clampWindowRect(w);
-        return { ...w, ...safeRect, zIndex: z, minimized: false, closed: false };
-      })
-    );
+        return { ...w, ...safeRect, zIndex: nextZ, minimized: false, closed: false };
+      });
+    });
   }, []);
 
   const openApp = useCallback(
@@ -2189,18 +2189,18 @@ export function OSProvider({ children }: { children: ReactNode }) {
       playSound('open');
       setTaskViewOpen(false);
       setWindows((ws) => {
+        const nextZ = ws.reduce((m, w) => Math.max(m, w.zIndex || 60), zCounter.current) + 1;
+        zCounter.current = nextZ;
         // Reuse existing window (even if closed or minimized) so progress and current screen are preserved!
         const existing = ws.find((w) => w.appId === appId);
         if (existing && (appId !== 'notepad' || !opts?.payload)) {
-          zCounter.current += 1;
-          const z = zCounter.current;
           return ws.map((w) => {
             if (w.id !== existing.id) return w;
             const safeRect = w.maximized ? {} : clampWindowRect(w);
             return {
               ...w,
               ...safeRect,
-              zIndex: z,
+              zIndex: nextZ,
               minimized: false,
               closed: false,
               desktopId: activeDesktopId,
@@ -2217,7 +2217,6 @@ export function OSProvider({ children }: { children: ReactNode }) {
         };
         idCounter.current += 1;
         const id = `win-${idCounter.current}`;
-        zCounter.current += 1;
         const count = ws.filter((w) => !w.closed && (!w.desktopId || w.desktopId === activeDesktopId)).length;
         const vw = typeof window !== 'undefined' ? window.innerWidth : 1200;
         const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
@@ -2234,7 +2233,7 @@ export function OSProvider({ children }: { children: ReactNode }) {
           title: opts?.title ?? getLocalizedAppTitle(appId, language, def.title),
           icon: opts?.icon ?? def.icon,
           ...clamped,
-          zIndex: zCounter.current,
+          zIndex: nextZ,
           minimized: false,
           closed: false,
           maximized: false,
@@ -2257,23 +2256,27 @@ export function OSProvider({ children }: { children: ReactNode }) {
         return;
       }
       const app = installedApps.find((a) => a.appId === appId || a.id === appId);
-      if (!app) return;
+      if (!app) {
+        // Fallback to built-in openApp so clicking any shortcut never silently fails
+        openApp(appId as AppId);
+        return;
+      }
       if (app.builtInAppId) {
         openApp(app.builtInAppId, { payload: { gameId: app.id } });
         return;
       }
       setWindows((ws) => {
+        const nextZ = ws.reduce((m, w) => Math.max(m, w.zIndex || 60), zCounter.current) + 1;
+        zCounter.current = nextZ;
         const existing = ws.find((w) => w.appId === app.appId);
         if (existing) {
-          zCounter.current += 1;
-          const z = zCounter.current;
           return ws.map((w) => {
             if (w.id !== existing.id) return w;
             const safeRect = w.maximized ? {} : clampWindowRect(w);
             return {
               ...w,
               ...safeRect,
-              zIndex: z,
+              zIndex: nextZ,
               minimized: false,
               closed: false,
               desktopId: activeDesktopId,
@@ -2282,7 +2285,6 @@ export function OSProvider({ children }: { children: ReactNode }) {
         }
         idCounter.current += 1;
         const id = `win-${idCounter.current}`;
-        zCounter.current += 1;
         const count = ws.filter((w) => !w.closed && (!w.desktopId || w.desktopId === activeDesktopId)).length;
         const vw = typeof window !== 'undefined' ? window.innerWidth : 1200;
         const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
@@ -2299,7 +2301,7 @@ export function OSProvider({ children }: { children: ReactNode }) {
           title: app.name,
           icon: app.icon,
           ...clamped,
-          zIndex: zCounter.current,
+          zIndex: nextZ,
           minimized: false,
           closed: false,
           maximized: false,
@@ -2337,15 +2339,15 @@ export function OSProvider({ children }: { children: ReactNode }) {
 
   const restoreWindow = useCallback(
     (id: string) => {
-      zCounter.current += 1;
-      const z = zCounter.current;
-      setWindows((ws) =>
-        ws.map((w) => {
+      setWindows((ws) => {
+        const nextZ = ws.reduce((m, w) => Math.max(m, w.zIndex || 60), zCounter.current) + 1;
+        zCounter.current = nextZ;
+        return ws.map((w) => {
           if (w.id !== id) return w;
           const safeRect = w.maximized ? {} : clampWindowRect(w);
-          return { ...w, ...safeRect, minimized: false, closed: false, zIndex: z };
-        })
-      );
+          return { ...w, ...safeRect, minimized: false, closed: false, zIndex: nextZ };
+        });
+      });
     },
     []
   );

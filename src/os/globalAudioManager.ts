@@ -8,6 +8,7 @@ import {
   MusicSettingsConfig,
   getMusicSettings,
   saveMusicSettings,
+  buildOfficialPlayUrl,
   resolveFullLengthAudioStream,
 } from './proxyService';
 import { resolveBackendUrl, backendFetch } from './backendConfig';
@@ -1114,7 +1115,14 @@ class GlobalAudioManager {
     if (this.pendingTrack && this.pendingTrack.id !== track.id) return false;
     this.isSwitchingFallback = true;
 
+    const settings = getMusicSettings();
+    if (settings.sourceSite === 'tidal-strict') {
+      return false;
+    }
+
     const query = `${track.title} ${cleanArtist}`.trim();
+    const strictParam = settings.strictOfficialOnly ? '&strict=1' : '';
+    const durParam = track.duration && track.duration > 40 ? `&duration=${Math.round(track.duration)}` : '';
     const candidates: Array<{
       endpoint: string;
       label: string;
@@ -1122,22 +1130,16 @@ class GlobalAudioManager {
       bitrate: string;
     }> = [
       {
-        endpoint: `/api/music/piped?q=${encodeURIComponent(query)}&title=${encodeURIComponent(track.title)}&artist=${encodeURIComponent(cleanArtist)}`,
-        label: 'Piped Full-Length',
-        format: 'Piped Full-Length Stream',
-        bitrate: '256 kbps Opus / Full Track',
+        endpoint: `/api/music/piped?q=${encodeURIComponent(query)}&title=${encodeURIComponent(track.title)}&artist=${encodeURIComponent(cleanArtist)}${strictParam}${durParam}`,
+        label: 'Piped Official',
+        format: 'Piped Official Full-Length Stream',
+        bitrate: '256 kbps Opus · Official',
       },
       {
-        endpoint: `/api/music/invidious?q=${encodeURIComponent(query)}&title=${encodeURIComponent(track.title)}&artist=${encodeURIComponent(cleanArtist)}`,
-        label: 'Invidious Full-Length',
-        format: 'Invidious Full-Length Stream',
-        bitrate: '256 kbps AAC / Full Track',
-      },
-      {
-        endpoint: `/api/music/soundcloud?q=${encodeURIComponent(query)}&title=${encodeURIComponent(track.title)}&artist=${encodeURIComponent(cleanArtist)}`,
-        label: 'SoundCloud Full-Length',
-        format: 'SoundCloud Full-Length Stream',
-        bitrate: '256 kbps MP3 / Full Track',
+        endpoint: `/api/music/invidious?q=${encodeURIComponent(query)}&title=${encodeURIComponent(track.title)}&artist=${encodeURIComponent(cleanArtist)}${strictParam}${durParam}`,
+        label: 'Invidious Official',
+        format: 'Invidious Official Full-Length Stream',
+        bitrate: '256 kbps AAC · Official',
       },
     ];
 
@@ -1251,33 +1253,27 @@ class GlobalAudioManager {
     }
 
     const settings = getMusicSettings();
-    const brVal =
-      settings.streamingQuality === '128'
-        ? 128
-        : settings.streamingQuality === '192'
-        ? 192
-        : 320;
-
     const cleanArtist = this.extractCleanArtist(track.artist);
-
-    const rawIdStr = String(track.monoTrackId || track.id || '').trim();
-    const isNonNeteaseId = /^(?:mono-itunes-|itunes-|album-|single-|artist-)/i.test(rawIdStr);
-    const strippedId = isNonNeteaseId
-      ? ''
-      : rawIdStr
-          .replace(/^mono-live-gd-/, '')
-          .replace(/^mono-gd-/, '')
-          .replace(/^mono-live-tf-/, '')
-          .replace(/^mono-live-/, '')
-          .trim();
-    const numericId = /^\d+$/.test(strippedId) ? strippedId : '';
+    const qualityBadge =
+      settings.streamingQuality === 'lossless'
+        ? 'FLAC Lossless'
+        : `${settings.streamingQuality} kbps HIGH`;
+    const sourceBadge =
+      settings.sourceSite === 'official-piped'
+        ? 'Piped/Invidious Official'
+        : 'Tidal Proxy Official';
 
     const resolvedUrl = resolveBackendUrl(
-      `/api/music/play?id=${encodeURIComponent(
-        numericId
-      )}&title=${encodeURIComponent(track.title)}&artist=${encodeURIComponent(
-        cleanArtist
-      )}&br=${brVal}&source=${encodeURIComponent(settings.sourceSite)}`
+      buildOfficialPlayUrl(
+        {
+          id: track.id,
+          monoTrackId: track.monoTrackId,
+          title: track.title,
+          artist: cleanArtist,
+          duration: track.duration,
+        },
+        settings
+      )
     );
 
     try {
@@ -1306,9 +1302,9 @@ class GlobalAudioManager {
       duration: track.duration,
       isBuffering: true,
       error: null,
-      statusMessage: `${isStoredJa() ? 'フル尺再生中' : 'Playing Full Track'} (${
-        settings.streamingQuality === 'lossless' ? '320kbps Master' : `${settings.streamingQuality}kbps`
-      }${this.state.dolbyAtmosEnabled ? ' · Dolby Atmos' : ''}): ${track.title} — ${cleanArtist}`,
+      statusMessage: `${isStoredJa() ? '公式音源を取得中' : 'Loading Official Track'} (${sourceBadge} · ${qualityBadge}${
+        this.state.dolbyAtmosEnabled ? ' · Dolby Atmos' : ''
+      }): ${track.title} — ${cleanArtist}`,
     });
 
     this.syncMediaSessionMetadata(track);
@@ -1343,38 +1339,7 @@ class GlobalAudioManager {
       }
     }
 
-    // Priority 1a: Direct non-iTunes Hi-Fi HTTPS stream URL
-    const hasDirectHttpsStream =
-      typeof track.sourceUrl === 'string' &&
-      /^https:\/\//i.test(track.sourceUrl) &&
-      !track.sourceUrl.includes('itunes.apple.com') &&
-      !track.sourceUrl.includes('mzstatic.com') &&
-      (track.sourceUrl.includes('saavncdn.com') ||
-        /\.(m4a|mp3|aac|flac|ogg)(\?|$)/i.test(track.sourceUrl));
-
-    if (hasDirectHttpsStream && !numericId) {
-      try {
-        this.audio.src = track.sourceUrl!;
-        this.playPromise = this.audio.play();
-        await this.playPromise;
-        this.playPromise = null;
-        if (this.pendingTrack === track) {
-          this.updateState({
-            isPlaying: true,
-            isBuffering: false,
-            error: null,
-            statusMessage: `${isStoredJa() ? 'フル尺再生中' : 'Playing Full Track'} (${
-              settings.streamingQuality === 'lossless' ? '320kbps Master' : `${settings.streamingQuality}kbps`
-            }): ${track.title} — ${cleanArtist}`,
-          });
-        }
-        return;
-      } catch {
-        this.playPromise = null;
-      }
-    }
-
-    // Priority 1b: Backend Full-Length Stream Proxy (/api/music/play)
+    // Priority 1: Backend Official Stream Proxy (/api/music/play — Tidal Proxy Primary -> Official Piped/Invidious)
     try {
       this.audio.src = resolvedUrl;
       this.playPromise = this.audio.play();
@@ -1388,18 +1353,21 @@ class GlobalAudioManager {
           const switched = await this.tryFullLengthFallback(track, cleanArtist, startAtSec, true);
           if (switched) return;
         }
-        const realDur =
-          loadedDur > 45
-            ? Math.round(loadedDur)
-            : track.duration;
+        const realDur = loadedDur > 45 ? Math.round(loadedDur) : track.duration;
+        const activeTrack = this.state.track || track;
         this.updateState({
           isPlaying: true,
           isBuffering: false,
           duration: realDur,
           error: null,
-          statusMessage: isOnlyPreview
-            ? `Preview (256kbps AAC 30s): ${track.title} — ${cleanArtist}`
-            : `${isStoredJa() ? 'フル尺再生中' : 'Playing Full Track'} (Hi-Fi 320kbps): ${track.title} — ${cleanArtist}`,
+          track: {
+            ...activeTrack,
+            isPreview: false,
+            isFullLengthStream: true,
+            format: `${sourceBadge} · ${qualityBadge}`,
+            bitrate: `${qualityBadge} · Official`,
+          },
+          statusMessage: `${isStoredJa() ? '公式再生中' : 'Playing Official'} (${sourceBadge} · ${qualityBadge}): ${track.title} — ${cleanArtist}`,
         });
       }
       return;
@@ -1410,14 +1378,18 @@ class GlobalAudioManager {
       }
     }
 
-    // Check /api/music/info for direct Hi-Fi URL (saving any 30s preview as last resort)
-    let lastResortPreviewUrl: string | null = null;
+    // Priority 2: Query /api/music/info for direct verified Tidal Proxy / Official stream URL
     if (this.pendingTrack === track) {
       try {
-        const directStream = await resolveFullLengthAudioStream(track.title, cleanArtist, numericId);
-        const clientAudioUrl =
-          directStream?.audioUrl ||
-          (track.sourceUrl && track.sourceUrl.startsWith('http') ? track.sourceUrl : null);
+        const directStream = await resolveFullLengthAudioStream(
+          track.title,
+          cleanArtist,
+          track.monoTrackId || track.id,
+          track.duration
+        );
+        const clientAudioUrl = directStream?.proxyAudioUrl
+          ? resolveBackendUrl(directStream.proxyAudioUrl)
+          : directStream?.audioUrl || null;
 
         if (clientAudioUrl) {
           const isPreview = Boolean(
@@ -1431,6 +1403,14 @@ class GlobalAudioManager {
             this.playPromise = this.audio.play();
             await this.playPromise;
             this.playPromise = null;
+            const provLabel =
+              directStream?.provider === 'tidal-proxy'
+                ? 'Tidal Proxy Official'
+                : directStream?.provider === 'piped'
+                ? 'Piped Official'
+                : directStream?.provider === 'invidious'
+                ? 'Invidious Official'
+                : sourceBadge;
             this.updateState({
               isPlaying: true,
               isBuffering: false,
@@ -1439,14 +1419,14 @@ class GlobalAudioManager {
                 ? {
                     ...this.state.track,
                     isPreview: false,
-                    bitrate: directStream?.bitrate || this.state.track.bitrate,
+                    isFullLengthStream: true,
+                    format: directStream?.format || `${provLabel} · ${qualityBadge}`,
+                    bitrate: directStream?.bitrate || `${qualityBadge} · Official`,
                   }
                 : null,
-              statusMessage: `${isStoredJa() ? 'フル尺再生中' : 'Playing Full Track'} (Direct Hi-Fi): ${track.title} — ${cleanArtist}`,
+              statusMessage: `${isStoredJa() ? '公式再生中' : 'Playing Official'} (${provLabel} · ${qualityBadge}): ${track.title} — ${cleanArtist}`,
             });
             return;
-          } else {
-            lastResortPreviewUrl = clientAudioUrl;
           }
         }
       } catch (err3: unknown) {
@@ -1457,47 +1437,23 @@ class GlobalAudioManager {
       }
     }
 
-    // Priority 2: Automatic Full-Length Fallback via Piped -> Invidious -> SoundCloud
+    // Priority 3: Official-Only Piped -> Invidious Fallback (skipped if tidal-strict)
     if (this.pendingTrack === track && this.fallbackAttemptedForTrackId !== track.id) {
       this.fallbackAttemptedForTrackId = track.id;
       const fallbackOk = await this.tryFullLengthFallback(track, cleanArtist, startAtSec, false);
       if (fallbackOk) return;
     }
 
-    // Priority 3 (Last Resort): 30s Preview ONLY if all full-length fallbacks failed
-    if (this.pendingTrack === track && lastResortPreviewUrl) {
-      try {
-        this.audio.src = lastResortPreviewUrl;
-        this.playPromise = this.audio.play();
-        await this.playPromise;
-        this.playPromise = null;
-        this.updateState({
-          isPlaying: true,
-          isBuffering: false,
-          error: null,
-          track: this.state.track
-            ? {
-                ...this.state.track,
-                isPreview: true,
-                bitrate: '256 kbps AAC Preview (30s)',
-              }
-            : null,
-          statusMessage: `Preview (256kbps AAC 30s): ${track.title} — ${cleanArtist}`,
-        });
-        return;
-      } catch {
-        this.playPromise = null;
-      }
-    }
-
+    // Strict Official-Only Guarantee: NEVER play covers, unofficial uploads, or 30s previews
     if (this.pendingTrack === track) {
+      const notFoundMsg = isStoredJa()
+        ? `公式音源を確認できませんでした（Tidal Proxy / 公式Piped・Invidious）: ${track.title}`
+        : `Official audio could not be verified on Tidal Proxy or Piped/Invidious: ${track.title}`;
       this.updateState({
         isPlaying: false,
         isBuffering: false,
-        error: null,
-        statusMessage: isStoredJa()
-          ? `${track.title} — ストリームを取得できませんでした`
-          : `${track.title} — Stream unavailable`,
+        error: notFoundMsg,
+        statusMessage: notFoundMsg,
       });
     }
   }

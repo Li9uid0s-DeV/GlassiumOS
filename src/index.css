@@ -798,8 +798,9 @@ input[type='range'].glass-slider::-moz-range-thumb {
    UI STYLE ENGINES (AUTHENTIC & FUN PRESETS)
    ============================================================ */
 
-/* 1. Glassium (Zero Border Line Standard) */
-[data-ui-style='glassium'] .liquid-glass-window {
+/* 1. Glassium 1st Gen & Glasispect UI: Generative (Solid Window + Frosted Sidebar/Dock/Pill) */
+[data-ui-style='glassium'] .liquid-glass-window,
+[data-ui-style='glasispect-genui'] .liquid-glass-window {
   border-radius: 18px;
   box-shadow:
     0 24px 60px rgba(0, 0, 0, 0.48),
@@ -1816,7 +1817,8 @@ input[type='range'].glass-slider::-moz-range-thumb {
   --os-sidebar-bg: rgba(255, 255, 255, 0.54);
 }
 
-/* Core Liquid Glass Surface (Preview Cards, Floating Dock, Widgets — NOT full OS windows) */
+/* Core Liquid Glass Surface — Exclusively active in Glasispect UI 2: Glass mode (1st-Gen Glasispect UI keeps solid windows!) */
+[data-ui-style='glasispect2-glass'] .liquid-glass-window,
 [data-ui-style='glasispect2-glass'] .liquid-glass-card,
 [data-ui-style='glasispect2-glass'] .glass2-liquid-surface,
 .liquid-glass-preview-card {
@@ -1839,7 +1841,8 @@ input[type='range'].glass-slider::-moz-range-thumb {
   border-radius: 0px !important;
 }
 
-/* Layer 1 (::before): Tint & Inner Highlight Shadow (Preview / Glass2 widgets only) */
+/* Layer 1 (::before): Tint & Inner Highlight Shadow (Glasispect UI 2: Glass only) */
+[data-ui-style='glasispect2-glass'] .liquid-glass-window::before,
 [data-ui-style='glasispect2-glass'] .liquid-glass-card::before,
 [data-ui-style='glasispect2-glass'] .glass2-liquid-surface::before,
 .liquid-glass-preview-card::before {
@@ -1860,6 +1863,7 @@ input[type='range'].glass-slider::-moz-range-thumb {
 }
 
 /* Layer 2 (::after): Real-Time SVG #glass-distortion + Backdrop Blur Layer */
+[data-ui-style='glasispect2-glass'] .liquid-glass-window::after,
 [data-ui-style='glasispect2-glass'] .liquid-glass-card::after,
 [data-ui-style='glasispect2-glass'] .glass2-liquid-surface::after,
 .liquid-glass-preview-card::after {
@@ -1876,12 +1880,14 @@ input[type='range'].glass-slider::-moz-range-thumb {
   pointer-events: none;
 }
 
+[data-ui-style='glasispect2-glass'] .liquid-glass-window > *,
 [data-ui-style='glasispect2-glass'] .liquid-glass-card > *,
 [data-ui-style='glasispect2-glass'] .glass2-liquid-surface > * {
   position: relative;
   z-index: 2;
 }
 
+[data-theme='light'][data-ui-style='glasispect2-glass'] .liquid-glass-window,
 [data-theme='light'][data-ui-style='glasispect2-glass'] .liquid-glass-card,
 [data-theme='light'][data-ui-style='glasispect2-glass'] .glass2-liquid-surface {
   border: 1px solid rgba(255, 255, 255, 0.85) !important;
@@ -1892,6 +1898,7 @@ input[type='range'].glass-slider::-moz-range-thumb {
     1.6px 0 0 rgba(244, 114, 182, calc(0.42 * var(--glass2-prism-opacity, 0.80))) !important;
 }
 
+[data-theme='light'][data-ui-style='glasispect2-glass'] .liquid-glass-window::before,
 [data-theme='light'][data-ui-style='glasispect2-glass'] .liquid-glass-card::before,
 [data-theme='light'][data-ui-style='glasispect2-glass'] .glass2-liquid-surface::before {
   background-color: rgba(
@@ -1996,130 +2003,485 @@ input[type='range'].glass-slider::-moz-range-thumb {
 }
 
 /* ============================================================
-   GLASISPECT UI 2: MATERIAL (Ruby Default · Leather · Brushed Metal · 12 PBR Surfaces)
+   GLASISPECT UI 2: MATERIAL
+   Dual Flagship Gemstones (Crimson Ruby & Prismatic Diamond) +
+   Leather · Brushed Metal · Carved Stone · Natural PBR Surfaces
+   Scoped to Dock, Floating Panels, Sidebars & Morph Pills
+   (Window interiors stay crisp, solid & high-contrast readable)
    ============================================================ */
 [data-ui-style='glasispect2-material'] {
   --theme-radius: 18px;
   --os-radius: 18px;
-  --os-glass-blur: 20px;
+  --os-glass-blur: 22px;
   --mat2-rgb: 225, 29, 72;
   --mat2-rgb2: 251, 113, 133;
-  --os-glass-bg: rgba(28, 14, 20, 0.88);
-  --os-glass-border: rgba(var(--mat2-rgb2, 251, 113, 133), 0.32);
-  --os-btn-bg: rgba(var(--mat2-rgb2, 251, 113, 133), 0.10);
-  --os-btn-hover: rgba(var(--mat2-rgb2, 251, 113, 133), 0.20);
-  --os-input-bg: rgba(14, 10, 14, 0.62);
-  --os-sidebar-bg: rgba(20, 12, 18, 0.80);
+  --mat2-mx: 50%;
+  --mat2-my: 45%;
+  --mat2-angle: 132deg;
+  --os-glass-bg: rgba(18, 19, 24, 0.96);
+  --os-glass-border: rgba(var(--mat2-rgb2, 251, 113, 133), 0.34);
+  --os-btn-bg: rgba(var(--mat2-rgb2, 251, 113, 133), 0.11);
+  --os-btn-hover: rgba(var(--mat2-rgb2, 251, 113, 133), 0.22);
+  --os-input-bg: rgba(14, 15, 20, 0.72);
+  --os-sidebar-bg: rgba(20, 16, 22, 0.84);
 }
 
 [data-theme='light'][data-ui-style='glasispect2-material'] {
-  --os-glass-bg: rgba(248, 243, 242, 0.92);
+  --os-glass-bg: rgba(250, 250, 252, 0.97);
   --os-glass-border: rgba(var(--mat2-rgb, 225, 29, 72), 0.24);
-  --os-input-bg: rgba(255, 255, 255, 0.86);
-  --os-sidebar-bg: rgba(242, 236, 235, 0.88);
+  --os-input-bg: rgba(255, 255, 255, 0.92);
+  --os-sidebar-bg: rgba(244, 240, 241, 0.90);
 }
 
-[data-ui-style='glasispect2-material'] .liquid-glass-window,
-[data-ui-style='glasispect2-material'] .liquid-glass-card {
+/* Keep main application window interiors clean, solid, and high-contrast;
+   apply only a refined material bezel rim to the outer frame */
+[data-ui-style='glasispect2-material'] .liquid-glass-window {
+  background: rgba(15, 17, 23, 0.96) !important;
+  background-image: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border-radius: 18px !important;
+  border: 1px solid rgba(var(--mat2-rgb2, 251, 113, 133), 0.36) !important;
+  box-shadow:
+    0 26px 68px rgba(0, 0, 0, 0.62),
+    0 0 0 1px rgba(var(--mat2-rgb, 225, 29, 72), 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.45) !important;
+}
+
+[data-theme='light'][data-ui-style='glasispect2-material'] .liquid-glass-window {
+  background: rgba(250, 251, 253, 0.98) !important;
+  background-image: none !important;
+  border: 1px solid rgba(var(--mat2-rgb, 225, 29, 72), 0.26) !important;
+  box-shadow:
+    0 22px 54px rgba(15, 23, 42, 0.14),
+    0 0 0 1px rgba(var(--mat2-rgb, 225, 29, 72), 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.96) !important;
+}
+
+/* Floating Cards, Sidebars & Morph Pills receive rich Material 2 optical PBR textures */
+[data-ui-style='glasispect2-material'] .liquid-glass-card,
+[data-ui-style='glasispect2-material'] .os-glass-sidebar,
+[data-ui-style='glasispect2-material'] .os-morph-pill-glass {
   background-image:
-    repeating-linear-gradient(
-      115deg,
-      rgba(255, 255, 255, 0.032) 0px,
-      rgba(255, 255, 255, 0.032) 1px,
-      transparent 1px,
-      transparent 4px
-    ),
     radial-gradient(
-      ellipse 85% 55% at 18% 0%,
-      rgba(var(--mat2-rgb2, 251, 113, 133), 0.24),
-      transparent 60%
+      ellipse 78% 58% at var(--mat2-mx, 30%) var(--mat2-my, 20%),
+      rgba(255, 255, 255, 0.20),
+      rgba(var(--mat2-rgb2, 251, 113, 133), 0.14) 38%,
+      transparent 72%
     ),
     linear-gradient(
-      158deg,
+      var(--mat2-angle, 148deg),
       rgba(var(--mat2-rgb, 225, 29, 72), 0.26) 0%,
-      rgba(22, 16, 22, 0.92) 48%,
+      rgba(20, 18, 24, 0.84) 52%,
       rgba(var(--mat2-rgb, 225, 29, 72), 0.18) 100%
     ) !important;
-  backdrop-filter: blur(20px) saturate(148%) contrast(1.04) !important;
-  -webkit-backdrop-filter: blur(20px) saturate(148%) contrast(1.04) !important;
-  border-radius: 18px !important;
-  border: 1px solid rgba(var(--mat2-rgb2, 251, 113, 133), 0.34) !important;
+  backdrop-filter: blur(22px) saturate(165%) contrast(1.04) !important;
+  -webkit-backdrop-filter: blur(22px) saturate(165%) contrast(1.04) !important;
+  border: 1px solid rgba(var(--mat2-rgb2, 251, 113, 133), 0.36) !important;
   box-shadow:
-    0 26px 68px rgba(0, 0, 0, 0.64),
-    0 0 28px rgba(var(--mat2-rgb, 225, 29, 72), 0.16),
-    inset 0 1.5px 0 rgba(255, 255, 255, 0.36),
-    inset 0 -1.5px 0 rgba(0, 0, 0, 0.52),
+    0 18px 46px rgba(0, 0, 0, 0.48),
+    0 0 24px rgba(var(--mat2-rgb, 225, 29, 72), 0.14),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.34),
+    inset 0 -1.5px 0 rgba(0, 0, 0, 0.45),
     inset 1px 0 0 rgba(var(--mat2-rgb2, 251, 113, 133), 0.22) !important;
 }
 
-[data-theme='light'][data-ui-style='glasispect2-material'] .liquid-glass-window,
-[data-theme='light'][data-ui-style='glasispect2-material'] .liquid-glass-card {
+[data-theme='light'][data-ui-style='glasispect2-material'] .liquid-glass-card,
+[data-theme='light'][data-ui-style='glasispect2-material'] .os-glass-sidebar,
+[data-theme='light'][data-ui-style='glasispect2-material'] .os-morph-pill-glass {
   background-image:
-    repeating-linear-gradient(
-      115deg,
-      rgba(var(--mat2-rgb, 225, 29, 72), 0.03) 0px,
-      rgba(var(--mat2-rgb, 225, 29, 72), 0.03) 1px,
-      transparent 1px,
-      transparent 4px
-    ),
     radial-gradient(
-      ellipse 80% 50% at 20% 0%,
-      rgba(var(--mat2-rgb2, 251, 113, 133), 0.16),
-      transparent 60%
+      ellipse 78% 58% at var(--mat2-mx, 30%) var(--mat2-my, 20%),
+      rgba(255, 255, 255, 0.72),
+      rgba(var(--mat2-rgb2, 251, 113, 133), 0.14) 42%,
+      transparent 74%
     ),
     linear-gradient(
-      165deg,
-      rgba(252, 248, 247, 0.95) 0%,
-      rgba(241, 234, 232, 0.93) 100%
+      var(--mat2-angle, 148deg),
+      rgba(254, 250, 250, 0.90) 0%,
+      rgba(var(--mat2-rgb2, 251, 113, 133), 0.16) 50%,
+      rgba(244, 240, 242, 0.88) 100%
     ) !important;
-  border: 1px solid rgba(var(--mat2-rgb, 225, 29, 72), 0.24) !important;
+  border: 1px solid rgba(var(--mat2-rgb, 225, 29, 72), 0.28) !important;
   box-shadow:
-    0 20px 52px rgba(15, 23, 42, 0.14),
+    0 14px 36px rgba(15, 23, 42, 0.13),
     inset 0 1.5px 0 rgba(255, 255, 255, 0.95),
-    inset 0 -1px 0 rgba(var(--mat2-rgb, 225, 29, 72), 0.14) !important;
+    inset 0 -1px 0 rgba(var(--mat2-rgb, 225, 29, 72), 0.16) !important;
+}
+
+/* ── GEMSTONE PBR: Multi-Facet Geometric Cuts + Prism Fire Dispersion + TIR ── */
+[data-ui-style='glasispect2-material'][data-material-category='gemstone'] .liquid-glass-card,
+[data-ui-style='glasispect2-material'][data-material-category='gemstone'] .os-glass-sidebar,
+[data-ui-style='glasispect2-material'][data-material-category='gemstone'] .os-morph-pill-glass {
+  background-image:
+    radial-gradient(
+      circle 140px at var(--mat2-mx, 36%) var(--mat2-my, 24%),
+      rgba(255, 255, 255, 0.44),
+      rgba(var(--mat2-rgb2, 251, 113, 133), 0.22) 34%,
+      transparent 70%
+    ),
+    conic-gradient(
+      from var(--mat2-angle, 132deg) at var(--mat2-mx, 50%) var(--mat2-my, 45%),
+      rgba(255, 255, 255, 0.14) 0deg,
+      transparent 38deg,
+      rgba(56, 189, 248, 0.12) 76deg,
+      rgba(var(--mat2-rgb2, 251, 113, 133), 0.20) 118deg,
+      rgba(255, 255, 255, 0.16) 172deg,
+      rgba(244, 114, 182, 0.13) 232deg,
+      rgba(250, 204, 21, 0.10) 290deg,
+      rgba(255, 255, 255, 0.14) 360deg
+    ),
+    linear-gradient(
+      128deg,
+      rgba(255, 255, 255, 0.12) 0%,
+      rgba(255, 255, 255, 0.02) 31%,
+      rgba(0, 0, 0, 0.24) 31.5%,
+      transparent 56%,
+      rgba(var(--mat2-rgb2, 251, 113, 133), 0.16) 56.5%,
+      transparent 82%
+    ),
+    linear-gradient(
+      152deg,
+      rgba(var(--mat2-rgb, 225, 29, 72), 0.42) 0%,
+      rgba(16, 10, 18, 0.80) 54%,
+      rgba(var(--mat2-rgb, 225, 29, 72), 0.30) 100%
+    ) !important;
+  box-shadow:
+    0 20px 52px rgba(0, 0, 0, 0.56),
+    0 0 28px rgba(var(--mat2-rgb, 225, 29, 72), 0.24),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.56),
+    inset 0 -1.5px 0 rgba(var(--mat2-rgb, 225, 29, 72), 0.34),
+    inset 1px 0 0 rgba(125, 211, 252, 0.26),
+    inset -1px 0 0 rgba(244, 114, 182, 0.24) !important;
+}
+
+/* Prismatic Diamond Flagship: Ultra-clear 2.42 refractive index crystal fire */
+[data-ui-style='glasispect2-material'][data-material-id='diamond'] .liquid-glass-card,
+[data-ui-style='glasispect2-material'][data-material-id='diamond'] .os-glass-sidebar,
+[data-ui-style='glasispect2-material'][data-material-id='diamond'] .os-morph-pill-glass {
+  background-image:
+    radial-gradient(
+      circle 150px at var(--mat2-mx, 36%) var(--mat2-my, 24%),
+      rgba(255, 255, 255, 0.66),
+      rgba(224, 242, 254, 0.28) 32%,
+      transparent 72%
+    ),
+    conic-gradient(
+      from var(--mat2-angle, 132deg) at var(--mat2-mx, 50%) var(--mat2-my, 45%),
+      rgba(255, 255, 255, 0.26) 0deg,
+      rgba(56, 189, 248, 0.22) 55deg,
+      rgba(168, 85, 247, 0.18) 110deg,
+      rgba(255, 255, 255, 0.28) 170deg,
+      rgba(244, 114, 182, 0.20) 235deg,
+      rgba(250, 204, 21, 0.16) 300deg,
+      rgba(255, 255, 255, 0.26) 360deg
+    ),
+    linear-gradient(
+      132deg,
+      rgba(255, 255, 255, 0.24) 0%,
+      rgba(255, 255, 255, 0.04) 30%,
+      rgba(15, 23, 42, 0.22) 30.5%,
+      transparent 58%,
+      rgba(186, 230, 253, 0.20) 58.5%,
+      transparent 84%
+    ),
+    linear-gradient(
+      155deg,
+      rgba(226, 238, 255, 0.26) 0%,
+      rgba(15, 23, 42, 0.68) 54%,
+      rgba(186, 230, 253, 0.22) 100%
+    ) !important;
+  border-color: rgba(224, 242, 254, 0.56) !important;
+  box-shadow:
+    0 20px 52px rgba(2, 6, 23, 0.50),
+    0 0 28px rgba(186, 230, 253, 0.28),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.82),
+    inset 1.5px 0 0 rgba(56, 189, 248, 0.36),
+    inset -1.5px 0 0 rgba(244, 114, 182, 0.34),
+    inset 0 -1.5px 0 rgba(192, 132, 252, 0.32) !important;
+}
+
+/* Start Menu / Popovers in Material 2 Gemstone Mode get subtle #gem-refraction TIR */
+[data-ui-style='glasispect2-material'][data-material-category='gemstone'] .liquid-glass-menu::after {
+  filter: url(#gem-refraction);
+  -webkit-filter: url(#gem-refraction);
+}
+
+[data-ui-style='glasispect2-material'] .liquid-glass-menu::before {
+  background-color: rgba(var(--mat2-rgb, 225, 29, 72), 0.16);
+  background-image:
+    radial-gradient(
+      ellipse 70% 45% at var(--mat2-mx, 30%) var(--mat2-my, 20%),
+      rgba(var(--mat2-rgb2, 251, 113, 133), 0.20),
+      transparent 70%
+    ),
+    linear-gradient(160deg, rgba(22, 20, 28, 0.80), rgba(14, 14, 20, 0.86));
+  box-shadow:
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.36),
+    inset 0 0 14px -4px rgba(var(--mat2-rgb2, 251, 113, 133), 0.30);
+}
+
+[data-theme='light'][data-ui-style='glasispect2-material'] .liquid-glass-menu::before {
+  background-color: rgba(255, 252, 252, 0.72);
+  background-image:
+    radial-gradient(
+      ellipse 70% 45% at var(--mat2-mx, 30%) var(--mat2-my, 20%),
+      rgba(var(--mat2-rgb2, 251, 113, 133), 0.18),
+      transparent 70%
+    ),
+    linear-gradient(160deg, rgba(255, 255, 255, 0.78), rgba(244, 240, 242, 0.82));
+}
+
+/* ── LEATHER PBR: Tactile Pebble Grain + Matte Sheen + Stitched Rim ── */
+[data-ui-style='glasispect2-material'][data-material-pattern='leather-grain'] .liquid-glass-card,
+[data-ui-style='glasispect2-material'][data-material-pattern='leather-grain'] .os-glass-sidebar,
+[data-ui-style='glasispect2-material'][data-material-pattern='leather-grain'] .os-morph-pill-glass {
+  background-image:
+    radial-gradient(
+      ellipse 85% 65% at var(--mat2-mx, 35%) var(--mat2-my, 25%),
+      rgba(255, 232, 206, 0.16),
+      transparent 68%
+    ),
+    radial-gradient(rgba(255, 224, 190, 0.11) 1px, transparent 1.5px),
+    radial-gradient(rgba(0, 0, 0, 0.24) 1px, transparent 1.5px),
+    linear-gradient(162deg, rgba(114, 58, 28, 0.86) 0%, rgba(58, 28, 14, 0.92) 55%, rgba(92, 46, 22, 0.88) 100%) !important;
+  background-size: 100% 100%, 6px 6px, 6px 6px, 100% 100% !important;
+  background-position: 0 0, 0 0, 3px 3px, 0 0 !important;
+  border-color: rgba(217, 155, 98, 0.42) !important;
+  box-shadow:
+    0 18px 42px rgba(0, 0, 0, 0.56),
+    inset 0 0 0 2px rgba(25, 11, 5, 0.55),
+    inset 0 0 0 3px rgba(245, 194, 142, 0.18),
+    inset 0 1.5px 0 rgba(255, 225, 192, 0.28) !important;
+}
+
+/* ── BRUSHED HAIRLINE METAL PBR: Anisotropic Sheen ── */
+[data-ui-style='glasispect2-material'][data-material-pattern='brushed-metal'] .liquid-glass-card,
+[data-ui-style='glasispect2-material'][data-material-pattern='brushed-metal'] .os-glass-sidebar,
+[data-ui-style='glasispect2-material'][data-material-pattern='brushed-metal'] .os-morph-pill-glass {
+  background-image:
+    linear-gradient(
+      96deg,
+      transparent 10%,
+      rgba(255, 255, 255, 0.24) 44%,
+      rgba(255, 255, 255, 0.04) 56%,
+      transparent 86%
+    ),
+    repeating-linear-gradient(
+      0deg,
+      rgba(255, 255, 255, 0.048) 0px,
+      rgba(255, 255, 255, 0.048) 1px,
+      rgba(0, 0, 0, 0.06) 1px,
+      rgba(0, 0, 0, 0.06) 2px
+    ),
+    linear-gradient(155deg, rgba(148, 163, 184, 0.44) 0%, rgba(30, 38, 52, 0.88) 54%, rgba(100, 116, 139, 0.48) 100%) !important;
+  border-color: rgba(226, 232, 240, 0.44) !important;
+  box-shadow:
+    0 18px 44px rgba(0, 0, 0, 0.54),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.54),
+    inset 0 -1.5px 0 rgba(15, 23, 42, 0.72) !important;
+}
+
+/* ── CARVED BASALT STONE PBR: Mineral Grain & Architectural Bevel ── */
+[data-ui-style='glasispect2-material'][data-material-pattern='stone-chisel'] .liquid-glass-card,
+[data-ui-style='glasispect2-material'][data-material-pattern='stone-chisel'] .os-glass-sidebar,
+[data-ui-style='glasispect2-material'][data-material-pattern='stone-chisel'] .os-morph-pill-glass {
+  background-image:
+    radial-gradient(
+      ellipse 70% 55% at var(--mat2-mx, 35%) var(--mat2-my, 25%),
+      rgba(231, 229, 228, 0.14),
+      transparent 68%
+    ),
+    radial-gradient(rgba(231, 229, 228, 0.09) 1px, transparent 1.8px),
+    radial-gradient(rgba(0, 0, 0, 0.28) 1px, transparent 1.8px),
+    linear-gradient(160deg, rgba(87, 83, 78, 0.86) 0%, rgba(36, 34, 32, 0.94) 56%, rgba(68, 64, 60, 0.88) 100%) !important;
+  background-size: 100% 100%, 7px 7px, 9px 9px, 100% 100% !important;
+  border-color: rgba(214, 211, 209, 0.32) !important;
+  box-shadow:
+    0 20px 48px rgba(0, 0, 0, 0.62),
+    inset 0 2px 0 rgba(231, 229, 228, 0.22),
+    inset 0 -2px 0 rgba(0, 0, 0, 0.65) !important;
 }
 
 /* ============================================================
-   GLASSIUM PHYSILYRICS™ MATERIAL TEXTURES
+   GLASSIUM PHYSILYRICS™ — 7 OPTICAL MATERIAL TEXTURES & PULSE
    ============================================================ */
+@keyframes physilyricHoloShift {
+  0% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+
+@keyframes physilyricGoldGleam {
+  0% { background-position: 0% 40%; }
+  50% { background-position: 100% 60%; }
+  100% { background-position: 0% 40%; }
+}
+
+@keyframes physilyricHeartBeat {
+  0%, 100% {
+    transform: scale(1);
+    filter: drop-shadow(0 0 8px rgba(244, 63, 94, 0.45));
+  }
+  14% {
+    transform: scale(1.038);
+    filter: drop-shadow(0 0 20px rgba(251, 113, 133, 0.85));
+  }
+  28% {
+    transform: scale(1.005);
+    filter: drop-shadow(0 0 10px rgba(244, 63, 94, 0.5));
+  }
+  42% {
+    transform: scale(1.028);
+    filter: drop-shadow(0 0 16px rgba(244, 114, 182, 0.78));
+  }
+  65% {
+    transform: scale(1);
+    filter: drop-shadow(0 0 8px rgba(244, 63, 94, 0.35));
+  }
+}
+
+.physilyric-heart-pulse {
+  display: inline-block;
+  animation: physilyricHeartBeat 1.15s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
 .physilyric-neon {
   color: #e0f2fe !important;
   -webkit-text-fill-color: #e0f2fe !important;
   text-shadow:
-    0 0 8px rgba(56, 189, 248, 0.95),
-    0 0 22px rgba(168, 85, 247, 0.85),
-    0 0 42px rgba(6, 182, 212, 0.65);
+    0 0 6px rgba(255, 255, 255, 0.92),
+    0 0 14px rgba(56, 189, 248, 0.96),
+    0 0 28px rgba(168, 85, 247, 0.88),
+    0 0 52px rgba(6, 182, 212, 0.65);
 }
 
 .physilyric-stone {
   font-family: Georgia, 'Times New Roman', 'Noto Serif JP', serif !important;
-  letter-spacing: 0.04em;
-  background-image: linear-gradient(180deg, #e7e5e4 0%, #a8a29e 48%, #57534e 100%) !important;
+  letter-spacing: 0.045em;
+  background-image:
+    repeating-linear-gradient(
+      125deg,
+      rgba(255, 255, 255, 0.14) 0px,
+      rgba(255, 255, 255, 0.14) 1px,
+      transparent 1px,
+      transparent 3px
+    ),
+    linear-gradient(180deg, #f5f5f4 0%, #c7c2bc 34%, #8b857e 66%, #44403c 100%) !important;
   -webkit-background-clip: text !important;
   background-clip: text !important;
   color: transparent !important;
   -webkit-text-fill-color: transparent !important;
-  filter: drop-shadow(0 2px 1px rgba(0, 0, 0, 0.85)) drop-shadow(0 -1px 0 rgba(255, 255, 255, 0.3));
+  filter:
+    drop-shadow(0 2px 1px rgba(0, 0, 0, 0.92))
+    drop-shadow(0 -1px 0 rgba(255, 255, 255, 0.38))
+    drop-shadow(0 5px 10px rgba(0, 0, 0, 0.55));
 }
 
 .physilyric-liquid {
   background-image: linear-gradient(
-    135deg,
+    132deg,
     #ffffff 0%,
-    #cbd5e1 18%,
-    #38bdf8 36%,
-    #f8fafc 52%,
-    #818cf8 72%,
-    #e2e8f0 88%,
+    #cbd5e1 16%,
+    #38bdf8 34%,
+    #f8fafc 50%,
+    #818cf8 68%,
+    #e2e8f0 84%,
     #ffffff 100%
   ) !important;
-  background-size: 220% 220%;
+  background-size: 230% 230%;
   -webkit-background-clip: text !important;
   background-clip: text !important;
   color: transparent !important;
   -webkit-text-fill-color: transparent !important;
-  filter: drop-shadow(0 3px 8px rgba(56, 189, 248, 0.45)) drop-shadow(0 1px 1px rgba(255, 255, 255, 0.6));
-  animation: dockGradientFlow 4.5s ease infinite;
+  filter:
+    drop-shadow(0 3px 10px rgba(56, 189, 248, 0.52))
+    drop-shadow(0 1px 1px rgba(255, 255, 255, 0.68));
+  animation: dockGradientFlow 4.2s ease infinite;
+}
+
+.physilyric-hologram {
+  background-image: linear-gradient(
+    115deg,
+    #67e8f9 0%,
+    #e0f2fe 18%,
+    #c084fc 36%,
+    #f472b6 54%,
+    #fde047 72%,
+    #38bdf8 88%,
+    #a5f3fc 100%
+  ) !important;
+  background-size: 260% 260%;
+  -webkit-background-clip: text !important;
+  background-clip: text !important;
+  color: transparent !important;
+  -webkit-text-fill-color: transparent !important;
+  filter:
+    drop-shadow(0 0 10px rgba(192, 132, 252, 0.58))
+    drop-shadow(0 0 20px rgba(56, 189, 248, 0.42))
+    drop-shadow(0 1px 0 rgba(255, 255, 255, 0.55));
+  animation: physilyricHoloShift 3.6s linear infinite;
+}
+
+.physilyric-frosted-ice {
+  background-image:
+    repeating-linear-gradient(
+      62deg,
+      rgba(255, 255, 255, 0.24) 0px,
+      rgba(255, 255, 255, 0.24) 1.5px,
+      transparent 1.5px,
+      transparent 5px
+    ),
+    linear-gradient(
+      178deg,
+      #ffffff 0%,
+      #e0f2fe 36%,
+      #bae6fd 66%,
+      #7dd3fc 100%
+    ) !important;
+  -webkit-background-clip: text !important;
+  background-clip: text !important;
+  color: transparent !important;
+  -webkit-text-fill-color: transparent !important;
+  filter:
+    drop-shadow(0 0 12px rgba(186, 230, 253, 0.72))
+    drop-shadow(0 2px 3px rgba(14, 116, 144, 0.55))
+    drop-shadow(0 -1px 0 rgba(255, 255, 255, 0.78));
+}
+
+.physilyric-gold-leaf {
+  font-family: Georgia, 'Times New Roman', 'Noto Serif JP', serif !important;
+  letter-spacing: 0.03em;
+  background-image: linear-gradient(
+    126deg,
+    #fef9c3 0%,
+    #facc15 20%,
+    #b45309 38%,
+    #fef08a 52%,
+    #eab308 70%,
+    #92400e 86%,
+    #fef9c3 100%
+  ) !important;
+  background-size: 240% 240%;
+  -webkit-background-clip: text !important;
+  background-clip: text !important;
+  color: transparent !important;
+  -webkit-text-fill-color: transparent !important;
+  filter:
+    drop-shadow(0 2px 1.5px rgba(69, 26, 3, 0.85))
+    drop-shadow(0 0 14px rgba(250, 204, 21, 0.52))
+    drop-shadow(0 -1px 0 rgba(254, 249, 195, 0.55));
+  animation: physilyricGoldGleam 4.8s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .physilyric-heart-pulse,
+  .physilyric-liquid,
+  .physilyric-hologram,
+  .physilyric-gold-leaf {
+    animation: none !important;
+  }
 }
 
 /* ============================================================

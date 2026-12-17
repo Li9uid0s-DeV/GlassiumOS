@@ -9,8 +9,11 @@ import {
   MonochromeTrack,
   LyricLine,
   MusicSettingsConfig,
+  TidalProxyNodeHealth,
   getMusicSettings,
   saveMusicSettings,
+  buildOfficialPlayUrl,
+  testTidalProxyHealth,
   buildTrackDownloadUrl,
   enrichLyricsWithWordTiming,
   parseSyncedLyricsUniversal,
@@ -30,26 +33,36 @@ import { backendFetch } from '../backendConfig';
 import { DrumPadTunerView } from './ExtraAppsSuite';
 import { MusicEqualizerPanel } from './MusicEqualizerPanel';
 import {
+  requestGenerativeUI,
+  type GenUIActionEvent,
+  type GenUISpec,
+} from '../genui/catalog';
+import { GlasispectGenUIRenderer } from '../genui/registry';
+import {
   translateLyricsBatchViaServer,
   getLyricTranslation,
 } from '../karaokeGuide';
 import {
   PhysilyricsConfig,
+  ResolvedExitEffect,
   loadPhysilyricsConfig,
   savePhysilyricsConfig,
   getPhysilyricsMaterialClass,
-  hasSnowTrigger,
+  getExitDurationMs,
+  resolveActiveLineOverlay,
   resolveAmbientParticleMode,
   resolveLineExitEffect,
   PhysilyricsAmbientCanvas,
   PhysilyricsExitLine,
   PhysilyricsSettingsPanel,
   SnowAccumulationCap,
+  FrostCrystalCap,
 } from './PhysilyricsEngine';
 
 type MusicNavId =
   | 'home'
   | 'browse'
+  | 'ai-dj'
   | 'collection-detail'
   | 'playlists'
   | 'mv'
@@ -934,6 +947,21 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
   const [customLyricInput, setCustomLyricInput] = useState('');
 
   const [musicSettings, setMusicSettings] = useState<MusicSettingsConfig>(() => getMusicSettings());
+  const [customTidalUrlInput, setCustomTidalUrlInput] = useState('');
+  const [customTidalError, setCustomTidalError] = useState<string | null>(null);
+  const [tidalHealthNodes, setTidalHealthNodes] = useState<TidalProxyNodeHealth[] | null>(null);
+  const [tidalHealthTesting, setTidalHealthTesting] = useState(false);
+
+  // Generative UI AI DJ state (powered by vercel-labs/json-render)
+  const [aiDjPrompt, setAiDjPrompt] = useState('');
+  const [aiDjLoading, setAiDjLoading] = useState(false);
+  const [aiDjError, setAiDjError] = useState<string | null>(null);
+  const [aiDjShowJson, setAiDjShowJson] = useState(false);
+  const [aiDjResult, setAiDjResult] = useState<{
+    prompt: string;
+    summary: string;
+    spec: GenUISpec;
+  } | null>(null);
 
   const updateMusicSettings = useCallback((patch: Partial<MusicSettingsConfig>) => {
     const updated = saveMusicSettings(patch);
@@ -946,6 +974,91 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
     }
     return updated;
   }, []);
+
+  const handleAddCustomTidalProxy = useCallback(() => {
+    const cleaned = customTidalUrlInput.trim().replace(/\/+$/, '');
+    if (!cleaned) return;
+    if (!/^https?:\/\/[a-z0-9.-]+(?::\d+)?(?:\/.*)?$/i.test(cleaned)) {
+      setCustomTidalError(
+        isJa
+          ? '有効な https:// URL を入力してください（例: https://api.monochrome.tf）'
+          : 'Enter a valid https:// URL (e.g. https://api.monochrome.tf)'
+      );
+      return;
+    }
+    if (musicSettings.customTidalProxies.includes(cleaned)) {
+      setCustomTidalError(isJa ? 'このURLはすでに登録されています' : 'This URL is already added');
+      return;
+    }
+    setCustomTidalError(null);
+    updateMusicSettings({
+      customTidalProxies: [cleaned, ...musicSettings.customTidalProxies].slice(0, 8),
+    });
+    setCustomTidalUrlInput('');
+  }, [customTidalUrlInput, isJa, musicSettings.customTidalProxies, updateMusicSettings]);
+
+  const handleRemoveCustomTidalProxy = useCallback(
+    (targetUrl: string) => {
+      updateMusicSettings({
+        customTidalProxies: musicSettings.customTidalProxies.filter((u) => u !== targetUrl),
+      });
+    },
+    [musicSettings.customTidalProxies, updateMusicSettings]
+  );
+
+  const handleTestTidalProxies = useCallback(async () => {
+    if (tidalHealthTesting) return;
+    setTidalHealthTesting(true);
+    setCustomTidalError(null);
+    try {
+      const res = await testTidalProxyHealth(musicSettings.customTidalProxies);
+      setTidalHealthNodes(res.nodes || []);
+    } catch (err) {
+      setCustomTidalError(
+        err instanceof Error
+          ? err.message
+          : isJa
+          ? 'Tidal Proxy の接続テストに失敗しました'
+          : 'Failed to test Tidal Proxy nodes'
+      );
+    } finally {
+      setTidalHealthTesting(false);
+    }
+  }, [isJa, musicSettings.customTidalProxies, tidalHealthTesting]);
+
+  const handleRunAiDj = useCallback(
+    async (promptText?: string) => {
+      const clean = (promptText ?? aiDjPrompt).trim();
+      if (!clean || aiDjLoading) return;
+      setAiDjLoading(true);
+      setAiDjError(null);
+      try {
+        const res = await requestGenerativeUI({
+          prompt: clean,
+          mode: 'music',
+          language: isJa ? 'ja' : 'en',
+          context: `MusicApp=Glassium Groove; PrimarySource=Tidal Proxy Official; Quality=${musicSettings.streamingQuality}`,
+        });
+        setAiDjResult({
+          prompt: clean,
+          summary: res.summary,
+          spec: res.spec,
+        });
+        if (!promptText) setAiDjPrompt('');
+      } catch (err) {
+        setAiDjError(
+          err instanceof Error
+            ? err.message
+            : isJa
+            ? 'AI DJ のキュレーション生成に失敗しました'
+            : 'Failed to generate AI DJ curation'
+        );
+      } finally {
+        setAiDjLoading(false);
+      }
+    },
+    [aiDjLoading, aiDjPrompt, isJa, musicSettings.streamingQuality]
+  );
 
   const triggerTrackDownload = useCallback(
     (track: MonochromeTrack, e?: React.MouseEvent) => {
@@ -1842,7 +1955,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
     };
   }, [currentTrack.artworkUrl, currentTrack.coverGradient, resolvedAccentHex]);
 
-  // Glassium Physilyrics™ State & Single-Line Exit Transition Tracker
+  // Glassium Physilyrics™ State, Single-Line Exit Tracker & Non-Returning Vanished Set
   const [physilyricsConfig, setPhysilyricsConfig] = useState<PhysilyricsConfig>(() =>
     loadPhysilyricsConfig()
   );
@@ -1851,41 +1964,161 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
     trackId: string;
     index: number;
     seq: number;
+    effect: ResolvedExitEffect;
   } | null>(null);
+  const [vanishedLyrics, setVanishedLyrics] = useState<{
+    trackId: string;
+    indices: number[];
+  }>({ trackId: currentTrack.id, indices: [] });
+
   const prevActiveLyricRef = useRef<{ trackId: string; index: number }>({
     trackId: currentTrack.id,
     index: -1,
   });
+  const prevPlayheadRef = useRef<number>(0);
+  const exitTimerRef = useRef<number | null>(null);
 
   const handleUpdatePhysilyrics = useCallback((next: PhysilyricsConfig) => {
     setPhysilyricsConfig(next);
     savePhysilyricsConfig(next);
   }, []);
 
+  // Reset vanished & exiting lyrics whenever switching tracks
+  useEffect(() => {
+    if (exitTimerRef.current !== null) {
+      window.clearTimeout(exitTimerRef.current);
+      exitTimerRef.current = null;
+    }
+    setExitingLyricState(null);
+    setVanishedLyrics({ trackId: currentTrack.id, indices: [] });
+    prevActiveLyricRef.current = { trackId: currentTrack.id, index: -1 };
+    prevPlayheadRef.current = 0;
+  }, [currentTrack.id]);
+
+  // Restore vanished lyrics automatically on replay from start, repeat loop, or backward seek
+  useEffect(() => {
+    const prevT = prevPlayheadRef.current;
+    prevPlayheadRef.current = effectivePlayhead;
+    if (effectivePlayhead + 0.55 < prevT) {
+      if (exitTimerRef.current !== null) {
+        window.clearTimeout(exitTimerRef.current);
+        exitTimerRef.current = null;
+      }
+      setExitingLyricState(null);
+      if (effectivePlayhead < 1.5) {
+        setVanishedLyrics({ trackId: currentTrack.id, indices: [] });
+      } else {
+        const lyricsArr = currentTrack.lyrics || [];
+        setVanishedLyrics((curr) => {
+          if (curr.trackId !== currentTrack.id) return { trackId: currentTrack.id, indices: [] };
+          const kept = curr.indices.filter((i) => {
+            const line = lyricsArr[i];
+            return line && line.time < effectivePlayhead - 0.35;
+          });
+          return kept.length === curr.indices.length ? curr : { trackId: currentTrack.id, indices: kept };
+        });
+      }
+    }
+  }, [effectivePlayhead, currentTrack.id, currentTrack.lyrics]);
+
+  // Trigger single-line exit physics ONLY for the 1 line that just finished singing
   useEffect(() => {
     const prev = prevActiveLyricRef.current;
-    if (
-      prev.trackId === currentTrack.id &&
-      prev.index >= 0 &&
-      currentLyricIndex > prev.index &&
-      currentLyricIndex - prev.index <= 2
-    ) {
-      const finishedIdx = prev.index;
-      setExitingLyricState({
-        trackId: currentTrack.id,
-        index: finishedIdx,
-        seq: Date.now(),
-      });
-      const timer = window.setTimeout(() => {
-        setExitingLyricState((curr) =>
-          curr && curr.trackId === currentTrack.id && curr.index === finishedIdx ? null : curr
-        );
-      }, 980);
+    if (prev.trackId !== currentTrack.id) {
       prevActiveLyricRef.current = { trackId: currentTrack.id, index: currentLyricIndex };
-      return () => window.clearTimeout(timer);
+      return;
     }
+
+    // If lyric index moved backward (rewind / repeat / click earlier line), restore from current index onward
+    if (currentLyricIndex >= 0 && prev.index > currentLyricIndex) {
+      setExitingLyricState(null);
+      setVanishedLyrics((curr) => {
+        if (curr.trackId !== currentTrack.id) return { trackId: currentTrack.id, indices: [] };
+        const kept = curr.indices.filter((i) => i < currentLyricIndex);
+        return kept.length === curr.indices.length ? curr : { trackId: currentTrack.id, indices: kept };
+      });
+      prevActiveLyricRef.current = { trackId: currentTrack.id, index: currentLyricIndex };
+      return;
+    }
+
+    // Ensure currently singing line is always visible (e.g. if revisited via seek or repeat)
+    if (currentLyricIndex >= 0) {
+      setVanishedLyrics((curr) => {
+        if (curr.trackId === currentTrack.id && curr.indices.includes(currentLyricIndex)) {
+          return {
+            trackId: currentTrack.id,
+            indices: curr.indices.filter((i) => i < currentLyricIndex),
+          };
+        }
+        return curr;
+      });
+    }
+
+    if (prev.index >= 0 && currentLyricIndex > prev.index && currentLyricIndex - prev.index <= 2) {
+      const finishedIdx = prev.index;
+      const finishedLine = currentTrack.lyrics?.[finishedIdx];
+      const finishedText = finishedLine?.text || '';
+      const resolvedEffect = resolveLineExitEffect(
+        physilyricsConfig.exitMode,
+        finishedText,
+        currentTrack.title
+      );
+
+      if (resolvedEffect !== 'normal') {
+        // Commit any previous in-flight exiting line to vanished so it never pops back
+        setExitingLyricState((prevExit) => {
+          if (prevExit && prevExit.trackId === currentTrack.id && prevExit.index !== finishedIdx) {
+            setVanishedLyrics((curr) => {
+              const base = curr.trackId === currentTrack.id ? curr.indices : [];
+              return base.includes(prevExit.index)
+                ? curr
+                : { trackId: currentTrack.id, indices: [...base, prevExit.index] };
+            });
+          }
+          return {
+            trackId: currentTrack.id,
+            index: finishedIdx,
+            seq: Date.now(),
+            effect: resolvedEffect,
+          };
+        });
+
+        if (exitTimerRef.current !== null) {
+          window.clearTimeout(exitTimerRef.current);
+        }
+        const durationMs = getExitDurationMs(resolvedEffect, physilyricsConfig.intensity);
+        const targetTrackId = currentTrack.id;
+        exitTimerRef.current = window.setTimeout(() => {
+          exitTimerRef.current = null;
+          setExitingLyricState((curr) =>
+            curr && curr.trackId === targetTrackId && curr.index === finishedIdx ? null : curr
+          );
+          setVanishedLyrics((curr) => {
+            if (curr.trackId !== targetTrackId) {
+              return { trackId: targetTrackId, indices: [finishedIdx] };
+            }
+            return curr.indices.includes(finishedIdx)
+              ? curr
+              : { trackId: targetTrackId, indices: [...curr.indices, finishedIdx] };
+          });
+        }, durationMs);
+      }
+    }
+
     prevActiveLyricRef.current = { trackId: currentTrack.id, index: currentLyricIndex };
-  }, [currentTrack.id, currentLyricIndex]);
+  }, [
+    currentTrack.id,
+    currentTrack.title,
+    currentTrack.lyrics,
+    currentLyricIndex,
+    physilyricsConfig.exitMode,
+    physilyricsConfig.intensity,
+  ]);
+
+  const vanishedSet = useMemo(() => {
+    if (vanishedLyrics.trackId !== currentTrack.id) return new Set<number>();
+    return new Set<number>(vanishedLyrics.indices);
+  }, [vanishedLyrics, currentTrack.id]);
 
   const resolvedAmbientParticles = useMemo(() => {
     const corpus = (currentTrack.lyrics || []).map((l) => l.text).join(' ');
@@ -2501,8 +2734,12 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
           />
         </div>
 
-        {/* Glassium Physilyrics™ Lightweight Ambient Particle Canvas */}
-        <PhysilyricsAmbientCanvas mode={resolvedAmbientParticles} accentHex={resolvedAccentHex} />
+        {/* Glassium Physilyrics™ Lightweight Single-Canvas Ambient Particles */}
+        <PhysilyricsAmbientCanvas
+          mode={resolvedAmbientParticles}
+          intensity={physilyricsConfig.intensity}
+          accentHex={resolvedAccentHex}
+        />
 
         {/* Minimal Floating Apple Music Lyrics Header */}
         <div className="px-5 py-3 border-b border-white/[0.08] bg-black/20 backdrop-blur-2xl flex flex-wrap items-center justify-between gap-2 shrink-0 z-10">
@@ -2835,31 +3072,64 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
               exitingLyricState !== null &&
               exitingLyricState.trackId === currentTrack.id &&
               exitingLyricState.index === idx;
-            const resolvedExit = isExitingLine
-              ? resolveLineExitEffect(physilyricsConfig.exitMode, line.text, currentTrack.title)
-              : 'normal';
-            const showSnowOnActiveLine =
-              isActive &&
-              physilyricsConfig.exitMode === 'auto' &&
-              (hasSnowTrigger(line.text) || hasSnowTrigger(currentTrack.title));
+            const isVanishedLine = !isActive && !isExitingLine && vanishedSet.has(idx);
+            const resolvedExit = isExitingLine ? exitingLyricState.effect : 'normal';
+            const activeOverlay = isActive
+              ? resolveActiveLineOverlay(physilyricsConfig.exitMode, line.text, currentTrack.title)
+              : 'none';
             const lyricSizeClass = fullScreenMode
               ? 'text-2xl sm:text-4xl lg:text-[40px]'
               : 'text-xl sm:text-2xl';
+
+            // Vanished lines stay disappeared (never snapping back) while preserving gentle vertical spacing & click-to-replay
+            if (isVanishedLine) {
+              return (
+                <div
+                  key={idx}
+                  id={`apple-lyric-line-${idx}`}
+                  onClick={() => {
+                    setVanishedLyrics((curr) => ({
+                      trackId: currentTrack.id,
+                      indices: curr.indices.filter((i) => i < idx),
+                    }));
+                    seekToSeconds(line.time);
+                    if (!isPlaying) togglePlay();
+                  }}
+                  title={isJa ? 'クリックでこのフレーズから再再生' : 'Click to replay from this line'}
+                  style={{ contain: 'layout style' }}
+                  className="relative cursor-pointer py-2 px-4 -mx-4 rounded-2xl select-none opacity-0 hover:opacity-25 transition-opacity duration-300"
+                >
+                  <div className={`font-extrabold tracking-tight leading-[1.22] ${lyricSizeClass}`}>
+                    {line.text}
+                  </div>
+                </div>
+              );
+            }
 
             return (
               <div
                 key={idx}
                 id={`apple-lyric-line-${idx}`}
                 onClick={() => {
+                  setVanishedLyrics((curr) => ({
+                    trackId: currentTrack.id,
+                    indices: curr.indices.filter((i) => i < idx),
+                  }));
                   seekToSeconds(line.time);
                   if (!isPlaying) togglePlay();
                 }}
-                className={`group relative cursor-pointer py-3 px-4 -mx-4 rounded-2xl transition-all duration-500 ease-out origin-left ${
+                style={
+                  !isActive && !isExitingLine
+                    ? ({ contentVisibility: 'auto', contain: 'layout style' } as React.CSSProperties)
+                    : undefined
+                }
+                className={`group relative cursor-pointer py-3 px-4 -mx-4 rounded-2xl transition-[opacity,transform,filter,background-color] duration-500 ease-out origin-left ${
                   isExitingLine ? 'opacity-100 scale-100' : appleBlurClass
                 } hover:blur-0 hover:opacity-95 hover:bg-white/[0.06]`}
               >
-                {/* Snow accumulation on top of letters while singing a snow line */}
-                {showSnowOnActiveLine && <SnowAccumulationCap progress={lineProgress} />}
+                {/* Active singing-line physical overlays (ONLY on the 1 active singing line) */}
+                {activeOverlay === 'snow' && <SnowAccumulationCap progress={lineProgress} />}
+                {activeOverlay === 'ice' && <FrostCrystalCap progress={lineProgress} />}
 
                 {/* Single-line exit physics ONLY for the 1 line that just finished */}
                 {isExitingLine && resolvedExit !== 'normal' ? (
@@ -2869,11 +3139,14 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                     effect={resolvedExit}
                     materialClass={physilyricMaterialClass}
                     fontSizeClass={lyricSizeClass}
+                    intensity={physilyricsConfig.intensity}
                   />
                 ) : (
-                  /* Primary Lyric Line with Apple Music Sing Word-by-Word Fill + Physilyrics Material */
+                  /* Primary Lyric Line — ONLY active line splits words; waiting/past lines stay single lightweight text nodes */
                   <div
                     className={`font-extrabold tracking-tight leading-[1.22] transition-all duration-300 ${lyricSizeClass} ${physilyricMaterialClass} ${
+                      activeOverlay === 'heart' ? 'physilyric-heart-pulse' : ''
+                    } ${
                       isActive
                         ? 'text-white drop-shadow-[0_4px_26px_rgba(255,255,255,0.38)]'
                         : 'text-white/85'
@@ -2942,7 +3215,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                 )}
 
                 {/* Apple Music Clean Bilingual DeepL Sub-line */}
-                {showLyricsTranslation && translation && (
+                {showLyricsTranslation && translation && !isExitingLine && (
                   <div
                     className={`mt-2 font-semibold tracking-tight leading-snug transition-opacity duration-300 ${
                       fullScreenMode ? 'text-base sm:text-xl' : 'text-xs sm:text-sm'
@@ -4286,6 +4559,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
               <div className="pt-1 space-y-1">
                 {(
                   [
+                    { id: 'ai-dj', label: isJa ? 'AI DJ (GenUI)' : 'AI DJ (GenUI)', count: 0, icon: 'auto_awesome' },
                     { id: 'songs', label: isJa ? 'すべての曲' : 'All Songs', count: tracks.length, icon: 'library_music' },
                     { id: 'recent', label: isJa ? '再生履歴' : 'Recently Played', count: recentTracks.length, icon: 'history' },
                     { id: 'synth', label: isJa ? 'シンセサイザー' : 'Synthesizer', count: 0, icon: 'piano' },
@@ -4374,6 +4648,14 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                   >
                     <span className="material-symbols-rounded text-[16px]">cloud_download</span>
                     <span>{isJa ? '他サービスから取込' : 'Import Playlist'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveNav('ai-dj')}
+                    className="px-3.5 py-1.5 rounded-full bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/35 text-xs font-semibold text-cyan-200 flex items-center gap-1.5 transition"
+                  >
+                    <span className="material-symbols-rounded text-[16px]">auto_awesome</span>
+                    <span>{isJa ? 'AI DJ 選曲' : 'AI DJ'}</span>
                   </button>
                   <button
                     type="button"
@@ -4910,6 +5192,164 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
           {/* ===============================================================
               VIEW 4: SETTINGS TAB (4枚目: Spotify風 クリーン設定UI + 音質 + EQ + バージョン仕様)
              =============================================================== */}
+          {/* ===============================================================
+              AI DJ (GENERATIVE UI POWERED BY vercel-labs/json-render)
+             =============================================================== */}
+          {activeNav === 'ai-dj' && (
+            <div className="flex-1 overflow-y-auto p-6 sm:p-10 pb-36">
+              <div className="max-w-3xl mx-auto space-y-6">
+                <div className="border-b border-white/10 pb-4 flex flex-wrap items-end justify-between gap-3">
+                  <div>
+                    <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
+                      {isJa ? 'AI DJ キュレーション' : 'AI DJ Curation'}
+                    </h1>
+                    <p className="text-xs text-white/60 mt-1">
+                      {isJa
+                        ? '気分やシーンから json-render で動的ボードを生成し、Tidal Proxy 公式音源をワンクリック再生します'
+                        : 'Generates interactive json-render music boards on demand and streams official tracks via Tidal Proxy'}
+                    </p>
+                  </div>
+                  {aiDjResult && (
+                    <button
+                      type="button"
+                      onClick={() => setAiDjShowJson((v) => !v)}
+                      className="px-3 py-1.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] border border-white/15 text-[11px] font-mono text-white/80 cursor-pointer"
+                    >
+                      {aiDjShowJson ? 'UI View' : 'JSON Spec'}
+                    </button>
+                  )}
+                </div>
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void handleRunAiDj();
+                  }}
+                  className="flex items-center gap-2.5 bg-white/[0.06] border border-white/15 rounded-2xl p-2"
+                >
+                  <input
+                    type="text"
+                    value={aiDjPrompt}
+                    onChange={(e) => setAiDjPrompt(e.target.value)}
+                    placeholder={
+                      isJa
+                        ? '例: 雨の日の夜に集中できるJ-Popとシティポップの名曲を5曲選んで'
+                        : 'e.g. Curate 5 iconic official studio tracks for a rainy night coding session'
+                    }
+                    className="flex-1 bg-transparent px-3 py-2 text-sm text-white placeholder-white/45 outline-none"
+                  />
+                  <button
+                    type="submit"
+                    disabled={aiDjLoading || !aiDjPrompt.trim()}
+                    style={{ backgroundColor: resolvedAccentHex }}
+                    className="px-5 py-2.5 rounded-xl text-xs font-bold text-white disabled:opacity-40 cursor-pointer shrink-0"
+                  >
+                    {aiDjLoading ? (isJa ? '選曲中...' : 'Curating...') : isJa ? '選曲ボード生成' : 'Curate'}
+                  </button>
+                </form>
+
+                <div className="flex flex-wrap gap-2">
+                  {(isJa
+                    ? [
+                        '深夜のコーディングに合う公式J-Pop・シティポップ名曲5選',
+                        '朝の通勤で気分が上がる最新アニメ主題歌・邦ロック公式曲5選',
+                        '週末ドライブに最適な洋楽ヒット曲5選とBPMバランス',
+                        '雨の午後に落ち着くピアノ・アコースティック公式曲5選',
+                      ]
+                    : [
+                        '5 iconic official City Pop & J-Pop tracks for late-night coding',
+                        '5 upbeat official anime & J-Rock studio tracks for morning energy',
+                        '5 classic official Western pop & electronic hits for a night drive',
+                        '5 calm official acoustic & piano studio tracks for a rainy afternoon',
+                      ]
+                  ).map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      disabled={aiDjLoading}
+                      onClick={() => void handleRunAiDj(preset)}
+                      className="px-3 py-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.13] border border-white/12 text-xs text-white/85 transition cursor-pointer"
+                    >
+                      {preset}
+                    </button>
+                  ))}
+                </div>
+
+                {aiDjError && (
+                  <div className="rounded-xl border border-rose-500/40 bg-rose-500/15 px-4 py-3 text-xs text-rose-200">
+                    {aiDjError}
+                  </div>
+                )}
+
+                {aiDjLoading && (
+                  <div className="py-12 text-center text-sm text-white/70">
+                    {isJa
+                      ? '公式楽曲データとムード分析から Generative UI を構築しています...'
+                      : 'Synthesizing official track board with json-render...'}
+                  </div>
+                )}
+
+                {!aiDjLoading && aiDjResult && (
+                  <div className="space-y-4">
+                    {aiDjResult.summary && (
+                      <p className="text-sm text-white/80 leading-relaxed">{aiDjResult.summary}</p>
+                    )}
+                    {aiDjShowJson ? (
+                      <pre className="rounded-2xl bg-black/55 border border-white/12 p-4 text-[11px] font-mono text-cyan-200 overflow-x-auto">
+                        {JSON.stringify(aiDjResult.spec, null, 2)}
+                      </pre>
+                    ) : (
+                      <GlasispectGenUIRenderer
+                        spec={aiDjResult.spec}
+                        isLight={false}
+                        activeTrackKey={`${currentTrack.title}::${currentTrack.artist}`.toLowerCase()}
+                        onAction={(ev: GenUIActionEvent) => {
+                          if (ev.actionType === 'play_track') {
+                            const title = ev.payload.trim();
+                            const artist = (ev.secondaryPayload || '').trim() || 'Official Artist';
+                            if (!title) return;
+                            const trackId = `genui-dj-${encodeURIComponent(`${title}-${artist}`).slice(0, 48)}`;
+                            const officialTrack: MonochromeTrack = {
+                              id: trackId,
+                              title,
+                              artist,
+                              album: ev.album || 'Official Release',
+                              coverGradient: 'from-cyan-600 via-blue-700 to-slate-900',
+                              coverAccent: '#0ea5e9',
+                              duration: ev.durationSec || 215,
+                              format: 'Tidal Proxy Official Stream',
+                              bitrate:
+                                musicSettings.streamingQuality === 'lossless'
+                                  ? 'FLAC Lossless · Official'
+                                  : `${musicSettings.streamingQuality} kbps HIGH · Official`,
+                              genre: 'Official',
+                              year: new Date().getFullYear(),
+                              lyrics: [],
+                              isFullLengthStream: true,
+                              isPreview: false,
+                              audioUrl: buildOfficialPlayUrl(
+                                {
+                                  id: trackId,
+                                  title,
+                                  artist,
+                                  duration: ev.durationSec || 215,
+                                },
+                                musicSettings
+                              ),
+                            };
+                            playTrack(officialTrack);
+                          } else if (ev.actionType === 'run_prompt') {
+                            void handleRunAiDj(ev.payload);
+                          }
+                        }}
+                      />
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
           {activeNav === 'settings' && (
             <div className="flex-1 overflow-y-auto p-6 sm:p-10 pb-36">
               <div className="max-w-3xl mx-auto space-y-8">
@@ -4924,11 +5364,20 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                   </p>
                 </div>
 
-                {/* Section 1: Audio Quality */}
+                {/* Section 1: Tidal Proxy Primary & Official Audio Quality */}
                 <section className="rounded-2xl apple-liquid-glass border border-white/15 p-5 space-y-4">
-                  <h2 className="text-base font-bold text-white">
-                    {isJa ? '音質' : 'Audio Quality'}
-                  </h2>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h2 className="text-base font-bold text-white">
+                        {isJa ? 'Tidal Proxy 公式音源 & 音質' : 'Tidal Proxy Official Audio & Quality'}
+                      </h2>
+                      <p className="text-[11px] text-white/55 mt-0.5">
+                        {isJa
+                          ? '第一ソースに Tidal Proxy (HiFi API) を使用し、未取得時のみ公式認証された Piped / Invidious へフォールバックします'
+                          : 'Streams from Tidal Proxy (HiFi API) first and only falls back to officially verified Piped / Invidious tracks'}
+                      </p>
+                    </div>
+                  </div>
 
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 py-2 border-b border-white/[0.06]">
                     <div>
@@ -4937,8 +5386,8 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                       </div>
                       <div className="text-[11px] text-white/55">
                         {isJa
-                          ? 'オンライン再生時のビットレートを選択します'
-                          : 'Choose bitrate for online streaming'}
+                          ? '高速320kbps (Tidal HIGH) を標準に、ワンクリックで FLAC ロスレス (Tidal LOSSLESS) へ切替可能'
+                          : 'Fast 320 kbps (Tidal HIGH) default with one-click FLAC Lossless (Tidal LOSSLESS)'}
                       </div>
                     </div>
                     <select
@@ -4949,48 +5398,22 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                       }}
                       className="bg-black/60 border border-white/20 rounded-xl px-3.5 py-2 text-xs font-semibold text-white outline-none"
                     >
-                      <option value="128">{isJa ? '標準 (128 kbps)' : 'Standard (128 kbps)'}</option>
-                      <option value="192">{isJa ? '高音質 (192 kbps)' : 'High (192 kbps)'}</option>
-                      <option value="320">{isJa ? '最高音質 (320 kbps)' : 'Very High (320 kbps)'}</option>
-                      <option value="lossless">{isJa ? 'FLAC ロスレス' : 'Lossless (FLAC)'}</option>
+                      <option value="320">{isJa ? '320 kbps (Tidal HIGH · 標準)' : '320 kbps (Tidal HIGH · Default)'}</option>
+                      <option value="lossless">{isJa ? 'FLAC ロスレス (Tidal LOSSLESS)' : 'FLAC Lossless (Tidal LOSSLESS)'}</option>
+                      <option value="192">{isJa ? '192 kbps (省データ)' : '192 kbps (Data Saver)'}</option>
+                      <option value="128">{isJa ? '128 kbps (軽量)' : '128 kbps (Light)'}</option>
                     </select>
                   </div>
 
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 py-2 border-b border-white/[0.06]">
                     <div>
                       <div className="text-xs sm:text-sm font-semibold text-white">
-                        {isJa ? 'ダウンロード音質' : 'Download Quality'}
+                        {isJa ? '音源ソース優先順位' : 'Primary Stream Source'}
                       </div>
                       <div className="text-[11px] text-white/55">
                         {isJa
-                          ? '楽曲をローカルに保存する際のフォーマット'
-                          : 'Audio format when saving tracks locally'}
-                      </div>
-                    </div>
-                    <select
-                      value={musicSettings.downloadQuality}
-                      onChange={(e) => {
-                        const val = e.target.value as MusicSettingsConfig['downloadQuality'];
-                        updateMusicSettings({ downloadQuality: val });
-                      }}
-                      className="bg-black/60 border border-white/20 rounded-xl px-3.5 py-2 text-xs font-semibold text-white outline-none"
-                    >
-                      <option value="128">128 kbps MP3</option>
-                      <option value="192">192 kbps MP3</option>
-                      <option value="320">320 kbps MP3/M4A</option>
-                      <option value="flac">{isJa ? 'FLAC ロスレス' : 'FLAC Lossless'}</option>
-                    </select>
-                  </div>
-
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 py-2">
-                    <div>
-                      <div className="text-xs sm:text-sm font-semibold text-white">
-                        {isJa ? '音源ストリーム取得先' : 'Audio Source'}
-                      </div>
-                      <div className="text-[11px] text-white/55">
-                        {isJa
-                          ? '優先して使用する音源サーバー'
-                          : 'Preferred audio streaming backend'}
+                          ? 'Tidal系ノードを最優先し、カバー・歌ってみた・カラオケ音源を自動除外します'
+                          : 'Prioritizes Tidal Proxy cluster while filtering out covers, karaoke, and unofficial uploads'}
                       </div>
                     </div>
                     <select
@@ -5001,12 +5424,180 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                       }}
                       className="bg-black/60 border border-white/20 rounded-xl px-3.5 py-2 text-xs font-semibold text-white outline-none"
                     >
-                      <option value="auto">{isJa ? '自動選択 (推奨)' : 'Auto (Recommended)'}</option>
-                      <option value="monochrome">api.monochrome.tf</option>
-                      <option value="saavn">JioSaavn (320kbps)</option>
-                      <option value="netease">NetEase Cloud</option>
-                      <option value="kuwo">Kuwo</option>
+                      <option value="tidal-auto">
+                        {isJa ? 'Tidal Proxy 優先 → 公式 Piped/Invidious (推奨)' : 'Tidal Proxy First -> Official Piped/Invidious'}
+                      </option>
+                      <option value="tidal-strict">
+                        {isJa ? 'Tidal Proxy のみ（厳格）' : 'Tidal Proxy Only (Strict)'}
+                      </option>
+                      <option value="official-piped">
+                        {isJa ? '公式 Piped / Invidious のみ' : 'Official Piped / Invidious Only'}
+                      </option>
                     </select>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 py-2 border-b border-white/[0.06]">
+                    <div>
+                      <div className="text-xs sm:text-sm font-semibold text-white">
+                        {isJa ? '公式楽曲のみ再生ロック' : 'Official Track Verification Lock'}
+                      </div>
+                      <div className="text-[11px] text-white/55">
+                        {isJa
+                          ? 'カバー・歌ってみた・オフボーカル・リミックス・30秒プレビューの誤再生を完全に防止します'
+                          : 'Blocks covers, karaoke, off-vocal, remixes, and 30s previews so only verified official tracks play'}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateMusicSettings({
+                          strictOfficialOnly: !musicSettings.strictOfficialOnly,
+                        })
+                      }
+                      style={
+                        musicSettings.strictOfficialOnly
+                          ? { backgroundColor: resolvedAccentHex }
+                          : undefined
+                      }
+                      className={`px-4 py-1.5 rounded-full text-xs font-bold transition cursor-pointer shrink-0 ${
+                        musicSettings.strictOfficialOnly
+                          ? 'text-white'
+                          : 'bg-white/10 text-white/70 hover:bg-white/20'
+                      }`}
+                    >
+                      {musicSettings.strictOfficialOnly ? 'ON' : 'OFF'}
+                    </button>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 py-2 border-b border-white/[0.06]">
+                    <div>
+                      <div className="text-xs sm:text-sm font-semibold text-white">
+                        {isJa ? 'ダウンロード音質' : 'Download Quality'}
+                      </div>
+                      <div className="text-[11px] text-white/55">
+                        {isJa
+                          ? '公式楽曲をローカルに保存する際のフォーマット'
+                          : 'Audio format when saving official tracks locally'}
+                      </div>
+                    </div>
+                    <select
+                      value={musicSettings.downloadQuality}
+                      onChange={(e) => {
+                        const val = e.target.value as MusicSettingsConfig['downloadQuality'];
+                        updateMusicSettings({ downloadQuality: val });
+                      }}
+                      className="bg-black/60 border border-white/20 rounded-xl px-3.5 py-2 text-xs font-semibold text-white outline-none"
+                    >
+                      <option value="320">320 kbps M4A/MP3 (Tidal HIGH)</option>
+                      <option value="flac">{isJa ? 'FLAC ロスレス (Tidal LOSSLESS)' : 'FLAC Lossless (Tidal LOSSLESS)'}</option>
+                      <option value="192">192 kbps MP3</option>
+                      <option value="128">128 kbps MP3</option>
+                    </select>
+                  </div>
+
+                  {/* Custom Tidal Proxy URL Manager + Live Health Check */}
+                  <div className="pt-2 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="text-xs sm:text-sm font-semibold text-white">
+                          {isJa ? 'カスタム Tidal Proxy (HiFi API) ノード' : 'Custom Tidal Proxy (HiFi API) Nodes'}
+                        </div>
+                        <div className="text-[11px] text-white/55">
+                          {isJa
+                            ? '追加したカスタムURLを公開ノードより優先して自動フェイルオーバーします'
+                            : 'Custom endpoints are prioritized ahead of the built-in public Tidal Proxy cluster'}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={tidalHealthTesting}
+                        onClick={() => void handleTestTidalProxies()}
+                        className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-semibold text-white transition cursor-pointer disabled:opacity-50"
+                      >
+                        {tidalHealthTesting
+                          ? isJa
+                            ? '接続テスト中...'
+                            : 'Testing Nodes...'
+                          : isJa
+                          ? 'ノード接続テスト'
+                          : 'Test Proxy Nodes'}
+                      </button>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="url"
+                        value={customTidalUrlInput}
+                        onChange={(e) => setCustomTidalUrlInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleAddCustomTidalProxy();
+                          }
+                        }}
+                        placeholder="https://api.monochrome.tf"
+                        className="flex-1 bg-black/50 border border-white/15 rounded-xl px-3.5 py-2 text-xs text-white placeholder-white/40 outline-none focus:border-cyan-400/60"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleAddCustomTidalProxy}
+                        className="px-4 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-bold transition cursor-pointer shrink-0"
+                      >
+                        {isJa ? '追加' : 'Add URL'}
+                      </button>
+                    </div>
+
+                    {customTidalError && (
+                      <div className="text-[11px] text-rose-300 bg-rose-500/15 border border-rose-400/30 rounded-xl px-3 py-2">
+                        {customTidalError}
+                      </div>
+                    )}
+
+                    {musicSettings.customTidalProxies.length > 0 && (
+                      <div className="space-y-1.5">
+                        {musicSettings.customTidalProxies.map((proxyUrl) => (
+                          <div
+                            key={proxyUrl}
+                            className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-white/[0.05] border border-white/10 text-xs"
+                          >
+                            <span className="font-mono text-cyan-200 truncate">{proxyUrl}</span>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveCustomTidalProxy(proxyUrl)}
+                              className="text-white/55 hover:text-rose-300 text-xs font-bold px-2 py-0.5 cursor-pointer shrink-0"
+                            >
+                              {isJa ? '削除' : 'Remove'}
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {tidalHealthNodes && (
+                      <div className="rounded-xl bg-black/35 border border-white/10 p-3 space-y-1.5">
+                        <div className="text-[11px] font-semibold text-white/70 mb-1">
+                          {isJa ? 'Tidal Proxy ノード応答結果' : 'Tidal Proxy Node Health'}
+                        </div>
+                        {tidalHealthNodes.map((n) => (
+                          <div
+                            key={n.url}
+                            className="flex items-center justify-between gap-2 text-[11px] font-mono py-1 border-b border-white/[0.05] last:border-b-0"
+                          >
+                            <span className="truncate text-white/85">
+                              {n.custom ? '[Custom] ' : ''}
+                              {n.url}
+                            </span>
+                            <span
+                              className={`shrink-0 tabular-nums font-semibold ${
+                                n.ok ? 'text-emerald-400' : 'text-rose-400'
+                              }`}
+                            >
+                              {n.ok ? `OK · ${n.latencyMs}ms` : n.error || `HTTP ${n.status}`}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </section>
 

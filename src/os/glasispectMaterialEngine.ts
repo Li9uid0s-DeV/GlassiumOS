@@ -9,6 +9,7 @@ export type GlasispectMaterialId =
   | 'amber-gem'
   | 'iron'
   | 'leather'
+  | 'stone'
   | 'water'
   | 'ice'
   | 'leaf'
@@ -18,6 +19,7 @@ export type SurfacePatternType =
   | 'facets'
   | 'brushed-metal'
   | 'leather-grain'
+  | 'stone-chisel'
   | 'water-ripples'
   | 'ice-frost'
   | 'leaf-veins'
@@ -184,8 +186,8 @@ export const GLASISPECT_MATERIALS: Record<GlasispectMaterialId, GlasispectMateri
     category: 'natural',
     nameJa: '革・サドルレザー',
     nameEn: 'Artisan Leather',
-    subtitleJa: 'シボ革の微細凹凸・しっとり落ち着いた広角ディフューズ反射',
-    subtitleEn: 'Fine pebble-grain matte texture with warm diffuse reflection',
+    subtitleJa: 'シボ革の微細凹凸・ステッチ陰影・しっとり落ち着いたマット光沢',
+    subtitleEn: 'Fine pebble-grain matte hide with stitched edge bevel & warm sheen',
     propertiesJa: '低グロス・広角拡散 · マウス光源を柔らかく受け止めるマットな天然皮革質感',
     soundDescriptionJa: 'クリック: 革の低く心地よいタップ音 / ドラッグ: レザー表面のリアルな撫で音',
     soundDescriptionEn: 'Click: Mellow leather tap / Drag: Tactile hide brush sound',
@@ -197,6 +199,25 @@ export const GLASISPECT_MATERIALS: Record<GlasispectMaterialId, GlasispectMateri
     scatterLobes: 3,
     specularIntensity: 0.42,
     surfacePattern: 'leather-grain',
+  },
+  stone: {
+    id: 'stone',
+    category: 'natural',
+    nameJa: '石材・バサルト彫刻',
+    nameEn: 'Carved Basalt Stone',
+    subtitleJa: '玄武岩の鉱物粒子と彫り込みベベル陰影・重厚なマット石肌',
+    subtitleEn: 'Chiseled mineral basalt texture with carved edge relief & matte depth',
+    propertiesJa: '鉱物粒子拡散 · 高剛性 · 光源で石面の微細な結晶粒が鈍く煌めく彫刻質感',
+    soundDescriptionJa: 'クリック: 硬質な石材タップ音 / ドラッグ: 研磨石の重厚な擦過音',
+    soundDescriptionEn: 'Click: Solid stone knock / Drag: Honed mineral rub',
+    colorHex: '#78716c',
+    rgb: [120, 113, 108],
+    secondaryRgb: [214, 211, 209],
+    refractionIndex: 1.52,
+    roughness: 0.74,
+    scatterLobes: 4,
+    specularIntensity: 0.48,
+    surfacePattern: 'stone-chisel',
   },
   water: {
     id: 'water',
@@ -277,6 +298,10 @@ export const GLASISPECT_MATERIALS: Record<GlasispectMaterialId, GlasispectMateri
 };
 
 export const GLASISPECT_MATERIAL_LIST: GlasispectMaterialPreset[] = Object.values(GLASISPECT_MATERIALS);
+
+export function isGemstoneMaterial(id: GlasispectMaterialId): boolean {
+  return GLASISPECT_MATERIALS[id]?.category === 'gemstone';
+}
 
 export type TaskbarVariant =
   | 'glassium5-default'
@@ -538,6 +563,22 @@ class MaterialAcousticSynth {
           break;
         }
 
+        case 'stone': {
+          // Dense carved basalt stone knock + mineral transient
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(290, t);
+          osc.frequency.exponentialRampToValueAtTime(110, t + 0.048);
+          gain.gain.setValueAtTime(vol * 1.3, t);
+          gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.055);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(t);
+          osc.stop(t + 0.06);
+          break;
+        }
+
         case 'water': {
           // Authentic water droplet plop (upward pitch bend sine)
           const osc = ctx.createOscillator();
@@ -646,6 +687,7 @@ class MaterialAcousticSynth {
       if (
         materialId === 'leaf' ||
         materialId === 'leather' ||
+        materialId === 'stone' ||
         materialId === 'wood' ||
         materialId === 'ice'
       ) {
@@ -658,6 +700,8 @@ class MaterialAcousticSynth {
             ? 3200
             : materialId === 'leaf'
             ? 2100
+            : materialId === 'stone'
+            ? 1250
             : materialId === 'wood'
             ? 900
             : 550;
@@ -715,8 +759,12 @@ class MaterialAcousticSynth {
 export const materialAcousticSynth = new MaterialAcousticSynth();
 
 /**
- * Generates CSS background & diffuse reflection styles for any surface using Glasispect UI 2: Material
- * given the current cursor position (mouseX, mouseY) and material preset.
+ * Generates hyper-realistic PBR optical surface styles for Glasispect UI 2: Material
+ * - Gemstones (Ruby, Diamond, Sapphire, Emerald, Amethyst): Multi-facet conic/linear cut geometry,
+ *   Internal Total Reflection (TIR) depth, RGB prism dispersion fire & cursor-tracked starburst caustics
+ * - Leather: Dual-octave pebble grain + stitched bevel shadow + warm matte sheen
+ * - Brushed Iron: Fine anisotropic hairline reflection + moving diagonal specular band
+ * - Stone: Mineral basalt grain + chiseled relief depth
  */
 export function buildGlasispectSurfaceStyle(
   material: GlasispectMaterialPreset,
@@ -731,60 +779,100 @@ export function buildGlasispectSurfaceStyle(
 } {
   const [r1, g1, b1] = material.rgb;
   const [r2, g2, b2] = material.secondaryRgb;
-  const k = (intensityPercent / 100) * material.specularIntensity;
-  const spreadPx = Math.round(140 + material.roughness * 260);
-  const secondaryX = Math.round(mouseX * 0.72 + 120);
-  const secondaryY = Math.round(mouseY * 0.68 + 60);
+  const k = Math.max(0.2, Math.min(1.15, (intensityPercent / 100) * material.specularIntensity));
+  const mx = Number.isFinite(mouseX) ? mouseX : 300;
+  const my = Number.isFinite(mouseY) ? mouseY : 32;
+  const spreadPx = Math.round(150 + material.roughness * 250);
+  const secondaryX = Math.round(mx * 0.68 + 140);
+  const secondaryY = Math.round(my * 0.65 + 42);
+  const facetAngle = Math.round(((mx + my) * 0.35) % 360);
+  const isDiamond = material.id === 'diamond';
+  const isRuby = material.id === 'ruby';
+  const isGem = material.category === 'gemstone';
 
   const patternLayer = (() => {
     switch (material.surfacePattern) {
-      case 'facets':
-        return `
-          repeating-linear-gradient(128deg, rgba(255,255,255,${(0.14 * k).toFixed(3)}) 0px, rgba(${r2},${g2},${b2},${(0.11 * k).toFixed(3)}) 11px, rgba(${r1},${g1},${b1},0.03) 24px, rgba(255,255,255,${(0.08 * k).toFixed(3)}) 34px),
-          repeating-linear-gradient(38deg, rgba(${r2},${g2},${b2},${(0.09 * k).toFixed(3)}) 0px, transparent 16px, rgba(0,0,0,0.16) 28px)
+      case 'facets': {
+        // Multi-facet crown & pavilion cut geometry + RGB prism fire dispersion
+        const conicStar = isDiamond
+          ? `conic-gradient(from ${facetAngle}deg at ${mx}px ${my}px, rgba(255,255,255,${(0.36 * k).toFixed(3)}) 0deg, rgba(56,189,248,${(0.24 * k).toFixed(3)}) 28deg, rgba(255,255,255,0.04) 52deg, rgba(244,114,182,${(0.24 * k).toFixed(3)}) 84deg, rgba(253,224,71,${(0.18 * k).toFixed(3)}) 118deg, rgba(255,255,255,${(0.32 * k).toFixed(3)}) 154deg, rgba(129,140,248,${(0.22 * k).toFixed(3)}) 198deg, rgba(52,211,153,${(0.16 * k).toFixed(3)}) 242deg, rgba(255,255,255,0.06) 290deg, rgba(255,255,255,${(0.36 * k).toFixed(3)}) 360deg)`
+          : `conic-gradient(from ${facetAngle}deg at ${mx}px ${my}px, rgba(255,255,255,${(0.30 * k).toFixed(3)}) 0deg, rgba(${r2},${g2},${b2},${(0.26 * k).toFixed(3)}) 34deg, rgba(10,4,14,0.22) 68deg, rgba(56,189,248,${(0.14 * k).toFixed(3)}) 102deg, rgba(255,255,255,${(0.26 * k).toFixed(3)}) 148deg, rgba(${r1},${g1},${b1},${(0.28 * k).toFixed(3)}) 195deg, rgba(253,224,71,${(0.14 * k).toFixed(3)}) 240deg, rgba(0,0,0,0.24) 295deg, rgba(255,255,255,${(0.30 * k).toFixed(3)}) 360deg)`;
+        const bevelGrid = `
+          repeating-linear-gradient(126deg, rgba(255,255,255,${(0.19 * k).toFixed(3)}) 0px, rgba(${r2},${g2},${b2},${(0.13 * k).toFixed(3)}) 10px, rgba(0,0,0,0.18) 21px, rgba(255,255,255,${(0.11 * k).toFixed(3)}) 31px),
+          repeating-linear-gradient(36deg, rgba(${r2},${g2},${b2},${(0.12 * k).toFixed(3)}) 0px, transparent 14px, rgba(0,0,0,0.22) 26px, rgba(255,255,255,${(0.08 * k).toFixed(3)}) 36px)
         `;
+        return `${conicStar}, ${bevelGrid}`;
+      }
       case 'brushed-metal':
         return `
-          repeating-linear-gradient(90deg, rgba(255,255,255,${(0.11 * k).toFixed(3)}) 0px, rgba(15,23,42,0.14) 1px, rgba(${r2},${g2},${b2},${(0.08 * k).toFixed(3)}) 3px, rgba(255,255,255,0.02) 5px),
-          linear-gradient(125deg, rgba(255,255,255,${(0.18 * k).toFixed(3)}) 0%, transparent 38%, rgba(255,255,255,${(0.12 * k).toFixed(3)}) 52%, transparent 74%, rgba(${r2},${g2},${b2},0.16) 100%)
+          linear-gradient(${108 + Math.round((mx % 40) * 0.4)}deg, transparent 14%, rgba(255,255,255,${(0.28 * k).toFixed(3)}) 36%, rgba(${r2},${g2},${b2},${(0.18 * k).toFixed(3)}) 48%, transparent 64%, rgba(255,255,255,${(0.15 * k).toFixed(3)}) 84%, transparent 100%),
+          repeating-linear-gradient(90deg, rgba(255,255,255,${(0.11 * k).toFixed(3)}) 0px, rgba(15,23,42,0.18) 1px, rgba(${r2},${g2},${b2},${(0.07 * k).toFixed(3)}) 2.5px, transparent 4px),
+          repeating-linear-gradient(0deg, rgba(255,255,255,0.03) 0px, rgba(0,0,0,0.08) 1px, transparent 2px)
         `;
       case 'leather-grain':
         return `
-          repeating-radial-gradient(circle at 2px 2px, rgba(255,255,255,0.055) 0px, rgba(255,255,255,0.055) 1px, rgba(0,0,0,0.14) 2px, transparent 4px),
-          repeating-radial-gradient(circle at 5px 5px, rgba(${r2},${g2},${b2},0.07) 0px, transparent 2px, rgba(0,0,0,0.12) 4px, transparent 6px),
-          radial-gradient(circle at 25% 35%, rgba(${r2},${g2},${b2},0.22) 0%, rgba(16,9,5,0.52) 100%)
+          repeating-radial-gradient(circle at 2px 2px, rgba(255,244,230,0.065) 0px, rgba(255,244,230,0.04) 1px, rgba(0,0,0,0.24) 2.2px, transparent 3.6px),
+          repeating-radial-gradient(circle at 5px 4px, rgba(${r2},${g2},${b2},0.09) 0px, transparent 1.8px, rgba(0,0,0,0.18) 3.4px, transparent 5.2px),
+          linear-gradient(180deg, rgba(255,236,214,0.12) 0%, transparent 14%, transparent 86%, rgba(0,0,0,0.34) 100%)
+        `;
+      case 'stone-chisel':
+        return `
+          repeating-radial-gradient(circle at 3px 3px, rgba(255,255,255,0.07) 0px, transparent 1.5px, rgba(0,0,0,0.22) 3px, transparent 5px),
+          repeating-linear-gradient(142deg, rgba(255,255,255,0.06) 0px, transparent 8px, rgba(0,0,0,0.16) 15px, transparent 22px),
+          linear-gradient(180deg, rgba(255,255,255,0.12) 0%, transparent 25%, rgba(0,0,0,0.26) 100%)
         `;
       case 'water-ripples':
-        return `repeating-radial-gradient(circle at ${mouseX}px ${mouseY}px, rgba(${r2},${g2},${b2},${(0.18 * k).toFixed(3)}) 0px, rgba(${r1},${g1},${b1},0.03) 18px, rgba(255,255,255,${(0.14 * k).toFixed(3)}) 36px)`;
+        return `repeating-radial-gradient(circle at ${mx}px ${my}px, rgba(${r2},${g2},${b2},${(0.20 * k).toFixed(3)}) 0px, rgba(${r1},${g1},${b1},0.04) 18px, rgba(255,255,255,${(0.15 * k).toFixed(3)}) 36px)`;
       case 'ice-frost':
-        return `repeating-linear-gradient(60deg, rgba(255,255,255,${(0.16 * k).toFixed(3)}) 0px, rgba(${r2},${g2},${b2},0.05) 9px, rgba(${r1},${g1},${b1},0.14) 18px)`;
+        return `repeating-linear-gradient(60deg, rgba(255,255,255,${(0.18 * k).toFixed(3)}) 0px, rgba(${r2},${g2},${b2},0.06) 9px, rgba(${r1},${g1},${b1},0.16) 18px)`;
       case 'leaf-veins':
-        return `repeating-linear-gradient(45deg, rgba(${r2},${g2},${b2},${(0.13 * k).toFixed(3)}) 0px, rgba(${r1},${g1},${b1},0.05) 12px)`;
+        return `repeating-linear-gradient(45deg, rgba(${r2},${g2},${b2},${(0.15 * k).toFixed(3)}) 0px, rgba(${r1},${g1},${b1},0.05) 12px)`;
       case 'wood-grain':
-        return `repeating-linear-gradient(12deg, rgba(${r1},${g1},${b1},0.24) 0px, rgba(${r2},${g2},${b2},0.11) 6px, rgba(28,15,6,0.28) 14px)`;
+        return `repeating-linear-gradient(12deg, rgba(${r1},${g1},${b1},0.26) 0px, rgba(${r2},${g2},${b2},0.12) 6px, rgba(28,15,6,0.32) 14px)`;
       case 'amber-glow':
       default:
-        return `radial-gradient(circle at ${secondaryX}px ${secondaryY}px, rgba(${r2},${g2},${b2},${(0.26 * k).toFixed(3)}) 0%, transparent 70%)`;
+        return `radial-gradient(circle at ${secondaryX}px ${secondaryY}px, rgba(${r2},${g2},${b2},${(0.32 * k).toFixed(3)}) 0%, transparent 68%)`;
     }
   })();
 
-  // Fine PBR micro-grain layer present across all Material 2 finishes
+  // Fine PBR micro-grain layer present across Material 2 finishes
   const microGrainLayer =
     'repeating-radial-gradient(circle at 0 0, rgba(255,255,255,0.032) 0, rgba(255,255,255,0.032) 1px, transparent 1px, transparent 3px)';
 
-  const baseBg = isLight
-    ? `rgba(${Math.round(r1 * 0.28 + 182)}, ${Math.round(g1 * 0.28 + 182)}, ${Math.round(b1 * 0.28 + 188)}, 0.86)`
-    : `rgba(${Math.round(r1 * 0.32 + 12)}, ${Math.round(g1 * 0.30 + 12)}, ${Math.round(b1 * 0.30 + 18)}, 0.86)`;
+  // Gemstones stay jewel-clear translucent for TIR depth; Leather/Metal/Stone stay dense tactile matte/metallic
+  const baseBg = isGem
+    ? isDiamond
+      ? isLight
+        ? 'rgba(244, 248, 255, 0.54)'
+        : 'rgba(28, 38, 56, 0.44)'
+      : isLight
+      ? `rgba(${Math.round(r1 * 0.36 + 172)}, ${Math.round(g1 * 0.36 + 172)}, ${Math.round(b1 * 0.36 + 180)}, 0.62)`
+      : `rgba(${Math.round(r1 * 0.42 + 12)}, ${Math.round(g1 * 0.34 + 8)}, ${Math.round(b1 * 0.38 + 16)}, 0.58)`
+    : isLight
+    ? `rgba(${Math.round(r1 * 0.28 + 182)}, ${Math.round(g1 * 0.28 + 182)}, ${Math.round(b1 * 0.28 + 188)}, 0.88)`
+    : `rgba(${Math.round(r1 * 0.32 + 12)}, ${Math.round(g1 * 0.30 + 12)}, ${Math.round(b1 * 0.30 + 18)}, 0.90)`;
+
+  const prismShadow = isGem
+    ? isDiamond
+      ? `-2px 0 0 rgba(56,189,248,${(0.72 * k).toFixed(2)}), 2px 0 0 rgba(244,114,182,${(0.68 * k).toFixed(2)}), 0 -1.5px 0 rgba(253,224,71,${(0.42 * k).toFixed(2)}), `
+      : isRuby
+      ? `-1.8px 0 0 rgba(251,113,133,${(0.72 * k).toFixed(2)}), 1.8px 0 0 rgba(56,189,248,${(0.48 * k).toFixed(2)}), `
+      : `-1.5px 0 0 rgba(${r2},${g2},${b2},${(0.62 * k).toFixed(2)}), 1.5px 0 0 rgba(255,255,255,${(0.38 * k).toFixed(2)}), `
+    : material.id === 'leather'
+    ? 'inset 0 0 0 2.5px rgba(255,232,198,0.12), inset 0 0 0 3.5px rgba(0,0,0,0.45), '
+    : '';
 
   return {
     background: `
-      radial-gradient(${spreadPx}px circle at ${mouseX}px ${mouseY}px, rgba(255,255,255,${(0.36 * k).toFixed(3)}) 0%, rgba(${r2},${g2},${b2},${(0.30 * k).toFixed(3)}) 32%, rgba(${r1},${g1},${b1},${(0.14 * k).toFixed(3)}) 64%, transparent 100%),
-      radial-gradient(${Math.round(spreadPx * 0.82)}px circle at ${secondaryX}px ${secondaryY}px, rgba(${r2},${g2},${b2},${(0.24 * k).toFixed(3)}) 0%, transparent 75%),
-      ${microGrainLayer},
+      radial-gradient(${spreadPx}px circle at ${mx}px ${my}px, rgba(255,255,255,${((isGem ? 0.48 : 0.34) * k).toFixed(3)}) 0%, rgba(${r2},${g2},${b2},${((isGem ? 0.34 : 0.26) * k).toFixed(3)}) 30%, rgba(${r1},${g1},${b1},${(0.14 * k).toFixed(3)}) 62%, transparent 100%),
+      radial-gradient(${Math.round(spreadPx * 0.8)}px circle at ${secondaryX}px ${secondaryY}px, rgba(${r2},${g2},${b2},${(0.24 * k).toFixed(3)}) 0%, transparent 74%),
       ${patternLayer},
+      ${microGrainLayer},
       ${baseBg}
     `,
-    boxShadow: `0 18px 52px rgba(0,0,0,0.52), inset 0 1.5px 1.5px rgba(255,255,255,${(0.48 * k).toFixed(2)}), inset 0 -1.5px 2px rgba(0,0,0,0.55), 0 0 30px rgba(${r1},${g1},${b1},${(0.28 * k).toFixed(2)})`,
-    borderColor: `rgba(${r2}, ${g2}, ${b2}, ${Math.min(0.82, 0.36 + 0.34 * k).toFixed(2)})`,
+    boxShadow: `${prismShadow}0 18px 52px rgba(0,0,0,${isLight ? '0.22' : '0.54'}), inset 0 1.5px 2px rgba(255,255,255,${((isGem ? 0.78 : 0.48) * k).toFixed(2)}), inset 0 -1.5px 2px rgba(0,0,0,0.52), 0 0 34px rgba(${r1},${g1},${b1},${((isGem ? 0.36 : 0.24) * k).toFixed(2)})`,
+    borderColor: isDiamond
+      ? `rgba(255, 255, 255, ${Math.min(0.92, 0.56 + 0.32 * k).toFixed(2)})`
+      : `rgba(${r2}, ${g2}, ${b2}, ${Math.min(0.88, 0.38 + 0.38 * k).toFixed(2)})`,
   };
 }

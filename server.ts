@@ -799,6 +799,470 @@ Only output <os_action> if the user is asking to change an OS setting or open an
     return isSameArtistStrict(candidateArtist, allowed);
   }
 
+  // -----------------------------------------------------------------------
+  // SSRF-Safe External URL Validator & Official Track Verification Helpers
+  // -----------------------------------------------------------------------
+  function validateSafeExternalUrl(rawUrl: string): URL | null {
+    try {
+      const parsed = new URL(rawUrl.trim());
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+      const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+      if (!host || host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) {
+        return null;
+      }
+      // Block IPv4 loopback, link-local / cloud metadata, and RFC1918 private ranges
+      const ipv4Match = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+      if (ipv4Match) {
+        const [a, b] = [Number(ipv4Match[1]), Number(ipv4Match[2])];
+        if (
+          a === 0 ||
+          a === 10 ||
+          a === 127 ||
+          (a === 169 && b === 254) ||
+          (a === 172 && b >= 16 && b <= 31) ||
+          (a === 192 && b === 168) ||
+          (a === 100 && b >= 64 && b <= 127)
+        ) {
+          return null;
+        }
+      }
+      // Block IPv6 loopback, unique-local, link-local, and IPv4-mapped loopback
+      if (
+        host === '::1' ||
+        host === '::' ||
+        host.startsWith('fc') ||
+        host.startsWith('fd') ||
+        host.startsWith('fe80') ||
+        host.includes('127.0.0.1') ||
+        host.includes('169.254.169.254')
+      ) {
+        return null;
+      }
+      return parsed;
+    } catch {
+      return null;
+    }
+  }
+
+  function parseCustomTidalProxies(rawParam?: string): string[] {
+    if (!rawParam) return [];
+    const entries = rawParam
+      .split(/[\n,]/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .slice(0, 6);
+    const out: string[] = [];
+    for (const entry of entries) {
+      const withProto = /^https?:\/\//i.test(entry) ? entry : `https://${entry}`;
+      const valid = validateSafeExternalUrl(withProto);
+      if (valid) {
+        const cleanOrigin = `${valid.origin}${valid.pathname.replace(/\/+$/, '')}`;
+        if (!out.includes(cleanOrigin)) out.push(cleanOrigin);
+      }
+    }
+    return out;
+  }
+
+  const UNOFFICIAL_KEYWORD_REGEX =
+    /(?:\bcover\b|カバー|歌ってみた|弾いてみた|演奏してみた|うたってみた|\bkaraoke\b|カラオケ|off\s*vocal|オフボーカル|\binstrumental\b|インスト|伴奏|piano\s*ver|ピアノ|music\s*box|オルゴール|8\s*-?\s*bit|chiptune|\bnightcore\b|ナイトコア|sped\s*up|speed\s*up|\bslowed\b|\breverb\b|\bremix\b|リミックス|\bmashup\b|\blive\b|ライブ|\bconcert\b|\btour\b|\bdome\b|\breaction\b|リアクション|full\s*album|作業用bgm|1\s*hour|1時間|耐久|\btribute\b|\blullaby\b|翻唱|合唱|メドレー|\bmedley\b|#shorts|\bshort\s*ver\b|tv\s*size|テレビサイズ|1\s*chorus|ワンコーラス|demo\s*ver)/i;
+
+  function hasDisallowedUnofficialVariant(
+    requestedTitle: string,
+    candidateTitle: string,
+    candidateAuthor: string
+  ): boolean {
+    const reqLower = (requestedTitle || '').toLowerCase();
+    const combined = `${candidateTitle || ''} ${candidateAuthor || ''}`;
+    if (!UNOFFICIAL_KEYWORD_REGEX.test(combined)) return false;
+
+    // Allow specific variant keywords ONLY if the user's requested title explicitly contains them
+    const allowList: Array<[RegExp, RegExp]> = [
+      [/\blive\b|ライブ/i, /\blive\b|ライブ/i],
+      [/\bremix\b|リミックス/i, /\bremix\b|リミックス/i],
+      [/\bacoustic\b|アコースティック/i, /\bacoustic\b|アコースティック/i],
+      [/\binstrumental\b|インスト|off\s*vocal/i, /\binstrumental\b|インスト|off\s*vocal/i],
+      [/\bcover\b|カバー/i, /\bcover\b|カバー/i],
+      [/piano|ピアノ/i, /piano|ピアノ/i],
+      [/tv\s*size/i, /tv\s*size/i],
+    ];
+    let stripped = combined;
+    for (const [reqRe, candRe] of allowList) {
+      if (reqRe.test(reqLower)) {
+        stripped = stripped.replace(new RegExp(candRe.source, 'gi'), '');
+      }
+    }
+    return UNOFFICIAL_KEYWORD_REGEX.test(stripped);
+  }
+
+  // -----------------------------------------------------------------------
+  // PRIMARY ENGINE: Multi-Node Tidal Proxy (HiFi-API / Monochrome) Resolver
+  // -----------------------------------------------------------------------
+  const DEFAULT_TIDAL_PROXY_NODES: string[] = [
+    'https://api.monochrome.tf',
+    'https://singapore-1.monochrome.tf',
+    'https://frankfurt-1.monochrome.tf',
+    'https://ohio-1.monochrome.tf',
+    'https://tidal.squid.wtf',
+    'https://triton.squid.wtf',
+    'https://hifi.qqdl.site',
+    'https://tidal-api.binimum.org',
+  ];
+
+  // Cooldown map for unreachable nodes so subsequent tracks route instantly to healthy mirrors
+  const tidalNodeCooldown = new Map<string, number>();
+  let lastHealthyTidalNode: string | null = null;
+
+  interface ResolvedOfficialStream {
+    url: string;
+    br: number;
+    qualityLabel: string;
+    source: 'tidal-proxy' | 'piped-official' | 'invidious-official';
+    providerNode: string;
+    resolvedId: string;
+    officialVerified: boolean;
+    matchedTitle?: string;
+    matchedArtist?: string;
+  }
+
+  const officialStreamCache = new Map<string, ResolvedOfficialStream & { expiresAt: number }>();
+
+  function getOrderedTidalNodes(customProxies: string[]): string[] {
+    const now = Date.now();
+    const publicPool = [...DEFAULT_TIDAL_PROXY_NODES];
+    if (lastHealthyTidalNode && publicPool.includes(lastHealthyTidalNode)) {
+      publicPool.sort((a, b) => (a === lastHealthyTidalNode ? -1 : b === lastHealthyTidalNode ? 1 : 0));
+    }
+    const merged = Array.from(new Set([...customProxies, ...publicPool]));
+    const healthy = merged.filter((u) => customProxies.includes(u) || (tidalNodeCooldown.get(u) || 0) <= now);
+    const cooling = merged.filter((u) => !healthy.includes(u));
+    return [...healthy, ...cooling];
+  }
+
+  interface TidalCandidateTrack {
+    id: string;
+    title: string;
+    artist: string;
+    version?: string;
+    duration?: number;
+    audioQuality?: string;
+  }
+
+  function extractTidalTracksFromPayload(payload: unknown): TidalCandidateTrack[] {
+    if (!payload || typeof payload !== 'object') return [];
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const p = payload as any;
+    const rawList: unknown[] =
+      Array.isArray(p)
+        ? p
+        : Array.isArray(p?.data?.items)
+        ? p.data.items
+        : Array.isArray(p?.data?.tracks?.items)
+        ? p.data.tracks.items
+        : Array.isArray(p?.tracks?.items)
+        ? p.tracks.items
+        : Array.isArray(p?.items)
+        ? p.items
+        : Array.isArray(p?.data)
+        ? p.data
+        : [];
+
+    const out: TidalCandidateTrack[] = [];
+    for (const entry of rawList) {
+      if (!entry || typeof entry !== 'object') continue;
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const item = (entry as any).item && typeof (entry as any).item === 'object' ? (entry as any).item : (entry as any);
+      const id = String(item?.id ?? item?.trackId ?? '').trim();
+      const title = String(item?.title ?? item?.name ?? '').trim();
+      if (!id || !title) continue;
+      let artist = '';
+      if (typeof item?.artist === 'string') {
+        artist = item.artist;
+      } else if (item?.artist?.name) {
+        artist = String(item.artist.name);
+      } else if (Array.isArray(item?.artists)) {
+        artist = item.artists
+          .map((a: { name?: string } | string) => (typeof a === 'string' ? a : a?.name || ''))
+          .filter(Boolean)
+          .join(', ');
+      }
+      out.push({
+        id,
+        title,
+        artist,
+        version: typeof item?.version === 'string' ? item.version : undefined,
+        duration: typeof item?.duration === 'number' ? item.duration : undefined,
+        audioQuality: typeof item?.audioQuality === 'string' ? item.audioQuality : undefined,
+      });
+    }
+    return out;
+  }
+
+  function extractStreamUrlFromTidalTrackPayload(payload: unknown): { url: string; mime?: string; quality?: string } | null {
+    if (!payload || typeof payload !== 'object') return null;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const p = payload as any;
+    const nodes = Array.isArray(p) ? p : [p?.data, p].filter(Boolean);
+
+    for (const node of nodes) {
+      if (!node || typeof node !== 'object') continue;
+      const directCandidate = node.OriginalTrackUrl || node.streamUrl || node.audioUrl || node.url;
+      if (typeof directCandidate === 'string' && validateSafeExternalUrl(directCandidate)) {
+        return {
+          url: directCandidate,
+          mime: typeof node.mimeType === 'string' ? node.mimeType : undefined,
+          quality: typeof node.audioQuality === 'string' ? node.audioQuality : undefined,
+        };
+      }
+      if (typeof node.manifest === 'string' && node.manifest.length > 16) {
+        try {
+          const decoded = Buffer.from(node.manifest, 'base64').toString('utf8').trim();
+          if (decoded.startsWith('{')) {
+            const parsed = JSON.parse(decoded) as { urls?: string[]; mimeType?: string };
+            const firstUrl = Array.isArray(parsed.urls) ? parsed.urls.find((u) => validateSafeExternalUrl(u)) : undefined;
+            if (firstUrl) {
+              return {
+                url: firstUrl,
+                mime: parsed.mimeType,
+                quality: typeof node.audioQuality === 'string' ? node.audioQuality : undefined,
+              };
+            }
+          } else if (decoded.includes('<BaseURL>')) {
+            const m = decoded.match(/<BaseURL>([^<]+)<\/BaseURL>/i);
+            if (m?.[1] && validateSafeExternalUrl(m[1])) {
+              return {
+                url: m[1].replace(/&amp;/g, '&'),
+                mime: 'audio/mp4',
+                quality: typeof node.audioQuality === 'string' ? node.audioQuality : undefined,
+              };
+            }
+          }
+        } catch {
+          // ignore malformed manifest
+        }
+      }
+    }
+    return null;
+  }
+
+  async function resolveTidalProxyStream(options: {
+    title: string;
+    artist: string;
+    preferLossless: boolean;
+    customProxies: string[];
+    expectedDurationSec?: number;
+    strictOfficial?: boolean;
+  }): Promise<ResolvedOfficialStream | null> {
+    const {
+      title,
+      artist,
+      preferLossless,
+      customProxies,
+      expectedDurationSec = 0,
+      strictOfficial = true,
+    } = options;
+
+    const cleanTitle = (title || '').trim();
+    const cleanArtist = (artist || '')
+      .replace(/\s*(?:作曲|作詞|編曲|feat\.|ft\.|with|prod\.).*$/i, '')
+      .split(/[,、/]/)[0]
+      .trim();
+    const query = `${cleanTitle} ${cleanArtist}`.trim();
+    if (!query) return null;
+
+    const qualityTier = preferLossless ? 'LOSSLESS' : 'HIGH';
+    const customHash = customProxies.join('|');
+    const cacheKey = `tidal::${normalizeCompareText(cleanTitle)}::${normalizeCompareText(cleanArtist)}::${qualityTier}::${customHash}`;
+    const cached = officialStreamCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached;
+    }
+
+    const orderedNodes = getOrderedTidalNodes(customProxies).slice(0, Math.max(4, customProxies.length + 3));
+
+    const tryNode = async (nodeBase: string): Promise<ResolvedOfficialStream> => {
+      const parsedBase = validateSafeExternalUrl(nodeBase);
+      if (!parsedBase) throw new Error('Invalid proxy URL');
+      const base = `${parsedBase.origin}${parsedBase.pathname.replace(/\/+$/, '')}`;
+      const headers = {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36',
+        Accept: 'application/json',
+      };
+
+      const searchUrls = [
+        `${base}/search/?s=${encodeURIComponent(query)}`,
+        `${base}/search?s=${encodeURIComponent(query)}`,
+      ];
+
+      let candidates: TidalCandidateTrack[] = [];
+      for (const sUrl of searchUrls) {
+        try {
+          const sRes = await fetch(sUrl, { headers, signal: AbortSignal.timeout(2600) });
+          if (!sRes.ok) continue;
+          const json = await sRes.json();
+          candidates = extractTidalTracksFromPayload(json);
+          if (candidates.length > 0) break;
+        } catch {
+          // try next path variant
+        }
+      }
+
+      if (candidates.length === 0) {
+        if (!customProxies.includes(nodeBase)) {
+          tidalNodeCooldown.set(nodeBase, Date.now() + 90_000);
+        }
+        throw new Error('No Tidal candidates');
+      }
+
+      // Strictly score official studio originals
+      const scored = candidates
+        .map((c, idx) => {
+          const fullCandTitle = c.version ? `${c.title} (${c.version})` : c.title;
+          if (strictOfficial && hasDisallowedUnofficialVariant(cleanTitle, fullCandTitle, c.artist)) {
+            return { c, score: -9999 };
+          }
+          const titleOk = !cleanTitle || isTitleMatchStrict(cleanTitle, c.title);
+          const artistOk = !cleanArtist || isArtistMatchStrict(cleanArtist, c.artist);
+          if (strictOfficial && (!titleOk || (cleanArtist && !artistOk))) {
+            return { c, score: -9999 };
+          }
+          let score = 40 - idx * 2;
+          if (titleOk) score += 90;
+          if (cleanTitle && normalizeCompareText(c.title) === normalizeCompareText(cleanTitle)) score += 35;
+          if (artistOk) score += 85;
+          if (!c.version) score += 18;
+          if (typeof c.duration === 'number') {
+            if (c.duration < 65) score -= 120;
+            if (expectedDurationSec > 60 && Math.abs(c.duration - expectedDurationSec) <= 18) {
+              score += 30;
+            } else if (expectedDurationSec > 60 && Math.abs(c.duration - expectedDurationSec) > 45) {
+              score -= 45;
+            }
+          }
+          return { c, score };
+        })
+        .filter((x) => x.score > 0)
+        .sort((a, b) => b.score - a.score);
+
+      if (scored.length === 0) {
+        throw new Error('No official Tidal track match');
+      }
+
+      const best = scored[0].c;
+      const qualitiesToTry: Array<'LOSSLESS' | 'HIGH'> = preferLossless ? ['LOSSLESS', 'HIGH'] : ['HIGH'];
+
+      for (const qTier of qualitiesToTry) {
+        const trackUrls = [
+          `${base}/track/?id=${encodeURIComponent(best.id)}&quality=${qTier}`,
+          `${base}/track?id=${encodeURIComponent(best.id)}&quality=${qTier}`,
+        ];
+        for (const tUrl of trackUrls) {
+          try {
+            const tRes = await fetch(tUrl, { headers, signal: AbortSignal.timeout(3000) });
+            if (!tRes.ok) continue;
+            const tJson = await tRes.json();
+            const extracted = extractStreamUrlFromTidalTrackPayload(tJson);
+            if (extracted?.url) {
+              lastHealthyTidalNode = nodeBase;
+              tidalNodeCooldown.delete(nodeBase);
+              const isFlac = qTier === 'LOSSLESS' || Boolean(extracted.mime?.includes('flac'));
+              const resolved: ResolvedOfficialStream = {
+                url: extracted.url,
+                br: isFlac ? 999 : 320,
+                qualityLabel: isFlac ? 'LOSSLESS FLAC' : '320 kbps HIGH',
+                source: 'tidal-proxy',
+                providerNode: parsedBase.hostname,
+                resolvedId: best.id,
+                officialVerified: true,
+                matchedTitle: best.title,
+                matchedArtist: best.artist,
+              };
+              officialStreamCache.set(cacheKey, {
+                ...resolved,
+                expiresAt: Date.now() + 20 * 60 * 1000,
+              });
+              return resolved;
+            }
+          } catch {
+            // try next
+          }
+        }
+      }
+
+      throw new Error('Tidal track stream unavailable');
+    };
+
+    // Prioritize custom proxies sequentially first, then race public pool in parallel
+    for (const customNode of customProxies) {
+      try {
+        return await tryNode(customNode);
+      } catch {
+        // continue to next custom proxy or public pool
+      }
+    }
+
+    const publicNodes = orderedNodes.filter((n) => !customProxies.includes(n)).slice(0, 4);
+    if (publicNodes.length === 0) return null;
+    try {
+      return await Promise.any(publicNodes.map((node) => tryNode(node)));
+    } catch {
+      return null;
+    }
+  }
+
+  // Health check endpoint for custom & public Tidal Proxy nodes
+  app.get('/api/music/tidal-health', async (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    const customParam = String(req.query.proxies || req.query.url || '');
+    const customProxies = parseCustomTidalProxies(customParam);
+    const targets = customProxies.length > 0 ? customProxies : DEFAULT_TIDAL_PROXY_NODES.slice(0, 4);
+
+    const results = await Promise.all(
+      targets.map(async (nodeBase) => {
+        const started = Date.now();
+        const parsed = validateSafeExternalUrl(nodeBase);
+        if (!parsed) {
+          return { url: nodeBase, ok: false, latencyMs: 0, custom: true, error: 'Blocked unsafe URL' };
+        }
+        try {
+          const r = await fetch(`${nodeBase}/search/?s=YOASOBI`, {
+            headers: { Accept: 'application/json' },
+            signal: AbortSignal.timeout(3200),
+          });
+          const latencyMs = Date.now() - started;
+          if (!r.ok) {
+            return {
+              url: nodeBase,
+              ok: false,
+              latencyMs,
+              custom: customProxies.includes(nodeBase),
+              error: `HTTP ${r.status}`,
+            };
+          }
+          const json = await r.json();
+          const tracks = extractTidalTracksFromPayload(json);
+          return {
+            url: nodeBase,
+            ok: tracks.length > 0,
+            latencyMs,
+            custom: customProxies.includes(nodeBase),
+            trackCount: tracks.length,
+          };
+        } catch (err) {
+          return {
+            url: nodeBase,
+            ok: false,
+            latencyMs: Date.now() - started,
+            custom: customProxies.includes(nodeBase),
+            error: err instanceof Error ? err.message : 'Timeout',
+          };
+        }
+      })
+    );
+
+    res.json({ nodes: results, defaultNodes: DEFAULT_TIDAL_PROXY_NODES });
+  });
+
   // First-party NetEase CloudMusic search (0 Cloudflare rate limits, ~180ms response, includes direct picUrl)
   async function searchNeteaseCloudDirect(
     query: string,
@@ -1346,49 +1810,82 @@ Only output <os_action> if the user is asking to change an OS setting or open an
     const title = String(req.query.title || '');
     const artist = String(req.query.artist || '');
     const br = Number(req.query.br) || 320;
-    const source = String(req.query.source || 'auto');
-
-    const gdResolved = await resolveExactGdStudioStream(rawId, title, artist, br, source, false);
-
-    let resolvedUrl = gdResolved?.url;
-    const resolvedBr = gdResolved?.br || 320;
-    const resolvedId = gdResolved?.resolvedId || rawId;
-    let resolvedFormat = 'api.monochrome.tf Full-Length Hi-Fi Stream';
-
+    const qualityParam = String(req.query.quality || '').toLowerCase();
+    const preferLossless = qualityParam === 'lossless' || qualityParam === 'flac' || br >= 900;
+    const source = String(req.query.source || 'tidal-auto').toLowerCase();
+    const customProxies = parseCustomTidalProxies(String(req.query.proxies || ''));
+    const expectedDurationSec = Number(req.query.duration) || 0;
+    const strictOfficial = String(req.query.strict ?? '1') !== '0';
     const queryTerm = `${title} ${artist}`.trim();
-    if (!resolvedUrl && queryTerm) {
-      const piped = await resolvePipedAudioStream(queryTerm);
-      if (piped?.url) {
-        resolvedUrl = piped.url;
-        resolvedFormat = 'Piped Audio Fallback Stream';
-      }
+
+    let resolved: ResolvedOfficialStream | null = null;
+
+    if (source !== 'official-piped' && source !== 'piped') {
+      resolved = await resolveTidalProxyStream({
+        title,
+        artist,
+        preferLossless,
+        customProxies,
+        expectedDurationSec,
+        strictOfficial,
+      });
     }
-    if (!resolvedUrl && queryTerm) {
-      const inv = await resolveInvidiousAudioStream(queryTerm);
-      if (inv?.url) {
-        resolvedUrl = inv.url;
-        resolvedFormat = 'Invidious Audio Fallback Stream';
+
+    if (!resolved && source !== 'tidal-strict' && queryTerm) {
+      const [piped, inv] = await Promise.all([
+        resolvePipedAudioStream(queryTerm, undefined, { title, artist, expectedDurationSec, strictOfficial }),
+        resolveInvidiousAudioStream(queryTerm, undefined, { title, artist, expectedDurationSec, strictOfficial }),
+      ]);
+      const pick = piped || inv;
+      if (pick?.url) {
+        resolved = {
+          url: pick.url,
+          br: 256,
+          qualityLabel: '256 kbps Official Audio',
+          source: piped ? 'piped-official' : 'invidious-official',
+          providerNode: pick.instance || (piped ? 'piped' : 'invidious'),
+          resolvedId: pick.videoId || rawId,
+          officialVerified: true,
+          matchedTitle: pick.title,
+        };
       }
     }
 
-    if (!resolvedUrl) {
-      res.status(404).json({ error: 'Stream not found' });
+    if (!resolved) {
+      res.status(404).json({
+        error: 'official_not_found',
+        message: 'Verified official track could not be resolved from Tidal Proxy or Piped/Invidious.',
+      });
       return;
     }
 
-    const isPreview = Boolean(
-      resolvedUrl.includes('mzstatic.com') || resolvedUrl.includes('itunes.apple.com')
-    );
+    const proxyParams = new URLSearchParams({
+      id: resolved.resolvedId || rawId,
+      title,
+      artist,
+      br: String(preferLossless ? 999 : br),
+      quality: preferLossless ? 'lossless' : '320',
+      source,
+      strict: strictOfficial ? '1' : '0',
+    });
+    if (customProxies.length > 0) proxyParams.set('proxies', customProxies.join(','));
+    if (expectedDurationSec > 0) proxyParams.set('duration', String(Math.round(expectedDurationSec)));
 
     res.json({
-      url: resolvedUrl,
-      audioUrl: resolvedUrl,
-      proxyAudioUrl: `/api/music/play?id=${encodeURIComponent(resolvedId)}&title=${encodeURIComponent(title)}&artist=${encodeURIComponent(artist)}&br=${br}&source=${encodeURIComponent(source)}`,
-      resolvedId,
-      isPreview,
-      format: isPreview ? 'iTunes 256kbps AAC Preview' : resolvedFormat,
-      bitrate: isPreview ? '256 kbps AAC Preview (30s)' : `${resolvedBr} kbps Full Track`,
-      br: resolvedBr,
+      url: resolved.url,
+      audioUrl: resolved.url,
+      proxyAudioUrl: `/api/music/play?${proxyParams.toString()}`,
+      resolvedId: resolved.resolvedId,
+      isPreview: false,
+      officialVerified: true,
+      source: resolved.source,
+      providerNode: resolved.providerNode,
+      format:
+        resolved.source === 'tidal-proxy'
+          ? `Tidal Proxy (${resolved.providerNode}) · ${resolved.qualityLabel}`
+          : `${resolved.source === 'piped-official' ? 'Piped Official' : 'Invidious Official'} · ${resolved.qualityLabel}`,
+      bitrate: resolved.qualityLabel,
+      br: resolved.br,
     });
   });
 
@@ -4060,42 +4557,143 @@ Only output <os_action> if the user is asking to change an OS setting or open an
     'https://invidious.jing.rocks',
   ];
 
+  interface OfficialAudioFilterOptions {
+    title?: string;
+    artist?: string;
+    expectedDurationSec?: number;
+    strictOfficial?: boolean;
+  }
+
+  function scoreOfficialYouTubeCandidate(
+    candTitle: string,
+    candUploader: string,
+    candDurationSec: number,
+    candVerified: boolean,
+    opts?: OfficialAudioFilterOptions
+  ): number {
+    const reqTitle = (opts?.title || '').trim();
+    const reqArtist = (opts?.artist || '').trim();
+    const strict = opts?.strictOfficial !== false;
+
+    if (strict && hasDisallowedUnofficialVariant(reqTitle, candTitle, candUploader)) {
+      return -9999;
+    }
+
+    // Sanity duration bounds: reject shorts/previews (< 75s) and full-album compilations (> 12m)
+    if (candDurationSec > 0 && (candDurationSec < 75 || candDurationSec > 720)) {
+      return -9999;
+    }
+
+    const titleMatched = !reqTitle || isTitleMatchStrict(reqTitle, candTitle);
+    const isTopicChannel = /\s-\s*topic$/i.test(candUploader.trim());
+    const cleanUploader = candUploader.replace(/\s-\s*topic$/i, '').replace(/vevo$/i, '').trim();
+    const artistMatched =
+      !reqArtist ||
+      isArtistMatchStrict(reqArtist, cleanUploader) ||
+      isArtistMatchStrict(reqArtist, candTitle);
+
+    const isOfficialChannel =
+      isTopicChannel ||
+      candVerified ||
+      /vevo|official/i.test(candUploader) ||
+      (reqArtist && isArtistMatchStrict(reqArtist, cleanUploader));
+
+    if (strict) {
+      if (!titleMatched) return -9999;
+      if (reqArtist && !artistMatched && !isTopicChannel) return -9999;
+    }
+
+    let score = 20;
+    if (isTopicChannel) score += 130; // YouTube Music Auto-Generated official studio track
+    if (candVerified) score += 65;
+    if (/vevo/i.test(candUploader)) score += 55;
+    if (isOfficialChannel) score += 45;
+    if (titleMatched) score += 75;
+    if (artistMatched) score += 70;
+    if (/official\s*(?:audio|music\s*video|mv)/i.test(candTitle)) score += 25;
+
+    if (opts?.expectedDurationSec && opts.expectedDurationSec > 60 && candDurationSec > 0) {
+      const diff = Math.abs(candDurationSec - opts.expectedDurationSec);
+      if (diff <= 15) score += 40;
+      else if (diff <= 35) score += 10;
+      else if (strict && diff > 55) return -9999;
+      else score -= 45;
+    }
+
+    return score;
+  }
+
   async function resolvePipedAudioStream(
     query: string,
-    videoId?: string
-  ): Promise<{ url: string; title?: string; videoId?: string; thumbnail?: string } | null> {
+    videoId?: string,
+    filterOpts?: OfficialAudioFilterOptions
+  ): Promise<{ url: string; title?: string; videoId?: string; thumbnail?: string; instance?: string; officialVerified?: boolean } | null> {
+    const searchQuery =
+      filterOpts?.title && filterOpts?.artist
+        ? `${filterOpts.title} ${filterOpts.artist} official audio`
+        : query;
     try {
       return await Promise.any(
-        PIPED_INSTANCES.slice(0, 3).map(async (inst) => {
+        PIPED_INSTANCES.slice(0, 4).map(async (inst) => {
+          const instHost = new URL(inst).hostname;
           let vId = videoId;
           if (!vId) {
             const searchRes = await fetch(
-              `${inst}/search?q=${encodeURIComponent(query)}&filter=music_songs`,
-              { signal: AbortSignal.timeout(2200) }
+              `${inst}/search?q=${encodeURIComponent(searchQuery)}&filter=music_songs`,
+              { signal: AbortSignal.timeout(2600) }
             );
             if (searchRes.ok) {
               const data = (await searchRes.json()) as {
-                items?: Array<{ url?: string; title?: string; thumbnail?: string }>;
+                items?: Array<{
+                  url?: string;
+                  title?: string;
+                  uploaderName?: string;
+                  uploaderVerified?: boolean;
+                  duration?: number;
+                  thumbnail?: string;
+                }>;
               };
-              const item = data.items?.[0];
-              if (item?.url) {
-                vId = item.url.replace('/watch?v=', '');
+              const items = Array.isArray(data.items) ? data.items.slice(0, 10) : [];
+              const scored = items
+                .map((it) => ({
+                  it,
+                  score: scoreOfficialYouTubeCandidate(
+                    String(it.title || ''),
+                    String(it.uploaderName || ''),
+                    Number(it.duration || 0),
+                    Boolean(it.uploaderVerified),
+                    filterOpts
+                  ),
+                }))
+                .filter((x) => x.score > 0 && x.it.url)
+                .sort((a, b) => b.score - a.score);
+
+              if (scored[0]?.it.url) {
+                vId = scored[0].it.url.replace('/watch?v=', '').split('&')[0];
               }
             }
           }
           if (vId) {
             const streamRes = await fetch(`${inst}/streams/${encodeURIComponent(vId)}`, {
-              signal: AbortSignal.timeout(2400),
+              signal: AbortSignal.timeout(2800),
             });
             if (streamRes.ok) {
               const streamData = (await streamRes.json()) as {
                 audioStreams?: Array<{ url: string; bitrate?: number; mimeType?: string }>;
                 title?: string;
+                uploader?: string;
                 thumbnailUrl?: string;
               };
-              const audioStreams = streamData.audioStreams || [];
+              const audioStreams = (streamData.audioStreams || []).filter(
+                (s) => s.url && validateSafeExternalUrl(s.url)
+              );
               if (audioStreams.length > 0) {
-                const sorted = [...audioStreams].sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
+                const sorted = [...audioStreams].sort((a, b) => {
+                  const aMp4 = (a.mimeType || '').includes('mp4') ? 1 : 0;
+                  const bMp4 = (b.mimeType || '').includes('mp4') ? 1 : 0;
+                  if (aMp4 !== bMp4) return bMp4 - aMp4;
+                  return (b.bitrate || 0) - (a.bitrate || 0);
+                });
                 const best = sorted[0];
                 if (best?.url) {
                   return {
@@ -4103,12 +4701,14 @@ Only output <os_action> if the user is asking to change an OS setting or open an
                     title: streamData.title,
                     videoId: vId,
                     thumbnail: streamData.thumbnailUrl,
+                    instance: instHost,
+                    officialVerified: true,
                   };
                 }
               }
             }
           }
-          throw new Error('No Piped stream');
+          throw new Error('No verified official Piped stream');
         })
       );
     } catch {
@@ -4118,27 +4718,54 @@ Only output <os_action> if the user is asking to change an OS setting or open an
 
   async function resolveInvidiousAudioStream(
     query: string,
-    videoId?: string
-  ): Promise<{ url: string; title?: string; videoId?: string; instance?: string } | null> {
+    videoId?: string,
+    filterOpts?: OfficialAudioFilterOptions
+  ): Promise<{ url: string; title?: string; videoId?: string; instance?: string; officialVerified?: boolean } | null> {
+    const searchQuery =
+      filterOpts?.title && filterOpts?.artist
+        ? `${filterOpts.title} ${filterOpts.artist} Topic`
+        : query;
     try {
       return await Promise.any(
-        INVIDIOUS_INSTANCES.slice(0, 3).map(async (inst) => {
+        INVIDIOUS_INSTANCES.slice(0, 4).map(async (inst) => {
+          const instHost = new URL(inst).hostname;
           let vId = videoId;
           if (!vId) {
             const searchRes = await fetch(
-              `${inst}/api/v1/search?q=${encodeURIComponent(query)}&type=video`,
-              { signal: AbortSignal.timeout(2200) }
+              `${inst}/api/v1/search?q=${encodeURIComponent(searchQuery)}&type=video`,
+              { signal: AbortSignal.timeout(2600) }
             );
             if (searchRes.ok) {
-              const items = (await searchRes.json()) as Array<{ videoId?: string; title?: string }>;
-              if (Array.isArray(items) && items[0]?.videoId) {
-                vId = items[0].videoId;
+              const items = (await searchRes.json()) as Array<{
+                videoId?: string;
+                title?: string;
+                author?: string;
+                authorVerified?: boolean;
+                lengthSeconds?: number;
+              }>;
+              const list = Array.isArray(items) ? items.slice(0, 10) : [];
+              const scored = list
+                .map((it) => ({
+                  it,
+                  score: scoreOfficialYouTubeCandidate(
+                    String(it.title || ''),
+                    String(it.author || ''),
+                    Number(it.lengthSeconds || 0),
+                    Boolean(it.authorVerified),
+                    filterOpts
+                  ),
+                }))
+                .filter((x) => x.score > 0 && x.it.videoId)
+                .sort((a, b) => b.score - a.score);
+
+              if (scored[0]?.it.videoId) {
+                vId = scored[0].it.videoId;
               }
             }
           }
           if (vId) {
             const videoRes = await fetch(`${inst}/api/v1/videos/${encodeURIComponent(vId)}`, {
-              signal: AbortSignal.timeout(2400),
+              signal: AbortSignal.timeout(2800),
             });
             if (videoRes.ok) {
               const videoData = (await videoRes.json()) as {
@@ -4147,28 +4774,39 @@ Only output <os_action> if the user is asking to change an OS setting or open an
                 formatStreams?: Array<{ url?: string; type?: string }>;
               };
               const audioFormats = (videoData.adaptiveFormats || []).filter(
-                (f) => f.url && f.type && f.type.startsWith('audio/')
+                (f) => f.url && f.type && f.type.startsWith('audio/') && validateSafeExternalUrl(f.url)
               );
               if (audioFormats.length > 0) {
-                audioFormats.sort((a, b) => Number(b.bitrate || 0) - Number(a.bitrate || 0));
+                audioFormats.sort((a, b) => {
+                  const aMp4 = (a.type || '').includes('mp4') ? 1 : 0;
+                  const bMp4 = (b.type || '').includes('mp4') ? 1 : 0;
+                  if (aMp4 !== bMp4) return bMp4 - aMp4;
+                  return Number(b.bitrate || 0) - Number(a.bitrate || 0);
+                });
                 return {
                   url: audioFormats[0].url!,
                   title: videoData.title,
                   videoId: vId,
-                  instance: inst,
+                  instance: instHost,
+                  officialVerified: true,
                 };
               }
-              if (videoData.formatStreams && videoData.formatStreams[0]?.url) {
+              if (
+                videoData.formatStreams &&
+                videoData.formatStreams[0]?.url &&
+                validateSafeExternalUrl(videoData.formatStreams[0].url)
+              ) {
                 return {
                   url: videoData.formatStreams[0].url,
                   title: videoData.title,
                   videoId: vId,
-                  instance: inst,
+                  instance: instHost,
+                  officialVerified: true,
                 };
               }
             }
           }
-          throw new Error('No Invidious stream');
+          throw new Error('No verified official Invidious stream');
         })
       );
     } catch {
@@ -4889,134 +5527,131 @@ Only output <os_action> if the user is asking to change an OS setting or open an
   // -------------------------------------------------------------------------
   app.get('/api/music/play', async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader(
+      'Access-Control-Expose-Headers',
+      'X-Music-Source, X-Music-Provider-Node, X-Music-Quality, X-Official-Verified, X-Full-Length-Stream'
+    );
     res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
-    const rawId = String(req.query.id || '');
-    const title = String(req.query.title || '');
-    const rawArtist = String(req.query.artist || '');
+
+    const title = String(req.query.title || '').trim();
+    const rawArtist = String(req.query.artist || '').trim();
     const brParam = Number(req.query.br) || 320;
-    const sourceParam = String(req.query.source || 'auto').toLowerCase();
+    const qualityParam = String(req.query.quality || '').toLowerCase();
+    const preferLossless = qualityParam === 'lossless' || qualityParam === 'flac' || brParam >= 900;
+    const sourceParam = String(req.query.source || 'tidal-auto').toLowerCase();
+    const customProxies = parseCustomTidalProxies(String(req.query.proxies || ''));
+    const expectedDurationSec = Number(req.query.duration) || 0;
+    const strictOfficial = String(req.query.strict ?? '1') !== '0';
+
     const cleanArtist =
       rawArtist
         .replace(/\s*(?:作曲|作詞|編曲|feat\.|ft\.|with|prod\.).*$/i, '')
         .split(/[,、/]/)[0]
         .trim() || rawArtist;
 
-    const allCandidates: Array<{ url: string; isFullLength: boolean }> = [];
     const queryTerm = `${title} ${cleanArtist}`.trim() || 'YOASOBI';
+    const allCandidates: Array<{
+      url: string;
+      source: string;
+      providerNode: string;
+      qualityLabel: string;
+      officialVerified: boolean;
+    }> = [];
 
-    // Resolve full-length 320kbps studio stream first (up to 4.5s timeout so GDStudio VIP unlocker always completes)
-    const gdPromise = resolveExactGdStudioStream(
-      rawId,
-      title,
-      cleanArtist,
-      brParam,
-      sourceParam,
-      false
-    ).catch(() => null);
-
-    const gdPrimary = await Promise.race([
-      gdPromise,
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), 4500)),
-    ]);
-
-    if (gdPrimary?.url) {
-      allCandidates.push({ url: gdPrimary.url, isFullLength: true });
-    }
-
-    // Query Piped/Invidious full-length stream if explicitly requested or if primary NetEase/GDStudio returned nothing
-    if (allCandidates.length === 0 || sourceParam === 'piped') {
-      try {
-        const pipedStream = await Promise.race([
-          resolvePipedAudioStream(queryTerm),
-          new Promise<null>((resolve) => setTimeout(() => resolve(null), 3200)),
-        ]);
-        if (pipedStream?.url) {
-          if (sourceParam === 'piped') {
-            allCandidates.unshift({ url: pipedStream.url, isFullLength: true });
-          } else {
-            allCandidates.push({ url: pipedStream.url, isFullLength: true });
-          }
-        }
-      } catch {
-        // ignore
+    // STAGE 1 [PRIMARY]: Tidal Proxy (HiFi-API) Cluster — Custom URLs first, then public pool
+    if (sourceParam !== 'official-piped' && sourceParam !== 'piped') {
+      const tidalHit = await Promise.race([
+        resolveTidalProxyStream({
+          title,
+          artist: cleanArtist,
+          preferLossless,
+          customProxies,
+          expectedDurationSec,
+          strictOfficial,
+        }).catch(() => null),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 5200)),
+      ]);
+      if (tidalHit?.url) {
+        allCandidates.push({
+          url: tidalHit.url,
+          source: tidalHit.source,
+          providerNode: tidalHit.providerNode,
+          qualityLabel: tidalHit.qualityLabel,
+          officialVerified: true,
+        });
       }
     }
 
-    // Only fetch iTunes preview as a last-resort fallback if all full-length sources failed
-    if (allCandidates.length === 0) {
-      try {
-        const itRes = await fetch(
-          `https://itunes.apple.com/search?term=${encodeURIComponent(queryTerm)}&country=JP&entity=song&limit=3`,
-          { signal: AbortSignal.timeout(2200) }
-        );
-        if (itRes.ok) {
-          const itData = (await itRes.json()) as { results?: Array<{ previewUrl?: string }> };
-          const itunesUrl = itData.results?.[0]?.previewUrl || null;
-          if (itunesUrl) {
-            allCandidates.push({ url: itunesUrl, isFullLength: false });
-          }
-        }
-      } catch {
-        // ignore
+    // STAGE 2 [FALLBACK]: Strict Official-Only Piped & Invidious (YouTube Music - Topic / Official Channels)
+    if (allCandidates.length === 0 && sourceParam !== 'tidal-strict') {
+      const filterOpts: OfficialAudioFilterOptions = {
+        title,
+        artist: cleanArtist,
+        expectedDurationSec,
+        strictOfficial,
+      };
+      const [pipedHit, invHit] = await Promise.all([
+        Promise.race([
+          resolvePipedAudioStream(queryTerm, undefined, filterOpts).catch(() => null),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 3800)),
+        ]),
+        Promise.race([
+          resolveInvidiousAudioStream(queryTerm, undefined, filterOpts).catch(() => null),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 3800)),
+        ]),
+      ]);
+      if (pipedHit?.url) {
+        allCandidates.push({
+          url: pipedHit.url,
+          source: 'piped-official',
+          providerNode: pipedHit.instance || 'piped',
+          qualityLabel: '256 kbps Official Audio',
+          officialVerified: true,
+        });
+      }
+      if (invHit?.url) {
+        allCandidates.push({
+          url: invHit.url,
+          source: 'invidious-official',
+          providerNode: invHit.instance || 'invidious',
+          qualityLabel: '256 kbps Official Audio',
+          officialVerified: true,
+        });
       }
     }
 
     for (let i = 0; i < allCandidates.length; i++) {
-      const { url: targetStreamUrl, isFullLength } = allCandidates[i];
+      const cand = allCandidates[i];
+      if (!validateSafeExternalUrl(cand.url)) continue;
       try {
         const forwardHeaders: Record<string, string> = {
           'User-Agent':
-            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36 Monochrome/2.4',
-          Origin: 'https://monochrome.tf',
-          Referer: 'https://monochrome.tf/',
-          'X-Client-App': 'monochrome.tf',
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36',
+          Accept: '*/*',
         };
-        if (targetStreamUrl.includes('126.net') || targetStreamUrl.includes('163.com')) {
-          forwardHeaders.Referer = 'https://music.163.com/';
-          forwardHeaders.Origin = 'https://music.163.com';
-          forwardHeaders['X-Real-IP'] = '118.88.88.88';
-        }
         if (req.headers.range) {
           forwardHeaders.Range = String(req.headers.range);
         }
 
-        const upstream = await fetch(targetStreamUrl, {
+        const upstream = await fetch(cand.url, {
           headers: forwardHeaders,
           redirect: 'follow',
-          signal: AbortSignal.timeout(7500),
+          signal: AbortSignal.timeout(8500),
         });
 
         const rawContentType = (upstream.headers.get('content-type') || '').toLowerCase();
-
         if (!upstream.ok || upstream.status >= 400 || rawContentType.includes('text/html')) {
           continue;
         }
 
-        // Prevent 30-second VIP trial clips (< 1.85MB) when full-length alternatives exist
-        if (isFullLength && !req.headers.range) {
-          const cl = Number(upstream.headers.get('content-length') || 0);
-          if (cl > 0 && cl < 1850000 && i < allCandidates.length - 1) {
-            try {
-              await upstream.body?.cancel();
-            } catch {
-              // ignore
-            }
-            continue;
-          }
-        }
-
-        let cleanMime = 'audio/mpeg';
-        if (
-          targetStreamUrl.includes('.m4a') ||
-          targetStreamUrl.includes('.mp4') ||
-          rawContentType.includes('mp4') ||
-          rawContentType.includes('x-m4a') ||
-          rawContentType.includes('m4a')
-        ) {
-          cleanMime = 'audio/mp4';
-        } else if (rawContentType.includes('flac') || targetStreamUrl.includes('.flac')) {
+        let cleanMime = 'audio/mp4';
+        if (rawContentType.includes('flac') || cand.url.includes('.flac')) {
           cleanMime = 'audio/flac';
-        } else if (rawContentType.includes('ogg') || targetStreamUrl.includes('.ogg')) {
+        } else if (rawContentType.includes('mpeg') || cand.url.includes('.mp3')) {
+          cleanMime = 'audio/mpeg';
+        } else if (rawContentType.includes('webm') || cand.url.includes('.webm')) {
+          cleanMime = 'audio/webm';
+        } else if (rawContentType.includes('ogg') || cand.url.includes('.ogg')) {
           cleanMime = 'audio/ogg';
         } else if (rawContentType.includes('aac')) {
           cleanMime = 'audio/aac';
@@ -5028,7 +5663,11 @@ Only output <os_action> if the user is asking to change an OS setting or open an
         if (contentRange) res.setHeader('Content-Range', contentRange);
         const contentLength = upstream.headers.get('content-length');
         if (contentLength) res.setHeader('Content-Length', contentLength);
-        res.setHeader('X-Full-Length-Stream', isFullLength ? 'true' : 'preview');
+        res.setHeader('X-Full-Length-Stream', 'true');
+        res.setHeader('X-Music-Source', cand.source);
+        res.setHeader('X-Music-Provider-Node', cand.providerNode);
+        res.setHeader('X-Music-Quality', cand.qualityLabel);
+        res.setHeader('X-Official-Verified', cand.officialVerified ? 'true' : 'false');
 
         res.status(upstream.status);
 
@@ -5056,26 +5695,28 @@ Only output <os_action> if the user is asking to change an OS setting or open an
         }
         return;
       } catch {
-        // Try next candidate
+        // try next official candidate
       }
     }
 
     if (!res.headersSent) {
-      res.status(502).send('Audio stream unavailable');
+      res.status(404).json({
+        error: 'official_not_found',
+        message: 'Official track stream could not be verified on Tidal Proxy or Piped/Invidious.',
+      });
     }
   });
 
   // -------------------------------------------------------------------------
-  // Music Full-Track Download Endpoint (Supports FLAC / 320kbps / 192kbps / 128kbps)
+  // Music Full-Track Download Endpoint (Tidal Proxy Primary -> Official Piped/Invidious)
   // -------------------------------------------------------------------------
   app.get('/api/music/download', async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
-    const rawId = String(req.query.id || '');
     const title = String(req.query.title || 'Track').trim() || 'Track';
     const artist = String(req.query.artist || 'Artist').trim() || 'Artist';
     const quality = String(req.query.quality || '320').toLowerCase();
-    const source = String(req.query.source || 'auto').toLowerCase();
-    const brVal = quality === 'flac' || quality === 'lossless' ? 999 : Number(quality) || 320;
+    const preferLossless = quality === 'flac' || quality === 'lossless';
+    const customProxies = parseCustomTidalProxies(String(req.query.proxies || ''));
 
     const cleanArtist =
       artist
@@ -5083,31 +5724,44 @@ Only output <os_action> if the user is asking to change an OS setting or open an
         .split(/[,、/]/)[0]
         .trim() || artist;
 
-    const gdStream = await resolveExactGdStudioStream(
-      rawId,
+    const tidalStream = await resolveTidalProxyStream({
       title,
-      cleanArtist,
-      brVal,
-      source === 'kuwo' ? 'kuwo' : 'netease',
-      quality === 'flac' || quality === 'lossless'
-    );
+      artist: cleanArtist,
+      preferLossless,
+      customProxies,
+      strictOfficial: true,
+    });
 
-    const urls = [gdStream?.url].filter(Boolean) as string[];
-    const safeFilename = `${artist} - ${title} [${quality.toUpperCase()}]`
+    const fallbackOfficial = !tidalStream
+      ? (await resolvePipedAudioStream(`${title} ${cleanArtist}`, undefined, {
+          title,
+          artist: cleanArtist,
+          strictOfficial: true,
+        })) ||
+        (await resolveInvidiousAudioStream(`${title} ${cleanArtist}`, undefined, {
+          title,
+          artist: cleanArtist,
+          strictOfficial: true,
+        }))
+      : null;
+
+    const urls = [tidalStream?.url, fallbackOfficial?.url].filter(
+      (u): u is string => Boolean(u && validateSafeExternalUrl(u))
+    );
+    const safeFilename = `${artist} - ${title} [${preferLossless ? 'FLAC' : '320K'}]`
       .replace(/[\\/:*?"<>|]/g, '_')
       .trim();
 
     for (const targetUrl of urls) {
       try {
-        const headers: Record<string, string> = {
-          'User-Agent':
-            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
-        };
-        if (targetUrl.includes('126.net') || targetUrl.includes('163.com')) {
-          headers.Referer = 'https://music.163.com/';
-          headers['X-Real-IP'] = '118.88.88.88';
-        }
-        const up = await fetch(targetUrl, { headers, redirect: 'follow', signal: AbortSignal.timeout(9000) });
+        const up = await fetch(targetUrl, {
+          headers: {
+            'User-Agent':
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36',
+          },
+          redirect: 'follow',
+          signal: AbortSignal.timeout(9500),
+        });
         if (!up.ok) continue;
         const ct = (up.headers.get('content-type') || '').toLowerCase();
         if (ct.includes('text/html')) continue;
@@ -5137,10 +5791,170 @@ Only output <os_action> if the user is asking to change an OS setting or open an
       }
     }
 
-    res.redirect(
-      302,
-      `/api/music/play?id=${encodeURIComponent(rawId)}&title=${encodeURIComponent(title)}&artist=${encodeURIComponent(artist)}&br=${brVal}&source=${encodeURIComponent(source)}`
-    );
+    res.status(404).json({ error: 'official_not_found', message: 'Official download stream unavailable.' });
+  });
+
+  // -------------------------------------------------------------------------
+  // Server-Side Generative UI Route (vercel-labs/json-render + Gemini Interactions API)
+  // Generates validated flat element trees { root, elements } using gemini-4-hydrogen
+  // -------------------------------------------------------------------------
+  const GENUI_ALLOWED_COMPONENTS = new Set([
+    'Stack',
+    'Grid',
+    'SectionCard',
+    'MetricTile',
+    'BarChart',
+    'DataTable',
+    'Timeline',
+    'Checklist',
+    'Callout',
+    'CodeSnippet',
+    'TrackCard',
+    'ActionButton',
+    'Divider',
+    'TextBlock',
+  ]);
+
+  app.post('/api/genui/generate', async (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    try {
+      const prompt = String(req.body?.prompt || '').trim();
+      const mode = String(req.body?.mode || 'desktop').toLowerCase(); // 'desktop' | 'assistant' | 'music'
+      const language = String(req.body?.language || 'ja') === 'en' ? 'en' : 'ja';
+      const contextInfo =
+        typeof req.body?.context === 'string' ? req.body.context.slice(0, 800) : '';
+
+      if (!prompt) {
+        res.status(400).json({ error: 'Prompt is required.' });
+        return;
+      }
+
+      const apiKey = process.env.GEMINI_API_KEY;
+      if (!apiKey || apiKey === 'MY_GEMINI_API_KEY' || apiKey.trim() === '') {
+        res.status(503).json({
+          error: 'GEMINI_API_KEY is not configured on the server.',
+        });
+        return;
+      }
+
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      });
+
+      const systemInstruction = `You are the Generative UI Architect for GlassiumOS 6 (Glasispect UI: Generative), producing declarative JSON specs strictly compatible with @json-render/react (vercel-labs/json-render).
+Respond ONLY with a single valid JSON object matching:
+{
+  "summary": "Short 1-2 sentence natural response in ${language === 'ja' ? 'Japanese' : 'English'}",
+  "spec": {
+    "root": "root-id",
+    "elements": {
+      "root-id": { "type": "Stack", "props": { ... }, "children": ["child-1", ...] }
+    }
+  }
+}
+
+Available component catalog (use ONLY these exact type names and props):
+1. Stack: { direction?: "vertical" | "horizontal", gap?: "sm" | "md" | "lg" } (has children)
+2. Grid: { columns?: 2 | 3, gap?: "sm" | "md" } (has children)
+3. SectionCard: { title: string, subtitle?: string } (has children)
+4. TextBlock: { text: string, emphasis?: "normal" | "muted" | "lead" }
+5. MetricTile: { label: string, value: string, detail?: string, tone?: "neutral" | "positive" | "warning" }
+6. BarChart: { title: string, unit?: string, items: Array<{ label: string, value: number }> } (max 6 items, value 0-100 or numeric)
+7. DataTable: { headers: string[], rows: string[][] } (concise cells)
+8. Timeline: { items: Array<{ step: string, title: string, detail: string }> }
+9. Checklist: { title?: string, items: Array<{ id: string, label: string, checked?: boolean }> }
+10. Callout: { title: string, body: string, tone?: "info" | "success" | "warning" }
+11. CodeSnippet: { language: string, code: string, caption?: string }
+12. TrackCard: { title: string, artist: string, album?: string, note?: string, durationSec?: number } (clicking plays the official track via Tidal Proxy!)
+13. ActionButton: { label: string, variant?: "primary" | "secondary", actionType: "open_app" | "play_track" | "set_theme" | "run_prompt" | "copy_text", payload: string, secondaryPayload?: string }
+   - For open_app, payload must be one of: "browser", "settings", "explorer", "terminal", "synth", "notepad", "calculator", "weather", "calendar", "clock", "ai", "game"
+   - For play_track, payload is the official song title and secondaryPayload is the official artist name
+   - For set_theme, payload is "dark" or "light"
+   - For run_prompt, payload is a follow-up prompt string
+14. Divider: {}
+
+Rules:
+- Every key in "children" MUST exist as a key in "elements". Never invent component types outside the 14 listed above.
+- Avoid pill clutter, fake system scores, or decorative filler. Keep content genuinely useful, concrete, and tailored to the user's request.
+- Mode hint: "${mode}". ${
+        mode === 'music'
+          ? 'Prioritize a rich music curation board: brief mood overview, a BarChart of mood/energy or BPM profile, and 4 to 6 real official TrackCard items (well-known official studio tracks by real artists) so the user can click any card to stream the official song via Tidal Proxy!'
+          : 'Combine the most relevant visual components (metrics, charts, tables, checklists, TrackCards when music is discussed, and practical OS ActionButtons) into a crisp, scannable layout.'
+      }
+${contextInfo ? `Current OS context: ${contextInfo}` : ''}`;
+
+      const interaction = await ai.interactions.create({
+        model: 'gemini-4-hydrogen',
+        input: prompt,
+        system_instruction: systemInstruction,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+        },
+        generation_config: {
+          thinking_level: 'low',
+        },
+        store: false,
+      });
+
+      const rawText = (interaction.output_text || '').trim();
+      if (!rawText) {
+        res.status(502).json({ error: 'Model returned an empty response.' });
+        return;
+      }
+
+      const cleaned = rawText.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const parsed = JSON.parse(cleaned) as { summary?: string; spec?: { root?: string; elements?: Record<string, any> } };
+      const spec = parsed?.spec;
+      if (!spec || typeof spec.root !== 'string' || !spec.elements || typeof spec.elements !== 'object') {
+        res.status(502).json({ error: 'Generated UI specification was incomplete.' });
+        return;
+      }
+
+      // Sanitize unknown component types and dangling child IDs strictly against catalog allowlist
+      const sanitizedElements: Record<string, { type: string; props: Record<string, unknown>; children: string[] }> = {};
+      for (const [id, el] of Object.entries(spec.elements)) {
+        if (!el || typeof el !== 'object') continue;
+        const typeName = String(el.type || '');
+        if (!GENUI_ALLOWED_COMPONENTS.has(typeName)) continue;
+        sanitizedElements[id] = {
+          type: typeName,
+          props: el.props && typeof el.props === 'object' ? el.props : {},
+          children: Array.isArray(el.children) ? el.children.map(String) : [],
+        };
+      }
+      for (const el of Object.values(sanitizedElements)) {
+        el.children = el.children.filter((cid) => Boolean(sanitizedElements[cid]));
+      }
+      if (!sanitizedElements[spec.root]) {
+        const firstKey = Object.keys(sanitizedElements)[0];
+        if (!firstKey) {
+          res.status(502).json({ error: 'No valid UI elements were produced.' });
+          return;
+        }
+        spec.root = firstKey;
+      }
+
+      res.json({
+        summary: String(parsed.summary || '').trim(),
+        spec: {
+          root: spec.root,
+          elements: sanitizedElements,
+        },
+        model: 'gemini-4-hydrogen',
+      });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to generate UI';
+      const status =
+        /429|RESOURCE_EXHAUSTED/i.test(msg)
+          ? 429
+          : /403|PERMISSION_DENIED|API_KEY_INVALID/i.test(msg)
+          ? 403
+          : 500;
+      res.status(status).json({ error: msg });
+    }
   });
 
   app.get('/api/music/pic', async (req, res) => {
