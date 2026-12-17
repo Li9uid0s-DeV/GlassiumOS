@@ -2062,12 +2062,12 @@ input[type='range'].glass-slider::-moz-range-thumb {
   background: transparent !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
-  border: 1px solid rgba(255, 255, 255, 0.16) !important;
+  border: 1px solid rgba(255, 255, 255, 0.2) !important;
   box-shadow:
-    0px 0px 21px -8px rgba(255, 255, 255, 0.3),
-    0 20px 54px rgba(0, 0, 0, 0.32) !important;
-  color: #ffffff;
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+    0px 0px 21px -8px rgba(255, 255, 255, 0.32),
+    0 24px 60px rgba(0, 0, 0, 0.42) !important;
+  color: #f8fafc;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.42);
 }
 
 .liquid-glass-menu::before {
@@ -2076,8 +2076,8 @@ input[type='range'].glass-slider::-moz-range-thumb {
   inset: 0;
   z-index: 0;
   border-radius: inherit;
-  box-shadow: inset 0 0 0px -9px rgba(255, 255, 255, 0.7);
-  background-color: rgba(35, 35, 35, 0);
+  box-shadow: inset 0 0 0px -9px rgba(255, 255, 255, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  background-color: rgba(34, 38, 46, 0.64);
   pointer-events: none;
 }
 
@@ -2102,20 +2102,30 @@ input[type='range'].glass-slider::-moz-range-thumb {
 
 [data-theme='light'] .liquid-glass-menu {
   color: #0f172a;
-  text-shadow: 0 1px 2px rgba(255, 255, 255, 0.45);
-  border: 1px solid rgba(255, 255, 255, 0.45) !important;
+  text-shadow: 0 1px 2px rgba(255, 255, 255, 0.65);
+  border: 1px solid rgba(148, 163, 184, 0.42) !important;
   box-shadow:
     0px 0px 21px -8px rgba(255, 255, 255, 0.55),
-    0 18px 46px rgba(15, 23, 42, 0.14) !important;
+    0 20px 50px rgba(15, 23, 42, 0.18) !important;
 }
 
 [data-theme='light'] .liquid-glass-menu::before {
-  background-color: rgba(255, 255, 255, 0.18);
-  box-shadow: inset 0 0 0px -9px rgba(255, 255, 255, 0.85);
+  background-color: rgba(236, 240, 246, 0.76);
+  box-shadow: inset 0 0 0px -9px rgba(255, 255, 255, 0.85), inset 0 1px 0 rgba(255, 255, 255, 0.65);
+}
+
+.liquid-glass-menu-surface {
+  background: rgba(24, 28, 36, 0.56);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+[data-theme='light'] .liquid-glass-menu-surface {
+  background: rgba(255, 255, 255, 0.68);
+  border: 1px solid rgba(15, 23, 42, 0.1);
 }
 
 .liquid-glass-menu-btn {
-  background: rgba(255, 255, 255, 0.1);
+  background: rgba(55, 62, 74, 0.55);
   border: 1px solid rgba(255, 255, 255, 0.2);
   color: inherit;
   border-radius: 10px;
@@ -2123,24 +2133,24 @@ input[type='range'].glass-slider::-moz-range-thumb {
   cursor: pointer;
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
-  box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+  box-shadow: 0 4px 6px rgba(0, 0, 0, 0.14);
   transition: all 0.2s ease;
 }
 
 .liquid-glass-menu-btn:hover {
-  background: rgba(255, 255, 255, 0.2);
+  background: rgba(75, 84, 99, 0.7);
 }
 
 .liquid-glass-menu-btn:focus {
   outline: none;
-  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.4);
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.45);
 }
 
 [data-theme='light'] .liquid-glass-menu-btn {
-  background: rgba(15, 23, 42, 0.08);
+  background: rgba(226, 232, 240, 0.75);
   border-color: rgba(15, 23, 42, 0.16);
 }
 
 [data-theme='light'] .liquid-glass-menu-btn:hover {
-  background: rgba(15, 23, 42, 0.14);
+  background: rgba(203, 213, 225, 0.88);
 }

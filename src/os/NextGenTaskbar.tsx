@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ClipboardCopy, Newspaper } from 'lucide-react';
+import { ClipboardCopy, Newspaper, Plus, Check, RotateCcw, ArrowLeft, ArrowRight, ArrowUp, ArrowDown, Trash2, Pin } from 'lucide-react';
 import { useOS } from './OSContext';
 import { AppId, TASKBAR_APPS, WindowState, getLocalizedAppTitle } from './types';
 import { Icon } from './Icon';
@@ -11,6 +12,7 @@ import {
   Glassium6BetaConfig,
   buildGlasispectSurfaceStyle,
   materialAcousticSynth,
+  saveGlassium6BetaConfig,
 } from './glasispectMaterialEngine';
 import { PINNABLE_APPS_CATALOG } from './Glassium6BetaOverlay';
 
@@ -26,11 +28,66 @@ export interface NextGenTaskbarLayoutConfig {
 const NEXTGEN_BAR_KEY = 'glassium_os6_nextgen_taskbar_layout_v1';
 export const NEXTGEN_BAR_EVENT = 'glassium-nextgen-bar-layout-changed';
 
+const DOCK_PINNED_APPS_KEY = 'glassium_os6_dock_pinned_apps_v2';
+export const DOCK_PINNED_APPS_EVENT = 'glassium-dock-pinned-apps-changed';
+
 export const DEFAULT_NEXTGEN_BAR_CONFIG: NextGenTaskbarLayoutConfig = {
   position: 'bottom',
   hideMode: 'always',
   floating: true,
 };
+
+const ALL_DOCK_CATALOG: { appId: AppId; icon: string }[] = [
+  { appId: 'browser', icon: 'browser' },
+  { appId: 'explorer', icon: 'explorer' },
+  { appId: 'notepad', icon: 'notepad' },
+  { appId: 'terminal', icon: 'terminal' },
+  { appId: 'synth', icon: 'synth' },
+  { appId: 'entertainment', icon: 'entertainment' },
+  { appId: 'game', icon: 'game' },
+  { appId: 'glassblox', icon: 'glassblox' },
+  { appId: 'chat', icon: 'chat' },
+  { appId: 'ai', icon: 'ai' },
+  { appId: 'calendar', icon: 'calendar' },
+  { appId: 'weather', icon: 'weather' },
+  { appId: 'clock', icon: 'clock' },
+  { appId: 'calculator', icon: 'calculator' },
+  { appId: 'paint', icon: 'paint' },
+  { appId: 'studio', icon: 'studio' },
+  { appId: 'appstore', icon: 'appstore' },
+  { appId: 'taskmanager', icon: 'taskmanager' },
+  { appId: 'settings', icon: 'settings' },
+  { appId: 'retrocade', icon: 'game' },
+];
+
+export function loadDockPinnedApps(fallbackBetaPins?: AppId[]): AppId[] {
+  try {
+    const raw = localStorage.getItem(DOCK_PINNED_APPS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return parsed.filter((id): id is AppId => typeof id === 'string') as AppId[];
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  if (Array.isArray(fallbackBetaPins) && fallbackBetaPins.length > 0) {
+    return [...fallbackBetaPins];
+  }
+  return TASKBAR_APPS.map((a) => a.appId);
+}
+
+export function saveDockPinnedApps(apps: AppId[]): void {
+  try {
+    localStorage.setItem(DOCK_PINNED_APPS_KEY, JSON.stringify(apps));
+  } catch {
+    // ignore storage errors
+  }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(DOCK_PINNED_APPS_EVENT, { detail: apps }));
+  }
+}
 
 export function loadNextGenTaskbarConfig(): NextGenTaskbarLayoutConfig {
   try {
@@ -137,15 +194,21 @@ function computeBarViewportRect(
   return { x: vw - barThickness - margin, y: (vh - h) / 2, w: barThickness + margin, h };
 }
 
-/**
- * Built-from-scratch Next-Gen Commercial OS Taskbar for GlassiumOS 6.
- * Supports:
- * - Glasispect UI 2: Glass (curved-lens optics, RGB chromatic prism bezel, pointer specular caustic)
- * - Glasispect UI 2: Material (live PBR Ruby/Leather/Metal/12-material tactile surface + acoustics + pinned apps)
- * - Glasispect UI (Zero Border Line refined liquid bar)
- * - Full 4-Edge Placement (Top / Bottom / Left / Right) with orientation-aware icons, clock & popovers
- * - Real-time Auto-Hide (edge reveal) & Smart Hide (bounding-box window overlap detection)
- */
+function detectTargetEdge(clientX: number, clientY: number): TaskbarEdgePosition {
+  const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+  const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+  const normLeft = clientX / Math.max(1, vw);
+  const normRight = (vw - clientX) / Math.max(1, vw);
+  const normTop = clientY / Math.max(1, vh);
+  const normBottom = (vh - clientY) / Math.max(1, vh);
+
+  // Give side edges a natural 24% snap corridor so dragging left/right effortlessly creates a Side Dock
+  if (normLeft <= 0.24 && normLeft <= normTop && normLeft <= normBottom) return 'left';
+  if (normRight <= 0.24 && normRight <= normTop && normRight <= normBottom) return 'right';
+  if (normTop <= normBottom) return 'top';
+  return 'bottom';
+}
+
 export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
   betaCfg,
   startBtnRef,
@@ -193,6 +256,7 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
     closeWindow,
     taskViewOpen,
     toggleTaskView,
+    triggerDynamicIsland,
   } = useOS();
 
   const isJa = language === 'ja';
@@ -203,37 +267,79 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
   const [layoutCfg, setLayoutCfg] = useState<NextGenTaskbarLayoutConfig>(() =>
     loadNextGenTaskbarConfig()
   );
+  const [pinnedAppIds, setPinnedAppIds] = useState<AppId[]>(() =>
+    loadDockPinnedApps(isMaterial2 ? betaCfg.pinnedApps : undefined)
+  );
+  const [addMenuOpen, setAddMenuOpen] = useState(false);
+  const [addSearch, setAddSearch] = useState('');
+  const [draggedAppId, setDraggedAppId] = useState<AppId | null>(null);
+  const [dragOverAppId, setDragOverAppId] = useState<AppId | null>(null);
+  const [iconContextMenu, setIconContextMenu] = useState<{
+    appId: AppId;
+    x: number;
+    y: number;
+    isPinned: boolean;
+  } | null>(null);
+
+  // Ctrl + Drag to relocate Dock / Taskbar to Side Dock (Left / Right) or Top / Bottom
+  const [ctrlDragTarget, setCtrlDragTarget] = useState<TaskbarEdgePosition | null>(null);
+  const ctrlDragActiveRef = useRef(false);
+
   const [edgeHovered, setEdgeHovered] = useState(false);
   const [barHovered, setBarHovered] = useState(false);
   const [hoveredAppId, setHoveredAppId] = useState<string | null>(null);
   const [newsOpen, setNewsOpen] = useState(false);
   const [barMouse, setBarMouse] = useState<{ x: number; y: number }>({ x: 50, y: 50 });
   const barRef = useRef<HTMLDivElement | null>(null);
+  const appStripRef = useRef<HTMLDivElement | null>(null);
   const searchBoxRef = useRef<HTMLDivElement | null>(null);
+  const addMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const onLayoutChange = () => setLayoutCfg(loadNextGenTaskbarConfig());
+    const onPinsChange = () => setPinnedAppIds(loadDockPinnedApps());
     window.addEventListener(NEXTGEN_BAR_EVENT, onLayoutChange);
-    return () => window.removeEventListener(NEXTGEN_BAR_EVENT, onLayoutChange);
+    window.addEventListener(DOCK_PINNED_APPS_EVENT, onPinsChange);
+    return () => {
+      window.removeEventListener(NEXTGEN_BAR_EVENT, onLayoutChange);
+      window.removeEventListener(DOCK_PINNED_APPS_EVENT, onPinsChange);
+    };
   }, []);
 
-  // Resolve active edge: Material 2 supports full 4-edge placement + legacy side-dock/sidebar variants
-  const effectiveEdge: TaskbarEdgePosition = useMemo(() => {
-    if (isMaterial2) {
-      if (betaCfg.taskbarVariant === 'side-dock' || betaCfg.taskbarVariant === 'sidebar') {
-        return layoutCfg.position === 'right' ? 'right' : 'left';
+  // Close icon context menu / add-app popover on outside click
+  useEffect(() => {
+    if (!iconContextMenu && !addMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (iconContextMenu) setIconContextMenu(null);
+      if (
+        addMenuOpen &&
+        addMenuRef.current &&
+        !addMenuRef.current.contains(target) &&
+        barRef.current &&
+        !barRef.current.contains(target)
+      ) {
+        setAddMenuOpen(false);
       }
-      return layoutCfg.position;
-    }
+    };
+    window.addEventListener('mousedown', onDown);
+    return () => window.removeEventListener('mousedown', onDown);
+  }, [iconContextMenu, addMenuOpen]);
+
+  const effectiveEdge: TaskbarEdgePosition = useMemo(() => {
     return layoutCfg.position;
-  }, [isMaterial2, betaCfg.taskbarVariant, layoutCfg.position]);
+  }, [layoutCfg.position]);
 
   const effectiveFloating = useMemo(() => {
-    if (isMaterial2 && (betaCfg.taskbarVariant === 'taskbar' || betaCfg.taskbarVariant === 'sidebar')) {
+    // Side docks are sleek floating rails unless explicitly full-height sidebar
+    if (effectiveEdge === 'left' || effectiveEdge === 'right') {
+      return layoutCfg.floating;
+    }
+    if (isMaterial2 && betaCfg.taskbarVariant === 'taskbar') {
       return false;
     }
     return layoutCfg.floating;
-  }, [isMaterial2, betaCfg.taskbarVariant, layoutCfg.floating]);
+  }, [effectiveEdge, isMaterial2, betaCfg.taskbarVariant, layoutCfg.floating]);
 
   const effectiveHideMode: TaskbarHideMode = useMemo(() => {
     if (layoutCfg.hideMode !== 'always') return layoutCfg.hideMode;
@@ -243,8 +349,12 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
 
   const isVertical = effectiveEdge === 'left' || effectiveEdge === 'right';
 
+  // Filter out closed windows so apps always reopen cleanly
   const currentDesktopWindows = useMemo(
-    () => windows.filter((w) => !w.desktopId || w.desktopId === activeDesktopId),
+    () =>
+      windows.filter(
+        (w) => !w.closed && (!w.desktopId || w.desktopId === activeDesktopId)
+      ),
     [windows, activeDesktopId]
   );
 
@@ -311,35 +421,145 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
     return () => window.removeEventListener('mousedown', handleOutside);
   }, [searchFocused, onSearchFocusChange]);
 
-  const anyFlyoutOpen =
-    startOpen || trayOpen || calendarOpen || liveClipOpen || searchFocused || aiOmniOpen || newsOpen;
+  // Ctrl + Drag gesture: convert Dock OR Taskbar into Side Dock (Left / Right) or Top / Bottom
+  const startCtrlDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!e.ctrlKey || e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
 
-  const isVisible = useMemo(() => {
-    if (anyFlyoutOpen || barHovered || edgeHovered) return true;
-    if (effectiveHideMode === 'always') return true;
-    if (effectiveHideMode === 'auto-hide') return false;
-    // smart-hide: visible when no window overlaps the bar rect
-    return !hasWindowOverlap;
-  }, [anyFlyoutOpen, barHovered, edgeHovered, effectiveHideMode, hasWindowOverlap]);
+    ctrlDragActiveRef.current = true;
+    let latestEdge = detectTargetEdge(e.clientX, e.clientY);
+    setCtrlDragTarget(latestEdge);
 
-  // Pinned apps list: Material 2 honors customized pinnedApps (up to 9), others use TASKBAR_APPS
-  const pinnedAppItems = useMemo(() => {
-    if (isMaterial2 && betaCfg.pinnedApps && betaCfg.pinnedApps.length > 0) {
-      return betaCfg.pinnedApps.slice(0, 9).map((id) => {
-        const found = PINNABLE_APPS_CATALOG.find((a) => a.appId === id);
-        return {
-          appId: id,
-          label: found ? (isJa ? found.labelJa : found.labelEn) : getLocalizedAppTitle(id, language),
-          icon: found?.icon || id,
-        };
+    const onMove = (ev: PointerEvent) => {
+      latestEdge = detectTargetEdge(ev.clientX, ev.clientY);
+      setCtrlDragTarget(latestEdge);
+    };
+
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      ctrlDragActiveRef.current = false;
+      setCtrlDragTarget(null);
+
+      const isSideTarget = latestEdge === 'left' || latestEdge === 'right';
+      const nextLayout: NextGenTaskbarLayoutConfig = {
+        ...layoutCfg,
+        position: latestEdge,
+        floating: isSideTarget ? true : layoutCfg.floating,
+      };
+      setLayoutCfg(nextLayout);
+      saveNextGenTaskbarConfig(nextLayout);
+
+      if (isMaterial2) {
+        saveGlassium6BetaConfig({
+          ...betaCfg,
+          taskbarVariant: isSideTarget
+            ? 'side-dock'
+            : betaCfg.taskbarVariant === 'side-dock' || betaCfg.taskbarVariant === 'sidebar'
+            ? 'dock'
+            : betaCfg.taskbarVariant,
+        });
+      }
+
+      const edgeLabelsJa: Record<TaskbarEdgePosition, string> = {
+        left: '左サイドドックへ切り替えました',
+        right: '右サイドドックへ切り替えました',
+        top: '上部ドックへ移動しました',
+        bottom: '下部ドックへ移動しました',
+      };
+      const edgeLabelsEn: Record<TaskbarEdgePosition, string> = {
+        left: 'Switched to Left Side Dock',
+        right: 'Switched to Right Side Dock',
+        top: 'Moved Dock to Top Edge',
+        bottom: 'Moved Dock to Bottom Edge',
+      };
+      triggerDynamicIsland(
+        isJa ? 'ドック配置を更新' : 'Dock Position Updated',
+        isJa ? edgeLabelsJa[latestEdge] : edgeLabelsEn[latestEdge],
+        'LayoutGrid',
+        2600
+      );
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
+
+  // Pin / Unpin / Reorder helpers
+  const commitPinnedApps = (next: AppId[]) => {
+    const deduped = Array.from(new Set(next));
+    setPinnedAppIds(deduped);
+    saveDockPinnedApps(deduped);
+    if (isMaterial2) {
+      saveGlassium6BetaConfig({
+        ...betaCfg,
+        pinnedApps: deduped.slice(0, 18),
       });
     }
-    return TASKBAR_APPS.map((a) => ({
-      appId: a.appId,
-      label: getLocalizedAppTitle(a.appId, language, a.label),
-      icon: a.appId,
-    }));
-  }, [isMaterial2, betaCfg.pinnedApps, isJa, language]);
+  };
+
+  const togglePinApp = (appId: AppId) => {
+    if (pinnedAppIds.includes(appId)) {
+      if (pinnedAppIds.length <= 1) return;
+      commitPinnedApps(pinnedAppIds.filter((id) => id !== appId));
+    } else {
+      commitPinnedApps([...pinnedAppIds, appId]);
+    }
+  };
+
+  const movePinnedApp = (appId: AppId, delta: -1 | 1) => {
+    const idx = pinnedAppIds.indexOf(appId);
+    if (idx === -1) return;
+    const nextIdx = idx + delta;
+    if (nextIdx < 0 || nextIdx >= pinnedAppIds.length) return;
+    const copy = [...pinnedAppIds];
+    const [removed] = copy.splice(idx, 1);
+    copy.splice(nextIdx, 0, removed);
+    commitPinnedApps(copy);
+  };
+
+  const reorderPinnedApps = (fromId: AppId, toId: AppId) => {
+    if (fromId === toId) return;
+    const fromIdx = pinnedAppIds.indexOf(fromId);
+    const toIdx = pinnedAppIds.indexOf(toId);
+    if (fromIdx === -1 || toIdx === -1) return;
+    const copy = [...pinnedAppIds];
+    const [moved] = copy.splice(fromIdx, 1);
+    copy.splice(toIdx, 0, moved);
+    commitPinnedApps(copy);
+  };
+
+  const anyFlyoutOpen =
+    startOpen ||
+    trayOpen ||
+    calendarOpen ||
+    liveClipOpen ||
+    searchFocused ||
+    aiOmniOpen ||
+    newsOpen ||
+    addMenuOpen ||
+    Boolean(iconContextMenu);
+
+  const isVisible = useMemo(() => {
+    if (anyFlyoutOpen || barHovered || edgeHovered || Boolean(ctrlDragTarget)) return true;
+    if (effectiveHideMode === 'always') return true;
+    if (effectiveHideMode === 'auto-hide') return false;
+    return !hasWindowOverlap;
+  }, [anyFlyoutOpen, barHovered, edgeHovered, ctrlDragTarget, effectiveHideMode, hasWindowOverlap]);
+
+  const pinnedAppItems = useMemo(() => {
+    return pinnedAppIds.map((id) => {
+      const found = PINNABLE_APPS_CATALOG.find((a) => a.appId === id);
+      return {
+        appId: id,
+        label: found ? (isJa ? found.labelJa : found.labelEn) : getLocalizedAppTitle(id, language),
+        icon: found?.icon || id,
+      };
+    });
+  }, [pinnedAppIds, isJa, language]);
 
   const extraOpenWindows = useMemo(
     () =>
@@ -351,6 +571,21 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
       ),
     [currentDesktopWindows, pinnedAppItems, installedApps]
   );
+
+  const catalogForPicker = useMemo(() => {
+    const q = addSearch.trim().toLowerCase();
+    const list = ALL_DOCK_CATALOG.map((item) => ({
+      appId: item.appId,
+      icon: item.icon,
+      label: getLocalizedAppTitle(item.appId, language),
+      isPinned: pinnedAppIds.includes(item.appId),
+    }));
+    if (!q) return list;
+    return list.filter(
+      (item) =>
+        item.label.toLowerCase().includes(q) || item.appId.toLowerCase().includes(q)
+    );
+  }, [addSearch, language, pinnedAppIds]);
 
   const playTactileClick = () => {
     if (isMaterial2 && soundEnabled && betaCfg.materialSoundEnabled) {
@@ -370,16 +605,14 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
     }
     if (isGlass2) {
       return {
-        // Glass 2 surface uses .glass2-liquid-surface (::before tint + ::after #glass-distortion)
         '--lens-x': `${barMouse.x}%`,
         '--lens-y': `${barMouse.y}%`,
       } as React.CSSProperties;
     }
-    // Classic Glasispect UI (Zero Border Line)
     return {
       background: isLight
-        ? 'linear-gradient(180deg, rgba(255,255,255,0.78) 0%, rgba(241,245,249,0.72) 100%)'
-        : 'linear-gradient(180deg, rgba(15,23,42,0.76) 0%, rgba(8,13,26,0.84) 100%)',
+        ? 'linear-gradient(180deg, rgba(255,255,255,0.82) 0%, rgba(236,240,246,0.78) 100%)'
+        : 'linear-gradient(180deg, rgba(24,28,38,0.8) 0%, rgba(15,18,26,0.88) 100%)',
       backdropFilter: 'blur(24px) saturate(180%)',
       WebkitBackdropFilter: 'blur(24px) saturate(180%)',
       boxShadow: isLight
@@ -388,25 +621,25 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
     };
   }, [isMaterial2, isGlass2, isLight, betaCfg.activeMaterial, betaCfg.diffuseLightIntensity, barMouse]);
 
-  // Positioning & hide-slide animation offsets per edge
+  // Positioning & hide-slide animation offsets per edge (auto-expands to max viewport width/height, then scrolls)
   const containerPosClass = useMemo(() => {
     if (effectiveEdge === 'bottom') {
       return effectiveFloating
-        ? 'fixed bottom-3 left-1/2 -translate-x-1/2 z-[5000] max-w-[96vw]'
+        ? 'fixed bottom-3 left-1/2 -translate-x-1/2 z-[5000] max-w-[calc(100vw-24px)]'
         : 'fixed bottom-0 inset-x-0 z-[5000] w-screen';
     }
     if (effectiveEdge === 'top') {
       return effectiveFloating
-        ? 'fixed top-3 left-1/2 -translate-x-1/2 z-[5000] max-w-[96vw]'
+        ? 'fixed top-3 left-1/2 -translate-x-1/2 z-[5000] max-w-[calc(100vw-24px)]'
         : 'fixed top-0 inset-x-0 z-[5000] w-screen';
     }
     if (effectiveEdge === 'left') {
       return effectiveFloating
-        ? 'fixed left-3 top-1/2 -translate-y-1/2 z-[5000] max-h-[94vh]'
+        ? 'fixed left-3 top-1/2 -translate-y-1/2 z-[5000] max-h-[calc(100vh-24px)]'
         : 'fixed left-0 inset-y-0 z-[5000] h-screen';
     }
     return effectiveFloating
-      ? 'fixed right-3 top-1/2 -translate-y-1/2 z-[5000] max-h-[94vh]'
+      ? 'fixed right-3 top-1/2 -translate-y-1/2 z-[5000] max-h-[calc(100vh-24px)]'
       : 'fixed right-0 inset-y-0 z-[5000] h-screen';
   }, [effectiveEdge, effectiveFloating]);
 
@@ -419,8 +652,8 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
 
   const popoverAnchorClass = useMemo(() => {
     if (effectiveEdge === 'top') return 'fixed top-20 left-1/2 -translate-x-1/2';
-    if (effectiveEdge === 'left') return 'fixed left-20 top-1/2 -translate-y-1/2';
-    if (effectiveEdge === 'right') return 'fixed right-20 top-1/2 -translate-y-1/2';
+    if (effectiveEdge === 'left') return 'fixed left-[80px] top-1/2 -translate-y-1/2';
+    if (effectiveEdge === 'right') return 'fixed right-[80px] top-1/2 -translate-y-1/2';
     return 'fixed bottom-20 left-1/2 -translate-x-1/2';
   }, [effectiveEdge]);
 
@@ -430,39 +663,104 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
 
   const [hoursStr, minsStr] = timeStr.split(':');
 
+  const handleStripWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    if (!isVertical && appStripRef.current && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+      appStripRef.current.scrollLeft += e.deltaY;
+    }
+  };
+
   const renderAppTile = (
     appId: string,
     iconName: string,
     label: string,
-    isInstalled: boolean
+    isInstalled: boolean,
+    isPinned: boolean
   ) => {
     const wins = currentDesktopWindows.filter((w) => w.appId === appId);
     const isRunning = wins.length > 0;
     const anyVisible = wins.some((w) => !w.minimized);
     const isHovered = hoveredAppId === appId;
+    const isDropTarget = dragOverAppId === appId && draggedAppId !== appId;
 
     return (
       <div
         key={`${isInstalled ? 'inst-' : ''}${appId}`}
-        className="relative flex items-center justify-center shrink-0"
+        draggable={isPinned && !isInstalled && !ctrlDragTarget}
+        onDragStart={(e) => {
+          if (!isPinned || isInstalled || e.ctrlKey) {
+            e.preventDefault();
+            return;
+          }
+          setDraggedAppId(appId as AppId);
+          e.dataTransfer.effectAllowed = 'move';
+          e.dataTransfer.setData('text/plain', appId);
+        }}
+        onDragOver={(e) => {
+          if (!isPinned || isInstalled || !draggedAppId) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'move';
+          if (dragOverAppId !== appId) setDragOverAppId(appId as AppId);
+        }}
+        onDragLeave={() => {
+          if (dragOverAppId === appId) setDragOverAppId(null);
+        }}
+        onDrop={(e) => {
+          e.preventDefault();
+          if (draggedAppId && isPinned && !isInstalled) {
+            reorderPinnedApps(draggedAppId, appId as AppId);
+          }
+          setDraggedAppId(null);
+          setDragOverAppId(null);
+        }}
+        onDragEnd={() => {
+          setDraggedAppId(null);
+          setDragOverAppId(null);
+        }}
+        onContextMenu={(e) => {
+          if (isInstalled) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const vw = window.innerWidth;
+          const vh = window.innerHeight;
+          const menuW = 200;
+          const menuH = 172;
+          setIconContextMenu({
+            appId: appId as AppId,
+            isPinned,
+            x: Math.max(12, Math.min(vw - menuW - 12, e.clientX)),
+            y: Math.max(12, Math.min(vh - menuH - 12, e.clientY - (effectiveEdge === 'bottom' ? menuH : 0))),
+          });
+        }}
+        className={`relative flex items-center justify-center shrink-0 transition-transform ${
+          isDropTarget
+            ? isVertical
+              ? 'ring-2 ring-cyan-400/80 rounded-xl scale-105'
+              : 'ring-2 ring-cyan-400/80 rounded-xl scale-105'
+            : ''
+        } ${draggedAppId === appId ? 'opacity-45 scale-95' : ''}`}
         onMouseEnter={() => setHoveredAppId(appId)}
         onMouseLeave={() => setHoveredAppId((prev) => (prev === appId ? null : prev))}
       >
         <button
           type="button"
-          onClick={() => {
+          onClick={(e) => {
+            if (e.ctrlKey) return;
             playTactileClick();
             if (isInstalled) onInstalledAppClick(appId);
             else onAppClick(appId as AppId);
           }}
-          title={label}
-          className={`group relative flex items-center justify-center rounded-xl transition-all duration-150 cursor-pointer ${
-            isVertical ? 'h-10 w-10' : 'h-10 w-10'
-          } ${
+          title={
+            isPinned && !isInstalled
+              ? isJa
+                ? `${label}（ドラッグで並び替え / 右クリックで削除）`
+                : `${label} (Drag to reorder · Right-click to edit)`
+              : label
+          }
+          className={`group relative flex items-center justify-center rounded-xl transition-all duration-150 cursor-pointer h-10 w-10 ${
             anyVisible
               ? isLight
-                ? 'bg-slate-900/10'
-                : 'bg-white/14'
+                ? 'bg-slate-900/12'
+                : 'bg-white/16'
               : isLight
               ? 'hover:bg-slate-900/8'
               : 'hover:bg-white/10'
@@ -498,16 +796,14 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
 
         {/* Running Window Hover Preview Popover */}
         <AnimatePresence>
-          {isHovered && wins.length > 0 && (
+          {isHovered && wins.length > 0 && !draggedAppId && !iconContextMenu && (
             <motion.div
               initial={{ opacity: 0, scale: 0.94, y: effectiveEdge === 'top' ? -6 : 6 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.94 }}
               transition={{ duration: 0.14 }}
-              className={`absolute z-[5600] flex gap-2 p-2 rounded-2xl border backdrop-blur-2xl shadow-2xl ${
-                isLight
-                  ? 'bg-white/94 border-slate-900/12 text-slate-900'
-                  : 'bg-slate-950/92 border-white/18 text-white'
+              className={`liquid-glass-menu absolute z-[5600] flex gap-2 p-2 ${
+                isLight ? 'text-slate-900' : 'text-white'
               } ${
                 effectiveEdge === 'top'
                   ? 'top-14 left-1/2 -translate-x-1/2'
@@ -525,8 +821,8 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
                     key={w.id}
                     className={`w-44 rounded-xl border p-2 flex flex-col gap-1.5 ${
                       isLight
-                        ? 'bg-slate-900/[0.04] border-slate-900/10'
-                        : 'bg-white/[0.05] border-white/12'
+                        ? 'bg-white/75 border-slate-900/10'
+                        : 'bg-slate-900/65 border-white/12'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-1.5">
@@ -538,7 +834,7 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
                           closeWindow(w.id);
                           setHoveredAppId(null);
                         }}
-                        className="w-5 h-5 rounded-md flex items-center justify-center opacity-65 hover:opacity-100 hover:bg-rose-500 hover:text-white transition cursor-pointer shrink-0"
+                        className="w-5 h-5 rounded-md flex items-center justify-center opacity-70 hover:opacity-100 hover:bg-rose-500 hover:text-white transition cursor-pointer shrink-0"
                         title={isJa ? '閉じる' : 'Close'}
                       >
                         <Icon name="X" size={11} />
@@ -558,7 +854,7 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
                       }`}
                     >
                       <Icon name={iconName} size={28} />
-                      <span className="text-[9px] opacity-65 font-mono">
+                      <span className="text-[9px] opacity-75 font-mono">
                         {w.minimized
                           ? isJa
                             ? '最小化 · 再開'
@@ -580,6 +876,238 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
 
   return (
     <>
+      {/* Ctrl + Drag Edge Drop-Zone Preview Overlay */}
+      {typeof document !== 'undefined' &&
+        ctrlDragTarget &&
+        createPortal(
+          <div className="fixed inset-0 z-[9990] pointer-events-none select-none">
+            <div className="absolute inset-0 bg-slate-950/25 backdrop-blur-[2px]" />
+            <div
+              className={`fixed rounded-3xl border-2 border-cyan-300/80 bg-cyan-400/20 backdrop-blur-xl shadow-[0_0_48px_rgba(34,211,238,0.35)] flex items-center justify-center transition-all duration-150 ${
+                ctrlDragTarget === 'left'
+                  ? 'left-3 top-1/2 -translate-y-1/2 w-[68px] h-[min(78vh,620px)]'
+                  : ctrlDragTarget === 'right'
+                  ? 'right-3 top-1/2 -translate-y-1/2 w-[68px] h-[min(78vh,620px)]'
+                  : ctrlDragTarget === 'top'
+                  ? 'top-3 left-1/2 -translate-x-1/2 h-[60px] w-[min(86vw,780px)]'
+                  : 'bottom-3 left-1/2 -translate-x-1/2 h-[60px] w-[min(86vw,780px)]'
+              }`}
+            >
+              <span
+                className={`px-3 py-1 rounded-full bg-slate-950/80 text-white text-xs font-bold whitespace-nowrap shadow-lg ${
+                  ctrlDragTarget === 'left' || ctrlDragTarget === 'right'
+                    ? 'absolute left-1/2 -translate-x-1/2'
+                    : ''
+                }`}
+              >
+                {ctrlDragTarget === 'left'
+                  ? isJa
+                    ? '左サイドドックへ配置'
+                    : 'Drop for Left Side Dock'
+                  : ctrlDragTarget === 'right'
+                  ? isJa
+                    ? '右サイドドックへ配置'
+                    : 'Drop for Right Side Dock'
+                  : ctrlDragTarget === 'top'
+                  ? isJa
+                    ? '上部へ配置'
+                    : 'Drop for Top Bar'
+                  : isJa
+                  ? '下部へ配置'
+                  : 'Drop for Bottom Dock'}
+              </span>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* Dock Icon Right-Click Context Menu */}
+      {typeof document !== 'undefined' &&
+        iconContextMenu &&
+        createPortal(
+          <div
+            style={{ position: 'fixed', left: iconContextMenu.x, top: iconContextMenu.y, zIndex: 9995 }}
+            onMouseDown={(e) => e.stopPropagation()}
+            className={`liquid-glass-menu w-52 p-2 text-xs select-none ${
+              isLight ? 'text-slate-900' : 'text-white'
+            }`}
+          >
+            <div className="px-2.5 py-1.5 text-[11px] font-bold opacity-80 truncate border-b border-current/10 mb-1">
+              {getLocalizedAppTitle(iconContextMenu.appId, language)}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                onAppClick(iconContextMenu.appId);
+                setIconContextMenu(null);
+              }}
+              className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-left transition cursor-pointer ${
+                isLight ? 'hover:bg-slate-900/10' : 'hover:bg-white/12'
+              }`}
+            >
+              <Icon name="ExternalLink" size={13} fluent={false} />
+              <span>{isJa ? 'アプリを開く' : 'Open App'}</span>
+            </button>
+
+            {iconContextMenu.isPinned && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    movePinnedApp(iconContextMenu.appId, -1);
+                    setIconContextMenu(null);
+                  }}
+                  className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-left transition cursor-pointer ${
+                    isLight ? 'hover:bg-slate-900/10' : 'hover:bg-white/12'
+                  }`}
+                >
+                  {isVertical ? <ArrowUp size={13} /> : <ArrowLeft size={13} />}
+                  <span>{isVertical ? (isJa ? '上へ移動' : 'Move Up') : isJa ? '左へ移動' : 'Move Left'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    movePinnedApp(iconContextMenu.appId, 1);
+                    setIconContextMenu(null);
+                  }}
+                  className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-left transition cursor-pointer ${
+                    isLight ? 'hover:bg-slate-900/10' : 'hover:bg-white/12'
+                  }`}
+                >
+                  {isVertical ? <ArrowDown size={13} /> : <ArrowRight size={13} />}
+                  <span>{isVertical ? (isJa ? '下へ移動' : 'Move Down') : isJa ? '右へ移動' : 'Move Right'}</span>
+                </button>
+              </>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                togglePinApp(iconContextMenu.appId);
+                setIconContextMenu(null);
+              }}
+              className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-left transition cursor-pointer mt-0.5 ${
+                iconContextMenu.isPinned
+                  ? 'text-rose-400 hover:bg-rose-500/15'
+                  : 'text-cyan-400 hover:bg-cyan-500/15'
+              }`}
+            >
+              {iconContextMenu.isPinned ? <Trash2 size={13} /> : <Pin size={13} />}
+              <span>
+                {iconContextMenu.isPinned
+                  ? isJa
+                    ? 'ドックから削除'
+                    : 'Remove from Dock'
+                  : isJa
+                  ? 'ドックに追加'
+                  : 'Pin to Dock'}
+              </span>
+            </button>
+          </div>,
+          document.body
+        )}
+
+      {/* Dock App Picker Popover (+ Button: Add / Remove / Reset Dock Apps) */}
+      <AnimatePresence>
+        {addMenuOpen && (
+          <motion.div
+            ref={addMenuRef}
+            initial={{ opacity: 0, scale: 0.95, y: effectiveEdge === 'top' ? -8 : 8 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.95 }}
+            transition={{ duration: 0.16 }}
+            className={`liquid-glass-menu ${popoverAnchorClass} z-[5460] w-[min(92vw,420px)] p-4 ${
+              isLight ? 'text-slate-900' : 'text-white'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <div>
+                <div className="text-xs font-bold">
+                  {isJa ? 'ドックのアプリを編集' : 'Customize Dock Apps'}
+                </div>
+                <div className="text-[10px] opacity-70">
+                  {isJa
+                    ? 'クリックで追加/削除 · アイコンはドラッグで並び替え可能'
+                    : 'Click to pin/unpin · Drag dock icons to reorder'}
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => commitPinnedApps(TASKBAR_APPS.map((a) => a.appId))}
+                  title={isJa ? '初期構成に戻す' : 'Reset to Defaults'}
+                  className="liquid-glass-menu-btn h-7 px-2 text-[10px] flex items-center gap-1"
+                >
+                  <RotateCcw size={11} />
+                  <span>{isJa ? '戻す' : 'Reset'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAddMenuOpen(false)}
+                  className="p-1 rounded-lg opacity-75 hover:opacity-100 cursor-pointer"
+                >
+                  <Icon name="X" size={14} fluent={false} />
+                </button>
+              </div>
+            </div>
+
+            <div
+              className={`flex items-center gap-2 px-3 h-9 rounded-xl border mb-3 ${
+                isLight
+                  ? 'bg-white/80 border-slate-900/15 text-slate-900'
+                  : 'bg-slate-900/65 border-white/15 text-white'
+              }`}
+            >
+              <Icon name="Search" size={13} fluent={false} className="opacity-70 shrink-0" />
+              <input
+                type="text"
+                value={addSearch}
+                onChange={(e) => setAddSearch(e.target.value)}
+                placeholder={isJa ? '追加するアプリを検索...' : 'Filter apps...'}
+                className="flex-1 bg-transparent text-xs outline-none"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5 max-h-64 overflow-y-auto no-scrollbar pr-0.5">
+              {catalogForPicker.map((item) => (
+                <button
+                  key={item.appId}
+                  type="button"
+                  onClick={() => togglePinApp(item.appId)}
+                  className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl border text-left transition cursor-pointer ${
+                    item.isPinned
+                      ? isLight
+                        ? 'bg-sky-500/18 border-sky-500/45 text-slate-900'
+                        : 'bg-cyan-500/20 border-cyan-400/45 text-white'
+                      : isLight
+                      ? 'bg-white/65 hover:bg-white/90 border-slate-900/10 text-slate-800'
+                      : 'bg-slate-900/55 hover:bg-slate-800/75 border-white/10 text-slate-100'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Icon name={item.icon} size={20} />
+                    <span className="text-xs font-semibold truncate">{item.label}</span>
+                  </div>
+                  <span
+                    className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 ${
+                      item.isPinned
+                        ? 'bg-cyan-400 text-slate-950'
+                        : isLight
+                        ? 'bg-slate-900/10 text-slate-600'
+                        : 'bg-white/10 text-white/65'
+                    }`}
+                  >
+                    {item.isPinned ? <Check size={12} /> : <Plus size={12} />}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {/* Screen-Edge Wake Sensor Strip for Auto-Hide & Smart Hide */}
       {effectiveHideMode !== 'always' && (
         <div
@@ -609,7 +1137,13 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
               isLight ? 'text-slate-900' : 'text-white'
             }`}
           >
-            <div className="flex items-center gap-2.5 px-3 py-2 rounded-2xl border border-white/15 bg-black/20">
+            <div
+              className={`flex items-center gap-2.5 px-3 py-2 rounded-2xl border ${
+                isLight
+                  ? 'bg-white/80 border-slate-900/15'
+                  : 'bg-slate-900/70 border-white/18'
+              }`}
+            >
               <Icon name="Search" size={15} className="text-cyan-400 shrink-0" />
               <input
                 type="text"
@@ -626,7 +1160,7 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
                   }
                 }}
                 placeholder={isJa ? 'アプリやシステム機能を検索...' : 'Search apps and OS tools...'}
-                className="w-full bg-transparent text-xs outline-none"
+                className="w-full bg-transparent text-xs font-medium outline-none"
               />
             </div>
 
@@ -642,11 +1176,13 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
                     onSearchFocusChange(false);
                   }}
                   className={`flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition cursor-pointer ${
-                    isLight ? 'hover:bg-slate-900/8' : 'hover:bg-white/10'
+                    isLight
+                      ? 'bg-white/60 hover:bg-white/90'
+                      : 'bg-slate-900/50 hover:bg-slate-800/75'
                   }`}
                 >
                   <Icon name={app.appId} size={24} />
-                  <span className="text-xs font-medium truncate">{app.label}</span>
+                  <span className="text-xs font-semibold truncate">{app.label}</span>
                 </button>
               ))}
             </div>
@@ -704,7 +1240,7 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
               <button
                 type="button"
                 onClick={onCloseAiOmni}
-                className="opacity-60 hover:opacity-100 cursor-pointer"
+                className="opacity-70 hover:opacity-100 cursor-pointer"
               >
                 <Icon name="X" size={14} />
               </button>
@@ -735,27 +1271,35 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
               <button
                 type="button"
                 onClick={() => setNewsOpen(false)}
-                className="opacity-60 hover:opacity-100 cursor-pointer"
+                className="opacity-70 hover:opacity-100 cursor-pointer"
               >
                 <Icon name="X" size={14} />
               </button>
             </div>
             <div className="space-y-2 text-xs">
-              <div className="p-2.5 rounded-xl bg-white/[0.05] border border-white/10">
+              <div
+                className={`p-2.5 rounded-xl border ${
+                  isLight ? 'bg-white/70 border-slate-900/10' : 'bg-slate-900/55 border-white/12'
+                }`}
+              >
                 <div className="font-bold">
                   {isJa ? 'Glasispect UI 2: Material — ルビー標準＆完全統合' : 'Glasispect UI 2: Material — Ruby Flagship Studio'}
                 </div>
-                <p className="text-[11px] opacity-70 mt-1">
+                <p className="text-[11px] opacity-80 mt-1">
                   {isJa
-                    ? '12種マテリアル質感・物理音響・上下左右4辺ドック・Smart HideがMaterial 2へ一元化されました。'
-                    : '12 tactile materials, procedural acoustics, 4-edge placement, and Smart Hide unified into Material 2.'}
+                    ? 'Ctrl+ドラッグでドックやタスクバーを左右サイドドックへ自由に移動できます。'
+                    : 'Hold Ctrl and drag the Dock or Taskbar to snap into a Left or Right Side Dock.'}
                 </p>
               </div>
-              <div className="p-2.5 rounded-xl bg-white/[0.05] border border-white/10">
+              <div
+                className={`p-2.5 rounded-xl border ${
+                  isLight ? 'bg-white/70 border-slate-900/10' : 'bg-slate-900/55 border-white/12'
+                }`}
+              >
                 <div className="font-bold">
                   {isJa ? '2.5D すりガラスアイコン標準搭載' : '2.5D Frosted Glass Icons Across All Modes'}
                 </div>
-                <p className="text-[11px] opacity-70 mt-1">
+                <p className="text-[11px] opacity-80 mt-1">
                   {isJa
                     ? '設定のパーソナライズから、いつでも旧クラシックアイコンへ切り替えることも可能です。'
                     : 'Switch effortlessly between 2.5D Frosted Glass and Classic icons anytime in Personalization.'}
@@ -766,17 +1310,14 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
         )}
       </AnimatePresence>
 
-      {/* Main Next-Gen Taskbar Container */}
+      {/* Main Next-Gen Dock / Side Dock / Taskbar Container */}
       <div className={containerPosClass}>
         <motion.div
           ref={barRef}
           initial={false}
-          animate={
-            isVisible
-              ? { x: 0, y: 0, opacity: 1 }
-              : hiddenTransform
-          }
+          animate={isVisible ? { x: 0, y: 0, opacity: 1 } : hiddenTransform}
           transition={{ type: 'spring', stiffness: 360, damping: 32, mass: 0.85 }}
+          onPointerDown={startCtrlDrag}
           onMouseEnter={() => setBarHovered(true)}
           onMouseLeave={() => {
             setBarHovered(false);
@@ -790,16 +1331,25 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
               y: ((e.clientY - rect.top) / Math.max(1, rect.height)) * 100,
             });
           }}
+          title={
+            isJa
+              ? 'Ctrl を押しながらドラッグしてサイドドック・上下へ移動'
+              : 'Hold Ctrl + Drag to move to Side Dock or Top/Bottom'
+          }
           style={{
             ...barSurfaceStyle,
-            pointerEvents: isVisible ? 'auto' : 'none',
+            borderRadius: effectiveFloating ? 22 : 0,
           }}
-          className={`relative select-none flex items-center justify-between ${
+          className={`relative flex items-center select-none ${
             isGlass2 ? 'glass2-liquid-surface' : ''
           } ${
             isVertical
-              ? `flex-col py-2.5 px-1.5 gap-2 ${effectiveFloating ? 'rounded-[22px] w-[60px]' : 'w-[60px] h-full'}`
-              : `flex-row px-3 py-1.5 gap-2.5 ${effectiveFloating ? 'rounded-[22px] h-[54px]' : 'h-[50px] w-full'}`
+              ? `flex-col py-2.5 px-1.5 gap-2 ${
+                  effectiveFloating ? 'rounded-[22px] w-[60px] max-h-[calc(100vh-24px)]' : 'w-[60px] h-full'
+                }`
+              : `flex-row px-3 py-1.5 gap-2 ${
+                  effectiveFloating ? 'rounded-[22px] h-[56px] max-w-[calc(100vw-24px)]' : 'h-[52px] w-full'
+                }`
           } ${isLight ? 'text-slate-900' : 'text-white'}`}
         >
           {/* Left / Top Section: Start + Search + TaskView */}
@@ -808,6 +1358,7 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
               ref={startBtnRef}
               type="button"
               onClick={(e) => {
+                if (e.ctrlKey) return;
                 playTactileClick();
                 onStartClick(e);
               }}
@@ -828,21 +1379,20 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
             {showSearch && (
               <button
                 type="button"
-                onClick={() => {
+                onClick={(e) => {
+                  if (e.ctrlKey) return;
                   playTactileClick();
                   onSearchFocusChange(!searchFocused);
                 }}
                 title={isJa ? '検索 / AI コマンド' : 'Search / AI'}
                 className={`flex items-center justify-center gap-2 rounded-xl transition cursor-pointer whitespace-nowrap ${
-                  isVertical
-                    ? 'h-9 w-9'
-                    : 'h-9 px-3'
+                  isVertical ? 'h-9 w-9' : 'h-9 px-3'
                 } ${
                   searchFocused
                     ? 'bg-cyan-500/20 text-cyan-300 ring-1 ring-cyan-400/40'
                     : isLight
                     ? 'bg-slate-900/[0.06] hover:bg-slate-900/10 text-slate-700'
-                    : 'bg-white/[0.08] hover:bg-white/[0.14] text-white/80'
+                    : 'bg-white/[0.08] hover:bg-white/[0.14] text-white/85'
                 }`}
               >
                 <Icon name="Search" size={14} className="shrink-0" />
@@ -856,7 +1406,8 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
 
             <button
               type="button"
-              onClick={() => {
+              onClick={(e) => {
+                if (e.ctrlKey) return;
                 playTactileClick();
                 toggleTaskView();
               }}
@@ -866,7 +1417,7 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
                   ? 'bg-cyan-500/20 text-cyan-300'
                   : isLight
                   ? 'hover:bg-slate-900/8 text-slate-700'
-                  : 'hover:bg-white/10 text-white/75'
+                  : 'hover:bg-white/10 text-white/80'
               }`}
             >
               <Icon name="Layers" size={15} />
@@ -880,21 +1431,24 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
             } ${isLight ? 'bg-slate-900/12' : 'bg-white/15'}`}
           />
 
-          {/* Center Section: Pinned + Running + Installed Apps */}
+          {/* Center Section: Expandable & Scrollable Pinned + Running + Installed Apps */}
           <div
-            className={`flex items-center gap-1 min-w-0 min-h-0 ${
+            ref={appStripRef}
+            onWheel={handleStripWheel}
+            className={`flex items-center gap-1 flex-1 min-w-0 min-h-0 ${
               isVertical
-                ? 'flex-col overflow-y-auto no-scrollbar max-h-[54vh]'
-                : 'flex-row overflow-x-auto no-scrollbar'
+                ? 'flex-col overflow-y-auto no-scrollbar max-h-[calc(100vh-280px)]'
+                : 'flex-row overflow-x-auto no-scrollbar max-w-[calc(100vw-320px)]'
             }`}
           >
-            {pinnedAppItems.map((app) => renderAppTile(app.appId, app.icon, app.label, false))}
+            {pinnedAppItems.map((app) => renderAppTile(app.appId, app.icon, app.label, false, true))}
 
             {extraOpenWindows.map((win) =>
               renderAppTile(
                 win.appId,
                 win.appId,
                 getLocalizedAppTitle(win.appId, language, win.title),
+                false,
                 false
               )
             )}
@@ -905,9 +1459,29 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
                   !pinnedAppItems.some((p) => p.appId === app.appId) &&
                   arr.findIndex((x) => (x.id || x.appId) === (app.id || app.appId)) === idx
               )
-              .slice(0, 3)
-              .map((app) => renderAppTile(app.id || app.appId, app.icon, app.name, true))}
+              .slice(0, 4)
+              .map((app) => renderAppTile(app.id || app.appId, app.icon, app.name, true, false))}
           </div>
+
+          {/* Add / Manage Dock Apps Button */}
+          <button
+            type="button"
+            onClick={(e) => {
+              if (e.ctrlKey) return;
+              playTactileClick();
+              setAddMenuOpen((v) => !v);
+            }}
+            title={isJa ? 'アプリをドックに追加・削除' : 'Add or Remove Dock Apps'}
+            className={`h-8 w-8 rounded-xl flex items-center justify-center shrink-0 transition cursor-pointer ${
+              addMenuOpen
+                ? 'bg-cyan-500/25 text-cyan-300 ring-1 ring-cyan-400/45'
+                : isLight
+                ? 'bg-slate-900/[0.06] hover:bg-slate-900/12 text-slate-700'
+                : 'bg-white/[0.08] hover:bg-white/[0.16] text-white/85'
+            }`}
+          >
+            <Plus size={15} />
+          </button>
 
           {/* Subtle Optical Divider */}
           <div
@@ -923,7 +1497,8 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
             {showNews && (
               <button
                 type="button"
-                onClick={() => {
+                onClick={(e) => {
+                  if (e.ctrlKey) return;
                   playTactileClick();
                   setNewsOpen((v) => !v);
                 }}
@@ -958,7 +1533,8 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
 
             <button
               type="button"
-              onClick={() => {
+              onClick={(e) => {
+                if (e.ctrlKey) return;
                 playTactileClick();
                 onToggleLiveClip();
               }}
@@ -976,7 +1552,8 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
 
             <button
               type="button"
-              onClick={() => {
+              onClick={(e) => {
+                if (e.ctrlKey) return;
                 playTactileClick();
                 onToggleTray();
               }}
@@ -1007,7 +1584,8 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
 
             <button
               type="button"
-              onClick={() => {
+              onClick={(e) => {
+                if (e.ctrlKey) return;
                 playTactileClick();
                 onToggleCalendar();
               }}
@@ -1034,7 +1612,7 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
               ) : (
                 <>
                   <span className="text-[11px] font-semibold">{timeStr}</span>
-                  <span className="text-[9px] opacity-60 hidden sm:inline">{dateStr}</span>
+                  <span className="text-[9px] opacity-65 hidden sm:inline">{dateStr}</span>
                 </>
               )}
             </button>

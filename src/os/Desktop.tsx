@@ -47,6 +47,7 @@ import { InitialSetupWizard, InitialSetupResult } from './InitialSetupWizard';
 import { DesktopOverlaySuite } from './DesktopOverlaySuite';
 import { Glassium6MaterialLightOverlay } from './Glassium6BetaOverlay';
 import { auth, db, doc, getDoc, onAuthStateChanged } from './firebaseService';
+import { SettingsApp } from './apps/Settings';
 
 // Automatic one-shot retry for dynamic chunks so transient network/SW hiccups never break app launch
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -64,7 +65,6 @@ function lazyWithRetry<T extends React.ComponentType<any>>(
 }
 
 const BrowserApp = lazyWithRetry(() => import('./apps/Browser').then((m) => ({ default: m.BrowserApp })));
-const SettingsApp = lazyWithRetry(() => import('./apps/Settings').then((m) => ({ default: m.SettingsApp })));
 const GameApp = lazyWithRetry(() => import('./apps/Game').then((m) => ({ default: m.GameApp })));
 const SynthVisualizerApp = lazyWithRetry(() =>
   import('./apps/SynthVisualizer').then((m) => ({ default: m.SynthVisualizerApp }))

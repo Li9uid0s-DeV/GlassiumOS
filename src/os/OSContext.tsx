@@ -2178,7 +2178,7 @@ export function OSProvider({ children }: { children: ReactNode }) {
       ws.map((w) => {
         if (w.id !== id) return w;
         const safeRect = w.maximized ? {} : clampWindowRect(w);
-        return { ...w, ...safeRect, zIndex: z, minimized: false };
+        return { ...w, ...safeRect, zIndex: z, minimized: false, closed: false };
       })
     );
   }, []);

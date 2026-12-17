@@ -118,7 +118,7 @@ function buildBrowserDestination(raw: string): { url: string; isDirectUrl: boole
 
 /**
  * Computes fixed viewport coordinates and CSS transformOrigin directly from the clicked Start button
- * so the Start Menu always emerges cleanly from the Start button and NEVER from the screen center.
+ * so the wide Start Menu always emerges cleanly from the Start button and NEVER from the screen center.
  */
 function computeMenuPlacement(anchor: StartMenuAnchor | null | undefined): {
   style: React.CSSProperties;
@@ -126,8 +126,8 @@ function computeMenuPlacement(anchor: StartMenuAnchor | null | undefined): {
 } {
   const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
   const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
-  const menuW = Math.min(420, vw - 24);
-  const menuH = Math.min(540, vh - 88);
+  const menuW = Math.min(760, vw - 24);
+  const menuH = Math.min(540, vh - 84);
   const gap = 12;
 
   // Safe default if no button rect was captured yet: bottom-left corner (never centered)
@@ -147,8 +147,8 @@ function computeMenuPlacement(anchor: StartMenuAnchor | null | undefined): {
   const btnCenterX = btnLeft + btnWidth / 2;
   const btnCenterY = btnTop + btnHeight / 2;
 
-  const isVerticalLeft = btnLeft < vw * 0.16 && btnTop > 68 && btnBottom < vh - 68;
-  const isVerticalRight = btnRight > vw * 0.84 && btnTop > 68 && btnBottom < vh - 68;
+  const isVerticalLeft = btnLeft < vw * 0.16 && btnTop > 64 && btnBottom < vh - 64;
+  const isVerticalRight = btnRight > vw * 0.84 && btnTop > 64 && btnBottom < vh - 64;
   const isTopBar = btnTop < vh * 0.35 && !isVerticalLeft && !isVerticalRight;
 
   if (isVerticalLeft) {
@@ -171,7 +171,7 @@ function computeMenuPlacement(anchor: StartMenuAnchor | null | undefined): {
     };
   }
 
-  // Horizontal bar (Top or Bottom): align directly with the Start button's left edge (clamped to viewport)
+  // Horizontal bar (Top or Bottom): anchor left edge to the Start button (clamped to viewport)
   const left = Math.max(12, Math.min(vw - menuW - 12, btnLeft));
   const originX = Math.max(16, Math.min(menuW - 16, btnCenterX - left));
 
@@ -213,17 +213,15 @@ export function StartMenu({ open, onClose, startPos }: Props) {
   const isLight = theme === 'light';
   const isJa = language === 'ja';
 
-  const [tab, setTab] = useState<'home' | 'ai'>('home');
   const [query, setQuery] = useState('');
   const [showAllApps, setShowAllApps] = useState(false);
 
-  // Integrated AI Chat state
+  // Side-by-side Integrated AI Chat state (always visible next to the menu)
   const [chatInput, setChatInput] = useState('');
   const [chatLoading, setChatLoading] = useState(false);
   const [messages, setMessages] = useState<StartChatMsg[]>([]);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const chatInputRef = useRef<HTMLInputElement>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -233,17 +231,14 @@ export function StartMenu({ open, onClose, startPos }: Props) {
       return;
     }
     const timer = window.setTimeout(() => {
-      if (tab === 'home') searchInputRef.current?.focus();
-      else chatInputRef.current?.focus();
+      searchInputRef.current?.focus();
     }, 60);
     return () => window.clearTimeout(timer);
-  }, [open, tab]);
+  }, [open]);
 
   useEffect(() => {
-    if (tab === 'ai') {
-      chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-    }
-  }, [messages, chatLoading, tab]);
+    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages, chatLoading]);
 
   useEffect(() => {
     if (!open) return;
@@ -254,7 +249,7 @@ export function StartMenu({ open, onClose, startPos }: Props) {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [open, onClose]);
 
-  const placement = useMemo(() => computeMenuPlacement(startPos), [startPos, open]);
+  const placement = useMemo(() => computeMenuPlacement(startPos), [startPos]);
 
   const pinnedApps = useMemo<AppEntry[]>(
     () =>
@@ -268,64 +263,77 @@ export function StartMenu({ open, onClose, startPos }: Props) {
   );
 
   const allApps = useMemo<AppEntry[]>(() => {
-    const seen = new Set<string>();
-    const list: AppEntry[] = [];
-
-    const addBuiltIn = (appId: AppId, fallback: string, icon: string) => {
-      if (seen.has(appId)) return;
-      seen.add(appId);
-      list.push({
-        uid: `app-${appId}`,
-        appId,
-        label: getLocalizedAppTitle(appId, language, fallback),
-        icon,
-      });
-    };
-
-    CORE_PINNED.forEach((a) => addBuiltIn(a.appId, a.fallback, a.icon));
-    EXTRA_BUILTINS.forEach((a) => addBuiltIn(a.appId, a.fallback, a.icon));
-    TASKBAR_APPS.forEach((a) => addBuiltIn(a.appId, a.label, a.icon));
-
-    if (Array.isArray(installedApps)) {
-      installedApps.forEach((inst, idx) => {
-        if (!inst || typeof inst !== 'object') return;
-        const id = String(inst.id || inst.appId || `custom-${idx}`);
-        const appId = String(inst.appId || inst.id || 'browser') as AppId;
-        if (seen.has(id)) return;
-        seen.add(id);
-        list.push({
-          uid: `inst-${id}`,
-          appId,
-          customId: id,
-          label: getLocalizedAppTitle(appId, language, String(inst.name || id)),
-          icon: String(inst.icon || appId || 'browser'),
-          isCustom: true,
-        });
+    const map = new Map<string, AppEntry>();
+    for (const item of CORE_PINNED) {
+      map.set(item.appId, {
+        uid: `core-${item.appId}`,
+        appId: item.appId,
+        label: getLocalizedAppTitle(item.appId, language, item.fallback),
+        icon: item.icon,
       });
     }
-
-    return list.sort((a, b) => a.label.localeCompare(b.label, isJa ? 'ja' : 'en'));
-  }, [installedApps, language, isJa]);
+    for (const item of TASKBAR_APPS) {
+      if (!map.has(item.appId)) {
+        map.set(item.appId, {
+          uid: `tb-${item.appId}`,
+          appId: item.appId,
+          label: getLocalizedAppTitle(item.appId, language, item.label),
+          icon: item.appId,
+        });
+      }
+    }
+    for (const item of EXTRA_BUILTINS) {
+      if (!map.has(item.appId)) {
+        map.set(item.appId, {
+          uid: `extra-${item.appId}`,
+          appId: item.appId,
+          label: getLocalizedAppTitle(item.appId, language, item.fallback),
+          icon: item.icon,
+        });
+      }
+    }
+    const list: AppEntry[] = Array.from(map.values());
+    for (const custom of installedApps) {
+      const cid = custom.id || custom.appId;
+      if (!cid || map.has(cid)) continue;
+      list.push({
+        uid: `custom-${cid}`,
+        appId: custom.appId as AppId,
+        customId: cid,
+        label: custom.name,
+        icon: custom.icon || 'Sparkles',
+        isCustom: true,
+      });
+    }
+    return list;
+  }, [installedApps, language]);
 
   const allFiles = useMemo<FileCandidate[]>(() => flattenFileNodes(fileSystem), [fileSystem]);
 
   const trimmedQuery = query.trim();
+  const lowerQuery = trimmedQuery.toLowerCase();
 
   const matchedApps = useMemo(() => {
-    if (!trimmedQuery) return [];
-    const q = trimmedQuery.toLowerCase();
+    if (!lowerQuery) return [];
     return allApps
-      .filter((a) => a.label.toLowerCase().includes(q) || a.appId.toLowerCase().includes(q))
-      .slice(0, 5);
-  }, [trimmedQuery, allApps]);
+      .filter(
+        (a) =>
+          a.label.toLowerCase().includes(lowerQuery) ||
+          a.appId.toLowerCase().includes(lowerQuery)
+      )
+      .slice(0, 6);
+  }, [allApps, lowerQuery]);
 
   const matchedFiles = useMemo(() => {
-    if (!trimmedQuery) return allFiles.slice(0, 3);
-    const q = trimmedQuery.toLowerCase();
+    if (!lowerQuery) return allFiles.slice(0, 4);
     return allFiles
-      .filter((f) => f.name.toLowerCase().includes(q) || f.path.join('/').toLowerCase().includes(q))
-      .slice(0, 4);
-  }, [trimmedQuery, allFiles]);
+      .filter(
+        (f) =>
+          f.name.toLowerCase().includes(lowerQuery) ||
+          f.path.join('/').toLowerCase().includes(lowerQuery)
+      )
+      .slice(0, 5);
+  }, [allFiles, lowerQuery]);
 
   const launchAppEntry = (entry: AppEntry) => {
     if (entry.isCustom && entry.customId) {
@@ -337,98 +345,89 @@ export function StartMenu({ open, onClose, startPos }: Props) {
   };
 
   const openFileCandidate = (file: FileCandidate) => {
-    const lower = file.name.toLowerCase();
-    const isTextLike =
-      file.type === 'text' ||
-      /\.(md|txt|json|js|ts|tsx|css|html|csv|log)$/i.test(lower);
-
-    if (isTextLike) {
+    if (typeof file.content === 'string') {
       openApp('notepad', {
-        fileName: file.name,
-        content: file.content ?? '',
-        filePath: file.path,
+        title: file.name,
+        payload: { fileName: file.name, content: file.content },
       });
     } else {
-      openApp('explorer', { folderPath: file.path.slice(0, -1) });
+      openApp('explorer', {
+        payload: { folderPath: file.path.slice(0, -1) },
+      });
     }
     onClose();
   };
 
-  const launchBrowserSearch = (rawTerm: string) => {
-    const clean = rawTerm.trim();
-    if (!clean) return;
-    const { url } = buildBrowserDestination(clean);
-    openApp('browser', { url });
+  const launchBrowserSearch = (raw: string) => {
+    const dest = buildBrowserDestination(raw);
+    openApp('browser', { payload: { url: dest.url } });
     onClose();
+  };
+
+  const executeOSAction = (act: { type?: string; target?: unknown; value?: unknown } | undefined) => {
+    if (!act?.type) return;
+    const target = String(act.target ?? act.value ?? '');
+    if (act.type === 'open_app' || act.type === 'open') {
+      openApp(target as AppId);
+    } else if (act.type === 'set_shell' || act.type === 'shell') {
+      setShellMode(target as Parameters<typeof setShellMode>[0]);
+    } else if (act.type === 'set_theme' || act.type === 'theme') {
+      if (target === 'light' || target === 'dark') setTheme(target);
+    } else if (act.type === 'set_wallpaper' || act.type === 'wallpaper') {
+      setWallpaper(target as Parameters<typeof setWallpaper>[0]);
+    } else if (act.type === 'set_aurora') {
+      setWallpaper('live2d');
+      setAuroraColor(target as Parameters<typeof setAuroraColor>[0]);
+    } else if (act.type === 'set_volume' || act.type === 'volume') {
+      const v = Number(target);
+      if (Number.isFinite(v)) setVolume(Math.max(0, Math.min(100, v)));
+    } else if (act.type === 'lock_screen' || act.type === 'lock') {
+      lockSystem();
+    } else if (act.type === 'snap_windows') {
+      snapAllWindows5050();
+    } else if (act.type === 'close_all') {
+      closeAllWindows();
+    }
   };
 
   const sendToAIChat = async (promptText: string) => {
     const clean = promptText.trim();
     if (!clean || chatLoading) return;
-
-    const userEntry: StartChatMsg = {
+    const userMsg: StartChatMsg = {
       id: `u-${Date.now()}`,
       role: 'user',
       text: clean,
     };
-
-    const nextHistory = [...messages, userEntry].map((m) => ({
-      role: m.role,
-      content: m.text,
-    }));
-
-    setMessages((prev) => [...prev, userEntry]);
+    const nextHistory = [...messages, userMsg];
+    setMessages(nextHistory);
     setChatInput('');
     setChatLoading(true);
-
     try {
       const res = await requestAIChat({
         message: clean,
-        history: nextHistory.slice(-8),
+        history: nextHistory.slice(-8).map((m) => ({
+          role: m.role,
+          content: m.text,
+        })),
       });
-
-      const act = res.action || res.osAction;
-      if (act?.type) {
-        const target = String(act.target ?? act.value ?? '');
-        if (act.type === 'open_app' || act.type === 'open') {
-          openApp(target as AppId);
-        } else if (act.type === 'set_theme' || act.type === 'theme') {
-          if (target === 'light' || target === 'dark') setTheme(target);
-        } else if (act.type === 'set_shell' || act.type === 'shell') {
-          setShellMode(target as Parameters<typeof setShellMode>[0]);
-        } else if (act.type === 'set_wallpaper' || act.type === 'wallpaper') {
-          setWallpaper(target as Parameters<typeof setWallpaper>[0]);
-        } else if (act.type === 'set_aurora') {
-          setWallpaper('live2d');
-          setAuroraColor(target as Parameters<typeof setAuroraColor>[0]);
-        } else if (act.type === 'set_volume' || act.type === 'volume') {
-          const v = Number(target);
-          if (Number.isFinite(v)) setVolume(Math.max(0, Math.min(100, v)));
-        } else if (act.type === 'lock_screen' || act.type === 'lock') {
-          onClose();
-          lockSystem();
-        } else if (act.type === 'snap_windows') {
-          snapAllWindows5050();
-        } else if (act.type === 'close_all') {
-          closeAllWindows();
-        }
-      }
-
+      executeOSAction(res.action || res.osAction);
       setMessages((prev) => [
         ...prev,
         {
           id: `a-${Date.now()}`,
           role: 'assistant',
-          text: res.reply || (isJa ? '応答を受け取りました。' : 'Response received.'),
+          text: res.reply,
         },
       ]);
     } catch {
       setMessages((prev) => [
         ...prev,
         {
-          id: `err-${Date.now()}`,
+          id: `e-${Date.now()}`,
           role: 'assistant',
-          text: isJa ? '応答の取得に失敗しました。' : 'Could not fetch AI response.',
+          text: isJa
+            ? 'AI からの応答を取得できませんでした。もう一度お試しください。'
+            : 'Could not reach AI right now. Please try again.',
         },
       ]);
     } finally {
@@ -436,448 +435,455 @@ export function StartMenu({ open, onClose, startPos }: Props) {
     }
   };
 
-  const askAIFromSearch = (q: string) => {
-    setTab('ai');
-    setQuery('');
-    void sendToAIChat(q);
+  const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key !== 'Enter' || !trimmedQuery) return;
+    e.preventDefault();
+    if (matchedApps.length > 0) {
+      launchAppEntry(matchedApps[0]);
+    } else if (matchedFiles.length > 0) {
+      openFileCandidate(matchedFiles[0]);
+    } else {
+      launchBrowserSearch(trimmedQuery);
+    }
   };
 
-  const browserDest = trimmedQuery ? buildBrowserDestination(trimmedQuery) : null;
-  const subtleDivider = isLight ? 'border-slate-900/10' : 'border-white/12';
-  const subtleSurface = isLight
-    ? 'bg-slate-900/[0.06] hover:bg-slate-900/[0.11]'
-    : 'bg-white/[0.08] hover:bg-white/[0.15]';
+  const subtleDivider = isLight ? 'border-slate-900/12' : 'border-white/14';
   const inputBg = isLight
-    ? 'bg-white/45 border-slate-900/15 placeholder:text-slate-600/70'
-    : 'bg-white/[0.09] border-white/18 placeholder:text-white/55';
+    ? 'bg-white/80 border-slate-900/16 text-slate-900 placeholder:text-slate-600'
+    : 'bg-slate-900/65 border-white/18 text-slate-100 placeholder:text-slate-300/75';
+  const cardTileBg = isLight
+    ? 'bg-white/62 hover:bg-white/85 border border-slate-900/8'
+    : 'bg-slate-900/48 hover:bg-slate-800/70 border border-white/10';
+  const labelMuted = isLight ? 'text-slate-700' : 'text-slate-200/85';
+  const subTextMuted = isLight ? 'text-slate-600' : 'text-slate-300/75';
+
+  const browserDest = trimmedQuery ? buildBrowserDestination(trimmedQuery) : null;
 
   return (
     <AnimatePresence>
       {open && (
         <>
-          {/* Click-outside dismiss layer */}
+          {/* Click-outside dismiss backdrop */}
           <div className="fixed inset-0 z-[5150]" onClick={onClose} />
 
+          {/* Wide Side-by-Side Liquid Glass Start Menu (always anchored to Start button coordinates) */}
           <motion.div
-            key="start-menu-flat-glass"
-            initial={{ opacity: 0, scale: 0.88 }}
+            key="glassium-start-menu"
+            initial={{ opacity: 0, scale: 0.94 }}
             animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.9 }}
-            transition={{ type: 'spring', stiffness: 460, damping: 32, mass: 0.72 }}
+            exit={{ opacity: 0, scale: 0.94 }}
+            transition={{ type: 'spring', stiffness: 460, damping: 34, mass: 0.72 }}
             style={{
               ...placement.style,
               transformOrigin: placement.transformOrigin,
             }}
-            onClick={(e) => e.stopPropagation()}
-            className="liquid-glass-menu z-[5250] overflow-hidden select-none"
+            className="liquid-glass-menu z-[5200] select-none overflow-hidden"
           >
-            <div className="flex flex-col max-h-[min(540px,calc(100vh-88px))] p-5 gap-4">
-              {/* Top Minimal Mode Switcher */}
-              <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-col sm:flex-row max-h-[min(560px,calc(100vh-88px))]">
+              {/* ================= LEFT COLUMN: SEARCH + APPS + FILES + FOOTER ================= */}
+              <div className="flex-[1.22] min-w-0 flex flex-col p-4 gap-3.5">
+                {/* Unified Search Bar (Apps + Files + Browser Web Search) */}
                 <div
-                  className={`inline-flex p-0.5 rounded-xl border ${
-                    isLight ? 'bg-slate-900/[0.06] border-slate-900/10' : 'bg-white/[0.07] border-white/12'
-                  }`}
+                  className={`flex items-center gap-2.5 h-10 px-3.5 rounded-2xl border transition ${inputBg}`}
                 >
-                  <button
-                    type="button"
-                    onClick={() => setTab('home')}
-                    className={`px-3 py-1 rounded-[9px] text-xs font-semibold transition cursor-pointer ${
-                      tab === 'home'
-                        ? isLight
-                          ? 'bg-white text-slate-900 shadow-xs'
-                          : 'bg-white/20 text-white'
-                        : 'opacity-65 hover:opacity-100'
-                    }`}
-                  >
-                    {isJa ? 'メニュー' : 'Menu'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setTab('ai')}
-                    className={`px-3 py-1 rounded-[9px] text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer ${
-                      tab === 'ai'
-                        ? isLight
-                          ? 'bg-white text-slate-900 shadow-xs'
-                          : 'bg-white/20 text-white'
-                        : 'opacity-65 hover:opacity-100'
-                    }`}
-                  >
-                    <Icon name="Sparkles" size={12} fluent={false} />
-                    <span>{isJa ? 'AI チャット' : 'AI Chat'}</span>
-                  </button>
+                  <Icon
+                    name="Search"
+                    size={15}
+                    fluent={false}
+                    className={isLight ? 'text-slate-600 shrink-0' : 'text-slate-200 shrink-0'}
+                  />
+                  <input
+                    ref={searchInputRef}
+                    type="text"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    onKeyDown={handleSearchKeyDown}
+                    placeholder={
+                      isJa
+                        ? 'アプリ・ファイル・Web を検索...'
+                        : 'Search apps, files, or web...'
+                    }
+                    className="flex-1 bg-transparent text-xs font-medium outline-none min-w-0"
+                  />
+                  {query && (
+                    <button
+                      type="button"
+                      onClick={() => setQuery('')}
+                      className="opacity-70 hover:opacity-100 p-0.5 cursor-pointer"
+                      aria-label={isJa ? 'クリア' : 'Clear'}
+                    >
+                      <Icon name="X" size={14} fluent={false} />
+                    </button>
+                  )}
                 </div>
 
-                {tab === 'ai' && messages.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setMessages([])}
-                    className="text-[11px] opacity-60 hover:opacity-100 transition cursor-pointer"
-                  >
-                    {isJa ? 'クリア' : 'Clear'}
-                  </button>
-                )}
-              </div>
-
-              {/* ================= TAB 1: SIMPLE FLAT HOME & UNIFIED SEARCH ================= */}
-              {tab === 'home' ? (
-                <>
-                  {/* Unified Search Bar (Apps + Files + Browser + AI) */}
-                  <div className={`flex items-center gap-2.5 px-3.5 h-10 rounded-2xl border transition ${inputBg}`}>
-                    <Icon name="Search" size={15} fluent={false} className="opacity-70 shrink-0" />
-                    <input
-                      ref={searchInputRef}
-                      type="text"
-                      value={query}
-                      onChange={(e) => setQuery(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' && trimmedQuery) {
-                          if (matchedApps.length > 0) {
-                            launchAppEntry(matchedApps[0]);
-                          } else if (matchedFiles.length > 0) {
-                            openFileCandidate(matchedFiles[0]);
-                          } else {
-                            launchBrowserSearch(trimmedQuery);
-                          }
-                        }
-                      }}
-                      placeholder={
-                        isJa ? 'アプリ・ファイル・Web検索...' : 'Search apps, files, or web...'
-                      }
-                      className="flex-1 bg-transparent text-xs outline-none min-w-0"
-                    />
-                    {query && (
-                      <button
-                        type="button"
-                        onClick={() => setQuery('')}
-                        className="opacity-60 hover:opacity-100 cursor-pointer"
-                      >
-                        <Icon name="X" size={13} fluent={false} />
-                      </button>
-                    )}
-                  </div>
-
-                  {/* Body Scroll Area */}
-                  <div className="flex-1 overflow-y-auto no-scrollbar space-y-4 min-h-0">
-                    {trimmedQuery ? (
-                      /* ---- LIVE UNIFIED SEARCH RESULTS ---- */
-                      <div className="space-y-3.5">
-                        {matchedApps.length > 0 && (
-                          <div className="space-y-1">
-                            <div className="text-[11px] font-medium opacity-55 px-1">
-                              {isJa ? 'アプリ' : 'Apps'}
-                            </div>
-                            <div className="space-y-0.5">
-                              {matchedApps.map((app) => (
-                                <button
-                                  key={app.uid}
-                                  type="button"
-                                  onClick={() => launchAppEntry(app)}
-                                  className={`w-full flex items-center gap-3 px-2.5 py-2 rounded-xl text-left transition cursor-pointer ${
-                                    isLight ? 'hover:bg-slate-900/8' : 'hover:bg-white/12'
-                                  }`}
-                                >
-                                  <Icon name={app.icon} size={24} />
-                                  <span className="text-xs font-semibold truncate">{app.label}</span>
-                                </button>
-                              ))}
-                            </div>
+                {/* Main Scrollable Content Area */}
+                <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar space-y-3.5 pr-0.5 max-h-[380px]">
+                  {trimmedQuery ? (
+                    /* ---- UNIFIED SEARCH RESULTS ---- */
+                    <div className="space-y-3">
+                      {matchedApps.length > 0 && (
+                        <div className="space-y-1.5">
+                          <div className={`text-[11px] font-semibold px-1 ${labelMuted}`}>
+                            {isJa ? 'アプリ' : 'Apps'}
                           </div>
-                        )}
-
-                        {matchedFiles.length > 0 && (
-                          <div className="space-y-1">
-                            <div className="text-[11px] font-medium opacity-55 px-1">
-                              {isJa ? 'ファイル候補' : 'Files'}
-                            </div>
-                            <div className="space-y-0.5">
-                              {matchedFiles.map((file) => (
-                                <button
-                                  key={file.path.join('/')}
-                                  type="button"
-                                  onClick={() => openFileCandidate(file)}
-                                  className={`w-full flex items-center justify-between gap-3 px-2.5 py-2 rounded-xl text-left transition cursor-pointer ${
-                                    isLight ? 'hover:bg-slate-900/8' : 'hover:bg-white/12'
-                                  }`}
-                                >
-                                  <div className="flex items-center gap-2.5 min-w-0">
-                                    <Icon name="FileText" size={15} fluent={false} className="opacity-75 shrink-0" />
-                                    <span className="text-xs font-medium truncate">{file.name}</span>
-                                  </div>
-                                  <span className="text-[10px] opacity-50 truncate max-w-[120px]">
-                                    {file.path.slice(0, -1).join('/') || '/'}
-                                  </span>
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-                        )}
-
-                        {/* Integrated Browser Web Search & AI Chat Actions */}
-                        <div className={`pt-2.5 border-t space-y-1.5 ${subtleDivider}`}>
-                          <button
-                            type="button"
-                            onClick={() => launchBrowserSearch(trimmedQuery)}
-                            className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-left transition cursor-pointer ${subtleSurface}`}
-                          >
-                            <div className="flex items-center gap-2.5 min-w-0">
-                              <Icon name="Globe" size={15} fluent={false} className="text-sky-400 shrink-0" />
-                              <span className="text-xs font-medium truncate">
-                                {browserDest?.isDirectUrl
-                                  ? isJa
-                                    ? `「${trimmedQuery}」をブラウザで開く`
-                                    : `Open "${trimmedQuery}" in Browser`
-                                  : isJa
-                                  ? `「${trimmedQuery}」をブラウザで検索`
-                                  : `Search "${trimmedQuery}" in Browser`}
-                              </span>
-                            </div>
-                            <Icon name="ArrowUpRight" size={13} fluent={false} className="opacity-55 shrink-0" />
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => askAIFromSearch(trimmedQuery)}
-                            className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-left transition cursor-pointer ${subtleSurface}`}
-                          >
-                            <div className="flex items-center gap-2.5 min-w-0">
-                              <Icon name="Sparkles" size={15} fluent={false} className="text-violet-300 shrink-0" />
-                              <span className="text-xs font-medium truncate">
-                                {isJa
-                                  ? `「${trimmedQuery}」を AI に聞く`
-                                  : `Ask AI about "${trimmedQuery}"`}
-                              </span>
-                            </div>
-                            <Icon name="ArrowRight" size={13} fluent={false} className="opacity-55 shrink-0" />
-                          </button>
-                        </div>
-                      </div>
-                    ) : showAllApps ? (
-                      /* ---- CLEAN FLAT ALL APPS LIST ---- */
-                      <div className="space-y-2">
-                        <div className="flex items-center justify-between px-1">
-                          <span className="text-[11px] font-medium opacity-55">
-                            {isJa ? 'すべてのアプリ' : 'All Apps'}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => setShowAllApps(false)}
-                            className="text-[11px] font-medium opacity-70 hover:opacity-100 cursor-pointer"
-                          >
-                            {isJa ? '戻る' : 'Back'}
-                          </button>
-                        </div>
-                        <div className="space-y-0.5">
-                          {allApps.map((app) => (
-                            <button
-                              key={app.uid}
-                              type="button"
-                              onClick={() => launchAppEntry(app)}
-                              className={`w-full flex items-center gap-3 px-2.5 py-2 rounded-xl text-left transition cursor-pointer ${
-                                isLight ? 'hover:bg-slate-900/8' : 'hover:bg-white/12'
-                              }`}
-                            >
-                              <Icon name={app.icon} size={22} />
-                              <span className="text-xs font-medium truncate">{app.label}</span>
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    ) : (
-                      /* ---- CLEAN FLAT PINNED GRID + FILE CANDIDATES ---- */
-                      <>
-                        <div className="space-y-2">
-                          <div className="flex items-center justify-between px-1">
-                            <span className="text-[11px] font-medium opacity-55">
-                              {isJa ? 'アプリ' : 'Apps'}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => setShowAllApps(true)}
-                              className="text-[11px] font-medium opacity-65 hover:opacity-100 cursor-pointer"
-                            >
-                              {isJa ? 'すべて ›' : 'All ›'}
-                            </button>
-                          </div>
-
-                          <div className="grid grid-cols-4 gap-1">
-                            {pinnedApps.map((app) => (
+                          <div className="grid grid-cols-2 gap-1.5">
+                            {matchedApps.map((app) => (
                               <button
                                 key={app.uid}
                                 type="button"
                                 onClick={() => launchAppEntry(app)}
-                                className={`flex flex-col items-center justify-center gap-1.5 py-2.5 px-1.5 rounded-2xl transition cursor-pointer ${
-                                  isLight ? 'hover:bg-slate-900/8' : 'hover:bg-white/12'
-                                }`}
+                                className={`flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition cursor-pointer ${cardTileBg}`}
                               >
-                                <Icon name={app.icon} size={28} />
-                                <span className="text-[11px] font-medium truncate w-full text-center">
-                                  {app.label}
+                                <Icon name={app.icon} size={22} />
+                                <span className="text-xs font-semibold truncate">{app.label}</span>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {matchedFiles.length > 0 && (
+                        <div className="space-y-1.5">
+                          <div className={`text-[11px] font-semibold px-1 ${labelMuted}`}>
+                            {isJa ? 'ファイル候補' : 'Files'}
+                          </div>
+                          <div className="space-y-1">
+                            {matchedFiles.map((file) => (
+                              <button
+                                key={file.path.join('/')}
+                                type="button"
+                                onClick={() => openFileCandidate(file)}
+                                className={`w-full flex items-center justify-between gap-3 px-3 py-2 rounded-xl text-left transition cursor-pointer ${cardTileBg}`}
+                              >
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  <Icon
+                                    name="FileText"
+                                    size={14}
+                                    fluent={false}
+                                    className="opacity-80 shrink-0"
+                                  />
+                                  <span className="text-xs font-medium truncate">{file.name}</span>
+                                </div>
+                                <span className={`text-[10px] truncate max-w-[110px] ${subTextMuted}`}>
+                                  {file.path.slice(0, -1).join('/') || '/'}
                                 </span>
                               </button>
                             ))}
                           </div>
                         </div>
+                      )}
 
-                        {matchedFiles.length > 0 && (
-                          <div className={`pt-3 border-t space-y-1.5 ${subtleDivider}`}>
-                            <div className="text-[11px] font-medium opacity-55 px-1">
-                              {isJa ? 'ファイル候補' : 'Files'}
-                            </div>
-                            <div className="space-y-0.5">
-                              {matchedFiles.map((file) => (
-                                <button
-                                  key={file.path.join('/')}
-                                  type="button"
-                                  onClick={() => openFileCandidate(file)}
-                                  className={`w-full flex items-center justify-between gap-3 px-2.5 py-2 rounded-xl text-left transition cursor-pointer ${
-                                    isLight ? 'hover:bg-slate-900/8' : 'hover:bg-white/12'
-                                  }`}
-                                >
-                                  <div className="flex items-center gap-2.5 min-w-0">
-                                    <Icon name="FileText" size={14} fluent={false} className="opacity-70 shrink-0" />
-                                    <span className="text-xs font-medium truncate">{file.name}</span>
-                                  </div>
-                                  <span className="text-[10px] opacity-50 truncate max-w-[110px]">
-                                    {file.path.slice(0, -1).join('/') || '/'}
-                                  </span>
-                                </button>
-                              ))}
-                            </div>
+                      {/* Integrated Browser Web Search & Side-by-Side AI Send */}
+                      <div className={`pt-2.5 border-t space-y-1.5 ${subtleDivider}`}>
+                        <button
+                          type="button"
+                          onClick={() => launchBrowserSearch(trimmedQuery)}
+                          className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-left transition cursor-pointer ${cardTileBg}`}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <Icon name="Globe" size={15} fluent={false} className="text-sky-400 shrink-0" />
+                            <span className="text-xs font-medium truncate">
+                              {browserDest?.isDirectUrl
+                                ? isJa
+                                  ? `「${trimmedQuery}」をブラウザで開く`
+                                  : `Open "${trimmedQuery}" in Browser`
+                                : isJa
+                                ? `「${trimmedQuery}」をブラウザで検索`
+                                : `Search "${trimmedQuery}" in Browser`}
+                            </span>
                           </div>
-                        )}
-                      </>
-                    )}
-                  </div>
-                </>
-              ) : (
-                /* ================= TAB 2: INTEGRATED SIMPLE AI CHAT ================= */
-                <div className="flex flex-col flex-1 min-h-[300px] max-h-[360px] gap-3">
-                  <div className="flex-1 overflow-y-auto no-scrollbar space-y-2.5 pr-0.5">
-                    {messages.length === 0 ? (
-                      <div className="h-full flex flex-col justify-center items-center text-center gap-3 py-6">
-                        <div className="text-xs font-medium opacity-75">
-                          {isJa
-                            ? '質問や OS 操作をそのまま入力できます'
-                            : 'Ask anything or run OS commands'}
+                          <Icon name="ArrowUpRight" size={13} fluent={false} className="opacity-70 shrink-0" />
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const prompt = trimmedQuery;
+                            setQuery('');
+                            void sendToAIChat(prompt);
+                          }}
+                          className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-left transition cursor-pointer ${cardTileBg}`}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <Icon name="Sparkles" size={15} fluent={false} className="text-violet-300 shrink-0" />
+                            <span className="text-xs font-medium truncate">
+                              {isJa
+                                ? `「${trimmedQuery}」を右の AI に聞く`
+                                : `Ask AI about "${trimmedQuery}"`}
+                            </span>
+                          </div>
+                          <Icon name="ArrowRight" size={13} fluent={false} className="opacity-70 shrink-0" />
+                        </button>
+                      </div>
+                    </div>
+                  ) : showAllApps ? (
+                    /* ---- CLEAN FLAT ALL APPS LIST ---- */
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between px-1">
+                        <span className={`text-[11px] font-semibold ${labelMuted}`}>
+                          {isJa ? 'すべてのアプリ' : 'All Apps'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setShowAllApps(false)}
+                          className="liquid-glass-menu-btn px-2.5 py-1 text-[11px]"
+                        >
+                          {isJa ? '戻る' : 'Back'}
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {allApps.map((app) => (
+                          <button
+                            key={app.uid}
+                            type="button"
+                            onClick={() => launchAppEntry(app)}
+                            className={`flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition cursor-pointer ${cardTileBg}`}
+                          >
+                            <Icon name={app.icon} size={22} />
+                            <span className="text-xs font-medium truncate">{app.label}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ) : (
+                    /* ---- CLEAN FLAT PINNED GRID + FILE CANDIDATES ---- */
+                    <>
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between px-1">
+                          <span className={`text-[11px] font-semibold ${labelMuted}`}>
+                            {isJa ? 'アプリ' : 'Apps'}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setShowAllApps(true)}
+                            className={`text-[11px] font-semibold px-2 py-0.5 rounded-lg transition cursor-pointer ${cardTileBg}`}
+                          >
+                            {isJa ? 'すべて ›' : 'All ›'}
+                          </button>
                         </div>
-                        <div className="flex flex-wrap justify-center gap-1.5">
-                          {(isJa
-                            ? ['ブラウザを開いて', 'ライトモードにして', '音量を50にして']
-                            : ['Open Browser', 'Switch to light mode', 'Set volume to 50']
-                          ).map((preset) => (
+
+                        <div className="grid grid-cols-4 gap-1.5">
+                          {pinnedApps.map((app) => (
                             <button
-                              key={preset}
+                              key={app.uid}
                               type="button"
-                              onClick={() => void sendToAIChat(preset)}
-                              className="liquid-glass-menu-btn px-3 py-1.5 text-[11px]"
+                              onClick={() => launchAppEntry(app)}
+                              className={`flex flex-col items-center justify-center gap-1.5 py-2.5 px-1.5 rounded-2xl transition cursor-pointer ${cardTileBg}`}
                             >
-                              {preset}
+                              <Icon name={app.icon} size={28} />
+                              <span className="text-[11px] font-semibold truncate w-full text-center">
+                                {app.label}
+                              </span>
                             </button>
                           ))}
                         </div>
                       </div>
-                    ) : (
-                      messages.map((m) => (
-                        <div
-                          key={m.id}
-                          className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}
-                        >
-                          <div
-                            className={`max-w-[85%] rounded-2xl px-3.5 py-2 text-xs leading-relaxed whitespace-pre-wrap ${
-                              m.role === 'user'
-                                ? isLight
-                                  ? 'bg-slate-900/15 font-medium'
-                                  : 'bg-white/20 font-medium'
-                                : isLight
-                                ? 'bg-white/55'
-                                : 'bg-white/[0.08]'
-                            }`}
-                          >
-                            {m.text}
+
+                      {matchedFiles.length > 0 && (
+                        <div className={`pt-3 border-t space-y-1.5 ${subtleDivider}`}>
+                          <div className={`text-[11px] font-semibold px-1 ${labelMuted}`}>
+                            {isJa ? 'ファイル候補' : 'Files'}
+                          </div>
+                          <div className="grid grid-cols-1 gap-1">
+                            {matchedFiles.map((file) => (
+                              <button
+                                key={file.path.join('/')}
+                                type="button"
+                                onClick={() => openFileCandidate(file)}
+                                className={`w-full flex items-center justify-between gap-3 px-3 py-2 rounded-xl text-left transition cursor-pointer ${cardTileBg}`}
+                              >
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  <Icon
+                                    name="FileText"
+                                    size={14}
+                                    fluent={false}
+                                    className="opacity-80 shrink-0"
+                                  />
+                                  <span className="text-xs font-medium truncate">{file.name}</span>
+                                </div>
+                                <span className={`text-[10px] truncate max-w-[110px] ${subTextMuted}`}>
+                                  {file.path.slice(0, -1).join('/') || '/'}
+                                </span>
+                              </button>
+                            ))}
                           </div>
                         </div>
-                      ))
-                    )}
+                      )}
+                    </>
+                  )}
+                </div>
 
-                    {chatLoading && (
-                      <div className="flex justify-start">
-                        <div className="rounded-2xl px-3.5 py-2 text-xs opacity-65 bg-white/[0.08]">
-                          {isJa ? '考え中...' : 'Thinking...'}
-                        </div>
+                {/* Minimal Flat Footer */}
+                <div className={`pt-2.5 border-t flex items-center justify-between gap-2 ${subtleDivider}`}>
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div
+                      className={`w-8 h-8 rounded-full border border-sky-400/70 flex items-center justify-center shrink-0 ${
+                        isLight ? 'bg-white/80' : 'bg-slate-900/70'
+                      }`}
+                    >
+                      <Icon name="User" size={14} fluent={false} className="text-sky-400" />
+                    </div>
+                    <div className="min-w-0 leading-tight">
+                      <div className="text-xs font-semibold truncate">
+                        {user?.username || 'Glassium User'}
                       </div>
-                    )}
-                    <div ref={chatEndRef} />
+                      <div className={`text-[10px] truncate ${subTextMuted}`}>GlassiumOS 6</div>
+                    </div>
                   </div>
 
-                  {/* Clean Flat Chat Input */}
-                  <div className="flex items-center gap-2">
-                    <input
-                      ref={chatInputRef}
-                      type="text"
-                      value={chatInput}
-                      onChange={(e) => setChatInput(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' && !e.shiftKey) {
-                          e.preventDefault();
-                          void sendToAIChat(chatInput);
-                        }
-                      }}
-                      placeholder={isJa ? 'AI にメッセージ...' : 'Message AI...'}
-                      className={`flex-1 h-9 px-3.5 rounded-xl border text-xs outline-none ${inputBg}`}
-                    />
+                  <div className="flex items-center gap-1.5 shrink-0">
                     <button
                       type="button"
-                      disabled={chatLoading || !chatInput.trim()}
-                      onClick={() => void sendToAIChat(chatInput)}
-                      className="liquid-glass-menu-btn h-9 px-3.5 text-xs disabled:opacity-40 whitespace-nowrap"
+                      onClick={() => {
+                        openApp('settings');
+                        onClose();
+                      }}
+                      title={isJa ? '設定' : 'Settings'}
+                      className={`h-8 px-2.5 rounded-xl flex items-center gap-1.5 text-xs font-semibold transition cursor-pointer ${cardTileBg}`}
                     >
-                      {isJa ? '送信' : 'Send'}
+                      <Icon name="Settings" size={14} fluent={false} />
+                      <span>{isJa ? '設定' : 'Settings'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        lockSystem();
+                      }}
+                      title={isJa ? 'ロック' : 'Lock'}
+                      className={`w-8 h-8 rounded-xl flex items-center justify-center transition cursor-pointer ${cardTileBg}`}
+                    >
+                      <Icon name="Lock" size={14} fluent={false} />
                     </button>
                   </div>
                 </div>
-              )}
+              </div>
 
-              {/* Minimal Flat Footer */}
-              <div className={`pt-3 border-t flex items-center justify-between gap-2 ${subtleDivider}`}>
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-8 h-8 rounded-full bg-white/10 border border-sky-400/70 flex items-center justify-center shrink-0">
-                    <Icon name="User" size={14} fluent={false} className="text-sky-400" />
-                  </div>
-                  <div className="min-w-0 leading-tight">
-                    <div className="text-xs font-semibold truncate">
-                      {user?.username || 'Glassium User'}
+              {/* ================= RIGHT COLUMN: SIDE-BY-SIDE AI CHAT (ALWAYS VISIBLE) ================= */}
+              <div
+                className={`flex-[0.95] min-w-0 flex flex-col p-4 gap-3 border-t sm:border-t-0 sm:border-l ${subtleDivider} ${
+                  isLight ? 'bg-slate-200/35' : 'bg-slate-950/32'
+                }`}
+              >
+                {/* AI Chat Header */}
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <div
+                      className={`w-7 h-7 rounded-xl flex items-center justify-center shrink-0 ${
+                        isLight ? 'bg-white/75 text-sky-600' : 'bg-slate-800/80 text-sky-300'
+                      }`}
+                    >
+                      <Icon name="Sparkles" size={14} fluent={false} />
                     </div>
-                    <div className="text-[10px] opacity-60 truncate">GlassiumOS 6</div>
+                    <div className="min-w-0 leading-tight">
+                      <div className="text-xs font-bold truncate">
+                        {isJa ? 'AI チャット' : 'AI Chat'}
+                      </div>
+                      <div className={`text-[10px] truncate ${subTextMuted}`}>
+                        {isJa ? '質問・OS操作を直接実行' : 'Ask & control OS'}
+                      </div>
+                    </div>
                   </div>
+                  {messages.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setMessages([])}
+                      className={`px-2 py-1 rounded-lg text-[10px] font-semibold transition cursor-pointer ${cardTileBg}`}
+                    >
+                      {isJa ? '消去' : 'Clear'}
+                    </button>
+                  )}
                 </div>
 
-                <div className="flex items-center gap-1 shrink-0">
+                {/* Chat Messages Feed */}
+                <div className="flex-1 min-h-[210px] max-h-[380px] overflow-y-auto no-scrollbar space-y-2 pr-0.5">
+                  {messages.length === 0 ? (
+                    <div className="h-full flex flex-col justify-center items-center text-center gap-3 py-4 px-2">
+                      <div
+                        className={`rounded-2xl px-3.5 py-2.5 text-xs font-medium leading-relaxed ${
+                          isLight ? 'bg-white/70 text-slate-800' : 'bg-slate-900/60 text-slate-100'
+                        }`}
+                      >
+                        {isJa
+                          ? '調べものや OS の操作を話しかけるだけで実行できます。'
+                          : 'Ask a question or type an OS command right here.'}
+                      </div>
+                      <div className="flex flex-wrap justify-center gap-1.5">
+                        {(isJa
+                          ? ['設定を開いて', 'ブラウザを開いて', 'ライトモードにして', '音量を50にして']
+                          : ['Open Settings', 'Open Browser', 'Light mode', 'Volume 50']
+                        ).map((preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() => void sendToAIChat(preset)}
+                            className="liquid-glass-menu-btn px-2.5 py-1.5 text-[11px]"
+                          >
+                            {preset}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ) : (
+                    messages.map((m) => (
+                      <div
+                        key={m.id}
+                        className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}
+                      >
+                        <div
+                          className={`max-w-[88%] rounded-2xl px-3 py-2 text-xs leading-relaxed whitespace-pre-wrap ${
+                            m.role === 'user'
+                              ? isLight
+                                ? 'bg-slate-800 text-white font-medium'
+                                : 'bg-sky-500/30 border border-sky-300/30 text-white font-medium'
+                              : isLight
+                              ? 'bg-white/82 border border-slate-900/10 text-slate-900'
+                              : 'bg-slate-900/72 border border-white/12 text-slate-100'
+                          }`}
+                        >
+                          {m.text}
+                        </div>
+                      </div>
+                    ))
+                  )}
+
+                  {chatLoading && (
+                    <div className="flex justify-start">
+                      <div
+                        className={`rounded-2xl px-3 py-2 text-xs ${
+                          isLight ? 'bg-white/75 text-slate-700' : 'bg-slate-900/70 text-slate-200'
+                        }`}
+                      >
+                        {isJa ? '考え中...' : 'Thinking...'}
+                      </div>
+                    </div>
+                  )}
+                  <div ref={chatEndRef} />
+                </div>
+
+                {/* Chat Input */}
+                <div className="flex items-center gap-1.5 pt-1">
+                  <input
+                    type="text"
+                    value={chatInput}
+                    onChange={(e) => setChatInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.shiftKey) {
+                        e.preventDefault();
+                        void sendToAIChat(chatInput);
+                      }
+                    }}
+                    placeholder={isJa ? 'AI にメッセージ...' : 'Message AI...'}
+                    className={`flex-1 h-9 px-3 rounded-xl border text-xs font-medium outline-none min-w-0 ${inputBg}`}
+                  />
                   <button
                     type="button"
-                    onClick={() => {
-                      openApp('settings');
-                      onClose();
-                    }}
-                    title={isJa ? '設定' : 'Settings'}
-                    className={`w-8 h-8 rounded-xl flex items-center justify-center transition cursor-pointer ${
-                      isLight ? 'hover:bg-slate-900/10' : 'hover:bg-white/14'
-                    }`}
+                    disabled={chatLoading || !chatInput.trim()}
+                    onClick={() => void sendToAIChat(chatInput)}
+                    className="liquid-glass-menu-btn h-9 px-3 text-xs disabled:opacity-40 whitespace-nowrap"
                   >
-                    <Icon name="Settings" size={15} fluent={false} />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onClose();
-                      lockSystem();
-                    }}
-                    title={isJa ? 'ロック' : 'Lock'}
-                    className={`w-8 h-8 rounded-xl flex items-center justify-center transition cursor-pointer ${
-                      isLight ? 'hover:bg-slate-900/10' : 'hover:bg-white/14'
-                    }`}
-                  >
-                    <Icon name="Lock" size={15} fluent={false} />
+                    {isJa ? '送信' : 'Send'}
                   </button>
                 </div>
               </div>

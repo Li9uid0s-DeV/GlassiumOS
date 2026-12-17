@@ -1,9 +1,25 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { motion } from 'framer-motion';
-import { ClipboardCopy, Check } from 'lucide-react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
+import {
+  ClipboardCopy,
+  Check,
+  ClipboardPaste,
+  Pin,
+  Trash2,
+  ExternalLink,
+  Cloud,
+  CloudOff,
+  Search,
+  Send,
+} from 'lucide-react';
 import { Icon } from './Icon';
 import { soundService } from './soundService';
 import { useOS } from './OSContext';
+import {
+  NEXTGEN_BAR_EVENT,
+  TaskbarEdgePosition,
+  loadNextGenTaskbarConfig,
+} from './NextGenTaskbar';
 import {
   db,
   auth,
@@ -20,24 +36,81 @@ interface ClipItem {
   id: string;
   text: string;
   timestamp: number;
+  pinned?: boolean;
 }
 
-export const LiveClipTrayModal: React.FC<{ isOpen: boolean; onClose: () => void }> = ({ isOpen, onClose }) => {
-  const { openApp, triggerDynamicIsland, addNotification, language } = useOS();
+const LOCAL_CLIPS_KEY = 'glassium_liveclip_local_v2';
+
+function loadLocalClips(): ClipItem[] {
+  try {
+    const raw = localStorage.getItem(LOCAL_CLIPS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as ClipItem[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveLocalClips(list: ClipItem[]): void {
+  try {
+    localStorage.setItem(LOCAL_CLIPS_KEY, JSON.stringify(list.slice(0, 25)));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function formatClipTime(ts: number, isJa: boolean): string {
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 60) return isJa ? 'たった今' : 'Just now';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return isJa ? `${diffMin}分前` : `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return isJa ? `${diffHr}時間前` : `${diffHr}h ago`;
+  return new Date(ts).toLocaleDateString(isJa ? 'ja-JP' : 'en-US', {
+    month: 'short',
+    day: 'numeric',
+  });
+}
+
+export const LiveClipTrayModal: React.FC<{
+  isOpen: boolean;
+  onClose: () => void;
+  edge?: TaskbarEdgePosition;
+}> = ({ isOpen, onClose, edge }) => {
+  const { openApp, triggerDynamicIsland, addNotification, language, theme } = useOS();
   const isJa = language === 'ja';
+  const isLight = theme === 'light';
+
+  const [barEdge, setBarEdge] = useState<TaskbarEdgePosition>(
+    () => edge ?? loadNextGenTaskbarConfig().position
+  );
   const [authUid, setAuthUid] = useState<string | null>(() => auth.currentUser?.uid || null);
-  const [clips, setClips] = useState<ClipItem[]>([]);
+  const [clips, setClips] = useState<ClipItem[]>(() => loadLocalClips());
   const [inputText, setInputText] = useState('');
+  const [filterText, setFilterText] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const lastSeenTopIdRef = useRef<string | null>(null);
   const initializedRef = useRef(false);
+
+  useEffect(() => {
+    if (edge) setBarEdge(edge);
+  }, [edge]);
+
+  useEffect(() => {
+    const onBarChange = () => setBarEdge(loadNextGenTaskbarConfig().position);
+    window.addEventListener(NEXTGEN_BAR_EVENT, onBarChange);
+    return () => window.removeEventListener(NEXTGEN_BAR_EVENT, onBarChange);
+  }, []);
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (u) => {
       initializedRef.current = false;
       lastSeenTopIdRef.current = null;
       setAuthUid(u?.uid || null);
-      if (!u) setClips([]);
+      if (!u) {
+        setClips(loadLocalClips());
+      }
     });
     return () => unsub();
   }, []);
@@ -55,6 +128,7 @@ export const LiveClipTrayModal: React.FC<{ isOpen: boolean; onClose: () => void 
         if (!Array.isArray(data.clips)) return;
         const list = data.clips as ClipItem[];
         setClips(list);
+        saveLocalClips(list);
 
         const top = list[0];
         if (!initializedRef.current) {
@@ -65,7 +139,11 @@ export const LiveClipTrayModal: React.FC<{ isOpen: boolean; onClose: () => void 
         if (top && top.id !== lastSeenTopIdRef.current) {
           lastSeenTopIdRef.current = top.id;
           soundService.playNotify();
-          triggerDynamicIsland(isJa ? 'LiveClip 受信' : 'LiveClip Received', top.text.slice(0, 48), 'Layers');
+          triggerDynamicIsland(
+            isJa ? 'LiveClip 受信' : 'LiveClip Received',
+            top.text.slice(0, 48),
+            'Layers'
+          );
           addNotification({
             title: isJa ? 'LiveClip 同期受信' : 'LiveClip Synced',
             message: top.text.slice(0, 100),
@@ -81,23 +159,11 @@ export const LiveClipTrayModal: React.FC<{ isOpen: boolean; onClose: () => void 
     return () => unsubscribe();
   }, [addNotification, authUid, isJa, triggerDynamicIsland]);
 
-  const handleAddClip = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!inputText.trim() || !auth.currentUser) return;
-    const text = inputText.trim();
-    setInputText('');
-    soundService.playClick();
-
-    const newClip: ClipItem = {
-      id: 'clip-' + Date.now(),
-      text,
-      timestamp: Date.now(),
-    };
-
-    lastSeenTopIdRef.current = newClip.id;
-    const updated = [newClip, ...clips].slice(0, 15);
+  const persistClips = async (updated: ClipItem[]) => {
     setClips(updated);
+    saveLocalClips(updated);
 
+    if (!auth.currentUser) return;
     const uid = auth.currentUser.uid;
     const path = `users/${uid}/data/liveclip`;
     try {
@@ -108,131 +174,372 @@ export const LiveClipTrayModal: React.FC<{ isOpen: boolean; onClose: () => void 
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, path);
     }
+  };
+
+  const addClipText = async (rawText: string) => {
+    const text = rawText.trim();
+    if (!text) return;
+    soundService.playClick();
+
+    const newClip: ClipItem = {
+      id: 'clip-' + Date.now(),
+      text,
+      timestamp: Date.now(),
+      pinned: false,
+    };
+
+    lastSeenTopIdRef.current = newClip.id;
+    const deduped = clips.filter((c) => c.text !== text);
+    const updated = [newClip, ...deduped].slice(0, 20);
+    await persistClips(updated);
+
     triggerDynamicIsland(
-      isJa ? 'LiveClip 同期完了' : 'LiveClip Synced',
-      isJa ? 'マルチデバイスクリップボード' : 'Multi-device clipboard',
-      'Layers'
+      authUid ? (isJa ? 'LiveClip 同期完了' : 'LiveClip Synced') : isJa ? 'クリップを保存' : 'Clip Saved',
+      text.slice(0, 42),
+      'Layers',
+      2200
     );
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!inputText.trim()) return;
+    const txt = inputText;
+    setInputText('');
+    await addClipText(txt);
+  };
+
+  const handlePasteFromClipboard = async () => {
+    try {
+      const txt = await navigator.clipboard.readText();
+      if (txt.trim()) {
+        await addClipText(txt);
+      }
+    } catch {
+      // Clipboard read permission denied in iframe — focus input smoothly
+    }
   };
 
   const handleCopy = (item: ClipItem) => {
     void navigator.clipboard.writeText(item.text);
     setCopiedId(item.id);
     soundService.playNotify();
-    setTimeout(() => setCopiedId(null), 2000);
+    setTimeout(() => setCopiedId((prev) => (prev === item.id ? null : prev)), 1800);
   };
 
-  const isUrl = (txt: string) => /^https?:\/\//i.test(txt);
+  const handleTogglePin = async (id: string) => {
+    const updated = clips.map((c) => (c.id === id ? { ...c, pinned: !c.pinned } : c));
+    await persistClips(updated);
+  };
+
+  const handleDelete = async (id: string) => {
+    const updated = clips.filter((c) => c.id !== id);
+    await persistClips(updated);
+  };
+
+  const isUrl = (txt: string) => /^https?:\/\//i.test(txt.trim());
 
   const handleOpenUrl = (url: string) => {
-    openApp('browser', { payload: { url } });
+    openApp('browser', { payload: { url: url.trim() } });
     onClose();
   };
 
-  if (!isOpen) return null;
+  const sortedVisibleClips = useMemo(() => {
+    const q = filterText.trim().toLowerCase();
+    const filtered = q ? clips.filter((c) => c.text.toLowerCase().includes(q)) : clips;
+    return [...filtered].sort((a, b) => {
+      if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
+      return b.timestamp - a.timestamp;
+    });
+  }, [clips, filterText]);
+
+  const isSideDock = barEdge === 'left' || barEdge === 'right';
+
+  // Edge-adaptive container geometry & animation
+  const layoutPreset = useMemo(() => {
+    if (barEdge === 'left') {
+      return {
+        className: 'fixed left-[80px] top-4 bottom-4 w-[min(86vw,340px)] flex flex-col',
+        initial: { opacity: 0, x: -20, scale: 0.97 },
+        animate: { opacity: 1, x: 0, scale: 1 },
+        exit: { opacity: 0, x: -20, scale: 0.97 },
+      };
+    }
+    if (barEdge === 'right') {
+      return {
+        className: 'fixed right-[80px] top-4 bottom-4 w-[min(86vw,340px)] flex flex-col',
+        initial: { opacity: 0, x: 20, scale: 0.97 },
+        animate: { opacity: 1, x: 0, scale: 1 },
+        exit: { opacity: 0, x: 20, scale: 0.97 },
+      };
+    }
+    if (barEdge === 'top') {
+      return {
+        className: 'fixed top-[76px] right-4 w-[min(94vw,430px)] max-h-[min(520px,calc(100vh-100px))] flex flex-col',
+        initial: { opacity: 0, y: -14, scale: 0.96 },
+        animate: { opacity: 1, y: 0, scale: 1 },
+        exit: { opacity: 0, y: -14, scale: 0.96 },
+      };
+    }
+    return {
+      className: 'fixed bottom-[76px] right-4 w-[min(94vw,430px)] max-h-[min(520px,calc(100vh-100px))] flex flex-col',
+      initial: { opacity: 0, y: 14, scale: 0.96 },
+      animate: { opacity: 1, y: 0, scale: 1 },
+      exit: { opacity: 0, y: 14, scale: 0.96 },
+    };
+  }, [barEdge]);
+
+  const surfaceCls = isLight
+    ? 'bg-white/75 border border-slate-900/12 text-slate-900'
+    : 'bg-slate-900/62 border border-white/14 text-slate-100';
+  const subtleText = isLight ? 'text-slate-600' : 'text-slate-300/80';
+  const dividerCls = isLight ? 'border-slate-900/12' : 'border-white/14';
 
   return (
-    <motion.div
-      initial={{ opacity: 0, scale: 0.94, y: 10 }}
-      animate={{ opacity: 1, scale: 1, y: 0 }}
-      exit={{ opacity: 0, scale: 0.94, y: 10 }}
-      className="liquid-glass-menu fixed bottom-16 right-4 z-[5400] w-88 max-w-[92vw] p-5 text-white select-none"
-    >
-      <div className="flex items-center justify-between pb-3 border-b border-white/10 mb-4">
-        <div className="flex items-center gap-2">
-          <div className="w-7 h-7 rounded-xl bg-cyan-500/20 text-cyan-300 flex items-center justify-center">
-            <ClipboardCopy size={14} />
-          </div>
-          <span className="font-bold text-xs">
-            {isJa ? 'LiveClip マルチデバイス同期' : 'LiveClip Cross-Device Sync'}
-          </span>
-        </div>
-        <button type="button" onClick={onClose} className="p-1 rounded-lg text-white/60 hover:text-white cursor-pointer">
-          <Icon name="X" size={15} />
-        </button>
-      </div>
-
-      {!authUid ? (
-        <div className="text-center py-6 text-xs text-white/65 space-y-3">
-          <div>
-            {isJa
-              ? 'Google またはメールでログインすると複数端末間でクリップボードが自動同期されます。'
-              : 'Sign in with Google or email to sync your clipboard automatically across devices.'}
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              onClose();
-              window.dispatchEvent(new CustomEvent('open-glassium-setup'));
-            }}
-            className="px-4 py-2 rounded-xl bg-cyan-400 text-slate-950 font-bold text-xs cursor-pointer"
+    <AnimatePresence>
+      {isOpen && (
+        <>
+          <div className="fixed inset-0 z-[5350]" onClick={onClose} />
+          <motion.div
+            initial={layoutPreset.initial}
+            animate={layoutPreset.animate}
+            exit={layoutPreset.exit}
+            transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+            className={`liquid-glass-menu ${layoutPreset.className} z-[5400] p-4 gap-3 select-none overflow-hidden ${
+              isLight ? 'text-slate-900' : 'text-slate-100'
+            }`}
           >
-            {isJa ? 'サインインする' : 'Sign In'}
-          </button>
-        </div>
-      ) : (
-        <form onSubmit={handleAddClip} className="mb-4">
-          <div className="flex items-center gap-2 bg-black/40 rounded-2xl px-3 py-2 border border-white/15 focus-within:border-cyan-400">
-            <input
-              type="text"
-              value={inputText}
-              onChange={(e) => setInputText(e.target.value)}
-              placeholder={isJa ? 'テキストやURLを送信して同期...' : 'Send text or URL to sync...'}
-              className="flex-1 bg-transparent text-xs text-white outline-none placeholder:text-white/40"
-            />
-            <button
-              type="submit"
-              disabled={!inputText.trim()}
-              className="p-1.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 disabled:opacity-30 cursor-pointer"
-            >
-              <Icon name="Send" size={13} />
-            </button>
-          </div>
-        </form>
-      )}
-
-      <div className="space-y-2 max-h-64 overflow-y-auto">
-        {clips.length === 0 ? (
-          <div className="text-center py-6 text-xs text-white/40">
-            {isJa ? 'クリップ履歴はありません' : 'No clip history yet'}
-          </div>
-        ) : (
-          clips.map((item) => (
-            <div key={item.id} className="p-3 rounded-2xl bg-white/[0.04] border border-white/10 flex items-center justify-between gap-3 group">
-              <div className="truncate flex-1">
-                <div className="text-xs text-white truncate">{item.text}</div>
-                <div className="text-[9px] text-white/40 font-mono mt-0.5">
-                  {new Date(item.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+            {/* Header */}
+            <div className={`flex items-center justify-between gap-2 pb-2.5 border-b ${dividerCls}`}>
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div
+                  className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
+                    isLight ? 'bg-sky-500/15 text-sky-600' : 'bg-cyan-500/20 text-cyan-300'
+                  }`}
+                >
+                  <ClipboardCopy size={15} />
+                </div>
+                <div className="min-w-0 leading-tight">
+                  <div className="text-xs font-bold truncate">LiveClip</div>
+                  <div className={`text-[10px] flex items-center gap-1 truncate ${subtleText}`}>
+                    {authUid ? (
+                      <>
+                        <Cloud size={10} className="text-emerald-400 shrink-0" />
+                        <span>{isJa ? 'クラウド同期オン' : 'Cloud Sync On'}</span>
+                      </>
+                    ) : (
+                      <>
+                        <CloudOff size={10} className="opacity-70 shrink-0" />
+                        <span>{isJa ? 'ローカル保存モード' : 'Local Clipboard'}</span>
+                      </>
+                    )}
+                  </div>
                 </div>
               </div>
+
               <div className="flex items-center gap-1 shrink-0">
-                {isUrl(item.text) && (
+                {!authUid && (
                   <button
                     type="button"
-                    onClick={() => handleOpenUrl(item.text)}
-                    className="p-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-cyan-300 transition cursor-pointer"
-                    title={isJa ? 'ブラウザで開く' : 'Open in Browser'}
+                    onClick={() => {
+                      onClose();
+                      window.dispatchEvent(new CustomEvent('open-glassium-setup'));
+                    }}
+                    className="liquid-glass-menu-btn h-7 px-2.5 text-[10px] whitespace-nowrap"
                   >
-                    <Icon name="ExternalLink" size={13} />
+                    {isJa ? '同期ログイン' : 'Sign In'}
                   </button>
                 )}
                 <button
                   type="button"
-                  onClick={() => handleCopy(item)}
-                  className="p-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white transition cursor-pointer"
-                  title={isJa ? 'コピー' : 'Copy'}
+                  onClick={onClose}
+                  className={`w-7 h-7 rounded-xl flex items-center justify-center transition cursor-pointer ${
+                    isLight ? 'hover:bg-slate-900/10' : 'hover:bg-white/12'
+                  }`}
+                  aria-label={isJa ? '閉じる' : 'Close'}
                 >
-                  {copiedId === item.id ? (
-                    <Check size={13} className="text-emerald-400" />
-                  ) : (
-                    <ClipboardCopy size={13} />
-                  )}
+                  <Icon name="X" size={14} fluent={false} />
                 </button>
               </div>
             </div>
-          ))
-        )}
-      </div>
-    </motion.div>
+
+            {/* Composer: Quick Add + Clipboard Paste */}
+            <form onSubmit={handleSubmit} className="space-y-2">
+              <div
+                className={`flex items-center gap-1.5 px-2.5 h-10 rounded-2xl border ${
+                  isLight
+                    ? 'bg-white/85 border-slate-900/15 text-slate-900'
+                    : 'bg-slate-950/65 border-white/18 text-white'
+                }`}
+              >
+                <input
+                  type="text"
+                  value={inputText}
+                  onChange={(e) => setInputText(e.target.value)}
+                  placeholder={isJa ? 'テキストや URL をクリップ...' : 'Clip text or URL...'}
+                  className="flex-1 bg-transparent text-xs font-medium outline-none min-w-0 placeholder:opacity-60"
+                />
+                <button
+                  type="button"
+                  onClick={() => void handlePasteFromClipboard()}
+                  title={isJa ? 'クリップボードから貼付' : 'Paste from Clipboard'}
+                  className={`w-7 h-7 rounded-lg flex items-center justify-center transition cursor-pointer shrink-0 ${
+                    isLight ? 'hover:bg-slate-900/10 text-slate-700' : 'hover:bg-white/14 text-slate-200'
+                  }`}
+                >
+                  <ClipboardPaste size={13} />
+                </button>
+                <button
+                  type="submit"
+                  disabled={!inputText.trim()}
+                  title={isJa ? '追加' : 'Add'}
+                  className="w-7 h-7 rounded-lg bg-cyan-400 hover:bg-cyan-300 disabled:opacity-35 text-slate-950 flex items-center justify-center transition cursor-pointer shrink-0"
+                >
+                  <Send size={12} />
+                </button>
+              </div>
+
+              {clips.length > 3 && (
+                <div
+                  className={`flex items-center gap-2 px-3 h-8 rounded-xl border ${
+                    isLight
+                      ? 'bg-white/65 border-slate-900/10 text-slate-800'
+                      : 'bg-slate-900/55 border-white/12 text-slate-100'
+                  }`}
+                >
+                  <Search size={12} className="opacity-65 shrink-0" />
+                  <input
+                    type="text"
+                    value={filterText}
+                    onChange={(e) => setFilterText(e.target.value)}
+                    placeholder={isJa ? '履歴を絞り込み...' : 'Filter clips...'}
+                    className="flex-1 bg-transparent text-[11px] outline-none min-w-0"
+                  />
+                </div>
+              )}
+            </form>
+
+            {/* Clip Cards List (Adapts cleanly between vertical Side Dock rail and compact Horizontal grid/stack) */}
+            <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar pr-0.5">
+              {sortedVisibleClips.length === 0 ? (
+                <div
+                  className={`rounded-2xl p-6 text-center space-y-1.5 ${surfaceCls}`}
+                >
+                  <div className="text-xs font-semibold">
+                    {isJa ? 'クリップ履歴はまだありません' : 'No clips yet'}
+                  </div>
+                  <div className={`text-[11px] ${subtleText}`}>
+                    {isJa
+                      ? 'メモやリンクを入力または貼り付けるとここに保存されます'
+                      : 'Add or paste text and links to keep them handy here'}
+                  </div>
+                </div>
+              ) : (
+                <div className={isSideDock ? 'flex flex-col gap-2' : 'grid grid-cols-1 gap-2'}>
+                  {sortedVisibleClips.map((item) => {
+                    const urlItem = isUrl(item.text);
+                    return (
+                      <div
+                        key={item.id}
+                        className={`rounded-2xl p-3 flex flex-col gap-2 transition ${surfaceCls}`}
+                      >
+                        <div className="text-xs leading-relaxed break-all line-clamp-3 font-medium">
+                          {item.text}
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 pt-1 border-t border-current/10">
+                          <span className={`text-[10px] font-mono ${subtleText}`}>
+                            {formatClipTime(item.timestamp, isJa)}
+                          </span>
+
+                          <div className="flex items-center gap-1">
+                            {urlItem && (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenUrl(item.text)}
+                                className="px-2 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 text-[10px] font-bold flex items-center gap-1 transition cursor-pointer"
+                              >
+                                <ExternalLink size={10} />
+                                <span>{isJa ? '開く' : 'Open'}</span>
+                              </button>
+                            )}
+
+                            <button
+                              type="button"
+                              onClick={() => void handleTogglePin(item.id)}
+                              title={item.pinned ? (isJa ? 'ピン解除' : 'Unpin') : isJa ? '固定' : 'Pin'}
+                              className={`w-6 h-6 rounded-lg flex items-center justify-center transition cursor-pointer ${
+                                item.pinned
+                                  ? 'bg-amber-400/25 text-amber-300'
+                                  : isLight
+                                  ? 'hover:bg-slate-900/10 text-slate-600'
+                                  : 'hover:bg-white/12 text-slate-300'
+                              }`}
+                            >
+                              <Pin size={11} />
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => handleCopy(item)}
+                              className={`px-2 py-1 rounded-lg text-[10px] font-bold flex items-center gap-1 transition cursor-pointer ${
+                                copiedId === item.id
+                                  ? 'bg-emerald-500/25 text-emerald-300'
+                                  : isLight
+                                  ? 'bg-slate-900/10 hover:bg-slate-900/16 text-slate-900'
+                                  : 'bg-white/12 hover:bg-white/20 text-white'
+                              }`}
+                            >
+                              {copiedId === item.id ? (
+                                <>
+                                  <Check size={10} />
+                                  <span>{isJa ? '済' : 'Copied'}</span>
+                                </>
+                              ) : (
+                                <>
+                                  <ClipboardCopy size={10} />
+                                  <span>{isJa ? 'コピー' : 'Copy'}</span>
+                                </>
+                              )}
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => void handleDelete(item.id)}
+                              title={isJa ? '削除' : 'Delete'}
+                              className="w-6 h-6 rounded-lg flex items-center justify-center opacity-65 hover:opacity-100 hover:bg-rose-500/20 hover:text-rose-300 transition cursor-pointer"
+                            >
+                              <Trash2 size={11} />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Compact Footer Status */}
+            <div className={`pt-2 border-t flex items-center justify-between text-[10px] ${dividerCls} ${subtleText}`}>
+              <span>
+                {isJa
+                  ? `${clips.length} 件のクリップ`
+                  : `${clips.length} clip${clips.length === 1 ? '' : 's'}`}
+              </span>
+              <span>
+                {isSideDock
+                  ? isJa
+                    ? 'サイドドック最適化レイアウト'
+                    : 'Side Dock Rail Layout'
+                  : isJa
+                  ? 'ドック連動レイアウト'
+                  : 'Dock Adaptive Layout'}
+              </span>
+            </div>
+          </motion.div>
+        </>
+      )}
+    </AnimatePresence>
   );
 };

@@ -18,7 +18,13 @@ import {
 import { globalAudio } from './globalAudioManager';
 import { Glassium6BetaConfig, loadGlassium6BetaConfig } from './glasispectMaterialEngine';
 import { Glassium6TaskbarRenderer } from './Glassium6BetaOverlay';
-import { NextGenTaskbar } from './NextGenTaskbar';
+import {
+  NextGenTaskbar,
+  NEXTGEN_BAR_EVENT,
+  TaskbarEdgePosition,
+  loadNextGenTaskbarConfig,
+  saveNextGenTaskbarConfig,
+} from './NextGenTaskbar';
 import { LiveClipTrayModal } from './LiveClipTrayModal';
 import { loadStealthCloakConfig, launchStealthAboutBlank } from './stealthLaunch';
 
@@ -121,8 +127,43 @@ export function Taskbar(_props?: TaskbarProps) {
   const isJa = language === 'ja';
 
   const currentDesktopWindows = windows.filter(
-    (w) => !w.desktopId || w.desktopId === activeDesktopId
+    (w) => !w.closed && (!w.desktopId || w.desktopId === activeDesktopId)
   );
+
+  const [activeBarEdge, setActiveBarEdge] = useState<TaskbarEdgePosition>(
+    () => loadNextGenTaskbarConfig().position
+  );
+  useEffect(() => {
+    const onBarChange = () => setActiveBarEdge(loadNextGenTaskbarConfig().position);
+    window.addEventListener(NEXTGEN_BAR_EVENT, onBarChange);
+    return () => window.removeEventListener(NEXTGEN_BAR_EVENT, onBarChange);
+  }, []);
+
+  const handleLegacyCtrlDragToSideDock = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!e.ctrlKey || e.button !== 0) return;
+    e.preventDefault();
+    const onUp = (ev: PointerEvent) => {
+      window.removeEventListener('pointerup', onUp);
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const targetEdge: TaskbarEdgePosition =
+        ev.clientX < vw * 0.25
+          ? 'left'
+          : ev.clientX > vw * 0.75
+          ? 'right'
+          : ev.clientY < vh * 0.3
+          ? 'top'
+          : 'bottom';
+      const current = loadNextGenTaskbarConfig();
+      saveNextGenTaskbarConfig({
+        ...current,
+        position: targetEdge,
+        floating: targetEdge === 'left' || targetEdge === 'right' ? true : current.floating,
+      });
+      setShellMode('windows');
+    };
+    window.addEventListener('pointerup', onUp);
+  };
 
   const [trayOpen, setTrayOpen] = useState(false);
   const [liveClipOpen, setLiveClipOpen] = useState(false);
@@ -714,7 +755,9 @@ export function Taskbar(_props?: TaskbarProps) {
                 : 'bg-slate-900/38 text-white'
             }`}
             style={{ position: 'fixed', bottom: 0, left: 0, right: 0, width: '100vw', borderRadius: 0 }}
+            onPointerDown={handleLegacyCtrlDragToSideDock}
             onMouseEnter={() => setIsTaskbarHovered(true)}
+            title={isJa ? 'Ctrl を押しながらドラッグしてサイドドックへ切り替え' : 'Hold Ctrl + Drag to switch to Side Dock'}
           >
           {/* Left: Start Button + Flat App Search Bar + Task View */}
           <div className="flex items-center gap-2 min-w-0" ref={searchContainerRef}>
@@ -1307,7 +1350,15 @@ export function Taskbar(_props?: TaskbarProps) {
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 14, scale: 0.96 }}
               transition={{ type: 'spring', stiffness: 420, damping: 30 }}
-              className={`liquid-glass-menu fixed bottom-14 right-3 z-[5200] w-[360px] sm:w-[390px] max-w-[calc(100vw-24px)] p-4 space-y-3.5 select-none ${
+              className={`liquid-glass-menu fixed z-[5200] p-4 space-y-3.5 select-none overflow-y-auto no-scrollbar ${
+                activeBarEdge === 'left'
+                  ? 'left-[80px] top-4 bottom-4 w-[min(88vw,348px)]'
+                  : activeBarEdge === 'right'
+                  ? 'right-[80px] top-4 bottom-4 w-[min(88vw,348px)]'
+                  : activeBarEdge === 'top'
+                  ? 'top-[76px] right-3 w-[360px] sm:w-[390px] max-w-[calc(100vw-24px)] max-h-[calc(100vh-96px)]'
+                  : 'bottom-[76px] right-3 w-[360px] sm:w-[390px] max-w-[calc(100vw-24px)] max-h-[calc(100vh-96px)]'
+              } ${
                 isLight ? 'text-slate-900' : 'text-white'
               }`}
             >
@@ -1715,7 +1766,15 @@ export function Taskbar(_props?: TaskbarProps) {
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 16, scale: 0.95 }}
               transition={{ type: 'spring', damping: 25, stiffness: 300 }}
-              className={`liquid-glass-menu fixed right-3 bottom-14 z-[5300] w-80 p-4 select-none flex flex-col gap-3 ${
+              className={`liquid-glass-menu fixed z-[5300] w-80 p-4 select-none flex flex-col gap-3 ${
+                activeBarEdge === 'left'
+                  ? 'left-[80px] bottom-4'
+                  : activeBarEdge === 'right'
+                  ? 'right-[80px] bottom-4'
+                  : activeBarEdge === 'top'
+                  ? 'right-3 top-[76px]'
+                  : 'right-3 bottom-[76px]'
+              } ${
                 isLight ? 'text-slate-900' : 'text-white'
               }`}
             >
@@ -1766,8 +1825,12 @@ export function Taskbar(_props?: TaskbarProps) {
         )}
       </AnimatePresence>
 
-      {/* LiveClip Multi-Device Realtime Clipboard Popup (also keeps background listener active) */}
-      <LiveClipTrayModal isOpen={liveClipOpen} onClose={() => setLiveClipOpen(false)} />
+      {/* LiveClip Multi-Device Realtime Clipboard Popup (edge-adaptive shape & layout) */}
+      <LiveClipTrayModal
+        isOpen={liveClipOpen}
+        onClose={() => setLiveClipOpen(false)}
+        edge={activeBarEdge}
+      />
     </>
   );
 }

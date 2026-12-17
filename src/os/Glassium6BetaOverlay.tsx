@@ -8,6 +8,7 @@ import {
   GLASISPECT_MATERIALS,
   Glassium6BetaConfig,
   loadGlassium6BetaConfig,
+  saveGlassium6BetaConfig,
   materialAcousticSynth,
   buildGlasispectSurfaceStyle,
 } from './glasispectMaterialEngine';
@@ -269,8 +270,34 @@ export const Glassium6TaskbarRenderer: React.FC<Glassium6TaskbarRendererProps> =
   const isJa = language === 'ja';
   const isLight = theme === 'light';
   const currentDesktopWindows = windows.filter(
-    (w) => !w.desktopId || w.desktopId === activeDesktopId
+    (w) => !w.closed && (!w.desktopId || w.desktopId === activeDesktopId)
   );
+
+  const handleBetaCtrlDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!e.ctrlKey || e.button !== 0) return;
+    e.preventDefault();
+    const onUp = (ev: PointerEvent) => {
+      window.removeEventListener('pointerup', onUp);
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const targetEdge: 'bottom' | 'top' | 'left' | 'right' =
+        ev.clientX < vw * 0.24
+          ? 'left'
+          : ev.clientX > vw * 0.76
+          ? 'right'
+          : ev.clientY < vh * 0.35
+          ? 'top'
+          : 'bottom';
+      const isSide = targetEdge === 'left' || targetEdge === 'right';
+      saveGlassium6BetaConfig({
+        ...cfg,
+        barPosition: targetEdge,
+        sidePosition: isSide ? targetEdge : cfg.sidePosition,
+        taskbarVariant: isSide ? 'side-dock' : cfg.taskbarVariant === 'side-dock' || cfg.taskbarVariant === 'sidebar' ? 'dock' : cfg.taskbarVariant,
+      });
+    };
+    window.addEventListener('pointerup', onUp);
+  };
 
   const [mousePos, setMousePos] = useState<{ x: number; y: number }>({ x: 500, y: 40 });
   const [isMouseRevealed, setIsMouseRevealed] = useState<boolean>(cfg.autoHideMode === 'always');
@@ -725,6 +752,7 @@ export const Glassium6TaskbarRenderer: React.FC<Glassium6TaskbarRendererProps> =
       {/* Main Dock / Side Dock / Taskbar / Sidebar Surface */}
       <div
         ref={barRef}
+        onPointerDown={handleBetaCtrlDrag}
         onMouseEnter={() => setIsMouseRevealed(true)}
         style={
           useGlasispectSurface && glasispectStyle
