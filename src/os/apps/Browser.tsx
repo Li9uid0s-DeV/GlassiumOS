@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, useMemo, useCallback } from 'react';
-import { motion } from 'framer-motion';
+import { AnimatePresence, LayoutGroup, motion } from 'framer-motion';
 import {
   ProxyEngine,
   ProxyRelayNodeId,
@@ -171,8 +171,9 @@ function normalizeUrl(input: string): string {
 }
 
 export function BrowserApp({ payload }: Props) {
-  const { language } = useOS();
+  const { language, theme } = useOS();
   const isJa = language === 'ja';
+  const isLight = theme === 'light';
   const initialUrl = payload?.url ?? DEFAULT_HOME;
   const isImage = payload?.isImage;
 
@@ -277,6 +278,7 @@ export function BrowserApp({ payload }: Props) {
     return DEFAULT_BOOKMARKS;
   });
   const [showBookmarksBar, setShowBookmarksBar] = useState<boolean>(false);
+  const [omniboxFocused, setOmniboxFocused] = useState<boolean>(false);
 
   useEffect(() => {
     try {
@@ -839,122 +841,170 @@ export function BrowserApp({ payload }: Props) {
 
   const isVerticalDock = browserLayoutMode === 'vertical-dock';
   const isMinimalBar = browserLayoutMode === 'minimal';
+  const dockSpring = { type: 'spring' as const, stiffness: 390, damping: 32, mass: 0.85 };
+
+  const layoutModeItems = [
+    { id: 'floating-top' as const, icon: 'dock_to_top', label: isJa ? 'フローティング上部バー' : 'Floating Top Bar' },
+    { id: 'vertical-dock' as const, icon: 'dock_to_left', label: isJa ? '縦サイドドック' : 'Vertical Side Dock' },
+    { id: 'minimal' as const, icon: 'minimize', label: isJa ? 'ミニマルモード' : 'Minimal Mode' },
+  ];
 
   return (
-    <div
-      className={`flex h-full w-full min-w-0 min-h-0 select-none bg-zinc-950 text-white ${
-        isVerticalDock ? 'flex-row' : 'flex-col'
-      }`}
-    >
-      {/* Unified Dynamic Floating Frosted Glass Bar / Vertical Side Dock */}
+    <LayoutGroup id="browser-hyperos-morph">
       <div
-        className={
-          isVerticalDock
-            ? 'w-[248px] shrink-0 p-2.5 flex flex-col gap-2.5 border-r border-white/10 bg-zinc-950/90'
-            : 'px-2.5 pt-2 pb-1.5 shrink-0 bg-zinc-950/90'
-        }
+        className={`flex h-full w-full min-w-0 min-h-0 select-none ${
+          isLight ? 'bg-slate-100/90 text-slate-900' : 'bg-zinc-950/95 text-white'
+        } ${isVerticalDock ? 'flex-row' : 'flex-col'}`}
       >
-        <div
-          className={`os-floating-glass-bar rounded-2xl transition-all ${
+        {/* Unified Xiaomi HyperOS 4 Dynamic Morphing Floating Liquid Glass Bar / Vertical Side Dock */}
+        <motion.div
+          layout
+          layoutId="browser-unified-dock"
+          transition={dockSpring}
+          className={`os-floating-glass-bar shrink-0 z-20 ${
             isVerticalDock
-              ? 'flex-1 flex flex-col gap-2.5 p-2.5 min-h-0'
+              ? 'w-[252px] m-2.5 mr-0 rounded-[24px] flex flex-col gap-2.5 p-2.5 min-h-0'
               : isMinimalBar
-              ? 'flex items-center gap-2 px-2.5 py-1.5'
-              : 'flex flex-col gap-2 p-2'
+              ? 'mx-3 mt-2.5 mb-1.5 rounded-[22px] flex items-center gap-2 px-3 py-1.5'
+              : 'mx-3 mt-2.5 mb-1.5 rounded-[24px] flex flex-col gap-2 p-2.5'
           }`}
         >
-          {/* Dynamic Spring Tabs Row (Hidden only in Minimal mode unless vertical) */}
+          {/* 1. Dynamic Spring Tabs Row + Real-time Layout Switcher */}
           {!isMinimalBar && (
             <div
               className={`flex gap-1.5 min-w-0 ${
-                isVerticalDock ? 'flex-col overflow-y-auto max-h-44 pr-0.5' : 'items-center overflow-x-auto'
+                isVerticalDock ? 'flex-col overflow-y-auto max-h-48 pr-0.5' : 'items-center overflow-x-auto'
               }`}
             >
-              {tabs.map((tab) => {
-                const isActive = tab.id === activeTabId;
-                return (
-                  <motion.div
-                    layout
-                    key={tab.id}
-                    transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-                    onClick={() => {
-                      setActiveTabId(tab.id);
-                      if (tab.url !== loadedUrl) navigateTo(tab.url);
-                    }}
-                    className={`relative group px-2.5 py-1.5 rounded-xl text-xs font-medium flex items-center justify-between gap-2 cursor-pointer transition shrink-0 ${
-                      isVerticalDock ? 'w-full' : 'max-w-[190px]'
-                    } ${
-                      isActive
-                        ? 'text-white'
-                        : 'text-white/60 hover:text-white hover:bg-white/[0.06]'
-                    }`}
-                  >
-                    {isActive && (
-                      <motion.span
-                        layoutId="browser-active-tab-pill"
-                        transition={{ type: 'spring', stiffness: 460, damping: 34 }}
-                        className="absolute inset-0 rounded-xl bg-white/14 border border-white/20 shadow-sm pointer-events-none"
-                      />
-                    )}
-                    <div className="relative z-10 flex items-center gap-1.5 min-w-0">
-                      <span className="material-symbols-rounded text-[14px] text-cyan-300 shrink-0">
-                        {tab.url.includes('youtube') ? 'smart_display' : tab.url === 'about:start' ? 'explore' : 'public'}
-                      </span>
-                      <span className="truncate">{tab.title}</span>
-                    </div>
-                    {tabs.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleCloseTab(tab.id);
-                        }}
-                        className="relative z-10 w-4 h-4 rounded-md hover:bg-white/20 flex items-center justify-center opacity-60 group-hover:opacity-100 cursor-pointer shrink-0"
-                      >
-                        <span className="material-symbols-rounded text-[12px]">close</span>
-                      </button>
-                    )}
-                  </motion.div>
-                );
-              })}
+              <AnimatePresence mode="popLayout" initial={false}>
+                {tabs.map((tab) => {
+                  const isActive = tab.id === activeTabId;
+                  return (
+                    <motion.div
+                      layout
+                      key={tab.id}
+                      initial={{ opacity: 0, scale: 0.88 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      exit={{ opacity: 0, scale: 0.84 }}
+                      whileHover={{ scale: 1.02 }}
+                      whileTap={{ scale: 0.98 }}
+                      transition={{ type: 'spring', stiffness: 460, damping: 32 }}
+                      onClick={() => {
+                        setActiveTabId(tab.id);
+                        if (tab.url !== loadedUrl) navigateTo(tab.url);
+                      }}
+                      className={`relative group px-2.5 py-1.5 rounded-xl text-xs font-medium flex items-center justify-between gap-2 cursor-pointer shrink-0 ${
+                        isVerticalDock ? 'w-full' : 'max-w-[195px]'
+                      } ${
+                        isActive
+                          ? isLight
+                            ? 'text-slate-950 font-semibold'
+                            : 'text-white font-semibold'
+                          : isLight
+                          ? 'text-slate-600 hover:text-slate-950 hover:bg-slate-900/[0.06]'
+                          : 'text-white/65 hover:text-white hover:bg-white/[0.07]'
+                      }`}
+                    >
+                      {isActive && (
+                        <motion.span
+                          layoutId="browser-active-tab-pill"
+                          transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                          className={`absolute inset-0 rounded-xl pointer-events-none ${
+                            isLight
+                              ? 'bg-white/85 border border-slate-900/10 shadow-sm'
+                              : 'bg-white/15 border border-white/22 shadow-sm'
+                          }`}
+                        />
+                      )}
+                      <div className="relative z-10 flex items-center gap-1.5 min-w-0">
+                        <span
+                          className={`material-symbols-rounded text-[14px] shrink-0 ${
+                            isLight ? 'text-sky-600' : 'text-cyan-300'
+                          }`}
+                        >
+                          {tab.url.includes('youtube') ? 'smart_display' : tab.url === 'about:start' ? 'explore' : 'public'}
+                        </span>
+                        <span className="truncate">{tab.title}</span>
+                      </div>
+                      {tabs.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleCloseTab(tab.id);
+                          }}
+                          className={`relative z-10 w-4 h-4 rounded-md flex items-center justify-center opacity-55 group-hover:opacity-100 cursor-pointer shrink-0 transition-colors ${
+                            isLight ? 'hover:bg-slate-900/15' : 'hover:bg-white/20'
+                          }`}
+                        >
+                          <span className="material-symbols-rounded text-[12px]">close</span>
+                        </button>
+                      )}
+                    </motion.div>
+                  );
+                })}
+              </AnimatePresence>
 
-              <button
+              <motion.button
+                layout
+                whileHover={{ scale: 1.05 }}
+                whileTap={{ scale: 0.94 }}
                 type="button"
                 onClick={handleOpenNewTab}
                 className={`${
                   isVerticalDock ? 'w-full py-1.5 justify-center gap-1 text-[11px]' : 'w-7 h-7 justify-center'
-                } rounded-xl os-glass-btn text-white/75 hover:text-white flex items-center cursor-pointer shrink-0`}
+                } rounded-xl os-glass-btn flex items-center cursor-pointer shrink-0`}
                 title={isJa ? '新しいタブ' : 'New Tab'}
               >
                 <span className="material-symbols-rounded text-[16px]">add</span>
                 {isVerticalDock && <span>{isJa ? '新しいタブ' : 'New Tab'}</span>}
-              </button>
+              </motion.button>
 
-              {/* Real-time Browser Layout Style Switcher & Skins */}
+              {/* Real-time Browser Layout Style Switcher & Skins (Top Bar) */}
               {!isVerticalDock && (
                 <div className="ml-auto flex items-center gap-1 shrink-0 pl-2">
-                  {(
-                    [
-                      { id: 'floating-top', icon: 'dock_to_top', label: isJa ? 'フローティング上部バー' : 'Floating Top Bar' },
-                      { id: 'vertical-dock', icon: 'dock_to_left', label: isJa ? '縦サイドドック' : 'Vertical Side Dock' },
-                      { id: 'minimal', icon: 'minimize', label: isJa ? 'ミニマルモード' : 'Minimal Mode' },
-                    ] as const
-                  ).map((lay) => (
-                    <button
-                      key={lay.id}
-                      type="button"
-                      onClick={() => setBrowserLayoutMode(lay.id)}
-                      title={lay.label}
-                      className={`w-7 h-7 rounded-lg flex items-center justify-center transition cursor-pointer ${
-                        browserLayoutMode === lay.id
-                          ? 'bg-cyan-400/25 border border-cyan-300/45 text-cyan-200'
-                          : 'text-white/55 hover:text-white hover:bg-white/10'
-                      }`}
-                    >
-                      <span className="material-symbols-rounded text-[15px]">{lay.icon}</span>
-                    </button>
-                  ))}
-                  <div className="w-px h-4 bg-white/15 mx-0.5" />
+                  <div
+                    className={`flex items-center gap-0.5 p-0.5 rounded-xl border ${
+                      isLight
+                        ? 'bg-slate-900/[0.06] border-slate-900/10'
+                        : 'bg-black/25 border-white/12'
+                    }`}
+                  >
+                    {layoutModeItems.map((lay) => {
+                      const active = browserLayoutMode === lay.id;
+                      return (
+                        <button
+                          key={lay.id}
+                          type="button"
+                          onClick={() => setBrowserLayoutMode(lay.id)}
+                          title={lay.label}
+                          className={`relative w-7 h-7 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
+                            active
+                              ? isLight
+                                ? 'text-sky-700'
+                                : 'text-cyan-200'
+                              : isLight
+                              ? 'text-slate-500 hover:text-slate-900'
+                              : 'text-white/55 hover:text-white'
+                          }`}
+                        >
+                          {active && (
+                            <motion.span
+                              layoutId="browser-layout-pill"
+                              transition={{ type: 'spring', stiffness: 450, damping: 32 }}
+                              className={`absolute inset-0 rounded-lg pointer-events-none ${
+                                isLight
+                                  ? 'bg-white shadow-sm border border-sky-500/30'
+                                  : 'bg-cyan-400/22 border border-cyan-300/45'
+                              }`}
+                            />
+                          )}
+                          <span className="relative z-10 material-symbols-rounded text-[15px]">{lay.icon}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className={`w-px h-4 mx-0.5 ${isLight ? 'bg-slate-900/15' : 'bg-white/15'}`} />
                   {(
                     [
                       { id: 'chrome', icon: 'public', label: isJa ? 'Chrome スタイル' : 'Chrome Style' },
@@ -967,8 +1017,14 @@ export function BrowserApp({ payload }: Props) {
                       type="button"
                       onClick={() => setBrowserSkin(sk.id)}
                       title={sk.label}
-                      className={`w-7 h-7 rounded-lg flex items-center justify-center transition cursor-pointer ${
-                        browserSkin === sk.id ? 'bg-white/15 text-cyan-300' : 'text-white/50 hover:text-white hover:bg-white/10'
+                      className={`w-7 h-7 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
+                        browserSkin === sk.id
+                          ? isLight
+                            ? 'bg-slate-900/12 text-sky-700'
+                            : 'bg-white/16 text-cyan-300'
+                          : isLight
+                          ? 'text-slate-500 hover:text-slate-900 hover:bg-slate-900/[0.06]'
+                          : 'text-white/50 hover:text-white hover:bg-white/10'
                       }`}
                     >
                       <span className="material-symbols-rounded text-[15px]">{sk.icon}</span>
@@ -979,7 +1035,7 @@ export function BrowserApp({ payload }: Props) {
             </div>
           )}
 
-          {/* Navigation Controls + Unified Omnibox + Bookmark & Engine Controls */}
+          {/* 2. Navigation Controls + Focus-Expanding Unified Omnibox + Bookmark & Settings Controls */}
           <div
             className={`flex gap-2 ${
               isVerticalDock ? 'flex-col' : 'items-center flex-1 min-w-0'
@@ -991,7 +1047,9 @@ export function BrowserApp({ payload }: Props) {
                   type="button"
                   onClick={goBack}
                   disabled={historyIdx === 0}
-                  className="w-8 h-8 rounded-xl flex items-center justify-center text-white/75 hover:bg-white/10 disabled:opacity-30 transition cursor-pointer"
+                  className={`w-8 h-8 rounded-xl flex items-center justify-center disabled:opacity-30 transition-colors cursor-pointer ${
+                    isLight ? 'text-slate-700 hover:bg-slate-900/10' : 'text-white/80 hover:bg-white/10'
+                  }`}
                   title={isJa ? '戻る' : 'Back'}
                 >
                   <span className="material-symbols-rounded text-[18px]">arrow_back</span>
@@ -1000,7 +1058,9 @@ export function BrowserApp({ payload }: Props) {
                   type="button"
                   onClick={goForward}
                   disabled={historyIdx >= history.length - 1}
-                  className="w-8 h-8 rounded-xl flex items-center justify-center text-white/75 hover:bg-white/10 disabled:opacity-30 transition cursor-pointer"
+                  className={`w-8 h-8 rounded-xl flex items-center justify-center disabled:opacity-30 transition-colors cursor-pointer ${
+                    isLight ? 'text-slate-700 hover:bg-slate-900/10' : 'text-white/80 hover:bg-white/10'
+                  }`}
                   title={isJa ? '進む' : 'Forward'}
                 >
                   <span className="material-symbols-rounded text-[18px]">arrow_forward</span>
@@ -1008,18 +1068,30 @@ export function BrowserApp({ payload }: Props) {
                 <button
                   type="button"
                   onClick={refreshPage}
-                  className="w-8 h-8 rounded-xl flex items-center justify-center text-white/75 hover:bg-white/10 transition cursor-pointer"
+                  className={`w-8 h-8 rounded-xl flex items-center justify-center transition-colors cursor-pointer ${
+                    isLight ? 'text-slate-700 hover:bg-slate-900/10' : 'text-white/80 hover:bg-white/10'
+                  }`}
                   title={isJa ? '再読み込み' : 'Reload'}
                 >
-                  <span className={`material-symbols-rounded text-[18px] ${isLoading ? 'animate-spin text-cyan-300' : ''}`}>
+                  <span
+                    className={`material-symbols-rounded text-[18px] ${
+                      isLoading ? (isLight ? 'animate-spin text-sky-600' : 'animate-spin text-cyan-300') : ''
+                    }`}
+                  >
                     refresh
                   </span>
                 </button>
                 <button
                   type="button"
                   onClick={() => navigateTo('about:start')}
-                  className={`w-8 h-8 rounded-xl flex items-center justify-center transition cursor-pointer ${
-                    isStartPage ? 'bg-white/15 text-white' : 'text-white/75 hover:bg-white/10'
+                  className={`w-8 h-8 rounded-xl flex items-center justify-center transition-colors cursor-pointer ${
+                    isStartPage
+                      ? isLight
+                        ? 'bg-slate-900/12 text-slate-950'
+                        : 'bg-white/16 text-white'
+                      : isLight
+                      ? 'text-slate-700 hover:bg-slate-900/10'
+                      : 'text-white/80 hover:bg-white/10'
                   }`}
                   title={isJa ? 'ホーム' : 'Home'}
                 >
@@ -1027,53 +1099,112 @@ export function BrowserApp({ payload }: Props) {
                 </button>
               </div>
 
+              {/* Real-time 3-Mode Layout Morph Switcher in Vertical Dock & Minimal Mode */}
               {(isVerticalDock || isMinimalBar) && (
-                <div className="flex items-center gap-0.5">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setBrowserLayoutMode(
-                        browserLayoutMode === 'floating-top'
-                          ? 'vertical-dock'
-                          : browserLayoutMode === 'vertical-dock'
-                          ? 'minimal'
-                          : 'floating-top'
-                      )
-                    }
-                    className="w-8 h-8 rounded-xl bg-cyan-500/20 text-cyan-200 hover:bg-cyan-500/30 flex items-center justify-center cursor-pointer transition"
-                    title={isJa ? 'ブラウザレイアウト切替' : 'Switch Browser Layout'}
-                  >
-                    <span className="material-symbols-rounded text-[16px]">
-                      {isVerticalDock ? 'dock_to_top' : 'dock_to_left'}
-                    </span>
-                  </button>
+                <div
+                  className={`flex items-center gap-0.5 p-0.5 rounded-xl border ${
+                    isLight
+                      ? 'bg-slate-900/[0.06] border-slate-900/10'
+                      : 'bg-black/25 border-white/12'
+                  }`}
+                >
+                  {layoutModeItems.map((lay) => {
+                    const active = browserLayoutMode === lay.id;
+                    return (
+                      <button
+                        key={lay.id}
+                        type="button"
+                        onClick={() => setBrowserLayoutMode(lay.id)}
+                        title={lay.label}
+                        className={`relative w-7 h-7 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
+                          active
+                            ? isLight
+                              ? 'text-sky-700'
+                              : 'text-cyan-200'
+                            : isLight
+                            ? 'text-slate-500 hover:text-slate-900'
+                            : 'text-white/55 hover:text-white'
+                        }`}
+                      >
+                        {active && (
+                          <motion.span
+                            layoutId="browser-layout-pill"
+                            transition={{ type: 'spring', stiffness: 450, damping: 32 }}
+                            className={`absolute inset-0 rounded-lg pointer-events-none ${
+                              isLight
+                                ? 'bg-white shadow-sm border border-sky-500/30'
+                                : 'bg-cyan-400/22 border border-cyan-300/45'
+                            }`}
+                          />
+                        )}
+                        <span className="relative z-10 material-symbols-rounded text-[15px]">{lay.icon}</span>
+                      </button>
+                    );
+                  })}
                 </div>
               )}
             </div>
 
-            {/* Unified Glass Omnibox */}
-            <form
+            {/* Unified Glass Omnibox — Smoothly Expands on Focus */}
+            <motion.form
+              layout
+              transition={{ type: 'spring', stiffness: 420, damping: 32 }}
               onSubmit={(e) => {
                 e.preventDefault();
+                setOmniboxFocused(false);
                 navigateTo(inputVal, true);
               }}
-              className={`flex-1 min-w-0 flex items-center gap-1.5 px-3 py-1.5 rounded-full os-glass-input transition ${skinAccent.ring}`}
+              className={`min-w-0 flex items-center gap-1.5 rounded-full os-glass-input ${skinAccent.ring} ${
+                isVerticalDock
+                  ? 'w-full px-3 py-1.5'
+                  : omniboxFocused
+                  ? 'flex-[2.4] px-4 py-2 shadow-lg ring-2 ring-cyan-400/35'
+                  : 'flex-1 px-3 py-1.5'
+              }`}
             >
-              <span className="material-symbols-rounded text-[15px] text-emerald-400 shrink-0">
-                {isStartPage ? 'search' : 'lock'}
+              <span
+                className={`material-symbols-rounded text-[15px] shrink-0 ${
+                  isLight ? 'text-emerald-600' : 'text-emerald-400'
+                }`}
+              >
+                {omniboxFocused || isStartPage ? 'search' : 'lock'}
               </span>
               <input
                 type="text"
                 value={inputVal}
+                onFocus={() => setOmniboxFocused(true)}
+                onBlur={() => setOmniboxFocused(false)}
                 onChange={(e) => setInputVal(e.target.value)}
                 placeholder={isJa ? '検索またはURLを入力...' : 'Search or enter URL...'}
-                className="flex-1 min-w-0 bg-transparent text-xs text-white placeholder-white/40 outline-none"
+                className={`flex-1 min-w-0 bg-transparent text-xs outline-none ${
+                  isLight
+                    ? 'text-slate-900 placeholder-slate-500'
+                    : 'text-white placeholder-white/45'
+                }`}
               />
+              {inputVal && omniboxFocused && (
+                <button
+                  type="button"
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    setInputVal('');
+                  }}
+                  className={`w-5 h-5 rounded-full flex items-center justify-center cursor-pointer shrink-0 ${
+                    isLight ? 'text-slate-500 hover:bg-slate-900/10' : 'text-white/50 hover:bg-white/15'
+                  }`}
+                >
+                  <span className="material-symbols-rounded text-[13px]">close</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={toggleCurrentBookmark}
-                className={`w-6 h-6 rounded-full flex items-center justify-center transition cursor-pointer shrink-0 ${
-                  isCurrentBookmarked ? 'text-amber-300' : 'text-white/45 hover:text-white'
+                className={`w-6 h-6 rounded-full flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                  isCurrentBookmarked
+                    ? 'text-amber-400'
+                    : isLight
+                    ? 'text-slate-400 hover:text-slate-800'
+                    : 'text-white/45 hover:text-white'
                 }`}
                 title={isJa ? 'ブックマークに追加/解除' : 'Toggle Bookmark'}
               >
@@ -1083,29 +1214,40 @@ export function BrowserApp({ payload }: Props) {
               </button>
               <button
                 type="submit"
-                className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition cursor-pointer shrink-0 ${skinAccent.accentBg}`}
+                className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition-colors cursor-pointer shrink-0 ${skinAccent.accentBg}`}
               >
                 {isJa ? '開く' : 'Go'}
               </button>
-            </form>
+            </motion.form>
 
             {/* Compact Bookmarks Toggle + SW Engine Toggle + Settings Drawer */}
             <div className={`flex items-center gap-1.5 shrink-0 ${isVerticalDock ? 'flex-wrap' : ''}`}>
               <button
                 type="button"
                 onClick={() => setShowBookmarksBar((v) => !v)}
-                className={`h-8 px-2 rounded-xl border text-xs flex items-center gap-1 transition cursor-pointer ${
+                className={`h-8 px-2.5 rounded-xl border text-xs flex items-center gap-1 transition-colors cursor-pointer ${
                   showBookmarksBar
-                    ? 'bg-amber-400/20 border-amber-300/40 text-amber-200'
-                    : 'os-glass-btn text-white/75'
+                    ? isLight
+                      ? 'bg-amber-400/25 border-amber-500/45 text-amber-800'
+                      : 'bg-amber-400/20 border-amber-300/40 text-amber-200'
+                    : 'os-glass-btn'
                 }`}
                 title={isJa ? 'ブックマークバー表示切替' : 'Toggle Bookmarks Bar'}
               >
                 <span className="material-symbols-rounded text-[16px]">bookmarks</span>
+                {isVerticalDock && (
+                  <span className="text-[11px] font-medium">{isJa ? 'ブックマーク' : 'Bookmarks'}</span>
+                )}
               </button>
 
-              {!isMinimalBar && (
-                <div className="hidden sm:flex items-center rounded-xl bg-black/45 border border-white/10 p-0.5">
+              {!isMinimalBar && !omniboxFocused && (
+                <div
+                  className={`hidden sm:flex items-center rounded-xl border p-0.5 ${
+                    isLight
+                      ? 'bg-slate-900/[0.06] border-slate-900/12'
+                      : 'bg-black/35 border-white/12'
+                  }`}
+                >
                   <button
                     type="button"
                     onClick={() => {
@@ -1113,8 +1255,12 @@ export function BrowserApp({ payload }: Props) {
                       configureServiceWorkerWisp(wispServer, 'scramjet', relayNode, getDefaultBareUrl());
                       if (!loadedUrl.startsWith('about:')) void loadProxiedWebpage(loadedUrl, relayNode, 'scramjet');
                     }}
-                    className={`px-2 py-1 rounded-lg text-[11px] font-semibold transition cursor-pointer whitespace-nowrap ${
-                      engine === 'scramjet' ? 'bg-cyan-400 text-slate-950' : 'text-white/65 hover:text-white'
+                    className={`px-2 py-1 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                      engine === 'scramjet'
+                        ? 'bg-cyan-400 text-slate-950'
+                        : isLight
+                        ? 'text-slate-600 hover:text-slate-950'
+                        : 'text-white/65 hover:text-white'
                     }`}
                   >
                     Scramjet
@@ -1126,8 +1272,12 @@ export function BrowserApp({ payload }: Props) {
                       configureServiceWorkerWisp(wispServer, 'ultraviolet', relayNode, getDefaultBareUrl());
                       if (!loadedUrl.startsWith('about:')) void loadProxiedWebpage(loadedUrl, relayNode, 'ultraviolet');
                     }}
-                    className={`px-2 py-1 rounded-lg text-[11px] font-semibold transition cursor-pointer whitespace-nowrap ${
-                      engine === 'ultraviolet' ? 'bg-indigo-400 text-slate-950' : 'text-white/65 hover:text-white'
+                    className={`px-2 py-1 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                      engine === 'ultraviolet'
+                        ? 'bg-indigo-400 text-slate-950'
+                        : isLight
+                        ? 'text-slate-600 hover:text-slate-950'
+                        : 'text-white/65 hover:text-white'
                     }`}
                   >
                     Ultraviolet
@@ -1138,10 +1288,12 @@ export function BrowserApp({ payload }: Props) {
               <button
                 type="button"
                 onClick={() => setShowSettingsDrawer((v) => !v)}
-                className={`h-8 px-2.5 rounded-xl border text-xs font-medium flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
+                className={`h-8 px-2.5 rounded-xl border text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
                   showSettingsDrawer
-                    ? 'bg-cyan-500/20 border-cyan-400/50 text-cyan-200'
-                    : 'os-glass-btn text-white/80'
+                    ? isLight
+                      ? 'bg-sky-500/20 border-sky-500/45 text-sky-900'
+                      : 'bg-cyan-500/20 border-cyan-400/50 text-cyan-200'
+                    : 'os-glass-btn'
                 }`}
                 title={isJa ? 'ブラウザ設定・接続診断' : 'Browser Settings & Diagnostics'}
               >
@@ -1151,155 +1303,254 @@ export function BrowserApp({ payload }: Props) {
             </div>
           </div>
 
-          {/* Collapsible Floating Bookmarks Strip */}
-          {showBookmarksBar && (
-            <div
-              className={`flex gap-1.5 pt-1 border-t border-white/10 ${
-                isVerticalDock ? 'flex-col overflow-y-auto' : 'items-center overflow-x-auto'
-              }`}
-            >
-              {bookmarks.map((bm) => (
-                <button
-                  key={bm.url}
-                  type="button"
-                  onClick={() => navigateTo(bm.url)}
-                  className="px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/15 border border-white/10 text-[11px] text-white/85 flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shrink-0"
+          {/* 3. Smooth Inline Collapsible Bookmarks Bar */}
+          <AnimatePresence initial={false}>
+            {showBookmarksBar && (
+              <motion.div
+                layout
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: 'auto' }}
+                exit={{ opacity: 0, height: 0 }}
+                transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                className="overflow-hidden"
+              >
+                <div
+                  className={`flex gap-1.5 pt-2 border-t ${
+                    isLight ? 'border-slate-900/10' : 'border-white/12'
+                  } ${isVerticalDock ? 'flex-col overflow-y-auto max-h-40' : 'items-center overflow-x-auto'}`}
                 >
-                  <span className="material-symbols-rounded text-[13px] text-amber-300">bookmark</span>
-                  <span className="truncate">{bm.title}</span>
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Main Column Wrapper for Drawer + Viewport */}
-      <div className="flex-1 flex flex-col min-w-0 min-h-0">
-
-      {/* Collapsible Clean Proxy & Diagnostics Drawer */}
-      {showSettingsDrawer && (
-        <div className="bg-zinc-900/95 border-b border-white/10 p-4 text-xs space-y-3 shrink-0">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <span className="material-symbols-rounded text-[18px] text-cyan-300">dns</span>
-              <span className="font-bold">{isJa ? 'プロキシ & バックエンド接続診断' : 'Proxy & Backend Diagnostics'}</span>
-              <span className="text-[11px] text-white/55 font-mono">{wispModeLabel}</span>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => void runBackendDiagnostics()}
-                disabled={isDiagnosing}
-                className="px-3 py-1.5 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-bold text-xs flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap"
-              >
-                <span className="material-symbols-rounded text-[15px]">network_check</span>
-                <span>{isDiagnosing ? (isJa ? '診断中...' : 'Diagnosing...') : (isJa ? '接続テスト実行' : 'Run Connection Test')}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowSettingsDrawer(false)}
-                className="w-7 h-7 rounded-lg hover:bg-white/10 flex items-center justify-center text-white/60 hover:text-white cursor-pointer"
-              >
-                <span className="material-symbols-rounded text-[16px]">close</span>
-              </button>
-            </div>
-          </div>
-
-          {proxyDiagnostic && (
-            <div
-              className={`p-3 rounded-xl border flex flex-wrap items-center justify-between gap-2 ${
-                proxyDiagnostic.ok
-                  ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-100'
-                  : 'bg-rose-500/15 border-rose-400/35 text-rose-100'
-              }`}
-            >
-              <div className="space-y-0.5">
-                <div className="font-bold flex items-center gap-1.5">
-                  <span className="material-symbols-rounded text-[16px]">
-                    {proxyDiagnostic.ok ? 'check_circle' : 'error'}
-                  </span>
-                  <span>
-                    {isJa ? proxyDiagnostic.titleJa : proxyDiagnostic.titleEn} (
-                    {proxyDiagnostic.errorType.toUpperCase()})
-                  </span>
-                </div>
-                <div className="text-[11px] opacity-85">
-                  {isJa ? proxyDiagnostic.detailJa : proxyDiagnostic.detailEn}
-                </div>
-              </div>
-              <span className="font-mono text-[11px] opacity-75">{proxyDiagnostic.healthUrl}</span>
-            </div>
-          )}
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <div className="space-y-1.5">
-              <div className="text-[11px] font-semibold text-white/60">{isJa ? '中継モード' : 'Relay Node'}</div>
-              <div className="flex flex-wrap gap-1.5">
-                {PROXY_RELAY_SERVERS.map((srv) => (
+                  {bookmarks.map((bm) => (
+                    <div
+                      key={bm.url}
+                      className={`group flex items-center gap-1 pl-2.5 pr-1.5 py-1 rounded-xl border text-[11px] shrink-0 transition-colors ${
+                        isLight
+                          ? 'bg-white/75 hover:bg-white border-slate-900/10 text-slate-800'
+                          : 'bg-white/[0.08] hover:bg-white/16 border-white/12 text-white/90'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => navigateTo(bm.url)}
+                        className="flex items-center gap-1.5 cursor-pointer whitespace-nowrap min-w-0"
+                      >
+                        <span className="material-symbols-rounded text-[13px] text-amber-400">bookmark</span>
+                        <span className="truncate max-w-[120px]">{bm.title}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setBookmarks((prev) => prev.filter((item) => item.url !== bm.url))}
+                        className={`w-4 h-4 rounded-md flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer ${
+                          isLight ? 'hover:bg-slate-900/10 text-slate-500' : 'hover:bg-white/20 text-white/60'
+                        }`}
+                        title={isJa ? '削除' : 'Remove'}
+                      >
+                        <span className="material-symbols-rounded text-[11px]">close</span>
+                      </button>
+                    </div>
+                  ))}
                   <button
-                    key={srv.id}
                     type="button"
-                    onClick={() => {
-                      setRelayNode(srv.id);
-                      if (!loadedUrl.startsWith('about:')) {
-                        setForceRawIframe(true);
-                        void loadProxiedWebpage(loadedUrl, srv.id, engine);
-                      }
-                    }}
-                    className={`px-2.5 py-1 rounded-lg border text-[11px] transition cursor-pointer ${
-                      relayNode === srv.id
-                        ? 'bg-cyan-400 text-slate-950 border-cyan-300 font-bold'
-                        : 'bg-black/40 border-white/10 text-white/70 hover:text-white'
+                    onClick={toggleCurrentBookmark}
+                    className={`px-2 py-1 rounded-xl border text-[11px] flex items-center gap-1 cursor-pointer shrink-0 transition-colors ${
+                      isLight
+                        ? 'border-dashed border-slate-900/20 text-slate-600 hover:bg-white/70'
+                        : 'border-dashed border-white/20 text-white/65 hover:bg-white/10'
                     }`}
                   >
-                    {srv.name}
+                    <span className="material-symbols-rounded text-[13px]">
+                      {isCurrentBookmarked ? 'bookmark_remove' : 'bookmark_add'}
+                    </span>
+                    <span>{isCurrentBookmarked ? (isJa ? '解除' : 'Remove') : isJa ? '現在ページを追加' : 'Add Current'}</span>
                   </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="space-y-1.5">
-              <div className="text-[11px] font-semibold text-white/60">{isJa ? 'Wisp サーバー URL' : 'Wisp Server URL'}</div>
-              <div className="flex items-center gap-2">
-                <input
-                  type="text"
-                  value={customWispInput}
-                  onChange={(e) => setCustomWispInput(e.target.value)}
-                  placeholder={wispServer}
-                  className="flex-1 bg-black/50 border border-white/15 rounded-xl px-3 py-1.5 text-[11px] text-white font-mono outline-none focus:border-cyan-400"
-                />
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (customWispInput.trim()) {
-                      void handleSelectWispServer(customWispInput.trim());
-                      setCustomWispInput('');
-                    }
-                  }}
-                  className="px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white font-semibold text-[11px] cursor-pointer whitespace-nowrap"
-                >
-                  {isJa ? '適用' : 'Apply'}
-                </button>
-              </div>
-            </div>
-          </div>
-
-          {logs.length > 0 && (
-            <div className="bg-black/50 rounded-xl p-2 font-mono text-[10px] text-white/70 max-h-20 overflow-y-auto space-y-0.5">
-              {logs.map((log, idx) => (
-                <div key={idx} className="truncate">
-                  <span className="text-white/40">[{log.time}]</span> {log.text}
                 </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </motion.div>
 
-      {/* Main Browser Viewport */}
-      <div className="flex-1 relative min-w-0 min-h-0 overflow-hidden bg-zinc-950">
+        {/* Main Column Wrapper for Floating Settings Drawer + Viewport */}
+        <div className="flex-1 flex flex-col min-w-0 min-h-0 relative">
+          {/* 4. Floating Liquid Glass Browser Settings & Proxy Diagnostics Drawer */}
+          <AnimatePresence>
+            {showSettingsDrawer && (
+              <motion.div
+                initial={{ opacity: 0, y: -10, scale: 0.98 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: -8, scale: 0.98 }}
+                transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                className="os-floating-glass-bar mx-3 mb-2 p-4 rounded-[22px] text-xs space-y-3 shrink-0 z-10"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className={`material-symbols-rounded text-[18px] ${isLight ? 'text-sky-600' : 'text-cyan-300'}`}>
+                      dns
+                    </span>
+                    <span className="font-bold">
+                      {isJa ? 'ブラウザ設定・プロキシ接続診断' : 'Browser Settings & Proxy Diagnostics'}
+                    </span>
+                    <span className={`text-[11px] font-mono ${isLight ? 'text-slate-500' : 'text-white/55'}`}>
+                      {wispModeLabel}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void runBackendDiagnostics()}
+                      disabled={isDiagnosing}
+                      className="px-3 py-1.5 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-bold text-xs flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap"
+                    >
+                      <span className="material-symbols-rounded text-[15px]">network_check</span>
+                      <span>
+                        {isDiagnosing
+                          ? isJa
+                            ? '診断中...'
+                            : 'Diagnosing...'
+                          : isJa
+                          ? '接続テスト実行'
+                          : 'Run Connection Test'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowSettingsDrawer(false)}
+                      className={`w-7 h-7 rounded-lg flex items-center justify-center cursor-pointer ${
+                        isLight ? 'hover:bg-slate-900/10 text-slate-600' : 'hover:bg-white/10 text-white/60 hover:text-white'
+                      }`}
+                    >
+                      <span className="material-symbols-rounded text-[16px]">close</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Inline UI Layout Switcher inside Settings Drawer */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className={`text-[11px] font-semibold ${isLight ? 'text-slate-600' : 'text-white/60'}`}>
+                    {isJa ? 'UIレイアウト:' : 'UI Layout:'}
+                  </span>
+                  {layoutModeItems.map((lay) => (
+                    <button
+                      key={lay.id}
+                      type="button"
+                      onClick={() => setBrowserLayoutMode(lay.id)}
+                      className={`px-2.5 py-1 rounded-xl border text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                        browserLayoutMode === lay.id
+                          ? 'bg-cyan-400 text-slate-950 border-cyan-300'
+                          : 'os-glass-btn'
+                      }`}
+                    >
+                      <span className="material-symbols-rounded text-[14px]">{lay.icon}</span>
+                      <span>{lay.label}</span>
+                    </button>
+                  ))}
+                </div>
+
+                {proxyDiagnostic && (
+                  <div
+                    className={`p-3 rounded-xl border flex flex-wrap items-center justify-between gap-2 ${
+                      proxyDiagnostic.ok
+                        ? isLight
+                          ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-950'
+                          : 'bg-emerald-500/15 border-emerald-400/35 text-emerald-100'
+                        : isLight
+                        ? 'bg-rose-500/15 border-rose-500/40 text-rose-950'
+                        : 'bg-rose-500/15 border-rose-400/35 text-rose-100'
+                    }`}
+                  >
+                    <div className="space-y-0.5">
+                      <div className="font-bold flex items-center gap-1.5">
+                        <span className="material-symbols-rounded text-[16px]">
+                          {proxyDiagnostic.ok ? 'check_circle' : 'error'}
+                        </span>
+                        <span>
+                          {isJa ? proxyDiagnostic.titleJa : proxyDiagnostic.titleEn} (
+                          {proxyDiagnostic.errorType.toUpperCase()})
+                        </span>
+                      </div>
+                      <div className="text-[11px] opacity-85">
+                        {isJa ? proxyDiagnostic.detailJa : proxyDiagnostic.detailEn}
+                      </div>
+                    </div>
+                    <span className="font-mono text-[11px] opacity-75">{proxyDiagnostic.healthUrl}</span>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <div className={`text-[11px] font-semibold ${isLight ? 'text-slate-600' : 'text-white/60'}`}>
+                      {isJa ? '中継モード' : 'Relay Node'}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {PROXY_RELAY_SERVERS.map((srv) => (
+                        <button
+                          key={srv.id}
+                          type="button"
+                          onClick={() => {
+                            setRelayNode(srv.id);
+                            if (!loadedUrl.startsWith('about:')) {
+                              setForceRawIframe(true);
+                              void loadProxiedWebpage(loadedUrl, srv.id, engine);
+                            }
+                          }}
+                          className={`px-2.5 py-1 rounded-lg border text-[11px] transition-colors cursor-pointer ${
+                            relayNode === srv.id
+                              ? 'bg-cyan-400 text-slate-950 border-cyan-300 font-bold'
+                              : 'os-glass-btn'
+                          }`}
+                        >
+                          {srv.name}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className={`text-[11px] font-semibold ${isLight ? 'text-slate-600' : 'text-white/60'}`}>
+                      {isJa ? 'Wisp サーバー URL' : 'Wisp Server URL'}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={customWispInput}
+                        onChange={(e) => setCustomWispInput(e.target.value)}
+                        placeholder={wispServer}
+                        className="flex-1 os-glass-input rounded-xl px-3 py-1.5 text-[11px] font-mono outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (customWispInput.trim()) {
+                            void handleSelectWispServer(customWispInput.trim());
+                            setCustomWispInput('');
+                          }
+                        }}
+                        className="px-3 py-1.5 rounded-xl os-glass-btn font-semibold text-[11px] cursor-pointer whitespace-nowrap"
+                      >
+                        {isJa ? '適用' : 'Apply'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {logs.length > 0 && (
+                  <div
+                    className={`rounded-xl p-2 font-mono text-[10px] max-h-20 overflow-y-auto space-y-0.5 ${
+                      isLight ? 'bg-slate-900/10 text-slate-700' : 'bg-black/45 text-white/75'
+                    }`}
+                  >
+                    {logs.map((log, idx) => (
+                      <div key={idx} className="truncate">
+                        <span className="opacity-50">[{log.time}]</span> {log.text}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* Main Browser Viewport */}
+          <div className={`flex-1 relative min-w-0 min-h-0 overflow-hidden ${isLight ? 'bg-slate-100' : 'bg-zinc-950'}`}>
         {isImage ? (
           <div className="h-full w-full flex items-center justify-center bg-zinc-900 overflow-auto p-4">
             <img src={loadedUrl} alt={address} referrerPolicy="no-referrer" className="max-w-full max-h-full object-contain shadow-2xl" />
@@ -1826,9 +2077,10 @@ export function BrowserApp({ payload }: Props) {
             </div>
           </div>
         )}
+          </div>
+        </div>
       </div>
-      </div>
-    </div>
+    </LayoutGroup>
   );
 }
 

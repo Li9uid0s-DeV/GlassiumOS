@@ -34,8 +34,10 @@ export function FileExplorerApp({ payload }: Props) {
     triggerDynamicIsland,
     playSound,
     language,
+    theme,
   } = useOS();
   const isJa = language === 'ja';
+  const isLight = theme === 'light';
 
   const startPath = payload?.folderPath?.length
     ? [...ROOT_PATH, ...payload.folderPath]
@@ -69,6 +71,10 @@ export function FileExplorerApp({ payload }: Props) {
   // Inline New Folder input (avoids window.prompt)
   const [showNewFolderInput, setShowNewFolderInput] = useState(false);
   const [newFolderName, setNewFolderName] = useState(() => (isJa ? '新しいフォルダ' : 'New Folder'));
+
+  // View Mode (Standard Grid vs Rich Gallery) & Manual Side-Dock Morph Toggle
+  const [viewMode, setViewMode] = useState<'grid' | 'gallery'>('grid');
+  const [forceSideDock, setForceSideDock] = useState(false);
 
   // Resolve current physical folder
   let current: VirtualFolder = fileSystem;
@@ -378,13 +384,21 @@ export function FileExplorerApp({ payload }: Props) {
   const previewTargetNode = spectPreviewEnabled ? (hoveredNode || selectedNode) : null;
 
   return (
-    <div className="flex flex-row h-full w-full min-w-0 min-h-0 bg-zinc-950/75 backdrop-blur-xl relative overflow-hidden">
-      {/* Sidebar */}
-      <div className="w-52 shrink-0 border-r border-white/10 p-3 overflow-y-auto bg-black/30 flex flex-col justify-between select-none">
+    <div
+      className={`flex flex-row h-full w-full min-w-0 min-h-0 relative overflow-hidden ${
+        isLight ? 'bg-slate-100/85 text-slate-900' : 'bg-zinc-950/80 text-white'
+      }`}
+    >
+      {/* Floating Liquid Glass Sidebar */}
+      <div className="w-52 shrink-0 m-2.5 mr-0 os-glass-sidebar rounded-[24px] p-3 overflow-y-auto flex flex-col justify-between select-none">
         <div className="space-y-4">
           {/* Standard Folders */}
           <div>
-            <div className="text-[10px] text-white/40 px-2 py-1 uppercase tracking-wider font-semibold">
+            <div
+              className={`text-[10px] px-2 py-1 uppercase tracking-wider font-semibold ${
+                isLight ? 'text-slate-500' : 'text-white/45'
+              }`}
+            >
               {isJa ? 'クイックアクセス' : 'Quick Access'}
             </div>
             {sidebar.map((item) => {
@@ -393,13 +407,29 @@ export function FileExplorerApp({ payload }: Props) {
                 <button
                   key={item.path.join('/')}
                   onClick={() => navigateTo(item.path)}
-                  className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs transition mb-1 font-medium ${
+                  className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-xs transition-colors mb-1 font-medium cursor-pointer ${
                     active
-                      ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/30'
-                      : 'text-white/70 hover:bg-white/10'
+                      ? isLight
+                        ? 'bg-sky-500/18 text-sky-900 border border-sky-500/35 shadow-sm'
+                        : 'bg-cyan-500/20 text-cyan-200 border border-cyan-400/35'
+                      : isLight
+                      ? 'text-slate-700 hover:bg-slate-900/[0.07]'
+                      : 'text-white/75 hover:bg-white/10'
                   }`}
                 >
-                  <Icon name={item.icon} size={15} className={active ? 'text-cyan-300' : 'text-white/50'} />
+                  <Icon
+                    name={item.icon}
+                    size={15}
+                    className={
+                      active
+                        ? isLight
+                          ? 'text-sky-600'
+                          : 'text-cyan-300'
+                        : isLight
+                        ? 'text-slate-500'
+                        : 'text-white/55'
+                    }
+                  />
                   <span>{item.label}</span>
                 </button>
               );
@@ -407,12 +437,18 @@ export function FileExplorerApp({ payload }: Props) {
           </div>
 
           {/* 3. Smart Tag Binder */}
-          <div className="pt-2 border-t border-white/10">
+          <div className={`pt-2 border-t ${isLight ? 'border-slate-900/10' : 'border-white/10'}`}>
             <div className="flex items-center justify-between px-2 py-1">
-              <span className="text-[10px] text-cyan-300/80 uppercase tracking-wider font-semibold">
+              <span
+                className={`text-[10px] uppercase tracking-wider font-semibold ${
+                  isLight ? 'text-sky-700' : 'text-cyan-300/85'
+                }`}
+              >
                 {isJa ? 'スマートタグ' : 'Smart Tag Binder'}
               </span>
-              <span className="text-[9px] text-white/40">{isJa ? '仮想バインダー' : 'Virtual'}</span>
+              <span className={`text-[9px] ${isLight ? 'text-slate-400' : 'text-white/40'}`}>
+                {isJa ? '仮想バインダー' : 'Virtual'}
+              </span>
             </div>
             <div className="space-y-1 mt-1">
               {customTags.map((tag) => {
@@ -428,17 +464,25 @@ export function FileExplorerApp({ payload }: Props) {
                       setActiveTagBinder(active ? null : tag);
                       setSelectedNode(null);
                     }}
-                    className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs transition ${
+                    className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs transition-colors cursor-pointer ${
                       active
-                        ? 'bg-purple-500/25 text-purple-200 border border-purple-400/40'
-                        : 'text-white/70 hover:bg-white/10'
+                        ? isLight
+                          ? 'bg-purple-500/18 text-purple-900 border border-purple-500/35'
+                          : 'bg-purple-500/25 text-purple-200 border border-purple-400/40'
+                        : isLight
+                        ? 'text-slate-700 hover:bg-slate-900/[0.07]'
+                        : 'text-white/75 hover:bg-white/10'
                     }`}
                   >
                     <span className="flex items-center gap-1.5 truncate">
                       <span className="w-2 h-2 rounded-full bg-gradient-to-r from-cyan-400 to-purple-400" />
                       <span>#{tag}</span>
                     </span>
-                    <span className="text-[10px] px-1.5 py-0.2 rounded bg-white/10 text-white/60 font-mono">
+                    <span
+                      className={`text-[10px] px-1.5 py-0.2 rounded font-mono ${
+                        isLight ? 'bg-slate-900/10 text-slate-600' : 'bg-white/10 text-white/65'
+                      }`}
+                    >
                       {count}
                     </span>
                   </button>
@@ -463,7 +507,7 @@ export function FileExplorerApp({ payload }: Props) {
                 value={newTagInput}
                 onChange={(e) => setNewTagInput(e.target.value)}
                 placeholder={isJa ? '+ 新規タグ作成...' : '+ New tag...'}
-                className="w-full bg-white/5 border border-white/10 rounded-lg px-2 py-1 text-[11px] text-white placeholder-white/30 focus:outline-none focus:border-cyan-400/50"
+                className="w-full os-glass-input rounded-lg px-2 py-1 text-[11px] focus:outline-none"
               />
             </form>
           </div>
@@ -473,27 +517,37 @@ export function FileExplorerApp({ payload }: Props) {
         <div className="space-y-2 pt-3">
           <button
             onClick={() => setDropZoneOpen((v) => !v)}
-            className={`w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs font-medium border transition ${
+            className={`w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs font-medium border transition-colors cursor-pointer ${
               dropZoneOpen || dropZoneItems.length > 0
-                ? 'bg-cyan-500/20 border-cyan-400/40 text-cyan-200 shadow-[0_0_15px_rgba(34,211,238,0.2)]'
-                : 'bg-white/5 border-white/10 text-white/70 hover:bg-white/10'
+                ? isLight
+                  ? 'bg-sky-500/18 border-sky-500/35 text-sky-900'
+                  : 'bg-cyan-500/20 border-cyan-400/40 text-cyan-200 shadow-[0_0_15px_rgba(34,211,238,0.18)]'
+                : 'os-glass-btn'
             }`}
           >
             <span className="flex items-center gap-1.5">
-              <Icon name="Layers" size={14} className="text-cyan-400" />
+              <Icon name="Layers" size={14} className={isLight ? 'text-sky-600' : 'text-cyan-400'} />
               <span>{isJa ? 'ドロップゾーン' : 'Smart Drop Zone'}</span>
             </span>
-            <span className="px-1.5 py-0.5 rounded-md bg-cyan-500/30 text-cyan-200 font-mono text-[10px]">
+            <span
+              className={`px-1.5 py-0.5 rounded-md font-mono text-[10px] ${
+                isLight ? 'bg-sky-500/20 text-sky-900' : 'bg-cyan-500/30 text-cyan-200'
+              }`}
+            >
               {dropZoneItems.length}
             </span>
           </button>
 
-          <div className="p-2.5 rounded-xl bg-white/5 border border-white/10">
-            <div className="flex items-center justify-between text-[10px] text-white/60 mb-1">
+          <div
+            className={`p-2.5 rounded-xl border ${
+              isLight ? 'bg-white/60 border-slate-900/10' : 'bg-white/[0.06] border-white/10'
+            }`}
+          >
+            <div className={`flex items-center justify-between text-[10px] mb-1 ${isLight ? 'text-slate-600' : 'text-white/60'}`}>
               <span>Glasispect VFS</span>
-              <span className="text-cyan-300 font-mono">1.4 GB / 50 GB</span>
+              <span className={`font-mono ${isLight ? 'text-sky-700' : 'text-cyan-300'}`}>1.4 GB / 50 GB</span>
             </div>
-            <div className="h-1.5 w-full bg-white/10 rounded-full overflow-hidden">
+            <div className={`h-1.5 w-full rounded-full overflow-hidden ${isLight ? 'bg-slate-900/10' : 'bg-white/10'}`}>
               <div className="h-full bg-gradient-to-r from-cyan-400 to-purple-400 rounded-full w-[26%]" />
             </div>
           </div>
@@ -502,8 +556,8 @@ export function FileExplorerApp({ payload }: Props) {
 
       {/* Main Content */}
       <div className="flex-1 flex flex-col min-w-0 relative">
-        {/* Top Floating Frosted Glass Navigation Toolbar */}
-        <div className="mx-3 mt-2.5 mb-1.5 os-floating-glass-bar rounded-2xl flex items-center justify-between gap-2 px-3 py-2 select-none">
+        {/* Top Floating Liquid Glass Navigation Toolbar */}
+        <div className="mx-3 mt-2.5 mb-1.5 os-floating-glass-bar rounded-[22px] flex items-center justify-between gap-2 px-3 py-2 select-none">
           <div className="flex items-center gap-1">
             <button
               onClick={() => {
@@ -516,14 +570,18 @@ export function FileExplorerApp({ payload }: Props) {
                 }
               }}
               disabled={path.length <= 1 && !activeTagBinder && aiResults === null}
-              className="p-1.5 rounded-lg text-white/70 hover:bg-white/10 disabled:opacity-30 transition"
+              className={`p-1.5 rounded-xl disabled:opacity-30 transition-colors cursor-pointer ${
+                isLight ? 'text-slate-700 hover:bg-slate-900/10' : 'text-white/75 hover:bg-white/10'
+              }`}
               title={isJa ? '戻る' : 'Back'}
             >
               <Icon name="ArrowLeft" size={15} />
             </button>
             <button
               onClick={() => navigateTo(startPath)}
-              className="p-1.5 rounded-lg text-white/70 hover:bg-white/10 transition"
+              className={`p-1.5 rounded-xl transition-colors cursor-pointer ${
+                isLight ? 'text-slate-700 hover:bg-slate-900/10' : 'text-white/75 hover:bg-white/10'
+              }`}
               title={isJa ? '更新' : 'Reset View'}
             >
               <Icon name="RefreshCw" size={13} />
@@ -531,9 +589,9 @@ export function FileExplorerApp({ payload }: Props) {
           </div>
 
           {/* Breadcrumb Path / Virtual Binder Header */}
-          <div className="flex-1 flex items-center gap-1 text-xs text-white/70 bg-black/40 border border-white/10 rounded-lg px-3 py-1.5 overflow-hidden">
+          <div className="flex-1 flex items-center gap-1 text-xs os-glass-input rounded-xl px-3 py-1.5 overflow-hidden">
             {activeTagBinder ? (
-              <span className="flex items-center gap-2 text-purple-300 font-medium">
+              <span className={`flex items-center gap-2 font-medium ${isLight ? 'text-purple-700' : 'text-purple-300'}`}>
                 <Icon name="Sparkles" size={13} />
                 <span>
                   {isJa
@@ -542,7 +600,7 @@ export function FileExplorerApp({ payload }: Props) {
                 </span>
               </span>
             ) : aiResults !== null ? (
-              <span className="flex items-center gap-2 text-cyan-300 font-medium">
+              <span className={`flex items-center gap-2 font-medium ${isLight ? 'text-sky-700' : 'text-cyan-300'}`}>
                 <Icon name="Sparkles" size={13} />
                 <span>
                   {isJa
@@ -553,10 +611,12 @@ export function FileExplorerApp({ payload }: Props) {
             ) : (
               path.map((seg, i) => (
                 <span key={i} className="flex items-center gap-1 whitespace-nowrap">
-                  {i > 0 && <Icon name="ChevronRight" size={11} className="text-white/30" />}
+                  {i > 0 && <Icon name="ChevronRight" size={11} className="opacity-40" />}
                   <button
                     onClick={() => setPath(path.slice(0, i + 1))}
-                    className="hover:text-cyan-300 transition font-medium"
+                    className={`transition-colors font-medium cursor-pointer ${
+                      isLight ? 'hover:text-sky-700' : 'hover:text-cyan-300'
+                    }`}
                   >
                     {seg}
                   </button>
@@ -565,25 +625,68 @@ export function FileExplorerApp({ payload }: Props) {
             )}
           </div>
 
-          {/* Spect Preview Toggle & Folder Actions */}
+          {/* View Mode Switcher (Grid / Gallery) + Spect Preview Toggle & Folder Actions */}
           <div className="flex items-center gap-1.5">
+            <div
+              className={`flex items-center rounded-xl border p-0.5 ${
+                isLight ? 'bg-slate-900/[0.06] border-slate-900/10' : 'bg-black/30 border-white/12'
+              }`}
+            >
+              <button
+                type="button"
+                onClick={() => setViewMode('grid')}
+                className={`px-2 py-1 rounded-lg text-[11px] font-medium flex items-center gap-1 cursor-pointer transition-colors ${
+                  viewMode === 'grid'
+                    ? isLight
+                      ? 'bg-white text-sky-700 shadow-sm'
+                      : 'bg-white/15 text-cyan-200'
+                    : isLight
+                    ? 'text-slate-600 hover:text-slate-950'
+                    : 'text-white/60 hover:text-white'
+                }`}
+                title={isJa ? 'グリッド表示' : 'Grid View'}
+              >
+                <Icon name="LayoutGrid" size={12} />
+                <span className="hidden lg:inline">{isJa ? 'グリッド' : 'Grid'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('gallery')}
+                className={`px-2 py-1 rounded-lg text-[11px] font-medium flex items-center gap-1 cursor-pointer transition-colors ${
+                  viewMode === 'gallery'
+                    ? isLight
+                      ? 'bg-white text-sky-700 shadow-sm'
+                      : 'bg-white/15 text-cyan-200'
+                    : isLight
+                    ? 'text-slate-600 hover:text-slate-950'
+                    : 'text-white/60 hover:text-white'
+                }`}
+                title={isJa ? 'ギャラリー表示' : 'Gallery View'}
+              >
+                <Icon name="ImageIcon" size={12} />
+                <span className="hidden lg:inline">{isJa ? 'ギャラリー' : 'Gallery'}</span>
+              </button>
+            </div>
+
             <button
               onClick={() => setSpectPreviewEnabled((v) => !v)}
-              className={`px-2.5 py-1 rounded-lg text-[11px] flex items-center gap-1.5 transition border ${
+              className={`px-2.5 py-1 rounded-xl text-[11px] flex items-center gap-1.5 transition-colors border cursor-pointer ${
                 spectPreviewEnabled
-                  ? 'bg-cyan-500/20 text-cyan-200 border-cyan-400/40'
-                  : 'bg-white/5 text-white/50 border-white/10 hover:text-white'
+                  ? isLight
+                    ? 'bg-sky-500/18 text-sky-900 border-sky-500/35'
+                    : 'bg-cyan-500/20 text-cyan-200 border-cyan-400/40'
+                  : 'os-glass-btn'
               }`}
               title={isJa ? '空間プレビューの表示切替' : 'Toggle Spatial Preview'}
             >
               <Icon name="Eye" size={13} />
-              <span>{isJa ? '空間プレビュー' : 'Spect Preview'}</span>
+              <span className="hidden md:inline">{isJa ? '空間プレビュー' : 'Preview'}</span>
             </button>
 
             {isRecycleBin ? (
               <button
                 onClick={emptyRecycleBin}
-                className="px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 text-xs flex items-center gap-1.5 transition border border-rose-500/30"
+                className="px-2.5 py-1 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-400 text-xs flex items-center gap-1.5 transition-colors border border-rose-500/35 cursor-pointer"
               >
                 <Icon name="Trash2" size={13} />
                 <span>{isJa ? 'ゴミ箱を空にする' : 'Empty Bin'}</span>
@@ -591,10 +694,10 @@ export function FileExplorerApp({ payload }: Props) {
             ) : (
               <button
                 onClick={() => setShowNewFolderInput((v) => !v)}
-                className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs flex items-center gap-1.5 transition"
+                className="px-2.5 py-1 rounded-xl os-glass-btn text-xs flex items-center gap-1.5 cursor-pointer"
               >
                 <Icon name="FolderPlus" size={13} />
-                <span>{isJa ? '新規フォルダ' : 'New Folder'}</span>
+                <span className="hidden sm:inline">{isJa ? '新規フォルダ' : 'New Folder'}</span>
               </button>
             )}
           </div>
@@ -611,35 +714,35 @@ export function FileExplorerApp({ payload }: Props) {
                 setNewFolderName(isJa ? '新しいフォルダ' : 'New Folder');
               }
             }}
-            className="flex items-center gap-2 px-4 py-2 bg-cyan-950/40 border-b border-cyan-500/30 text-xs"
+            className="mx-3 mb-1.5 os-floating-glass-bar rounded-[18px] flex items-center gap-2 px-3.5 py-2 text-xs"
           >
-            <Icon name="FolderPlus" size={14} className="text-cyan-400" />
-            <span className="text-white/70">{isJa ? '新規フォルダ名:' : 'Folder name:'}</span>
+            <Icon name="FolderPlus" size={14} className={isLight ? 'text-sky-600' : 'text-cyan-400'} />
+            <span className="opacity-75">{isJa ? '新規フォルダ名:' : 'Folder name:'}</span>
             <input
               type="text"
               value={newFolderName}
               onChange={(e) => setNewFolderName(e.target.value)}
               autoFocus
-              className="bg-black/50 border border-white/20 rounded px-2.5 py-1 text-white focus:outline-none focus:border-cyan-400"
+              className="os-glass-input rounded-lg px-2.5 py-1 text-xs focus:outline-none"
             />
             <button
               type="submit"
-              className="px-3 py-1 rounded bg-cyan-500 text-black font-semibold hover:brightness-110 transition"
+              className="px-3 py-1 rounded-lg bg-cyan-500 text-slate-950 font-semibold hover:brightness-110 transition cursor-pointer"
             >
               {isJa ? '作成' : 'Create'}
             </button>
             <button
               type="button"
               onClick={() => setShowNewFolderInput(false)}
-              className="px-2 py-1 rounded bg-white/10 text-white/60 hover:text-white"
+              className="px-2.5 py-1 rounded-lg os-glass-btn cursor-pointer"
             >
               {isJa ? 'キャンセル' : 'Cancel'}
             </button>
           </form>
         )}
 
-        {/* 4. AI Semantic Search & Batch Action Bar */}
-        <div className="px-3 py-2 border-b border-white/10 bg-gradient-to-r from-cyan-950/30 via-purple-950/20 to-transparent flex flex-col gap-1.5">
+        {/* 4. Floating Liquid Glass AI Semantic Search & Batch Action Bar */}
+        <div className="mx-3 mb-2 os-floating-glass-bar rounded-[20px] px-3 py-2 flex flex-col gap-1.5">
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -647,8 +750,8 @@ export function FileExplorerApp({ payload }: Props) {
             }}
             className="flex items-center gap-2"
           >
-            <div className="flex-1 flex items-center gap-2 bg-black/50 border border-cyan-500/30 rounded-xl px-3 py-1.5 focus-within:border-cyan-400 transition">
-              <Icon name="Sparkles" size={14} className="text-cyan-400 shrink-0" />
+            <div className="flex-1 flex items-center gap-2 os-glass-input rounded-xl px-3 py-1.5 transition">
+              <Icon name="Sparkles" size={14} className={isLight ? 'text-sky-600 shrink-0' : 'text-cyan-400 shrink-0'} />
               <input
                 type="text"
                 value={aiQuery}
@@ -658,7 +761,9 @@ export function FileExplorerApp({ payload }: Props) {
                     ? 'AI セマンティック検索 & アクション (例: 先週作った赤っぽい背景のお絵描きファイル)'
                     : 'AI Semantic Search & Action (e.g. crimson drawing file or bundle Downloads images)'
                 }
-                className="w-full bg-transparent text-xs text-white placeholder-white/35 focus:outline-none"
+                className={`w-full bg-transparent text-xs focus:outline-none ${
+                  isLight ? 'text-slate-900 placeholder-slate-500' : 'text-white placeholder-white/40'
+                }`}
               />
               {aiQuery && (
                 <button
@@ -668,7 +773,7 @@ export function FileExplorerApp({ payload }: Props) {
                     setAiResults(null);
                     setAiStatusMessage(null);
                   }}
-                  className="text-white/40 hover:text-white"
+                  className={isLight ? 'text-slate-500 hover:text-slate-900' : 'text-white/40 hover:text-white'}
                 >
                   <Icon name="X" size={13} />
                 </button>
@@ -677,7 +782,7 @@ export function FileExplorerApp({ payload }: Props) {
             <button
               type="submit"
               disabled={aiRunning}
-              className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-cyan-500 to-purple-500 text-black font-semibold text-xs hover:brightness-110 transition shrink-0"
+              className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-cyan-500 to-purple-500 text-black font-semibold text-xs hover:brightness-110 transition shrink-0 cursor-pointer"
             >
               {aiRunning ? (isJa ? 'AI処理中...' : 'Running...') : isJa ? 'AI実行' : 'Run AI'}
             </button>
@@ -685,7 +790,9 @@ export function FileExplorerApp({ payload }: Props) {
 
           {/* Preset Quick Action Chips */}
           <div className="flex items-center gap-1.5 flex-wrap text-[10px]">
-            <span className="text-white/40">{isJa ? 'AIクイック指示:' : 'Quick Prompts:'}</span>
+            <span className={isLight ? 'text-slate-500' : 'text-white/45'}>
+              {isJa ? 'AIクイック指示:' : 'Quick Prompts:'}
+            </span>
             <button
               type="button"
               onClick={() =>
@@ -695,7 +802,11 @@ export function FileExplorerApp({ payload }: Props) {
                     : 'Crimson red Spect drawing from last week'
                 )
               }
-              className="px-2 py-0.5 rounded-md bg-white/5 hover:bg-cyan-500/20 text-cyan-300 border border-white/10 transition"
+              className={`px-2 py-0.5 rounded-lg border transition-colors cursor-pointer ${
+                isLight
+                  ? 'bg-white/70 hover:bg-sky-500/15 text-sky-800 border-slate-900/10'
+                  : 'bg-white/5 hover:bg-cyan-500/20 text-cyan-300 border-white/10'
+              }`}
             >
               {isJa
                 ? '🔍 先週作った、赤っぽい背景のお絵描きファイル'
@@ -710,7 +821,11 @@ export function FileExplorerApp({ payload }: Props) {
                     : 'Bundle all image files in Downloads into one folder with prefix [OS5]'
                 )
               }
-              className="px-2 py-0.5 rounded-md bg-white/5 hover:bg-purple-500/20 text-purple-300 border border-white/10 transition"
+              className={`px-2 py-0.5 rounded-lg border transition-colors cursor-pointer ${
+                isLight
+                  ? 'bg-white/70 hover:bg-purple-500/15 text-purple-800 border-slate-900/10'
+                  : 'bg-white/5 hover:bg-purple-500/20 text-purple-300 border-white/10'
+              }`}
             >
               {isJa
                 ? '⚡ ダウンロード画像を1つのフォルダにまとめて頭に【OS5】を付与'
@@ -719,14 +834,20 @@ export function FileExplorerApp({ payload }: Props) {
           </div>
 
           {aiStatusMessage && (
-            <div className="flex items-center justify-between px-2.5 py-1 rounded-lg bg-cyan-500/15 border border-cyan-400/30 text-[11px] text-cyan-200">
+            <div
+              className={`flex items-center justify-between px-2.5 py-1 rounded-lg border text-[11px] ${
+                isLight
+                  ? 'bg-sky-500/15 border-sky-500/35 text-sky-900'
+                  : 'bg-cyan-500/15 border-cyan-400/30 text-cyan-200'
+              }`}
+            >
               <span>{aiStatusMessage}</span>
               <button
                 onClick={() => {
                   setAiResults(null);
                   setAiStatusMessage(null);
                 }}
-                className="text-[10px] underline ml-2 text-white/70 hover:text-white"
+                className="text-[10px] underline ml-2 opacity-75 hover:opacity-100 cursor-pointer"
               >
                 {isJa ? 'クリア' : 'Clear'}
               </button>
@@ -734,17 +855,24 @@ export function FileExplorerApp({ payload }: Props) {
           )}
         </div>
 
-        {/* Main Workspace Split: File Grid + Spatial Layer Preview + Smart Drop Zone */}
+        {/* Main Workspace Split: File Grid / Gallery + Spatial Layer Preview + Smart Drop Zone */}
         <div className="flex-1 flex min-h-0 relative overflow-hidden">
-          {/* File Grid */}
+          {/* File Grid / Gallery */}
           <div
-            className="flex-1 overflow-y-auto p-4 select-none"
+            className="flex-1 overflow-y-auto p-4 pb-20 select-none"
             onClick={() => setSelectedNode(null)}
           >
-            <div className="grid grid-cols-[repeat(auto-fill,minmax(120px,1fr))] gap-3">
+            <div
+              className={
+                viewMode === 'gallery'
+                  ? 'grid grid-cols-[repeat(auto-fill,minmax(172px,1fr))] gap-3.5'
+                  : 'grid grid-cols-[repeat(auto-fill,minmax(120px,1fr))] gap-3'
+              }
+            >
               {displayedEntries.map(({ node, folderPath }) => {
                 const isSelected = selectedNode?.id === node.id;
                 const tags = node.tags || [];
+                const isGalleryImage = viewMode === 'gallery' && node.kind === 'file' && node.type === 'image';
                 return (
                   <div
                     key={`${folderPath.join('/')}-${node.id}`}
@@ -767,33 +895,51 @@ export function FileExplorerApp({ payload }: Props) {
                       e.stopPropagation();
                       enterNode(node, folderPath);
                     }}
-                    className={`group relative flex flex-col items-center justify-between gap-1.5 p-3 rounded-xl border transition cursor-pointer ${
+                    className={`group relative flex flex-col items-center justify-between gap-1.5 p-3 rounded-2xl border transition cursor-pointer ${
                       isSelected
-                        ? 'bg-cyan-500/20 border-cyan-400/60 shadow-[0_0_20px_rgba(34,211,238,0.18)]'
-                        : 'bg-white/[0.04] hover:bg-white/[0.09] border-white/5 hover:border-white/20'
+                        ? isLight
+                          ? 'bg-sky-500/18 border-sky-500/60 shadow-[0_8px_24px_rgba(14,165,233,0.18)]'
+                          : 'bg-cyan-500/20 border-cyan-400/60 shadow-[0_0_20px_rgba(34,211,238,0.18)]'
+                        : isLight
+                        ? 'bg-white/75 hover:bg-white border-slate-900/10 hover:border-slate-900/20 shadow-sm'
+                        : 'bg-white/[0.04] hover:bg-white/[0.09] border-white/8 hover:border-white/20'
                     }`}
                   >
                     <div className="flex flex-col items-center w-full">
-                      <div className="text-3xl group-hover:scale-105 transition-transform mb-1.5 relative">
-                        {node.kind === 'folder' ? (
-                          <Icon name="Folder" size={38} className="text-amber-400" />
-                        ) : node.type === 'image' ? (
-                          <Icon name="ImageIcon" size={34} className="text-emerald-400" />
-                        ) : node.type === 'audio' ? (
-                          <Icon name="Music" size={34} className="text-purple-400" />
-                        ) : node.type === 'pdf' ? (
-                          <Icon name="FileText" size={34} className="text-rose-400" />
-                        ) : (
-                          <Icon name="File" size={34} className="text-cyan-300" />
-                        )}
-                      </div>
-                      <span className="text-[11px] text-white/90 text-center break-all line-clamp-2 leading-tight font-medium">
+                      {isGalleryImage ? (
+                        <div className="w-full h-28 rounded-xl overflow-hidden mb-2 border border-white/15 bg-black/20">
+                          <img
+                            src={node.content}
+                            alt={node.name}
+                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                          />
+                        </div>
+                      ) : (
+                        <div className="text-3xl group-hover:scale-105 transition-transform mb-1.5 relative">
+                          {node.kind === 'folder' ? (
+                            <Icon name="Folder" size={viewMode === 'gallery' ? 44 : 38} className="text-amber-400" />
+                          ) : node.type === 'image' ? (
+                            <Icon name="ImageIcon" size={34} className="text-emerald-400" />
+                          ) : node.type === 'audio' ? (
+                            <Icon name="Music" size={34} className="text-purple-400" />
+                          ) : node.type === 'pdf' ? (
+                            <Icon name="FileText" size={34} className="text-rose-400" />
+                          ) : (
+                            <Icon name="File" size={34} className={isLight ? 'text-sky-600' : 'text-cyan-300'} />
+                          )}
+                        </div>
+                      )}
+                      <span
+                        className={`text-[11px] text-center break-all line-clamp-2 leading-tight font-medium ${
+                          isLight ? 'text-slate-900' : 'text-white/90'
+                        }`}
+                      >
                         {node.name}
                       </span>
 
                       {/* Location badge when viewing virtual Tag Binder or AI search */}
                       {(activeTagBinder || aiResults !== null) && (
-                        <span className="mt-1 text-[9px] text-white/40 font-mono">
+                        <span className={`mt-1 text-[9px] font-mono ${isLight ? 'text-slate-500' : 'text-white/40'}`}>
                           /{folderPath.join('/')}
                         </span>
                       )}
@@ -804,7 +950,11 @@ export function FileExplorerApp({ payload }: Props) {
                           {tags.map((t) => (
                             <span
                               key={t}
-                              className="px-1.5 py-0.2 rounded bg-cyan-500/15 text-cyan-300 text-[9px] border border-cyan-500/20"
+                              className={`px-1.5 py-0.2 rounded text-[9px] border ${
+                                isLight
+                                  ? 'bg-sky-500/12 text-sky-800 border-sky-500/25'
+                                  : 'bg-cyan-500/15 text-cyan-300 border-cyan-500/20'
+                              }`}
                             >
                               #{t}
                             </span>
@@ -874,9 +1024,9 @@ export function FileExplorerApp({ payload }: Props) {
             </div>
           </div>
 
-          {/* 1. Spatial Layer Preview Panel */}
+          {/* 1. Floating Liquid Glass Spatial Layer Preview Panel */}
           {previewTargetNode && (
-            <div className="w-72 shrink-0 border-l border-white/15 bg-zinc-900/75 backdrop-blur-2xl p-4 flex flex-col justify-between transition-all duration-200 shadow-[-12px_0_30px_rgba(0,0,0,0.45)]">
+            <div className="w-72 shrink-0 my-2.5 mr-2.5 os-floating-glass-bar rounded-[22px] p-4 flex flex-col justify-between transition-all duration-200">
               <div className="space-y-3 overflow-y-auto">
                 <div className="flex items-center justify-between border-b border-white/10 pb-2">
                   <div className="flex items-center gap-1.5 text-[11px] font-semibold text-cyan-300 uppercase tracking-wider">
@@ -1053,7 +1203,7 @@ export function FileExplorerApp({ payload }: Props) {
                 }
                 setIsDraggingFile(false);
               }}
-              className="w-60 shrink-0 border-l border-cyan-400/40 bg-gradient-to-b from-cyan-950/80 via-zinc-900/90 to-purple-950/80 backdrop-blur-2xl p-3 flex flex-col justify-between shadow-[-10px_0_35px_rgba(34,211,238,0.25)] transition-all"
+              className="w-60 shrink-0 my-2.5 mr-2.5 os-floating-glass-bar rounded-[22px] p-3 flex flex-col justify-between transition-all"
             >
               <div>
                 <div className="flex items-center justify-between pb-2 border-b border-cyan-400/30">
@@ -1132,84 +1282,136 @@ export function FileExplorerApp({ payload }: Props) {
             </div>
           )}
 
-          {/* Floating Frosted Glass Action Bar -> Morphs smoothly via layoutId into Right-Edge Side Dock on item selection */}
+          {/* HyperOS 4 Dynamic Morphing Liquid Glass Action Bar <-> Right-Edge Frosted Side Dock */}
           <LayoutGroup id="file-explorer-dock-group">
-            {selectedNode ? (
+            {selectedNode || forceSideDock ? (
               <motion.div
+                layout
                 layoutId="file-explorer-action-dock"
-                transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                transition={{ type: 'spring', stiffness: 410, damping: 32, mass: 0.85 }}
                 onClick={(e) => e.stopPropagation()}
-                className="absolute right-3 top-1/2 -translate-y-1/2 z-30 os-floating-glass-bar rounded-2xl p-2 flex flex-col items-center gap-1.5 w-[56px] shadow-[0_18px_48px_rgba(0,0,0,0.55)]"
+                className="absolute right-3 top-1/2 -translate-y-1/2 z-30 os-floating-glass-bar rounded-[24px] p-2 flex flex-col items-center gap-1.5 w-[56px]"
               >
                 <div
-                  className="w-9 h-9 rounded-xl bg-cyan-500/20 border border-cyan-400/40 flex items-center justify-center text-cyan-300"
-                  title={selectedNode.name}
+                  className={`w-9 h-9 rounded-xl border flex items-center justify-center ${
+                    isLight
+                      ? 'bg-sky-500/18 border-sky-500/40 text-sky-700'
+                      : 'bg-cyan-500/20 border-cyan-400/40 text-cyan-300'
+                  }`}
+                  title={selectedNode ? selectedNode.name : isJa ? 'サイドドック' : 'Side Dock'}
                 >
                   <Icon
-                    name={selectedNode.kind === 'folder' ? 'Folder' : selectedNode.type === 'image' ? 'ImageIcon' : 'FileText'}
+                    name={
+                      selectedNode
+                        ? selectedNode.kind === 'folder'
+                          ? 'Folder'
+                          : selectedNode.type === 'image'
+                          ? 'ImageIcon'
+                          : 'FileText'
+                        : viewMode === 'gallery'
+                        ? 'ImageIcon'
+                        : 'Layers'
+                    }
                     size={16}
                   />
                 </div>
-                <div className="w-6 h-px bg-white/15 my-0.5" />
-                <button
-                  type="button"
-                  onClick={() => enterNode(selectedNode)}
-                  className="w-9 h-9 rounded-xl os-glass-btn flex items-center justify-center text-cyan-200 hover:text-white cursor-pointer"
-                  title={isJa ? '開く' : 'Open'}
-                >
-                  <Icon name="ExternalLink" size={15} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setQuickLookNode(selectedNode)}
-                  className="w-9 h-9 rounded-xl os-glass-btn flex items-center justify-center text-white/85 hover:text-white cursor-pointer"
-                  title={isJa ? '拡大プレビュー' : 'Quick Look'}
-                >
-                  <Icon name="Eye" size={15} />
-                </button>
-                {!isRecycleBin && (
-                  <button
-                    type="button"
-                    onClick={() => stageToDropZone(selectedNode, path.slice(1))}
-                    className="w-9 h-9 rounded-xl os-glass-btn flex items-center justify-center text-purple-200 hover:text-white cursor-pointer"
-                    title={isJa ? 'ドロップゾーンへ一時保管' : 'Stage to Drop Zone'}
-                  >
-                    <Icon name="Layers" size={15} />
-                  </button>
+                <div className={`w-6 h-px my-0.5 ${isLight ? 'bg-slate-900/15' : 'bg-white/15'}`} />
+                {selectedNode ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => enterNode(selectedNode)}
+                      className="w-9 h-9 rounded-xl os-glass-btn flex items-center justify-center cursor-pointer"
+                      title={isJa ? '開く' : 'Open'}
+                    >
+                      <Icon name="ExternalLink" size={15} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setQuickLookNode(selectedNode)}
+                      className="w-9 h-9 rounded-xl os-glass-btn flex items-center justify-center cursor-pointer"
+                      title={isJa ? '拡大プレビュー' : 'Quick Look'}
+                    >
+                      <Icon name="Eye" size={15} />
+                    </button>
+                    {!isRecycleBin && (
+                      <button
+                        type="button"
+                        onClick={() => stageToDropZone(selectedNode, path.slice(1))}
+                        className="w-9 h-9 rounded-xl os-glass-btn flex items-center justify-center cursor-pointer"
+                        title={isJa ? 'ドロップゾーンへ一時保管' : 'Stage to Drop Zone'}
+                      >
+                        <Icon name="Layers" size={15} />
+                      </button>
+                    )}
+                    {!isRecycleBin && selectedNode.kind === 'file' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          recycleFile(path.slice(1), selectedNode.id);
+                          setSelectedNode(null);
+                        }}
+                        className="w-9 h-9 rounded-xl bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/35 flex items-center justify-center text-rose-400 cursor-pointer transition-colors"
+                        title={isJa ? 'ゴミ箱へ移動' : 'Move to Recycle Bin'}
+                      >
+                        <Icon name="Trash2" size={15} />
+                      </button>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    {!isRecycleBin && (
+                      <button
+                        type="button"
+                        onClick={() => setShowNewFolderInput((v) => !v)}
+                        className="w-9 h-9 rounded-xl os-glass-btn flex items-center justify-center cursor-pointer"
+                        title={isJa ? '新規フォルダ' : 'New Folder'}
+                      >
+                        <Icon name="FolderPlus" size={15} />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setViewMode((m) => (m === 'grid' ? 'gallery' : 'grid'))}
+                      className="w-9 h-9 rounded-xl os-glass-btn flex items-center justify-center cursor-pointer"
+                      title={viewMode === 'grid' ? (isJa ? 'ギャラリー表示' : 'Gallery View') : isJa ? 'グリッド表示' : 'Grid View'}
+                    >
+                      <Icon name={viewMode === 'grid' ? 'ImageIcon' : 'LayoutGrid'} size={15} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDropZoneOpen((v) => !v)}
+                      className="w-9 h-9 rounded-xl os-glass-btn flex items-center justify-center cursor-pointer"
+                      title={isJa ? 'ドロップゾーン' : 'Drop Zone'}
+                    >
+                      <Icon name="Layers" size={15} />
+                    </button>
+                  </>
                 )}
-                {!isRecycleBin && selectedNode.kind === 'file' && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      recycleFile(path.slice(1), selectedNode.id);
-                      setSelectedNode(null);
-                    }}
-                    className="w-9 h-9 rounded-xl bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/35 flex items-center justify-center text-rose-200 cursor-pointer transition"
-                    title={isJa ? 'ゴミ箱へ移動' : 'Move to Recycle Bin'}
-                  >
-                    <Icon name="Trash2" size={15} />
-                  </button>
-                )}
                 <button
                   type="button"
-                  onClick={() => setSelectedNode(null)}
-                  className="w-9 h-7 rounded-xl bg-white/5 hover:bg-white/15 flex items-center justify-center text-white/55 hover:text-white cursor-pointer transition mt-0.5"
-                  title={isJa ? '選択解除' : 'Clear Selection'}
+                  onClick={() => {
+                    setSelectedNode(null);
+                    setForceSideDock(false);
+                  }}
+                  className="w-9 h-7 rounded-xl os-glass-btn flex items-center justify-center opacity-70 hover:opacity-100 cursor-pointer mt-0.5"
+                  title={isJa ? '下部バーへ戻す' : 'Morph to Bottom Bar'}
                 >
                   <Icon name="X" size={13} />
                 </button>
               </motion.div>
             ) : (
               <motion.div
+                layout
                 layoutId="file-explorer-action-dock"
-                transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-                className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 os-floating-glass-bar rounded-2xl px-3 py-1.5 flex items-center gap-2 text-[11px] shadow-[0_14px_40px_rgba(0,0,0,0.45)]"
+                transition={{ type: 'spring', stiffness: 410, damping: 32, mass: 0.85 }}
+                className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 os-floating-glass-bar rounded-[22px] px-3 py-1.5 flex items-center gap-2 text-[11px]"
               >
                 {!isRecycleBin && (
                   <button
                     type="button"
                     onClick={() => setShowNewFolderInput((v) => !v)}
-                    className="px-2.5 py-1 rounded-xl os-glass-btn flex items-center gap-1.5 text-white/90 cursor-pointer whitespace-nowrap"
+                    className="px-2.5 py-1 rounded-xl os-glass-btn flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                   >
                     <Icon name="FolderPlus" size={13} />
                     <span>{isJa ? '新規フォルダ' : 'New Folder'}</span>
@@ -1217,31 +1419,49 @@ export function FileExplorerApp({ payload }: Props) {
                 )}
                 <button
                   type="button"
-                  onClick={() => setSpectPreviewEnabled((v) => !v)}
-                  className={`px-2.5 py-1 rounded-xl border flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
-                    spectPreviewEnabled
-                      ? 'bg-cyan-500/20 border-cyan-400/40 text-cyan-200'
-                      : 'os-glass-btn text-white/75'
+                  onClick={() => setViewMode((m) => (m === 'grid' ? 'gallery' : 'grid'))}
+                  className={`px-2.5 py-1 rounded-xl border flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                    viewMode === 'gallery'
+                      ? isLight
+                        ? 'bg-sky-500/18 border-sky-500/35 text-sky-900'
+                        : 'bg-cyan-500/20 border-cyan-400/40 text-cyan-200'
+                      : 'os-glass-btn'
                   }`}
                 >
-                  <Icon name="Eye" size={13} />
-                  <span>{isJa ? '空間プレビュー' : 'Preview'}</span>
+                  <Icon name={viewMode === 'gallery' ? 'ImageIcon' : 'LayoutGrid'} size={13} />
+                  <span>{viewMode === 'gallery' ? (isJa ? 'ギャラリー' : 'Gallery') : isJa ? 'グリッド' : 'Grid'}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setDropZoneOpen((v) => !v)}
-                  className="px-2.5 py-1 rounded-xl os-glass-btn flex items-center gap-1.5 text-white/85 cursor-pointer whitespace-nowrap"
+                  className="px-2.5 py-1 rounded-xl os-glass-btn flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                 >
                   <Icon name="Layers" size={13} />
-                  <span>{isJa ? 'ドロップゾーン' : 'Drop Zone'} ({dropZoneItems.length})</span>
+                  <span>
+                    {isJa ? 'ドロップゾーン' : 'Drop Zone'} ({dropZoneItems.length})
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setForceSideDock(true)}
+                  className="px-2 py-1 rounded-xl os-glass-btn flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                  title={isJa ? '右サイドドックへ変形' : 'Morph to Side Dock'}
+                >
+                  <Icon name="Layout" size={13} />
                 </button>
               </motion.div>
             )}
           </LayoutGroup>
         </div>
 
-        {/* Status bar */}
-        <div className="px-3 py-1.5 border-t border-white/10 text-[11px] text-white/50 bg-black/30 flex items-center justify-between select-none">
+        {/* Floating Subtle Status Strip */}
+        <div
+          className={`px-3 py-1.5 border-t text-[11px] flex items-center justify-between select-none ${
+            isLight
+              ? 'border-slate-900/10 text-slate-600 bg-white/50'
+              : 'border-white/10 text-white/55 bg-black/30'
+          }`}
+        >
           <span>
             {isJa ? `${displayedEntries.length} 件` : `${displayedEntries.length} item(s)`}
             {selectedNode
@@ -1250,7 +1470,7 @@ export function FileExplorerApp({ payload }: Props) {
                 : ` · Selected: ${selectedNode.name} (Right Side Dock active / Space for Quick Look)`
               : ''}
           </span>
-          <span className="font-mono text-[10px] text-cyan-300/70">
+          <span className={`font-mono text-[10px] ${isLight ? 'text-sky-700' : 'text-cyan-300/75'}`}>
             {isJa ? 'Glasispect 空間VFS' : 'Glasispect Spatial VFS'}
           </span>
         </div>

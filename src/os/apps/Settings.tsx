@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion, AnimatePresence, LayoutGroup } from 'framer-motion';
 import { useOS, Wallpaper, AuroraColor } from '../OSContext';
 import {
   AppId,
@@ -1192,6 +1192,7 @@ export function SettingsApp() {
     });
   };
   const [activeCategory, setActiveCategory] = useState<NavCategory>('system');
+  const [navDockMode, setNavDockMode] = useState<'side' | 'bottom'>('side');
   const [systemSubView, setSystemSubView] = useState<SystemSubView>('main');
   const [personalSubView, setPersonalSubView] = useState<PersonalizationSubView>('main');
   const [accountsSubView, setAccountsSubView] = useState<AccountsSubView>('main');
@@ -2612,100 +2613,204 @@ export function SettingsApp() {
     );
   };
 
+  const isSideNav = navDockMode === 'side';
+  const settingsSpring = { type: 'spring' as const, stiffness: 390, damping: 32, mass: 0.85 };
+  const currentNavMeta = SIDEBAR_NAV.find((n) => n.id === activeCategory) || SIDEBAR_NAV[0];
+  const isInSubView = systemSubView !== 'main' || personalSubView !== 'main' || accountsSubView !== 'main';
+
   return (
-    <div
-      className={`flex h-full w-full select-none overflow-hidden font-sans transition-colors duration-300 bg-transparent ${
-        isLight ? 'text-slate-900' : 'text-slate-100'
-      }`}
-    >
-      {/* Left Sidebar Navigation */}
+    <LayoutGroup id="settings-hyperos-morph">
       <div
-        className={`w-60 shrink-0 border-r px-3.5 py-4 flex flex-col justify-between transition-colors duration-300 backdrop-blur-md ${
-          isLight ? 'bg-white/35 border-slate-200/80' : 'bg-black/25 border-white/[0.08]'
+        className={`relative flex h-full w-full select-none overflow-hidden font-sans bg-transparent ${
+          isLight ? 'text-slate-900' : 'text-slate-100'
         }`}
       >
-        <div className="space-y-5">
-          {/* User Compact Profile */}
-          <div className={`flex items-center gap-3 px-2 pb-3.5 border-b ${isLight ? 'border-slate-200/90' : 'border-white/[0.08]'}`}>
-            <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-sky-500/25 to-indigo-500/15 border border-white/15 text-[var(--os-accent)] flex items-center justify-center font-bold overflow-hidden shrink-0 shadow-inner">
-              {customAvatarUrl ? (
-                <img src={customAvatarUrl} alt="Avatar" className="w-full h-full object-cover" />
-              ) : (
-                <Icon name={selectedAvatarIcon || 'User'} size={19} />
-              )}
-            </div>
-            <div className="min-w-0">
-              <div className="text-[13px] font-bold tracking-tight truncate">{profileName}</div>
-              <div className="text-[11px] opacity-55 truncate">
-                {user?.email ||
-                  (isJa
-                    ? profileRole === 'Administrator'
-                      ? '管理者'
-                      : profileRole === 'Developer'
-                      ? '開発者'
-                      : 'ゲスト'
-                    : profileRole)}
-              </div>
-            </div>
-          </div>
-
-          {/* Navigation Items with Custom Bespoke Squircle Icon Badges */}
-          <nav className="space-y-1">
-            {SIDEBAR_NAV.map((nav) => {
-              const active = activeCategory === nav.id;
-              return (
+        {/* Floating Liquid Glass Left Side Dock (Morphs smoothly to/from Bottom Floating Bar) */}
+        {isSideNav && (
+          <motion.div
+            layout
+            layoutId="settings-morph-dock"
+            transition={settingsSpring}
+            className="os-floating-glass-bar w-60 shrink-0 m-2.5 mr-0 rounded-[24px] px-3.5 py-4 flex flex-col justify-between z-20"
+          >
+            <div className="space-y-4 overflow-y-auto pr-0.5 custom-scrollbar">
+              {/* User Compact Profile */}
+              <div
+                className={`flex items-center justify-between gap-2 px-1.5 pb-3.5 border-b ${
+                  isLight ? 'border-slate-900/10' : 'border-white/[0.10]'
+                }`}
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-sky-500/25 to-indigo-500/15 border border-white/20 text-[var(--os-accent)] flex items-center justify-center font-bold overflow-hidden shrink-0 shadow-inner">
+                    {customAvatarUrl ? (
+                      <img src={customAvatarUrl} alt="Avatar" className="w-full h-full object-cover" />
+                    ) : (
+                      <Icon name={selectedAvatarIcon || 'User'} size={19} />
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-[13px] font-bold tracking-tight truncate">{profileName}</div>
+                    <div className="text-[11px] opacity-60 truncate">
+                      {user?.email ||
+                        (isJa
+                          ? profileRole === 'Administrator'
+                            ? '管理者'
+                            : profileRole === 'Developer'
+                            ? '開発者'
+                            : 'ゲスト'
+                          : profileRole)}
+                    </div>
+                  </div>
+                </div>
                 <button
-                  key={nav.id}
                   type="button"
                   onClick={() => {
                     playSound('click');
-                    setActiveCategory(nav.id);
+                    setNavDockMode('bottom');
+                  }}
+                  title={isJa ? '下部フローティングバーへ変形' : 'Morph to Bottom Floating Bar'}
+                  className="w-7 h-7 rounded-xl os-glass-btn flex items-center justify-center shrink-0 cursor-pointer"
+                >
+                  <Icon name="Layout" size={13} />
+                </button>
+              </div>
+
+              {/* Navigation Items with Spring Active Highlight Pill */}
+              <nav className="space-y-1">
+                {SIDEBAR_NAV.map((nav) => {
+                  const active = activeCategory === nav.id;
+                  return (
+                    <button
+                      key={nav.id}
+                      type="button"
+                      onClick={() => {
+                        playSound('click');
+                        setActiveCategory(nav.id);
+                        setSystemSubView('main');
+                        setPersonalSubView('main');
+                        setAccountsSubView('main');
+                      }}
+                      className={`relative w-full flex items-center gap-3 px-2.5 py-2 rounded-xl text-xs transition-colors cursor-pointer ${
+                        active
+                          ? isLight
+                            ? 'text-slate-950 font-bold'
+                            : 'text-white font-bold'
+                          : isLight
+                          ? 'text-slate-700 font-medium hover:bg-slate-900/[0.06]'
+                          : 'text-slate-200/80 font-medium hover:bg-white/[0.06] hover:text-white'
+                      }`}
+                    >
+                      {active && (
+                        <motion.span
+                          layoutId="settings-active-nav-pill"
+                          transition={{ type: 'spring', stiffness: 450, damping: 34 }}
+                          className={`absolute inset-0 rounded-xl pointer-events-none ${
+                            isLight
+                              ? 'bg-white/85 border border-slate-900/10 shadow-sm'
+                              : 'bg-white/[0.12] border border-white/[0.16] shadow-sm'
+                          }`}
+                        />
+                      )}
+                      <span
+                        className={`relative z-10 w-7 h-7 rounded-lg bg-gradient-to-br ${nav.badgeGradient} border flex items-center justify-center shrink-0 ${nav.iconColor}`}
+                      >
+                        <Icon name={nav.icon} size={15} />
+                      </span>
+                      <span className="relative z-10 tracking-tight truncate">
+                        {isJa ? nav.labelJa : nav.labelEn}
+                      </span>
+                    </button>
+                  );
+                })}
+              </nav>
+            </div>
+
+            {/* System Version Tag & Release Notes Button */}
+            <div
+              className={`px-2 pt-3 text-[11px] border-t flex items-center justify-between font-mono shrink-0 ${
+                isLight ? 'border-slate-900/10' : 'border-white/[0.09]'
+              }`}
+            >
+              <span className="opacity-70 font-bold">GlassiumOS 6</span>
+              <button
+                type="button"
+                onClick={() => window.dispatchEvent(new CustomEvent('open-glassium-u5-notes'))}
+                className={`px-2 py-0.5 rounded-lg text-[10px] font-bold transition-colors cursor-pointer ${
+                  isLight
+                    ? 'bg-sky-500/15 hover:bg-sky-500/25 text-sky-800'
+                    : 'bg-cyan-500/20 hover:bg-cyan-500/35 text-cyan-200'
+                }`}
+              >
+                OS 6
+              </button>
+            </div>
+          </motion.div>
+        )}
+
+        {/* Main Content View Container */}
+        <div
+          className={`flex-1 overflow-y-auto px-6 py-4 custom-scrollbar relative ${
+            isSideNav ? '' : 'pb-24'
+          }`}
+        >
+          {/* Floating Liquid Glass Context Header Strip */}
+          <div className="sticky top-0 z-20 mb-5 os-floating-glass-bar rounded-[20px] px-4 py-2 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              {isInSubView && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    playSound('click');
                     setSystemSubView('main');
                     setPersonalSubView('main');
                     setAccountsSubView('main');
                   }}
-                  className={`w-full flex items-center gap-3 px-2.5 py-2 rounded-xl text-xs transition-all ${
-                    active
-                      ? isLight
-                        ? 'bg-white text-slate-950 font-bold shadow-xs border border-slate-200/80'
-                        : 'bg-white/[0.09] text-white font-bold border border-white/[0.12] shadow-sm'
-                      : isLight
-                      ? 'text-slate-700 font-medium hover:bg-slate-200/60'
-                      : 'text-slate-300/85 font-medium hover:bg-white/[0.04] hover:text-white'
-                  }`}
+                  className="w-7 h-7 rounded-xl os-glass-btn flex items-center justify-center cursor-pointer shrink-0"
+                  title={isJa ? 'トップへ戻る' : 'Back to Category'}
                 >
-                  <span
-                    className={`w-7 h-7 rounded-lg bg-gradient-to-br ${nav.badgeGradient} border flex items-center justify-center shrink-0 ${nav.iconColor}`}
-                  >
-                    <Icon name={nav.icon} size={15} />
-                  </span>
-                  <span className="tracking-tight">{isJa ? nav.labelJa : nav.labelEn}</span>
+                  <Icon name="ArrowLeft" size={14} />
                 </button>
-              );
-            })}
-          </nav>
-        </div>
+              )}
+              <span
+                className={`w-7 h-7 rounded-lg bg-gradient-to-br ${currentNavMeta.badgeGradient} border flex items-center justify-center shrink-0 ${currentNavMeta.iconColor}`}
+              >
+                <Icon name={currentNavMeta.icon} size={14} />
+              </span>
+              <span className="text-xs font-bold tracking-tight truncate">
+                {isJa ? currentNavMeta.labelJa : currentNavMeta.labelEn}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                playSound('click');
+                setNavDockMode((m) => (m === 'side' ? 'bottom' : 'side'));
+              }}
+              className="px-2.5 py-1 rounded-xl os-glass-btn text-[11px] font-medium flex items-center gap-1.5 cursor-pointer shrink-0"
+              title={
+                isSideNav
+                  ? isJa
+                    ? '下部フローティングバーへ変形'
+                    : 'Morph to Bottom Bar'
+                  : isJa
+                  ? '左サイドドックへ変形'
+                  : 'Morph to Side Dock'
+              }
+            >
+              <Icon name="Layout" size={13} />
+              <span className="hidden sm:inline">
+                {isSideNav
+                  ? isJa
+                    ? '下部バーへ変形'
+                    : 'Bottom Dock'
+                  : isJa
+                  ? 'サイドドックへ変形'
+                  : 'Side Dock'}
+              </span>
+            </button>
+          </div>
 
-        {/* System Version Tag & u5 Release Notes Button */}
-        <div
-          className={`px-2.5 pt-3 text-[11px] border-t flex items-center justify-between font-mono ${
-            isLight ? 'border-slate-200/90' : 'border-white/[0.07]'
-          }`}
-        >
-          <span className="opacity-65 font-bold">GlassiumOS 6</span>
-          <button
-            type="button"
-            onClick={() => window.dispatchEvent(new CustomEvent('open-glassium-u5-notes'))}
-            className="px-2 py-0.5 rounded bg-cyan-500/20 hover:bg-cyan-500/35 text-cyan-300 text-[10px] font-bold transition cursor-pointer"
-          >
-            OS 6
-          </button>
-        </div>
-      </div>
-
-      {/* Main Content View Container */}
-      <div className="flex-1 overflow-y-auto px-7 py-6 custom-scrollbar">
-        <AnimatePresence mode="wait">
+          <AnimatePresence mode="wait">
           {/* ==================== 1. SYSTEM CATEGORY ==================== */}
           {activeCategory === 'system' && (
             <motion.div
@@ -7241,7 +7346,79 @@ export function SettingsApp() {
           )}
         </AnimatePresence>
       </div>
+
+      {/* Morphed Bottom Floating Liquid Glass Navigation Bar */}
+      {!isSideNav && (
+        <motion.div
+          layout
+          layoutId="settings-morph-dock"
+          transition={settingsSpring}
+          className="absolute bottom-3 left-1/2 -translate-x-1/2 z-30 os-floating-glass-bar rounded-[24px] px-2.5 py-2 flex items-center gap-1 max-w-[94%] overflow-x-auto"
+        >
+          {SIDEBAR_NAV.map((nav) => {
+            const active = activeCategory === nav.id;
+            return (
+              <button
+                key={nav.id}
+                type="button"
+                onClick={() => {
+                  playSound('click');
+                  setActiveCategory(nav.id);
+                  setSystemSubView('main');
+                  setPersonalSubView('main');
+                  setAccountsSubView('main');
+                }}
+                title={isJa ? nav.labelJa : nav.labelEn}
+                className={`relative flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs transition-colors cursor-pointer shrink-0 ${
+                  active
+                    ? isLight
+                      ? 'text-slate-950 font-bold'
+                      : 'text-white font-bold'
+                    : isLight
+                    ? 'text-slate-600 hover:text-slate-950'
+                    : 'text-white/70 hover:text-white'
+                }`}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="settings-active-nav-pill"
+                    transition={{ type: 'spring', stiffness: 450, damping: 34 }}
+                    className={`absolute inset-0 rounded-xl pointer-events-none ${
+                      isLight
+                        ? 'bg-white/85 border border-slate-900/10 shadow-sm'
+                        : 'bg-white/[0.14] border border-white/[0.18] shadow-sm'
+                    }`}
+                  />
+                )}
+                <span
+                  className={`relative z-10 w-6 h-6 rounded-lg bg-gradient-to-br ${nav.badgeGradient} border flex items-center justify-center shrink-0 ${nav.iconColor}`}
+                >
+                  <Icon name={nav.icon} size={13} />
+                </span>
+                {active && (
+                  <span className="relative z-10 whitespace-nowrap">
+                    {isJa ? nav.labelJa : nav.labelEn}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+          <div className={`w-px h-5 mx-1 shrink-0 ${isLight ? 'bg-slate-900/15' : 'bg-white/15'}`} />
+          <button
+            type="button"
+            onClick={() => {
+              playSound('click');
+              setNavDockMode('side');
+            }}
+            title={isJa ? '左サイドドックへ戻す' : 'Morph to Side Dock'}
+            className="w-8 h-8 rounded-xl os-glass-btn flex items-center justify-center shrink-0 cursor-pointer"
+          >
+            <Icon name="Layout" size={14} />
+          </button>
+        </motion.div>
+      )}
     </div>
+    </LayoutGroup>
   );
 }
 export default SettingsApp;

@@ -118,7 +118,8 @@ export function generateSvgLauncher() {
   fs.writeFileSync(path.join(rootDir, 'index.svg'), svgContentRoot, 'utf-8');
   fs.writeFileSync(path.join(rootDir, 'して.svg'), svgContentRoot, 'utf-8');
 
-  // Write files in public/ and sync assets so SVG launchers work directly on server
+  // Write SVG launchers in public/ without polluting public/assets with hashed build bundles
+  // (Vite copies public/ -> dist/ on every build, so copying dist/assets -> public/assets caused exponential bloat)
   const publicDir = path.join(rootDir, 'public');
   if (fs.existsSync(publicDir)) {
     fs.writeFileSync(path.join(publicDir, 'site.svg'), svgContentDist, 'utf-8');
@@ -126,20 +127,20 @@ export function generateSvgLauncher() {
     fs.writeFileSync(path.join(publicDir, 'して.svg'), svgContentDist, 'utf-8');
 
     const publicAssetsDir = path.join(publicDir, 'assets');
-    const distAssetsDir = path.join(distDir, 'assets');
-    if (fs.existsSync(distAssetsDir)) {
-      if (fs.existsSync(publicAssetsDir)) {
-        for (const existing of fs.readdirSync(publicAssetsDir)) {
-          if (existing.endsWith('.js') || existing.endsWith('.css')) {
-            try {
-              fs.unlinkSync(path.join(publicAssetsDir, existing));
-            } catch {
-              // ignore
-            }
+    if (fs.existsSync(publicAssetsDir)) {
+      for (const existing of fs.readdirSync(publicAssetsDir)) {
+        const fullPath = path.join(publicAssetsDir, existing);
+        try {
+          if (
+            fs.statSync(fullPath).isFile() &&
+            (existing.endsWith('.js') || existing.endsWith('.css') || /^favicon-.*\.svg$/i.test(existing))
+          ) {
+            fs.unlinkSync(fullPath);
           }
+        } catch {
+          // ignore
         }
       }
-      fs.cpSync(distAssetsDir, publicAssetsDir, { recursive: true, force: true });
     }
   }
 

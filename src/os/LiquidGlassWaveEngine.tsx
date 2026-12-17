@@ -93,7 +93,7 @@ export interface Glasispect2GlassSettings {
   borderRadius: number;
 }
 
-const GLASS2_CFG_KEY = 'glassium_os6_glasispect2_glass_cfg_v2';
+const GLASS2_CFG_KEY = 'glassium_os6_glasispect2_glass_cfg_v3';
 export const GLASS2_CFG_EVENT = 'glassium-glass2-cfg-changed';
 
 export const DEFAULT_GLASS2_SETTINGS: Glasispect2GlassSettings = {
@@ -101,17 +101,17 @@ export const DEFAULT_GLASS2_SETTINGS: Glasispect2GlassSettings = {
   cursorRipples: false,
   edgeParticles: false,
   refractionStrength: 65,
-  distortionScale: 55,
-  noiseFrequency: 0.01,
+  distortionScale: 45,
+  noiseFrequency: 0.006,
   noiseOctaves: 2,
   noiseSeed: 92,
   noiseSmoothness: 2,
-  backdropBlur: 4,
+  backdropBlur: 18,
   tintOpacity: 0,
-  tintColor: '#232323',
+  tintColor: '#2d313a',
   innerGlow: 70,
   outerGlow: 30,
-  borderRadius: 28,
+  borderRadius: 24,
 };
 
 function parseTintRgb(hex: string): string {

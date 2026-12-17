@@ -1618,14 +1618,18 @@ input[type='range'].glass-slider::-moz-range-thumb {
    Shared Floating Frosted Glass Toolbars, Buttons & Inputs
    ============================================================ */
 :root {
-  --os-glass-bg: rgba(15, 23, 42, 0.72);
+  --os-glass-bg: rgba(46, 50, 58, 0.58);
   --os-glass-border: rgba(255, 255, 255, 0.16);
-  --os-glass-blur: 24px;
-  --os-radius: 18px;
-  --os-btn-bg: rgba(255, 255, 255, 0.08);
-  --os-btn-hover: rgba(255, 255, 255, 0.16);
-  --os-input-bg: rgba(15, 23, 42, 0.42);
-  --os-sidebar-bg: rgba(15, 23, 42, 0.52);
+  --os-glass-inner-glow: inset 0 0 8px -3px rgba(255, 255, 255, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  --os-glass-outer-shadow: 0 14px 36px rgba(0, 0, 0, 0.36), 0 0 18px -8px rgba(255, 255, 255, 0.22);
+  --os-glass-blur: 18px;
+  --os-radius: 22px;
+  --os-btn-bg: rgba(255, 255, 255, 0.09);
+  --os-btn-hover: rgba(255, 255, 255, 0.18);
+  --os-input-bg: rgba(30, 34, 42, 0.52);
+  --os-sidebar-bg: rgba(44, 48, 56, 0.56);
+  --os-glass-fg: #f8fafc;
+  --os-glass-fg-muted: rgba(226, 232, 240, 0.72);
   --os-prism-edge: linear-gradient(
     135deg,
     rgba(56, 189, 248, 0.55) 0%,
@@ -1636,31 +1640,90 @@ input[type='range'].glass-slider::-moz-range-thumb {
 }
 
 [data-theme='light'] {
-  --os-glass-bg: rgba(248, 250, 252, 0.78);
-  --os-glass-border: rgba(15, 23, 42, 0.14);
+  --os-glass-bg: rgba(255, 255, 255, 0.56);
+  --os-glass-border: rgba(255, 255, 255, 0.72);
+  --os-glass-inner-glow: inset 0 0 8px -2px rgba(255, 255, 255, 0.90), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  --os-glass-outer-shadow: 0 14px 34px rgba(15, 23, 42, 0.14), 0 0 18px -6px rgba(255, 255, 255, 0.65);
   --os-btn-bg: rgba(15, 23, 42, 0.06);
   --os-btn-hover: rgba(15, 23, 42, 0.12);
-  --os-input-bg: rgba(255, 255, 255, 0.72);
-  --os-sidebar-bg: rgba(241, 245, 249, 0.72);
+  --os-input-bg: rgba(255, 255, 255, 0.74);
+  --os-sidebar-bg: rgba(255, 255, 255, 0.54);
+  --os-glass-fg: #0f172a;
+  --os-glass-fg-muted: rgba(30, 41, 59, 0.70);
 }
 
-/* Shared Floating Frosted Glass App Controls */
-.os-floating-glass-bar {
-  background: var(--os-glass-bg);
-  backdrop-filter: blur(var(--os-glass-blur)) saturate(190%);
-  -webkit-backdrop-filter: blur(var(--os-glass-blur)) saturate(190%);
+/* Shared Floating Liquid Glass App Controls (HyperOS 4 Style) */
+.os-floating-glass-bar,
+.os-glass-sidebar,
+.os-glass-card {
+  isolation: isolate;
+  background: transparent;
   border: 1px solid var(--os-glass-border);
-  border-radius: calc(var(--os-radius) - 2px);
-  box-shadow:
-    0 12px 32px rgba(0, 0, 0, 0.28),
-    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  border-radius: var(--os-radius);
+  box-shadow: var(--os-glass-outer-shadow);
+  color: var(--os-glass-fg);
+}
+
+.os-floating-glass-bar:not(.absolute):not(.fixed),
+.os-glass-sidebar:not(.absolute):not(.fixed),
+.os-glass-card:not(.absolute):not(.fixed) {
+  position: relative;
+}
+
+.os-floating-glass-bar::before,
+.os-glass-sidebar::before,
+.os-glass-card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: inherit;
+  background-color: var(--os-glass-bg);
+  box-shadow: var(--os-glass-inner-glow);
+  pointer-events: none;
+}
+
+.os-glass-sidebar::before {
+  background-color: var(--os-sidebar-bg);
+}
+
+.os-floating-glass-bar::after,
+.os-glass-sidebar::after,
+.os-glass-card::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  backdrop-filter: blur(var(--os-glass-blur)) saturate(165%);
+  -webkit-backdrop-filter: blur(var(--os-glass-blur)) saturate(165%);
+  filter: url(#glass-distortion);
+  -webkit-filter: url(#glass-distortion);
+  pointer-events: none;
+}
+
+.os-floating-glass-bar > :not(.absolute):not(.fixed),
+.os-glass-sidebar > :not(.absolute):not(.fixed),
+.os-glass-card > :not(.absolute):not(.fixed) {
+  position: relative;
+  z-index: 1;
+}
+
+.os-floating-glass-bar > .absolute,
+.os-floating-glass-bar > .fixed,
+.os-glass-sidebar > .absolute,
+.os-glass-sidebar > .fixed,
+.os-glass-card > .absolute,
+.os-glass-card > .fixed {
+  z-index: 2;
 }
 
 .os-glass-btn {
   background: var(--os-btn-bg);
   border: 1px solid var(--os-glass-border);
-  border-radius: calc(var(--os-radius) - 6px);
-  transition: background-color 0.16s ease, transform 0.14s ease, border-color 0.16s ease;
+  border-radius: calc(var(--os-radius) - 8px);
+  color: var(--os-glass-fg);
+  transition: background-color 0.16s ease, transform 0.14s ease, border-color 0.16s ease, color 0.16s ease;
 }
 
 .os-glass-btn:hover {
@@ -1675,23 +1738,19 @@ input[type='range'].glass-slider::-moz-range-thumb {
 .os-glass-input {
   background: var(--os-input-bg);
   border: 1px solid var(--os-glass-border);
-  border-radius: calc(var(--os-radius) - 6px);
-  color: var(--os-text);
-  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+  border-radius: calc(var(--os-radius) - 8px);
+  color: var(--os-glass-fg);
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, background-color 0.16s ease;
+}
+
+.os-glass-input::placeholder {
+  color: var(--os-glass-fg-muted);
 }
 
 .os-glass-input:focus {
   outline: none;
-  border-color: rgba(var(--os-accent-rgb), 0.75);
+  border-color: rgba(var(--os-accent-rgb), 0.72);
   box-shadow: 0 0 0 3px rgba(var(--os-accent-rgb), 0.18);
-}
-
-.os-glass-sidebar {
-  background: var(--os-sidebar-bg);
-  backdrop-filter: blur(var(--os-glass-blur)) saturate(175%);
-  -webkit-backdrop-filter: blur(var(--os-glass-blur)) saturate(175%);
-  border: 1px solid var(--os-glass-border);
-  border-radius: var(--os-radius);
 }
 
 /* ============================================================
@@ -1701,11 +1760,11 @@ input[type='range'].glass-slider::-moz-range-thumb {
    - Compatible with chromatic prism edge dispersion & Glass Lens optical aperture
    ============================================================ */
 [data-ui-style='glasispect2-glass'] {
-  --theme-radius: var(--glass2-radius, 28px);
-  --os-radius: var(--glass2-radius, 28px);
-  --os-glass-blur: var(--glass2-blur, 2px);
-  --os-glass-bg: rgba(var(--glass2-tint-rgb, 255, 255, 255), var(--glass2-tint-opacity, 0.10));
-  --os-glass-border: rgba(255, 255, 255, 0.28);
+  --theme-radius: var(--glass2-radius, 24px);
+  --os-radius: var(--glass2-radius, 24px);
+  --os-glass-blur: 18px;
+  --os-glass-bg: rgba(46, 50, 58, 0.58);
+  --os-glass-border: rgba(255, 255, 255, 0.22);
   --os-surface: rgba(10, 16, 30, calc(0.16 + var(--glass2-tint-opacity, 0.10) * 0.72));
   --os-surface-elevated: rgba(15, 23, 42, calc(0.24 + var(--glass2-tint-opacity, 0.10) * 0.65));
   --os-surface-panel: rgba(255, 255, 255, 0.08);
@@ -1713,22 +1772,22 @@ input[type='range'].glass-slider::-moz-range-thumb {
   --os-titlebar: rgba(10, 16, 30, calc(0.14 + var(--glass2-tint-opacity, 0.10) * 0.55));
   --os-btn-bg: rgba(255, 255, 255, 0.10);
   --os-btn-hover: rgba(255, 255, 255, 0.20);
-  --os-input-bg: rgba(255, 255, 255, 0.08);
-  --os-sidebar-bg: rgba(10, 18, 34, 0.20);
+  --os-input-bg: rgba(30, 34, 42, 0.52);
+  --os-sidebar-bg: rgba(44, 48, 56, 0.56);
 }
 
 [data-theme='light'][data-ui-style='glasispect2-glass'] {
-  --os-glass-bg: rgba(var(--glass2-tint-rgb, 255, 255, 255), calc(0.24 + var(--glass2-tint-opacity, 0.10)));
-  --os-glass-border: rgba(255, 255, 255, 0.78);
+  --os-glass-bg: rgba(255, 255, 255, 0.56);
+  --os-glass-border: rgba(255, 255, 255, 0.76);
   --os-surface: rgba(255, 255, 255, calc(0.26 + var(--glass2-tint-opacity, 0.10) * 0.7));
   --os-surface-elevated: rgba(255, 255, 255, calc(0.38 + var(--glass2-tint-opacity, 0.10) * 0.55));
   --os-surface-panel: rgba(255, 255, 255, 0.34);
   --os-surface-hover: rgba(255, 255, 255, 0.54);
   --os-titlebar: rgba(255, 255, 255, 0.26);
-  --os-btn-bg: rgba(255, 255, 255, 0.42);
-  --os-btn-hover: rgba(255, 255, 255, 0.68);
-  --os-input-bg: rgba(255, 255, 255, 0.44);
-  --os-sidebar-bg: rgba(255, 255, 255, 0.28);
+  --os-btn-bg: rgba(15, 23, 42, 0.06);
+  --os-btn-hover: rgba(15, 23, 42, 0.13);
+  --os-input-bg: rgba(255, 255, 255, 0.74);
+  --os-sidebar-bg: rgba(255, 255, 255, 0.54);
 }
 
 /* Core Liquid Glass Surface (Windows, Cards, Floating Dock, Widgets) */
@@ -2076,8 +2135,8 @@ input[type='range'].glass-slider::-moz-range-thumb {
   inset: 0;
   z-index: 0;
   border-radius: inherit;
-  box-shadow: inset 0 0 0px -9px rgba(255, 255, 255, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.14);
-  background-color: rgba(34, 38, 46, 0.64);
+  box-shadow: inset 0 0 8px -3px rgba(255, 255, 255, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  background-color: rgba(46, 50, 58, 0.62);
   pointer-events: none;
 }
 
@@ -2087,8 +2146,8 @@ input[type='range'].glass-slider::-moz-range-thumb {
   inset: 0;
   z-index: -1;
   border-radius: inherit;
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(18px) saturate(165%);
+  -webkit-backdrop-filter: blur(18px) saturate(165%);
   filter: url(#glass-distortion);
   -webkit-filter: url(#glass-distortion);
   isolation: isolate;
@@ -2103,15 +2162,15 @@ input[type='range'].glass-slider::-moz-range-thumb {
 [data-theme='light'] .liquid-glass-menu {
   color: #0f172a;
   text-shadow: 0 1px 2px rgba(255, 255, 255, 0.65);
-  border: 1px solid rgba(148, 163, 184, 0.42) !important;
+  border: 1px solid rgba(255, 255, 255, 0.72) !important;
   box-shadow:
-    0px 0px 21px -8px rgba(255, 255, 255, 0.55),
-    0 20px 50px rgba(15, 23, 42, 0.18) !important;
+    0px 0px 21px -8px rgba(255, 255, 255, 0.65),
+    0 20px 50px rgba(15, 23, 42, 0.16) !important;
 }
 
 [data-theme='light'] .liquid-glass-menu::before {
-  background-color: rgba(236, 240, 246, 0.76);
-  box-shadow: inset 0 0 0px -9px rgba(255, 255, 255, 0.85), inset 0 1px 0 rgba(255, 255, 255, 0.65);
+  background-color: rgba(255, 255, 255, 0.60);
+  box-shadow: inset 0 0 8px -2px rgba(255, 255, 255, 0.90), inset 0 1px 0 rgba(255, 255, 255, 0.95);
 }
 
 .liquid-glass-menu-surface {

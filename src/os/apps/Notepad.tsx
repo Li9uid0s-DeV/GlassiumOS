@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion, AnimatePresence, LayoutGroup } from 'framer-motion';
 import { useOS } from '../OSContext';
 import { Icon } from '../Icon';
 import { requestAIChat } from '../aiClient';
@@ -448,8 +448,10 @@ function fallbackCorrectGrammar(text: string, isJa: boolean): { corrected: strin
 }
 
 export function NotepadApp({ initialTab, payload }: Props) {
-  const { saveFile, language } = useOS();
+  const { saveFile, language, theme } = useOS();
   const isJa = language === 'ja';
+  const isLight = theme === 'light';
+  const [forceSideDock, setForceSideDock] = useState(false);
 
   const [notes, setNotes] = useState<MemoNote[]>(() => {
     try {
@@ -758,74 +760,96 @@ export function NotepadApp({ initialTab, payload }: Props) {
   // Current theme config
   const currentTheme = BG_THEMES[bgColor] || BG_THEMES.dark;
 
-  return (
-    <div className="flex h-full w-full min-w-0 min-h-0 flex-col bg-zinc-950/90 text-white font-sans overflow-hidden">
-      {/* Dynamic Status / Notification Banner */}
-      <AnimatePresence>
-        {aiStatusMsg && (
-          <motion.div
-            initial={{ opacity: 0, y: -20 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -20 }}
-            className="px-4 py-2 bg-gradient-to-r from-violet-600/90 to-brand-600/90 text-white text-xs font-medium flex items-center justify-between border-b border-white/10 z-30 shadow-lg"
-          >
-            <div className="flex items-center gap-2">
-              <Icon name="Sparkles" size={14} className="text-yellow-300 animate-pulse" />
-              <span>{aiStatusMsg}</span>
-            </div>
-            <button onClick={() => setAiStatusMsg(null)} className="hover:opacity-75">
-              <Icon name="X" size={14} />
-            </button>
-          </motion.div>
-        )}
-      </AnimatePresence>
+  const isSideDock = viewMode === 'editor' || forceSideDock;
+  const noteSpring = { type: 'spring' as const, stiffness: 400, damping: 32, mass: 0.85 };
 
-      {/* Top Unified Navigation Strip */}
-      <div className="flex items-center justify-between border-b border-white/10 px-6 text-xs shrink-0">
-        <div className="flex items-center gap-6">
-          <button
-            onClick={() => setViewMode('dashboard')}
-            className={`py-3 border-b-2 font-medium flex items-center gap-1.5 transition-colors ${
-              viewMode === 'dashboard' ? 'border-cyan-400 text-cyan-300' : 'border-transparent text-white/50 hover:text-white'
-            }`}
-          >
-            <Icon name="FileText" size={14} /> {isJa ? 'メモ一覧' : 'Notes'}
-          </button>
-          {activeNoteId && (
+  return (
+    <LayoutGroup id="notepad-hyperos-morph">
+      <div
+        className={`relative flex h-full w-full min-w-0 min-h-0 flex-col font-sans overflow-hidden ${
+          isLight ? 'bg-slate-100/90 text-slate-900' : 'bg-zinc-950/90 text-white'
+        }`}
+      >
+        {/* Dynamic Status / Notification Banner */}
+        <AnimatePresence>
+          {aiStatusMsg && (
+            <motion.div
+              initial={{ opacity: 0, y: -20 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -20 }}
+              className="mx-3 mt-2.5 px-4 py-2 rounded-[18px] bg-gradient-to-r from-violet-600/90 to-brand-600/90 text-white text-xs font-medium flex items-center justify-between border border-white/15 z-30 shadow-lg"
+            >
+              <div className="flex items-center gap-2">
+                <Icon name="Sparkles" size={14} className="text-yellow-300 animate-pulse" />
+                <span>{aiStatusMsg}</span>
+              </div>
+              <button onClick={() => setAiStatusMsg(null)} className="hover:opacity-75 cursor-pointer">
+                <Icon name="X" size={14} />
+              </button>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Detached Floating Liquid Glass Top Navigation Bar */}
+        <div className="mx-3 mt-2.5 mb-1.5 os-floating-glass-bar rounded-[22px] flex items-center justify-between px-4 py-1.5 text-xs shrink-0 z-20">
+          <div className="flex items-center gap-1.5">
             <button
-              onClick={() => setViewMode('editor')}
-              className={`py-3 border-b-2 font-medium flex items-center gap-1.5 transition-colors ${
-                viewMode === 'editor' ? 'border-cyan-400 text-cyan-300' : 'border-transparent text-white/50 hover:text-white'
+              onClick={() => setViewMode('dashboard')}
+              className={`px-3 py-1.5 rounded-xl font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
+                viewMode === 'dashboard'
+                  ? isLight
+                    ? 'bg-white/90 text-sky-800 shadow-sm border border-slate-900/10'
+                    : 'bg-white/15 text-cyan-200 border border-white/15'
+                  : 'opacity-70 hover:opacity-100'
               }`}
             >
-              <Icon name="PenTool" size={14} /> {isJa ? `編集 (${title || '無題'})` : `Edit (${title || 'Untitled'})`}
+              <Icon name="FileText" size={14} /> {isJa ? 'メモ一覧' : 'Notes'}
             </button>
-          )}
-          <button
-            onClick={() => setViewMode('wordcount')}
-            className={`py-3 border-b-2 font-medium flex items-center gap-1.5 transition-colors ${
-              viewMode === 'wordcount' ? 'border-cyan-400 text-cyan-300' : 'border-transparent text-white/50 hover:text-white'
-            }`}
-          >
-            <Icon name="Layers" size={14} /> {isJa ? '文字数・差分解析' : 'Word Count & Diff'}
-          </button>
-        </div>
+            {activeNoteId && (
+              <button
+                onClick={() => setViewMode('editor')}
+                className={`px-3 py-1.5 rounded-xl font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
+                  viewMode === 'editor'
+                    ? isLight
+                      ? 'bg-white/90 text-sky-800 shadow-sm border border-slate-900/10'
+                      : 'bg-white/15 text-cyan-200 border border-white/15'
+                    : 'opacity-70 hover:opacity-100'
+                }`}
+              >
+                <Icon name="PenTool" size={14} /> {isJa ? `編集 (${title || '無題'})` : `Edit (${title || 'Untitled'})`}
+              </button>
+            )}
+            <button
+              onClick={() => setViewMode('wordcount')}
+              className={`px-3 py-1.5 rounded-xl font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
+                viewMode === 'wordcount'
+                  ? isLight
+                    ? 'bg-white/90 text-sky-800 shadow-sm border border-slate-900/10'
+                    : 'bg-white/15 text-cyan-200 border border-white/15'
+                  : 'opacity-70 hover:opacity-100'
+              }`}
+            >
+              <Icon name="Layers" size={14} /> {isJa ? '文字数・差分解析' : 'Word Count & Diff'}
+            </button>
+          </div>
 
-        <div className="flex items-center gap-4 py-1.5">
-          <button
-            onClick={() => setShowTemplateModal(true)}
-            className="text-white/70 hover:text-white transition flex items-center gap-1.5"
-          >
-            <Icon name="Grid3x3" size={13} /> {isJa ? 'テンプレート' : 'Templates'}
-          </button>
-          <button
-            onClick={() => handleCreateNew('blank')}
-            className="text-cyan-400 hover:text-cyan-300 font-semibold transition flex items-center gap-1"
-          >
-            <Icon name="Plus" size={14} /> {isJa ? '新規メモ作成' : 'New Note'}
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => setShowTemplateModal(true)}
+              className="px-2.5 py-1.5 rounded-xl os-glass-btn flex items-center gap-1.5 cursor-pointer"
+            >
+              <Icon name="Grid3x3" size={13} />
+              <span className="hidden sm:inline">{isJa ? 'テンプレート' : 'Templates'}</span>
+            </button>
+            <button
+              onClick={() => handleCreateNew('blank')}
+              className="px-3 py-1.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold transition flex items-center gap-1 cursor-pointer"
+            >
+              <Icon name="Plus" size={14} />
+              <span>{isJa ? '新規メモ' : 'New Note'}</span>
+            </button>
+          </div>
         </div>
-      </div>
 
       {/* ========================================================================= */}
       {/* 1. DASHBOARD VIEW (Borderless Hairline Layout)                            */}
@@ -984,8 +1008,8 @@ export function NotepadApp({ initialTab, payload }: Props) {
       {/* ========================================================================= */}
       {viewMode === 'editor' && (
         <div className="flex-1 flex flex-col min-h-0">
-          {/* Top Navigation & Toolbar Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 border-b border-white/10 bg-black/40 backdrop-blur-md">
+          {/* Floating Liquid Glass Editor Toolbar */}
+          <div className="mx-3 mb-1.5 os-floating-glass-bar rounded-[20px] flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 shrink-0 z-10">
             {/* Left: Back & Title Edit */}
             <div className="flex items-center gap-2 min-w-0 flex-1">
               <button
@@ -1085,8 +1109,8 @@ export function NotepadApp({ initialTab, payload }: Props) {
             </div>
           </div>
 
-          {/* AI Quick Toolbar */}
-          <div className="flex items-center gap-2 px-4 py-1.5 bg-violet-950/40 border-b border-violet-500/20 text-xs overflow-x-auto no-scrollbar">
+          {/* Floating Liquid Glass AI Quick Toolbar */}
+          <div className="mx-3 mb-1.5 os-floating-glass-bar rounded-[18px] flex items-center gap-2 px-3.5 py-1.5 text-xs overflow-x-auto no-scrollbar shrink-0 z-10">
             <span className="text-[10px] font-semibold uppercase tracking-wider text-violet-300 flex items-center gap-1 shrink-0">
               <Icon name="Sparkles" size={10} /> {isJa ? 'クイックAI:' : 'Quick AI:'}
             </span>
@@ -1621,7 +1645,122 @@ export function NotepadApp({ initialTab, payload }: Props) {
           </motion.div>
         </div>
       )}
+
+      {/* HyperOS 4 Dynamic Morphing Action Dock (Bottom Floating Bar in Dashboard <-> Right-Edge Side Dock in Editor) */}
+      {isSideDock ? (
+        <motion.div
+          layout
+          layoutId="notepad-morph-dock"
+          transition={noteSpring}
+          className="absolute right-3 top-1/2 -translate-y-1/2 z-30 os-floating-glass-bar rounded-[24px] p-1.5 flex flex-col items-center gap-1.5"
+        >
+          {viewMode === 'editor' ? (
+            <>
+              <button
+                type="button"
+                onClick={() => setShowAiModal(true)}
+                className="w-9 h-9 rounded-xl bg-violet-500/25 border border-violet-400/40 flex items-center justify-center cursor-pointer"
+                title={isJa ? 'AIアシスタント' : 'AI Assistant'}
+              >
+                <Icon name="Sparkles" size={15} className="text-violet-300" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowChartModal(true)}
+                className="w-9 h-9 rounded-xl os-glass-btn flex items-center justify-center cursor-pointer"
+                title={isJa ? 'SVGグラフを挿入' : 'Insert Chart'}
+              >
+                <Icon name="Activity" size={15} />
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowImageModal(true)}
+                className="w-9 h-9 rounded-xl os-glass-btn flex items-center justify-center cursor-pointer"
+                title={isJa ? '画像を挿入' : 'Insert Image'}
+              >
+                <Icon name="ImageIcon" size={15} />
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowSaveModal(true)}
+                className="w-9 h-9 rounded-xl os-glass-btn flex items-center justify-center cursor-pointer"
+                title={isJa ? 'エクスポート' : 'Export'}
+              >
+                <Icon name="Save" size={15} />
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => handleCreateNew('blank')}
+                className="w-9 h-9 rounded-xl bg-cyan-500/25 border border-cyan-400/40 flex items-center justify-center cursor-pointer"
+                title={isJa ? '新規メモ' : 'New Note'}
+              >
+                <Icon name="Plus" size={15} />
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowTemplateModal(true)}
+                className="w-9 h-9 rounded-xl os-glass-btn flex items-center justify-center cursor-pointer"
+                title={isJa ? 'テンプレート' : 'Templates'}
+              >
+                <Icon name="Grid3x3" size={15} />
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('wordcount')}
+                className="w-9 h-9 rounded-xl os-glass-btn flex items-center justify-center cursor-pointer"
+                title={isJa ? '文字数・差分解析' : 'Word Count'}
+              >
+                <Icon name="Layers" size={15} />
+              </button>
+              <button
+                type="button"
+                onClick={() => setForceSideDock(false)}
+                className="w-9 h-7 rounded-xl os-glass-btn flex items-center justify-center opacity-70 hover:opacity-100 cursor-pointer"
+                title={isJa ? '下部バーへ戻す' : 'Morph to Bottom Bar'}
+              >
+                <Icon name="X" size={12} />
+              </button>
+            </>
+          )}
+        </motion.div>
+      ) : (
+        <motion.div
+          layout
+          layoutId="notepad-morph-dock"
+          transition={noteSpring}
+          className="absolute bottom-3 left-1/2 -translate-x-1/2 z-30 os-floating-glass-bar rounded-[22px] px-2.5 py-1.5 flex items-center gap-1.5 text-[11px]"
+        >
+          <button
+            type="button"
+            onClick={() => handleCreateNew('blank')}
+            className="px-2.5 py-1 rounded-xl bg-cyan-500/20 border border-cyan-400/35 flex items-center gap-1.5 font-semibold cursor-pointer whitespace-nowrap"
+          >
+            <Icon name="Plus" size={13} />
+            <span>{isJa ? '新規メモ' : 'New Note'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowTemplateModal(true)}
+            className="px-2.5 py-1 rounded-xl os-glass-btn flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+          >
+            <Icon name="Grid3x3" size={13} />
+            <span>{isJa ? 'テンプレート' : 'Templates'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setForceSideDock(true)}
+            className="w-7 h-7 rounded-xl os-glass-btn flex items-center justify-center cursor-pointer"
+            title={isJa ? '右サイドドックへ変形' : 'Morph to Side Dock'}
+          >
+            <Icon name="Layout" size={13} />
+          </button>
+        </motion.div>
+      )}
     </div>
+    </LayoutGroup>
   );
 }
 
