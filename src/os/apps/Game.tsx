@@ -4,7 +4,7 @@ import { Icon } from '../Icon';
 import { useOS } from '../OSContext';
 import { wasmGcPhysics } from '../rustWasmCore';
 import { PuzzleGamesView } from './ExtraAppsSuite';
-import { CloudAndAIGameHub } from './CloudAndAIGameHub';
+import { GlassiumGameHub } from './GlassiumGameHub';
 import {
   QualityPreset,
   ShaderMode,
@@ -26,7 +26,7 @@ import {
   WallTorchInstance,
 } from './glasiaDungeonsEngine';
 
-export type GameMode = 'cloudhub' | 'aistudio' | 'velocity' | 'maze' | '2048' | 'puzzles' | 'gameboy';
+export type GameMode = 'hub' | 'velocity' | 'maze' | '2048' | 'puzzles';
 
 interface GameAppProps {
   initialTab?: string;
@@ -34,20 +34,14 @@ interface GameAppProps {
 }
 
 function mapPayloadToMode(gameId?: string): GameMode {
-  if (!gameId || gameId === 'game') return 'cloudhub';
-  if (['cloud', 'github', 'jsdelivr', 'eaglercraft', 'tglsc', 'lumin', 'cloudmoon', 'stash'].some((k) => gameId.includes(k))) {
-    return 'cloudhub';
-  }
-  if (['ai', 'maker', 'studio', 'create'].some((k) => gameId.includes(k))) {
-    return 'aistudio';
-  }
-  if (['minesweeper', 'tictactoe', 'memory', 'typing', 'sudoku', 'puzzles'].some((k) => gameId.includes(k))) {
+  if (!gameId || gameId === 'game') return 'hub';
+  if (['minesweeper', 'tictactoe', 'memory', 'typing', 'sudoku', 'puzzles', 'glassium-puzzles'].some((k) => gameId.includes(k))) {
     return 'puzzles';
   }
   if (gameId.includes('2048')) return '2048';
-  if (gameId.includes('maze')) return 'maze';
-  if (gameId.includes('gameboy') || gameId.includes('gb') || gameId.includes('rom')) return 'gameboy';
-  return 'velocity';
+  if (gameId.includes('maze') || gameId.includes('glasia')) return 'maze';
+  if (gameId.includes('slope') || gameId.includes('velocity')) return 'velocity';
+  return 'hub';
 }
 
 // =============================================================
@@ -856,10 +850,6 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
   const [speedGauge, setSpeedGauge] = useState(160);
   const [gameOver, setGameOver] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
-
-  // Game Boy state
-  const [gbRom, setGbRom] = useState<'tetris' | 'space' | 'mario' | 'custom'>('tetris');
-  const [customRomName, setCustomRomName] = useState<string>('');
 
   // =============================================================
   // Glasia Dungeons (50-Floor Wide Procedural Roguelike) State
@@ -4766,164 +4756,36 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
       cleanup = initMaze(container, mazeFloor);
     } else if (mode === '2048') {
       setGrid2048(createInitial2048Grid());
-    } else if (mode === 'gameboy') {
-      cleanup = initGameBoy(container, gbRom === 'custom' ? customRomName || 'Custom ROM' : gbRom);
     }
 
     return () => {
       if (cleanup) cleanup();
     };
-  }, [mode, gameOver, mazeVictory, mazeFloor, mazeRunId, gbRom, customRomName, graphicsSettings, customConfig]);
-
-  const initGameBoy = (container: HTMLDivElement, rom: string) => {
-    const canvas = document.createElement('canvas');
-    canvas.width = 160;
-    canvas.height = 144;
-    canvas.style.width = '100%';
-    canvas.style.height = '100%';
-    canvas.style.imageRendering = 'pixelated';
-    container.appendChild(canvas);
-    const ctx = canvas.getContext('2d')!;
-
-    let px = 80;
-    const py = 120;
-    let scoreVal = 0;
-    let ticks = 0;
-    const bullets: { x: number; y: number }[] = [];
-    const enemies: { x: number; y: number; active: boolean }[] = [];
-    for (let i = 0; i < 5; i++) {
-      enemies.push({ x: 20 + i * 28, y: 30 + (i % 2) * 15, active: true });
-    }
-
-    const keys: Record<string, boolean> = {};
-    const onDown = (e: KeyboardEvent) => {
-      keys[e.code] = true;
-    };
-    const onUp = (e: KeyboardEvent) => {
-      keys[e.code] = false;
-    };
-    window.addEventListener('keydown', onDown);
-    window.addEventListener('keyup', onUp);
-
-    const loop = () => {
-      gameLoopRef.current = requestAnimationFrame(loop);
-      ticks++;
-
-      if (keys['ArrowLeft'] || keys['KeyA'] || controlsRef.current.left) px = Math.max(10, px - 2);
-      if (keys['ArrowRight'] || keys['KeyD'] || controlsRef.current.right) px = Math.min(150, px + 2);
-      if ((keys['Space'] || keys['KeyJ'] || controlsRef.current.boost) && ticks % 15 === 0) {
-        bullets.push({ x: px, y: py - 6 });
-        playSound('boost');
-      }
-
-      ctx.fillStyle = '#9bbc0f';
-      ctx.fillRect(0, 0, 160, 144);
-
-      ctx.fillStyle = '#0f380f';
-      ctx.font = '8px monospace';
-      ctx.fillText(`ROM:${rom.toUpperCase()} SC:${scoreVal}`, 6, 12);
-
-      ctx.fillStyle = '#0f380f';
-      ctx.fillRect(px - 6, py - 4, 12, 6);
-      ctx.fillRect(px - 2, py - 8, 4, 4);
-
-      for (let i = bullets.length - 1; i >= 0; i--) {
-        bullets[i].y -= 3;
-        ctx.fillRect(bullets[i].x - 1, bullets[i].y, 2, 4);
-        if (bullets[i].y < 0) bullets.splice(i, 1);
-      }
-
-      enemies.forEach((en) => {
-        if (!en.active) return;
-        en.x += Math.sin(ticks / 20) * 0.6;
-        ctx.fillRect(en.x - 6, en.y - 4, 12, 8);
-
-        for (let i = bullets.length - 1; i >= 0; i--) {
-          const b = bullets[i];
-          if (Math.abs(b.x - en.x) < 8 && Math.abs(b.y - en.y) < 6) {
-            en.active = false;
-            bullets.splice(i, 1);
-            scoreVal += 100;
-            updateScore(scoreVal);
-            playSound('score');
-            setTimeout(() => {
-              en.active = true;
-            }, 3000);
-          }
-        }
-      });
-    };
-
-    gameLoopRef.current = requestAnimationFrame(loop);
-
-    return () => {
-      cancelAnimationFrame(gameLoopRef.current);
-      window.removeEventListener('keydown', onDown);
-      window.removeEventListener('keyup', onUp);
-      if (canvas.parentNode) canvas.parentNode.removeChild(canvas);
-    };
-  };
-
-  const GAME_TABS: { id: GameMode; label: string; mIcon: string }[] = [
-    { id: 'cloudhub', label: isJa ? 'クラウドゲームハブ' : 'Cloud Games Hub', mIcon: 'cloud' },
-    { id: 'aistudio', label: isJa ? 'AI ゲームスタジオ' : 'AI Studio', mIcon: 'auto_awesome' },
-    { id: 'velocity', label: 'Slope 3D', mIcon: 'speed' },
-    { id: 'maze', label: 'Glasia Dungeons', mIcon: 'explore' },
-    { id: '2048', label: '2048', mIcon: 'grid_view' },
-    { id: 'puzzles', label: isJa ? 'パズル' : 'Puzzles', mIcon: 'extension' },
-    { id: 'gameboy', label: 'Game Boy', mIcon: 'videogame_asset' },
-  ];
+  }, [mode, gameOver, mazeVictory, mazeFloor, mazeRunId, graphicsSettings, customConfig]);
 
   const activeAreaTheme = getAreaThemeForFloor(mazeFloor);
   const timerMins = Math.floor(floorTimeLeft / 60);
   const timerSecs = floorTimeLeft % 60;
   const cycleFloorHud = ((mazeFloor - 1) % 50) + 1;
 
-  return (
+  const activeNativeMode: 'velocity' | 'maze' | '2048' | 'puzzles' | null =
+    mode === 'hub' ? null : mode;
+
+  const renderNativeViewport = () => (
     <div className="flex h-full w-full select-none flex-col bg-slate-950 text-white relative touch-none">
-      {/* Top Game Switcher Bar */}
-      <div className="flex items-center justify-between border-b border-white/10 bg-slate-900/90 px-3 py-1.5 text-xs backdrop-blur-md shrink-0 z-20 gap-2 overflow-x-auto">
-        <div className="flex items-center gap-1 shrink-0">
-          {GAME_TABS.map((t) => {
-            const active = mode === t.id;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => {
-                  setGameOver(false);
-                  setMazeVictory(false);
-                  setCauseOfDeath(null);
-                  setMode(t.id);
-                }}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  active
-                    ? 'bg-sky-400 text-slate-950 font-bold shadow-sm'
-                    : 'text-white/65 hover:text-white hover:bg-white/10'
-                }`}
-              >
-                <span className="material-symbols-rounded text-[16px]">{t.mIcon}</span>
-                <span>{t.label}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="flex items-center gap-2.5 text-xs shrink-0">
-          {(mode === 'velocity' || mode === 'maze') && (
-            <span className="hidden md:inline text-[11px] text-cyan-300/90 font-medium whitespace-nowrap">
-              WASM-GC {wasmGcPhysics.getTelemetry().kernelName.replace('WASM-GC ', '')}
-            </span>
-          )}
-
+      {/* Compact Native Telemetry Strip for Slope 3D & Glasia Dungeons */}
+      {(mode === 'velocity' || mode === 'maze') && (
+        <div className="pointer-events-none absolute top-3 left-3 z-20 flex items-center gap-2.5 rounded-full bg-slate-950/75 px-3.5 py-1.5 text-xs backdrop-blur-xl shadow-lg">
+          <span className="text-[11px] text-cyan-300/90 font-medium whitespace-nowrap">
+            WASM-GC {wasmGcPhysics.getTelemetry().kernelName.replace('WASM-GC ', '')}
+          </span>
           {mode === 'velocity' && (
-            <span className="hidden md:inline font-mono font-bold text-sky-400 tabular-nums whitespace-nowrap">
+            <span className="font-mono font-bold text-sky-400 tabular-nums whitespace-nowrap">
               {speedGauge} km/h
             </span>
           )}
-
           {mode === 'maze' && (
-            <div className="flex items-center gap-2 font-mono tabular-nums whitespace-nowrap">
+            <div className="flex items-center gap-2 font-mono tabular-nums whitespace-nowrap pointer-events-auto">
               <span className="text-[11px] text-white/80">
                 {activeAreaTheme.badge} {mazeFloor}F/50F
               </span>
@@ -4940,28 +4802,17 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
                     setMazeScreenState('TITLE');
                     setTitleSubModal('NONE');
                   }}
-                  className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white text-[11px] font-sans font-semibold transition cursor-pointer"
+                  className="px-2.5 py-0.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-[11px] font-sans font-semibold transition cursor-pointer"
                 >
                   {isJa ? 'タイトル' : 'Title'}
                 </button>
               )}
             </div>
           )}
-
-          <button
-            type="button"
-            onClick={() => setSoundEnabled(!soundEnabled)}
-            className="w-8 h-8 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] text-white/85 flex items-center justify-center transition cursor-pointer"
-            title={isJa ? 'サウンド切替' : 'Toggle Sound'}
-          >
-            <span className="material-symbols-rounded text-[17px]">
-              {soundEnabled ? 'volume_up' : 'volume_off'}
-            </span>
-          </button>
         </div>
-      </div>
+      )}
 
-      {/* Main Game Viewport */}
+      {/* Main Native Game Viewport */}
       <div
         tabIndex={0}
         className="relative flex-1 overflow-hidden min-h-0 min-w-0 flex items-center justify-center outline-none"
@@ -6051,67 +5902,6 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
           </div>
         )}
 
-        {/* Game Boy Handheld UI */}
-        {mode === 'gameboy' && (
-          <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-slate-950/90 p-6 backdrop-blur-2xl">
-            <div className="bg-[#8b9bb4] p-6 rounded-[36px] shadow-2xl border-4 border-[#6c7d93] flex flex-col items-center max-w-sm w-full">
-              <div className="text-[10px] font-mono tracking-widest text-[#2d3748] mb-1 font-bold">NINTENDO GAME BOY · DMG-01</div>
-              <div className="bg-[#9bbc0f] p-3 rounded-2xl border-4 border-[#306230] shadow-inner w-full h-48 relative overflow-hidden flex items-center justify-center">
-                <div ref={containerRef} className="w-full h-full relative" />
-              </div>
-              <div className="w-full flex items-center justify-between mt-6 px-4">
-                <div className="relative w-20 h-20">
-                  <button onPointerDown={() => setControl('left', true)} onPointerUp={() => setControl('left', false)} className="absolute left-0 top-6 w-6 h-8 bg-[#2d3748] rounded-l text-[10px] text-white flex items-center justify-center">◀</button>
-                  <button onPointerDown={() => setControl('right', true)} onPointerUp={() => setControl('right', false)} className="absolute right-0 top-6 w-6 h-8 bg-[#2d3748] rounded-r text-[10px] text-white flex items-center justify-center">▶</button>
-                  <button onPointerDown={() => setControl('up', true)} onPointerUp={() => setControl('up', false)} className="absolute left-6 top-0 w-8 h-6 bg-[#2d3748] rounded-t text-[10px] text-white flex items-center justify-center">▲</button>
-                  <button onPointerDown={() => setControl('down', true)} onPointerUp={() => setControl('down', false)} className="absolute left-6 bottom-0 w-8 h-6 bg-[#2d3748] rounded-b text-[10px] text-white flex items-center justify-center">▼</button>
-                </div>
-                <div className="flex items-center gap-3">
-                  <button onPointerDown={() => setControl('boost', true)} onPointerUp={() => setControl('boost', false)} className="w-10 h-10 rounded-full bg-[#8b0000] text-white font-bold text-xs shadow-md active:scale-95 flex items-center justify-center">B</button>
-                  <button onPointerDown={() => setControl('boost', true)} onPointerUp={() => setControl('boost', false)} className="w-10 h-10 rounded-full bg-[#8b0000] text-white font-bold text-xs shadow-md active:scale-95 flex items-center justify-center">A</button>
-                </div>
-              </div>
-              <div className="mt-5 flex flex-wrap items-center justify-center gap-2 w-full pt-3 border-t border-[#6c7d93]">
-                {(['tetris', 'space', 'mario'] as const).map((r) => (
-                  <button key={r} onClick={() => setGbRom(r)} className={`px-2.5 py-1 rounded text-xs uppercase font-bold transition ${gbRom === r ? 'bg-[#306230] text-white' : 'bg-[#2d3748] text-white/80'}`}>
-                    {r}
-                  </button>
-                ))}
-                <label className="px-2.5 py-1 rounded bg-[#2d3748] text-white text-xs font-bold cursor-pointer hover:bg-[#3d4b60]">
-                  <span>📁 ROM Drop</span>
-                  <input
-                    type="file"
-                    accept=".gb,.rom"
-                    className="hidden"
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      if (f) {
-                        setCustomRomName(f.name);
-                        setGbRom('custom');
-                      }
-                    }}
-                  />
-                </label>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Cloud & Unblocked Game Hub & AI Game Maker Studio */}
-        {(mode === 'cloudhub' || mode === 'aistudio') && (
-          <div className="absolute inset-0 z-30 bg-slate-950 overflow-hidden">
-            <CloudAndAIGameHub
-              mode={mode}
-              currentScore={score}
-              discoveredWeaponsCount={discoveredWeapons.length}
-              mazeBestFloor={dailyBestFloor}
-              onUnlockEverything={() => {
-                setLunaticCleared(true);
-              }}
-            />
-          </div>
-        )}
-
         {/* Touch & On-Screen Controls for Slope Glider */}
         {mode === 'velocity' && (
           <div className="absolute inset-x-6 bottom-6 z-20 flex items-center justify-between pointer-events-none">
@@ -6251,6 +6041,34 @@ export function GameApp({ initialTab, payload }: GameAppProps) {
         )}
       </div>
     </div>
+  );
+
+  return (
+    <GlassiumGameHub
+      activeNativeMode={activeNativeMode}
+      onLaunchNativeMode={(nextNative) => {
+        setGameOver(false);
+        setMazeVictory(false);
+        setCauseOfDeath(null);
+        setMode(nextNative ?? 'hub');
+      }}
+      onReloadNative={() => {
+        setGameOver(false);
+        setMazeVictory(false);
+        setCauseOfDeath(null);
+        if (mode === 'maze') {
+          setMazeRunId((r) => r + 1);
+        } else if (mode === '2048') {
+          setGrid2048(createInitial2048Grid());
+        } else if (mode === 'velocity') {
+          const prev = mode;
+          setMode('hub');
+          setTimeout(() => setMode(prev), 20);
+        }
+      }}
+      initialGameId={payload?.gameId || initialTab}
+      renderNativeViewport={renderNativeViewport}
+    />
   );
 }
 

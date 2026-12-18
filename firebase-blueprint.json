@@ -8,8 +8,8 @@
         "profile": {
           "type": "object",
           "properties": {
-            "name": { "type": "string" },
-            "avatar": { "type": "string" },
+            "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+            "avatar": { "type": "string", "minLength": 1, "maxLength": 200000 },
             "createdAt": { "type": "number" }
           },
           "required": ["name", "avatar"]
@@ -17,9 +17,9 @@
         "settings": {
           "type": "object",
           "properties": {
-            "uiStyle": { "type": "string" },
-            "theme": { "type": "string" },
-            "accentColor": { "type": "string" }
+            "uiStyle": { "type": "string", "maxLength": 64 },
+            "theme": { "type": "string", "maxLength": 32 },
+            "accentColor": { "type": "string", "maxLength": 64 }
           }
         },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -36,10 +36,10 @@
           "items": {
             "type": "object",
             "properties": {
-              "id": { "type": "string" },
-              "text": { "type": "string" },
+              "id": { "type": "string", "maxLength": 128 },
+              "text": { "type": "string", "maxLength": 4000 },
               "timestamp": { "type": "number" },
-              "deviceLabel": { "type": "string" }
+              "deviceLabel": { "type": "string", "maxLength": 80 }
             },
             "required": ["id", "text", "timestamp"]
           }
@@ -50,13 +50,13 @@
     },
     "ChatMessage": {
       "title": "ChatMessage",
-      "description": "Real-time message in Glassium Chat channels.",
+      "description": "Real-time message in Glassium Chat channels and Game Overlay chat.",
       "type": "object",
       "properties": {
-        "uid": { "type": "string" },
-        "user": { "type": "string" },
-        "avatar": { "type": "string" },
-        "text": { "type": "string" },
+        "uid": { "type": "string", "maxLength": 128 },
+        "user": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "avatar": { "type": "string", "maxLength": 200 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 2000 },
         "timestamp": { "type": "number" },
         "serverTime": { "type": "string", "format": "date-time" }
       },
@@ -67,8 +67,8 @@
       "description": "Active WebRTC voice/video participant in a voice room.",
       "type": "object",
       "properties": {
-        "uid": { "type": "string" },
-        "name": { "type": "string" },
+        "uid": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
         "muted": { "type": "boolean" },
         "camOn": { "type": "boolean" },
         "screenSharing": { "type": "boolean" },
@@ -81,13 +81,108 @@
       "description": "Firestore WebRTC signaling payload (offer/answer/ICE candidate) between peers.",
       "type": "object",
       "properties": {
-        "fromUid": { "type": "string" },
-        "toUid": { "type": "string" },
+        "fromUid": { "type": "string", "maxLength": 128 },
+        "toUid": { "type": "string", "minLength": 1, "maxLength": 128 },
         "type": { "type": "string", "enum": ["offer", "answer", "candidate"] },
-        "payload": { "type": "string" },
+        "payload": { "type": "string", "minLength": 1, "maxLength": 32000 },
         "createdAt": { "type": "number" }
       },
       "required": ["fromUid", "toUid", "type", "payload", "createdAt"]
+    },
+    "GameVote": {
+      "title": "GameVote",
+      "description": "Single authenticated user star rating vote (1-5) for a game.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "gameId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "score": { "type": "number" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["uid", "gameId", "score", "updatedAt"]
+    },
+    "GameFavorite": {
+      "title": "GameFavorite",
+      "description": "User favorite game entry synced with Game Hub Favorite tab.",
+      "type": "object",
+      "properties": {
+        "gameId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "addedAt": { "type": "number" }
+      },
+      "required": ["gameId", "addedAt"]
+    },
+    "GameHistory": {
+      "title": "GameHistory",
+      "description": "Per-user game launch history and cumulative play duration.",
+      "type": "object",
+      "properties": {
+        "gameId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "lastPlayedAt": { "type": "number" },
+        "totalPlaySec": { "type": "number" },
+        "playCount": { "type": "number" }
+      },
+      "required": ["gameId", "title", "lastPlayedAt", "totalPlaySec", "playCount"]
+    },
+    "GameSave": {
+      "title": "GameSave",
+      "description": "Cloud-synced progress and localStorage snapshot for a specific game.",
+      "type": "object",
+      "properties": {
+        "gameId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "payload": { "type": "string", "maxLength": 200000 },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["gameId", "payload", "updatedAt"]
+    },
+    "NoteDocument": {
+      "title": "NoteDocument",
+      "description": "Hybrid GlassiumOS Note containing Markdown text, vector ink strokes, checklist, reminder, lock metadata, and sticky state.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "maxLength": 180 },
+        "content": { "type": "string", "maxLength": 250000 },
+        "category": { "type": "string", "maxLength": 48 },
+        "folder": { "type": "string", "maxLength": 80 },
+        "bgColor": { "type": "string", "maxLength": 32 },
+        "colorLabel": { "type": "string", "maxLength": 32 },
+        "paperStyle": { "type": "string", "maxLength": 32 },
+        "tags": { "type": "array" },
+        "pinned": { "type": "boolean" },
+        "trashed": { "type": "boolean" },
+        "isLocked": { "type": "boolean" },
+        "encryptedPayload": { "type": "string", "maxLength": 300000 },
+        "lockSalt": { "type": "string", "maxLength": 128 },
+        "inkData": { "type": "string", "maxLength": 350000 },
+        "sketchThumb": { "type": "string", "maxLength": 60000 },
+        "checklist": { "type": "array" },
+        "attachments": { "type": "array" },
+        "reminderAt": { "type": "number" },
+        "reminderRepeat": { "type": "string", "maxLength": 32 },
+        "isStickyActive": { "type": "boolean" },
+        "createdAt": { "type": "number" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["id", "title", "category", "createdAt", "updatedAt"]
+    },
+    "FileMetadata": {
+      "title": "FileMetadata",
+      "description": "Cloud-synced file metadata for GlassiumOS Files VFS.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "folderPath": { "type": "string", "maxLength": 240 },
+        "fileType": { "type": "string", "maxLength": 32 },
+        "sizeBytes": { "type": "number" },
+        "tags": { "type": "array" },
+        "storageUrl": { "type": "string", "maxLength": 2000 },
+        "localAssetId": { "type": "string", "maxLength": 128 },
+        "syncStatus": { "type": "string", "enum": ["local", "syncing", "synced"] },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["id", "name", "folderPath", "fileType", "updatedAt"]
     }
   },
   "firestore": {
@@ -99,9 +194,33 @@
       "schema": "LiveClipDocument",
       "description": "Stores user LiveClip synced clipboard history under docId 'liveclip'."
     },
+    "/users/{userId}/favorites/{gameId}": {
+      "schema": "GameFavorite",
+      "description": "Stores per-user favorite games for Game Hub."
+    },
+    "/users/{userId}/history/{gameId}": {
+      "schema": "GameHistory",
+      "description": "Stores per-user game launch history and cumulative play time."
+    },
+    "/users/{userId}/saves/{gameId}": {
+      "schema": "GameSave",
+      "description": "Stores per-user cloud game save data."
+    },
+    "/users/{userId}/notes/{noteId}": {
+      "schema": "NoteDocument",
+      "description": "Stores hybrid GlassiumOS Note documents with ink, checklist, reminder, and sticky sync state."
+    },
+    "/users/{userId}/fileMeta/{fileId}": {
+      "schema": "FileMetadata",
+      "description": "Stores synced metadata for GlassiumOS Files entries."
+    },
+    "/ratings/{gameId}/votes/{voteUid}": {
+      "schema": "GameVote",
+      "description": "Per-user 1-to-5 star rating votes per game (1 vote per authenticated UID)."
+    },
     "/channels/{channelId}/messages/{messageId}": {
       "schema": "ChatMessage",
-      "description": "Real-time Glassium Chat messages for channels like general, random, links."
+      "description": "Real-time Glassium Chat and Game Overlay messages for general, random, links, and game-hub."
     },
     "/voiceRooms/{roomId}/participants/{participantUid}": {
       "schema": "VoiceParticipant",

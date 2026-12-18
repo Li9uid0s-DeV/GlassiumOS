@@ -2442,17 +2442,237 @@ export interface TidalProxyNodeHealth {
   error?: string;
 }
 
+const CLIENT_TIDAL_FALLBACK_NODES = [
+  'https://eu-central.monochrome.tf',
+  'https://us-west.monochrome.tf',
+  'https://arran.monochrome.tf',
+  'https://api.monochrome.tf',
+  'https://wolf.qqdl.site',
+  'https://tidal.kinoplus.online',
+  'https://katze.qqdl.site',
+  'https://triton.squid.wtf',
+];
+
+let clientTidalClusterCache: { nodes: string[]; expiresAt: number } | null = null;
+const CLIENT_UNOFFICIAL_REGEX =
+  /\b(?:cover|covered\s+by|karaoke|off[\s-]*vocal|instrumental|inst\.|nightcore|sped[\s-]*up|slowed|reverb|8d\s+audio|remix|bootleg|tribute|piano\s+cover|guitar\s+cover|music\s+box|8-?bit|tv\s*size|short\s*ver)\b|歌ってみた|カバー|カラオケ|オフボーカル|伴奏|弾いてみた|オルゴール/i;
+
+export async function getClientTidalNodes(customProxies: string[] = []): Promise<string[]> {
+  const now = Date.now();
+  let publicNodes = CLIENT_TIDAL_FALLBACK_NODES;
+  if (clientTidalClusterCache && clientTidalClusterCache.expiresAt > now) {
+    publicNodes = clientTidalClusterCache.nodes;
+  } else {
+    try {
+      const r = await fetch('https://monochrome.tf/instances.json', {
+        signal: AbortSignal.timeout(2500),
+      });
+      if (r.ok) {
+        const d = (await r.json()) as { api?: string[]; streaming?: string[] };
+        const live = [...(d.api || []), ...(d.streaming || [])]
+          .map((u) => String(u || '').trim().replace(/\/+$/, ''))
+          .filter((u) => /^https:\/\//i.test(u));
+        if (live.length > 0) {
+          publicNodes = Array.from(new Set([...live, ...CLIENT_TIDAL_FALLBACK_NODES]));
+          clientTidalClusterCache = { nodes: publicNodes, expiresAt: now + 15 * 60 * 1000 };
+        }
+      }
+    } catch {
+      // use fallback list
+    }
+  }
+  const cleanCustom = customProxies
+    .map((u) => String(u || '').trim().replace(/\/+$/, ''))
+    .filter((u) => /^https?:\/\//i.test(u));
+  return Array.from(new Set([...cleanCustom, ...publicNodes]));
+}
+
+export async function resolveClientTidalProxyStream(
+  title: string,
+  artist: string,
+  settings?: MusicSettingsConfig
+): Promise<{
+  audioUrl: string;
+  providerNode: string;
+  qualityLabel: string;
+} | null> {
+  if (typeof window === 'undefined') return null;
+  const cfg = settings || getMusicSettings();
+  if (cfg.sourceSite === 'official-piped') return null;
+
+  const cleanTitle = title.trim();
+  const cleanArtist = artist.trim();
+  if (!cleanTitle) return null;
+
+  const nodes = (await getClientTidalNodes(cfg.customTidalProxies)).slice(0, 5);
+  const qualityParam = cfg.streamingQuality === 'lossless' ? 'LOSSLESS' : 'HIGH';
+  const qualityLabel =
+    cfg.streamingQuality === 'lossless'
+      ? 'FLAC Lossless · Official'
+      : '320 kbps HIGH · Official';
+
+  const norm = (s: string) =>
+    s
+      .toLowerCase()
+      .replace(/\([^)]*\)|\[[^\]]*\]/g, ' ')
+      .replace(/[^a-z0-9\u3040-\u30ff\u4e00-\u9faf]+/g, '')
+      .trim();
+
+  const reqTitleNorm = norm(cleanTitle);
+  const reqArtistNorm = norm(cleanArtist);
+
+  for (const base of nodes) {
+    try {
+      const sRes = await fetch(
+        `${base}/search/?s=${encodeURIComponent(`${cleanTitle} ${cleanArtist}`.trim())}`,
+        { signal: AbortSignal.timeout(2600) }
+      );
+      if (!sRes.ok) continue;
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const sJson = (await sRes.json()) as any;
+      const items: unknown[] =
+        Array.isArray(sJson?.data?.items)
+          ? sJson.data.items
+          : Array.isArray(sJson?.data?.tracks?.items)
+          ? sJson.data.tracks.items
+          : Array.isArray(sJson?.items)
+          ? sJson.items
+          : [];
+
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      let bestItem: any = null;
+      for (const raw of items.slice(0, 8)) {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const it = (raw as any)?.item || raw;
+        const cTitle = String(it?.title || it?.name || '').trim();
+        const cArtist =
+          typeof it?.artist === 'string'
+            ? it.artist
+            : it?.artist?.name ||
+              (Array.isArray(it?.artists)
+                ? it.artists.map((a: { name?: string }) => a?.name || '').join(', ')
+                : '');
+        if (!it?.id || !cTitle) continue;
+        if (
+          cfg.strictOfficialOnly &&
+          !CLIENT_UNOFFICIAL_REGEX.test(cleanTitle) &&
+          CLIENT_UNOFFICIAL_REGEX.test(`${cTitle} ${it?.version || ''} ${cArtist}`)
+        ) {
+          continue;
+        }
+        const tNorm = norm(cTitle);
+        const aNorm = norm(cArtist);
+        const titleOk =
+          !reqTitleNorm || tNorm.includes(reqTitleNorm) || reqTitleNorm.includes(tNorm);
+        const artistOk =
+          !reqArtistNorm || !aNorm || aNorm.includes(reqArtistNorm) || reqArtistNorm.includes(aNorm);
+        if (titleOk && artistOk) {
+          bestItem = it;
+          break;
+        }
+      }
+
+      if (!bestItem?.id) continue;
+
+      const tRes = await fetch(
+        `${base}/track/?id=${encodeURIComponent(String(bestItem.id))}&quality=${qualityParam}`,
+        { signal: AbortSignal.timeout(3000) }
+      );
+      if (!tRes.ok) continue;
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const tJson = (await tRes.json()) as any;
+      const nodesToCheck = Array.isArray(tJson) ? tJson : [tJson?.data, tJson].filter(Boolean);
+      for (const node of nodesToCheck) {
+        const direct = node?.OriginalTrackUrl || node?.streamUrl || node?.audioUrl || node?.url;
+        if (typeof direct === 'string' && /^https:\/\//i.test(direct)) {
+          return {
+            audioUrl: direct,
+            providerNode: new URL(base).hostname,
+            qualityLabel,
+          };
+        }
+        if (typeof node?.manifest === 'string' && node.manifest.length > 16) {
+          try {
+            const decoded = atob(node.manifest).trim();
+            if (decoded.startsWith('{')) {
+              const parsed = JSON.parse(decoded) as { urls?: string[] };
+              const url = parsed.urls?.find((u) => /^https:\/\//i.test(u));
+              if (url) {
+                return {
+                  audioUrl: url,
+                  providerNode: new URL(base).hostname,
+                  qualityLabel,
+                };
+              }
+            } else if (decoded.includes('<BaseURL>')) {
+              const m = decoded.match(/<BaseURL>([^<]+)<\/BaseURL>/i);
+              if (m?.[1] && /^https:\/\//i.test(m[1])) {
+                return {
+                  audioUrl: m[1].replace(/&amp;/g, '&'),
+                  providerNode: new URL(base).hostname,
+                  qualityLabel,
+                };
+              }
+            }
+          } catch {
+            // ignore manifest decode errors
+          }
+        }
+      }
+    } catch {
+      // try next node
+    }
+  }
+  return null;
+}
+
 export async function testTidalProxyHealth(
   customProxies?: string[]
 ): Promise<{ nodes: TidalProxyNodeHealth[] }> {
   const cfg = getMusicSettings();
   const proxies = customProxies ?? cfg.customTidalProxies;
+  const targetNodes = (await getClientTidalNodes(proxies)).slice(0, 6);
+
+  // Probe directly from the browser first (bypasses server proxy blocks)
+  const browserProbes = await Promise.all(
+    targetNodes.map(async (url): Promise<TidalProxyNodeHealth> => {
+      const started = performance.now();
+      const isCustom = proxies.includes(url);
+      try {
+        const r = await fetch(`${url}/search/?s=YOASOBI`, {
+          signal: AbortSignal.timeout(3500),
+        });
+        return {
+          url,
+          custom: isCustom,
+          ok: r.ok,
+          status: r.status,
+          latencyMs: Math.round(performance.now() - started),
+        };
+      } catch (err) {
+        return {
+          url,
+          custom: isCustom,
+          ok: false,
+          status: 0,
+          latencyMs: Math.round(performance.now() - started),
+          error: err instanceof Error ? err.message : 'unreachable',
+        };
+      }
+    })
+  );
+
+  if (browserProbes.some((n) => n.ok)) {
+    return { nodes: browserProbes };
+  }
+
+  // Fallback to server-side health check if browser CORS blocked
   const qs = proxies.length > 0 ? `?proxies=${encodeURIComponent(proxies.join(','))}` : '';
   const res = await backendFetch(`/api/music/tidal-health${qs}`, {
-    signal: AbortSignal.timeout(12000),
+    signal: AbortSignal.timeout(10000),
   });
   if (!res.ok) {
-    throw new Error(`Tidal Proxy health check failed (HTTP ${res.status})`);
+    return { nodes: browserProbes };
   }
   return (await res.json()) as { nodes: TidalProxyNodeHealth[] };
 }

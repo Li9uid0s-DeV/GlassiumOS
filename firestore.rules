@@ -2,56 +2,192 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     // ===============================================================
-    // Helper Functions
+    // Global Safety Net (Default Deny)
     // ===============================================================
-    function isAuthenticated() {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ===============================================================
+    // Hardened Primitive Helpers
+    // ===============================================================
+    function isSignedIn() {
       return request.auth != null;
     }
 
     function isOwner(userId) {
-      return isAuthenticated() && request.auth.uid == userId;
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
     }
 
     function isValidString(val, minLen, maxLen) {
       return val is string && val.size() >= minLen && val.size() <= maxLen;
     }
 
-    function hasOnlyAllowedKeys(allowedKeys) {
-      return request.resource.data.keys().hasOnly(allowedKeys);
+    function isOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptionalBool(data, key) {
+      return !(key in data) || (data[key] is bool);
+    }
+
+    function isOptionalNumber(data, key) {
+      return !(key in data) || (data[key] is number);
+    }
+
+    function isOptionalStringList(data, key, maxItems) {
+      return !(key in data) || (
+        data[key] is list
+        && data[key].size() <= maxItems
+        && (data[key].size() == 0 || data[key][0] is string)
+      );
     }
 
     // ===============================================================
-    // Domain Validators
+    // Domain Validation Blueprints
     // ===============================================================
     function isValidUserDoc(data) {
-      return data.profile is map
+      return data.keys().hasAll(['profile'])
+        && data.keys().hasOnly(['profile', 'settings', 'updatedAt'])
+        && data.profile is map
         && isValidString(data.profile.name, 1, 80)
         && isValidString(data.profile.avatar, 1, 200000);
     }
 
     function isValidLiveClipDoc(data) {
-      return data.clips is list
+      return data.keys().hasAll(['clips'])
+        && data.keys().hasOnly(['clips', 'updatedAt'])
+        && data.clips is list
         && data.clips.size() <= 20;
     }
 
+    function isValidGameVote(data, gameId, voteUid) {
+      return data.keys().hasAll(['uid', 'gameId', 'score', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'gameId', 'score', 'updatedAt'])
+        && data.uid == request.auth.uid
+        && voteUid == request.auth.uid
+        && data.gameId == gameId
+        && data.score is number
+        && data.score >= 1
+        && data.score <= 5
+        && data.updatedAt is number;
+    }
+
+    function isValidGameFavorite(data, gameId) {
+      return data.keys().hasAll(['gameId', 'addedAt'])
+        && data.keys().hasOnly(['gameId', 'addedAt'])
+        && data.gameId == gameId
+        && data.addedAt is number;
+    }
+
+    function isValidGameHistory(data, gameId) {
+      return data.keys().hasAll(['gameId', 'title', 'lastPlayedAt', 'totalPlaySec', 'playCount'])
+        && data.keys().hasOnly(['gameId', 'title', 'lastPlayedAt', 'totalPlaySec', 'playCount'])
+        && data.gameId == gameId
+        && isValidString(data.title, 1, 120)
+        && data.lastPlayedAt is number
+        && data.totalPlaySec is number
+        && data.totalPlaySec >= 0
+        && data.playCount is number
+        && data.playCount >= 0;
+    }
+
+    function isValidGameSave(data, gameId) {
+      return data.keys().hasAll(['gameId', 'payload', 'updatedAt'])
+        && data.keys().hasOnly(['gameId', 'payload', 'updatedAt'])
+        && data.gameId == gameId
+        && isValidString(data.payload, 0, 200000)
+        && data.updatedAt is number;
+    }
+
+    function isValidNoteDocument(data, noteId) {
+      return data.keys().hasAll(['id', 'title', 'category', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'title', 'content', 'category', 'folder', 'bgColor', 'colorLabel',
+          'paperStyle', 'tags', 'pinned', 'trashed', 'isLocked', 'encryptedPayload',
+          'lockSalt', 'inkData', 'sketchThumb', 'checklist', 'attachments',
+          'reminderAt', 'reminderRepeat', 'isStickyActive', 'createdAt', 'updatedAt'
+        ])
+        && data.id == noteId
+        && isValidString(data.title, 0, 180)
+        && isValidString(data.category, 1, 48)
+        && isOptionalString(data, 'content', 250000)
+        && isOptionalString(data, 'folder', 80)
+        && isOptionalString(data, 'bgColor', 32)
+        && isOptionalString(data, 'colorLabel', 32)
+        && isOptionalString(data, 'paperStyle', 32)
+        && isOptionalStringList(data, 'tags', 20)
+        && isOptionalBool(data, 'pinned')
+        && isOptionalBool(data, 'trashed')
+        && isOptionalBool(data, 'isLocked')
+        && isOptionalString(data, 'encryptedPayload', 300000)
+        && isOptionalString(data, 'lockSalt', 128)
+        && isOptionalString(data, 'inkData', 350000)
+        && isOptionalString(data, 'sketchThumb', 60000)
+        && (!('checklist' in data) || (data.checklist is list && data.checklist.size() <= 100))
+        && (!('attachments' in data) || (data.attachments is list && data.attachments.size() <= 30))
+        && isOptionalNumber(data, 'reminderAt')
+        && isOptionalString(data, 'reminderRepeat', 32)
+        && isOptionalBool(data, 'isStickyActive')
+        && data.createdAt is number
+        && data.updatedAt is number;
+    }
+
+    function isValidFileMetadata(data, fileId) {
+      return data.keys().hasAll(['id', 'name', 'folderPath', 'fileType', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'name', 'folderPath', 'fileType', 'sizeBytes',
+          'tags', 'storageUrl', 'localAssetId', 'syncStatus', 'updatedAt'
+        ])
+        && data.id == fileId
+        && isValidString(data.name, 1, 180)
+        && isValidString(data.folderPath, 0, 240)
+        && isValidString(data.fileType, 1, 32)
+        && isOptionalNumber(data, 'sizeBytes')
+        && isOptionalStringList(data, 'tags', 16)
+        && isOptionalString(data, 'storageUrl', 2000)
+        && isOptionalString(data, 'localAssetId', 128)
+        && (!('syncStatus' in data) || data.syncStatus in ['local', 'syncing', 'synced'])
+        && data.updatedAt is number;
+    }
+
     function isValidChatMessage(data) {
-      return hasOnlyAllowedKeys(['uid', 'user', 'avatar', 'text', 'timestamp', 'serverTime'])
+      return data.keys().hasAll(['uid', 'user', 'text', 'timestamp'])
+        && data.keys().hasOnly(['uid', 'user', 'avatar', 'text', 'timestamp', 'serverTime'])
         && data.uid == request.auth.uid
         && isValidString(data.user, 1, 80)
+        && isOptionalString(data, 'avatar', 200)
         && isValidString(data.text, 1, 2000)
         && data.timestamp is number;
     }
 
     function isValidVoiceParticipant(data, participantUid) {
-      return hasOnlyAllowedKeys(['uid', 'name', 'muted', 'camOn', 'screenSharing', 'joinedAt'])
+      return data.keys().hasAll(['uid', 'name', 'joinedAt'])
+        && data.keys().hasOnly(['uid', 'name', 'muted', 'camOn', 'screenSharing', 'joinedAt'])
         && data.uid == request.auth.uid
         && participantUid == request.auth.uid
         && isValidString(data.name, 1, 80)
+        && isOptionalBool(data, 'muted')
+        && isOptionalBool(data, 'camOn')
+        && isOptionalBool(data, 'screenSharing')
         && data.joinedAt is number;
     }
 
     function isValidSignal(data) {
-      return hasOnlyAllowedKeys(['fromUid', 'toUid', 'type', 'payload', 'createdAt'])
+      return data.keys().hasAll(['fromUid', 'toUid', 'type', 'payload', 'createdAt'])
+        && data.keys().hasOnly(['fromUid', 'toUid', 'type', 'payload', 'createdAt'])
         && data.fromUid == request.auth.uid
         && isValidString(data.toUid, 1, 128)
         && data.type in ['offer', 'answer', 'candidate']
@@ -60,52 +196,153 @@ service cloud.firestore {
     }
 
     // ===============================================================
-    // Rules
+    // User-Scoped Collections (Strict Owner Isolation)
     // ===============================================================
     match /users/{userId} {
-      allow read: if isOwner(userId);
-      allow create, update: if isOwner(userId)
-        && hasOnlyAllowedKeys(['profile', 'settings', 'updatedAt'])
-        && isValidUserDoc(request.resource.data);
-      allow delete: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow create: if isOwner(userId) && isValidId(userId) && isValidUserDoc(incoming());
+      allow update: if isOwner(userId) && isValidId(userId)
+        && isValidUserDoc(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['profile', 'settings', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(userId);
 
       match /data/{docId} {
-        allow read: if isOwner(userId);
-        allow create, update: if isOwner(userId)
-          && docId == 'liveclip'
-          && hasOnlyAllowedKeys(['clips', 'updatedAt'])
-          && isValidLiveClipDoc(request.resource.data);
-        allow delete: if isOwner(userId);
+        allow get: if isOwner(userId) && docId == 'liveclip';
+        allow create: if isOwner(userId) && docId == 'liveclip' && isValidLiveClipDoc(incoming());
+        allow update: if isOwner(userId) && docId == 'liveclip'
+          && isValidLiveClipDoc(incoming())
+          && incoming().diff(existing()).affectedKeys().hasOnly(['clips', 'updatedAt']);
+        allow delete: if isOwner(userId) && docId == 'liveclip';
+      }
+
+      match /favorites/{gameId} {
+        allow get: if isOwner(userId) && isValidId(gameId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(gameId) && isValidGameFavorite(incoming(), gameId);
+        allow update: if isOwner(userId) && isValidId(gameId)
+          && isValidGameFavorite(incoming(), gameId)
+          && incoming().gameId == existing().gameId
+          && incoming().diff(existing()).affectedKeys().hasOnly(['addedAt']);
+        allow delete: if isOwner(userId) && isValidId(gameId);
+      }
+
+      match /history/{gameId} {
+        allow get: if isOwner(userId) && isValidId(gameId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(gameId) && isValidGameHistory(incoming(), gameId);
+        allow update: if isOwner(userId) && isValidId(gameId)
+          && isValidGameHistory(incoming(), gameId)
+          && incoming().gameId == existing().gameId
+          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'lastPlayedAt', 'totalPlaySec', 'playCount']);
+        allow delete: if isOwner(userId) && isValidId(gameId);
+      }
+
+      match /saves/{gameId} {
+        allow get: if isOwner(userId) && isValidId(gameId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(gameId) && isValidGameSave(incoming(), gameId);
+        allow update: if isOwner(userId) && isValidId(gameId)
+          && isValidGameSave(incoming(), gameId)
+          && incoming().gameId == existing().gameId
+          && incoming().diff(existing()).affectedKeys().hasOnly(['payload', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(gameId);
+      }
+
+      match /notes/{noteId} {
+        allow get: if isOwner(userId) && isValidId(noteId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(noteId) && isValidNoteDocument(incoming(), noteId);
+        allow update: if isOwner(userId) && isValidId(noteId)
+          && isValidNoteDocument(incoming(), noteId)
+          && incoming().id == existing().id
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'content', 'category', 'folder', 'bgColor', 'colorLabel',
+            'paperStyle', 'tags', 'pinned', 'trashed', 'isLocked', 'encryptedPayload',
+            'lockSalt', 'inkData', 'sketchThumb', 'checklist', 'attachments',
+            'reminderAt', 'reminderRepeat', 'isStickyActive', 'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(noteId);
+      }
+
+      match /fileMeta/{fileId} {
+        allow get: if isOwner(userId) && isValidId(fileId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(fileId) && isValidFileMetadata(incoming(), fileId);
+        allow update: if isOwner(userId) && isValidId(fileId)
+          && isValidFileMetadata(incoming(), fileId)
+          && incoming().id == existing().id
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'folderPath', 'fileType', 'sizeBytes',
+            'tags', 'storageUrl', 'localAssetId', 'syncStatus', 'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(fileId);
       }
     }
 
-    match /channels/{channelId}/messages/{messageId} {
-      allow read: if isAuthenticated() && channelId in ['general', 'random', 'links'];
-      allow create: if isAuthenticated()
-        && channelId in ['general', 'random', 'links']
-        && isValidChatMessage(request.resource.data);
-      allow update: if isAuthenticated()
-        && resource.data.uid == request.auth.uid
-        && isValidChatMessage(request.resource.data);
-      allow delete: if isAuthenticated() && resource.data.uid == request.auth.uid;
+    // ===============================================================
+    // Game Hub Community Star Ratings (1 Vote per Authenticated UID)
+    // ===============================================================
+    match /ratings/{gameId}/votes/{voteUid} {
+      allow get: if isValidId(gameId) && isValidId(voteUid);
+      allow list: if isValidId(gameId);
+      allow create: if isSignedIn() && isValidId(gameId) && isValidId(voteUid)
+        && isValidGameVote(incoming(), gameId, voteUid);
+      allow update: if isSignedIn() && isValidId(gameId) && isValidId(voteUid)
+        && isValidGameVote(incoming(), gameId, voteUid)
+        && existing().uid == request.auth.uid
+        && incoming().uid == existing().uid
+        && incoming().gameId == existing().gameId
+        && incoming().diff(existing()).affectedKeys().hasOnly(['score', 'updatedAt']);
+      allow delete: if isOwner(voteUid) && isValidId(gameId) && isValidId(voteUid);
     }
 
+    // ===============================================================
+    // Glassium Chat & Game Overlay Real-Time Channels
+    // ===============================================================
+    match /channels/{channelId}/messages/{messageId} {
+      allow get: if isSignedIn() && channelId in ['general', 'random', 'links', 'game-hub'] && isValidId(messageId);
+      allow list: if isSignedIn() && channelId in ['general', 'random', 'links', 'game-hub'];
+      allow create: if isSignedIn()
+        && channelId in ['general', 'random', 'links', 'game-hub']
+        && isValidId(messageId)
+        && isValidChatMessage(incoming());
+      allow update: if isSignedIn()
+        && channelId in ['general', 'random', 'links', 'game-hub']
+        && isValidId(messageId)
+        && isValidChatMessage(incoming())
+        && existing().uid == request.auth.uid
+        && incoming().uid == existing().uid
+        && incoming().diff(existing()).affectedKeys().hasOnly(['text', 'timestamp']);
+      allow delete: if isSignedIn() && isValidId(messageId) && existing().uid == request.auth.uid;
+    }
+
+    // ===============================================================
+    // Voice & Video Lounge + Game Overlay VC Presence
+    // ===============================================================
     match /voiceRooms/{roomId} {
-      allow read: if isAuthenticated();
+      allow get: if isSignedIn() && isValidId(roomId);
 
       match /participants/{participantUid} {
-        allow read: if isAuthenticated();
-        allow create, update: if isOwner(participantUid)
-          && isValidVoiceParticipant(request.resource.data, participantUid);
-        allow delete: if isOwner(participantUid);
+        allow get: if isSignedIn() && isValidId(roomId) && isValidId(participantUid);
+        allow list: if isSignedIn() && isValidId(roomId);
+        allow create: if isOwner(participantUid) && isValidId(roomId) && isValidId(participantUid)
+          && isValidVoiceParticipant(incoming(), participantUid);
+        allow update: if isOwner(participantUid) && isValidId(roomId) && isValidId(participantUid)
+          && isValidVoiceParticipant(incoming(), participantUid)
+          && incoming().uid == existing().uid
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'muted', 'camOn', 'screenSharing', 'joinedAt']);
+        allow delete: if isOwner(participantUid) && isValidId(roomId) && isValidId(participantUid);
       }
 
       match /signals/{signalId} {
-        allow read: if isAuthenticated()
+        allow get: if isSignedIn() && isValidId(roomId) && isValidId(signalId)
+          && (existing().toUid == request.auth.uid || existing().fromUid == request.auth.uid);
+        allow list: if isSignedIn() && isValidId(roomId)
           && (resource.data.toUid == request.auth.uid || resource.data.fromUid == request.auth.uid);
-        allow create: if isAuthenticated() && isValidSignal(request.resource.data);
-        allow delete: if isAuthenticated()
-          && (resource.data.toUid == request.auth.uid || resource.data.fromUid == request.auth.uid);
+        allow create: if isSignedIn() && isValidId(roomId) && isValidId(signalId) && isValidSignal(incoming());
+        allow delete: if isSignedIn() && isValidId(roomId) && isValidId(signalId)
+          && (existing().toUid == request.auth.uid || existing().fromUid == request.auth.uid);
       }
     }
   }

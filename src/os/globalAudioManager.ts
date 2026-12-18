@@ -9,6 +9,7 @@ import {
   getMusicSettings,
   saveMusicSettings,
   buildOfficialPlayUrl,
+  resolveClientTidalProxyStream,
   resolveFullLengthAudioStream,
 } from './proxyService';
 import { resolveBackendUrl, backendFetch } from './backendConfig';
@@ -1339,7 +1340,48 @@ class GlobalAudioManager {
       }
     }
 
-    // Priority 1: Backend Official Stream Proxy (/api/music/play — Tidal Proxy Primary -> Official Piped/Invidious)
+    // Priority 0: Direct Browser Tidal Proxy Primary (reaches live CORS Tidal Proxy nodes directly from user browser)
+    if (settings.sourceSite !== 'official-piped' && this.pendingTrack === track) {
+      try {
+        const directTidal = await Promise.race([
+          resolveClientTidalProxyStream(track.title, cleanArtist, settings),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 3200)),
+        ]);
+        if (directTidal?.audioUrl && this.pendingTrack === track) {
+          this.audio.src = directTidal.audioUrl;
+          this.playPromise = this.audio.play();
+          await this.playPromise;
+          this.playPromise = null;
+          if (this.pendingTrack === track) {
+            const loadedDur = Number.isFinite(this.audio.duration) ? this.audio.duration : 0;
+            const realDur = loadedDur > 45 ? Math.round(loadedDur) : track.duration;
+            const activeTrack = this.state.track || track;
+            this.updateState({
+              isPlaying: true,
+              isBuffering: false,
+              duration: realDur,
+              error: null,
+              track: {
+                ...activeTrack,
+                isPreview: false,
+                isFullLengthStream: true,
+                format: `Tidal Proxy (${directTidal.providerNode}) · ${directTidal.qualityLabel}`,
+                bitrate: directTidal.qualityLabel,
+              },
+              statusMessage: `${isStoredJa() ? '公式再生中' : 'Playing Official'} (Tidal Proxy · ${directTidal.qualityLabel}): ${track.title} — ${cleanArtist}`,
+            });
+            return;
+          }
+        }
+      } catch (errDirect: unknown) {
+        this.playPromise = null;
+        if ((errDirect as Error)?.name === 'AbortError' || this.pendingTrack !== track) {
+          return;
+        }
+      }
+    }
+
+    // Priority 1: Backend Official Stream Proxy (/api/music/play — Tidal Proxy Primary -> Official Piped/Invidious -> Official Studio)
     try {
       this.audio.src = resolvedUrl;
       this.playPromise = this.audio.play();

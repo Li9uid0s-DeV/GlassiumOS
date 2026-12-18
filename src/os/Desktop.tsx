@@ -43,6 +43,13 @@ import {
 import { resolveBackendUrl } from './backendConfig';
 import { AppLogo } from './AppLogo';
 import { GlasiusCard } from './GlasiusCard';
+import {
+  SharedStickyNote,
+  subscribeSharedStickyNotes,
+  upsertSharedStickyNote,
+  removeSharedStickyNote,
+  transferStickyToNewNote,
+} from './cloudSyncService';
 import { InitialSetupWizard, InitialSetupResult } from './InitialSetupWizard';
 import { DesktopOverlaySuite } from './DesktopOverlaySuite';
 import { Glassium6MaterialLightOverlay } from './Glassium6BetaOverlay';
@@ -512,12 +519,16 @@ export function Desktop() {
   const [selectedIconId, setSelectedIconId] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
   const [draggingNote, setDraggingNote] = useState<{ id: string; x: number; y: number } | null>(null);
+  const [sharedStickies, setSharedStickies] = useState<SharedStickyNote[]>([]);
+  const [draggingSharedSticky, setDraggingSharedSticky] = useState<{ id: string; x: number; y: number } | null>(null);
   const [showGlasiusWidget, setShowGlasiusWidget] = useState<boolean>(() => {
     return localStorage.getItem('glassium_show_desktop_widget') === 'true';
   });
   const [showWhatsNewModal, setShowWhatsNewModal] = useState<boolean>(() => {
-    return localStorage.getItem('glassium_v6.0_whats_new_dismissed') !== 'true';
+    return localStorage.getItem('glassium_v6.0_fix1_whats_new_dismissed') !== 'true';
   });
+
+  useEffect(() => subscribeSharedStickyNotes(setSharedStickies), []);
 
   useEffect(() => {
     const handleOpenReleaseNotes = () => setShowWhatsNewModal(true);
@@ -1987,14 +1998,38 @@ export function Desktop() {
                         />
                       ))}
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => deleteDeskNote(note.id)}
-                      className="opacity-60 hover:opacity-100 hover:text-rose-500 transition p-0.5"
-                      title={isJa ? '付箋を削除' : 'Delete note'}
-                    >
-                      <Icon name="X" size={13} />
-                    </button>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={async (e) => {
+                          e.stopPropagation();
+                          const created = await transferStickyToNewNote({
+                            id: note.id,
+                            title: note.text.split('\n')[0]?.slice(0, 32) || (isJa ? 'デスク付箋' : 'Desk Sticky'),
+                            text: note.text,
+                            color: note.color,
+                            x: note.x,
+                            y: note.y,
+                            updatedAt: Date.now(),
+                          });
+                          deleteDeskNote(note.id);
+                          openApp('notepad', { payload: { noteId: created.id } });
+                        }}
+                        className="px-1.5 py-0.5 rounded-md bg-white/10 hover:bg-white/20 text-[10px] font-medium transition flex items-center gap-1 cursor-pointer"
+                        title={isJa ? 'GlassiumOS Note に転送して開く' : 'Transfer to GlassiumOS Note'}
+                      >
+                        <Icon name="PenTool" size={10} fluent={false} />
+                        <span>{isJa ? 'Noteへ' : 'To Note'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => deleteDeskNote(note.id)}
+                        className="opacity-60 hover:opacity-100 hover:text-rose-500 transition p-0.5"
+                        title={isJa ? '付箋を削除' : 'Delete note'}
+                      >
+                        <Icon name="X" size={13} />
+                      </button>
+                    </div>
                   </div>
                   <textarea
                     value={note.text}
@@ -2002,6 +2037,110 @@ export function Desktop() {
                     rows={4}
                     className="w-full bg-transparent border-0 outline-none resize-none text-xs text-current placeholder:opacity-45 leading-relaxed select-text"
                     placeholder={isJa ? 'メモを入力...' : 'Type a note...'}
+                  />
+                </div>
+              );
+            })}
+
+            {/* Synced Liquid Glass Sticky Notes (Bidirectional GlassiumOS Note ⇔ Desktop) */}
+            {sharedStickies.map((sticky) => {
+              const isDraggingThis = draggingSharedSticky?.id === sticky.id;
+              const sx = isDraggingThis ? draggingSharedSticky.x : sticky.x;
+              const sy = isDraggingThis ? draggingSharedSticky.y : sticky.y;
+              const glowByColor: Record<SharedStickyNote['color'], string> = {
+                cyan: 'rgba(56,189,248,0.22)',
+                violet: 'rgba(167,139,250,0.22)',
+                amber: 'rgba(251,191,36,0.22)',
+                emerald: 'rgba(52,211,153,0.22)',
+                rose: 'rgba(251,113,133,0.22)',
+              };
+              return (
+                <div
+                  key={`shared-sticky-${sticky.id}`}
+                  onPointerDown={(e) => {
+                    if ((e.target as HTMLElement).closest('button, textarea, input')) return;
+                    const startX = e.clientX;
+                    const startY = e.clientY;
+                    const origX = sticky.x;
+                    const origY = sticky.y;
+                    let lastX = origX;
+                    let lastY = origY;
+                    setDraggingSharedSticky({ id: sticky.id, x: origX, y: origY });
+                    const onMove = (ev: PointerEvent) => {
+                      lastX = Math.max(16, Math.min(window.innerWidth - 260, origX + (ev.clientX - startX)));
+                      lastY = Math.max(48, Math.min(window.innerHeight - 220, origY + (ev.clientY - startY)));
+                      setDraggingSharedSticky({ id: sticky.id, x: lastX, y: lastY });
+                    };
+                    const onUp = () => {
+                      window.removeEventListener('pointermove', onMove);
+                      window.removeEventListener('pointerup', onUp);
+                      setDraggingSharedSticky(null);
+                      upsertSharedStickyNote({ ...sticky, x: lastX, y: lastY });
+                    };
+                    window.addEventListener('pointermove', onMove);
+                    window.addEventListener('pointerup', onUp);
+                  }}
+                  style={{
+                    position: 'absolute',
+                    left: sx,
+                    top: sy,
+                    zIndex: isDraggingThis ? 48 : 18,
+                    touchAction: 'none',
+                    background: `linear-gradient(155deg, ${glowByColor[sticky.color]}, rgba(12,17,29,0.78))`,
+                    backdropFilter: 'blur(24px) saturate(185%)',
+                    boxShadow:
+                      'inset 0 1px 0 rgba(255,255,255,0.22), 0 18px 40px -12px rgba(0,0,0,0.72)',
+                  }}
+                  className="pointer-events-auto w-60 rounded-2xl p-3 flex flex-col gap-2 text-white"
+                >
+                  <div className="flex items-center justify-between gap-2 cursor-grab active:cursor-grabbing">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <Icon name="Pin" size={12} fluent={false} className="text-white/75 shrink-0" />
+                      <span className="text-[11px] font-semibold truncate text-white/95">
+                        {sticky.title || (isJa ? '付箋メモ' : 'Sticky Note')}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={async (e) => {
+                          e.stopPropagation();
+                          if (sticky.noteId) {
+                            openApp('notepad', { payload: { noteId: sticky.noteId } });
+                          } else {
+                            const created = await transferStickyToNewNote(sticky);
+                            openApp('notepad', { payload: { noteId: created.id } });
+                          }
+                        }}
+                        className="px-1.5 py-0.5 rounded-lg bg-white/12 hover:bg-white/25 text-[10px] font-medium flex items-center gap-1 transition cursor-pointer"
+                        title={sticky.noteId ? (isJa ? '元のNoteを開く' : 'Open linked Note') : (isJa ? 'Noteへ転送' : 'Transfer to Note')}
+                      >
+                        <Icon name="PenTool" size={10} fluent={false} />
+                        <span>{sticky.noteId ? 'Note' : isJa ? 'Noteへ転送' : 'To Note'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => removeSharedStickyNote(sticky.id)}
+                        className="p-0.5 text-white/60 hover:text-rose-400 transition cursor-pointer"
+                        title={isJa ? '付箋を閉じる' : 'Close sticky'}
+                      >
+                        <Icon name="X" size={12} fluent={false} />
+                      </button>
+                    </div>
+                  </div>
+                  {sticky.sketchThumb && (
+                    <img
+                      src={sticky.sketchThumb}
+                      alt={sticky.title}
+                      className="w-full h-24 object-cover rounded-xl bg-black/30"
+                    />
+                  )}
+                  <textarea
+                    value={sticky.text}
+                    onChange={(e) => upsertSharedStickyNote({ ...sticky, text: e.target.value })}
+                    rows={3}
+                    className="w-full bg-transparent border-0 outline-none resize-none text-xs text-white/90 placeholder:text-white/40 leading-relaxed select-text"
+                    placeholder={isJa ? '付箋メモを入力...' : 'Write sticky note...'}
                   />
                 </div>
               );
@@ -2564,7 +2703,7 @@ export function Desktop() {
         )}
       </AnimatePresence>
 
-      {/* What's New Release Notes Modal (GlassiumOS 6.0) */}
+      {/* What's New Release Notes Modal (GlassiumOS 6 FIX 1 + OS 6 Highlights) */}
       <AnimatePresence>
         {showWhatsNewModal && !setupWizardOpen && (
           <motion.div
@@ -2573,7 +2712,7 @@ export function Desktop() {
             exit={{ opacity: 0 }}
             className="fixed inset-0 z-[9999] bg-black/75 backdrop-blur-2xl flex items-center justify-center p-4 sm:p-6"
             onClick={() => {
-              localStorage.setItem('glassium_v6.0_whats_new_dismissed', 'true');
+              localStorage.setItem('glassium_v6.0_fix1_whats_new_dismissed', 'true');
               setShowWhatsNewModal(false);
             }}
           >
@@ -2583,245 +2722,258 @@ export function Desktop() {
               exit={{ scale: 0.96, y: 12 }}
               transition={{ duration: 0.18 }}
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-3xl max-h-[88vh] liquid-glass-window rounded-2xl border border-white/20 p-6 sm:p-8 shadow-2xl flex flex-col gap-5 overflow-hidden relative text-white"
+              style={{
+                background: 'rgba(13, 19, 32, 0.88)',
+                backdropFilter: 'blur(34px) saturate(190%)',
+                boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.18), 0 32px 84px rgba(0,0,0,0.8)',
+              }}
+              className="w-full max-w-3xl max-h-[88vh] rounded-[28px] p-6 sm:p-8 flex flex-col gap-5 overflow-hidden relative text-white"
             >
               {/* Header */}
-              <div className="flex items-center justify-between border-b border-white/10 pb-4">
+              <div className="flex items-center justify-between pb-4" style={{ boxShadow: 'inset 0 -1px 0 rgba(255,255,255,0.1)' }}>
                 <div className="flex items-center gap-3">
-                  <AppLogo size={30} />
+                  <AppLogo size={32} />
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
                       <h2 className="text-lg sm:text-xl font-bold tracking-tight">
-                        {isJa ? 'GlassiumOS 6 メジャーアップデート' : 'GlassiumOS 6 Major Release'}
+                        {isJa ? 'GlassiumOS 6 FIX 1 ＆ OS 6 新機能' : 'GlassiumOS 6 FIX 1 & OS 6 Highlights'}
                       </h2>
                       <span
-                        className="px-2.5 py-0.5 rounded-md border text-[10px] font-mono font-bold"
+                        className="px-2.5 py-0.5 rounded-lg text-[10px] font-mono font-bold"
                         style={{
-                          backgroundColor: `rgba(${resolvedAccentRgb}, 0.2)`,
-                          borderColor: `rgba(${resolvedAccentRgb}, 0.45)`,
+                          backgroundColor: `rgba(${resolvedAccentRgb}, 0.22)`,
                           color: resolvedAccentHex,
+                          boxShadow: `inset 0 1px 0 rgba(255,255,255,0.16)`,
                         }}
                       >
-                        OS 6 · BUILD 600
+                        OS 6 FIX 1 · BUILD 610
                       </span>
                     </div>
                     <p className="text-xs text-white/60 font-mono mt-0.5">
-                      GlassiumOS 6 · Glasispect UI 2 Glass & Material
+                      Liquid Glass Suite · Game Hub · Note · Files · Glasispect UI 2 &amp; Generative
                     </p>
                   </div>
                 </div>
                 <button
                   onClick={() => {
-                    localStorage.setItem('glassium_v6.0_whats_new_dismissed', 'true');
+                    localStorage.setItem('glassium_v6.0_fix1_whats_new_dismissed', 'true');
                     setShowWhatsNewModal(false);
                   }}
-                  className="p-1.5 text-white/60 hover:text-white transition cursor-pointer"
+                  className="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center text-white/75 hover:text-white transition cursor-pointer"
                 >
-                  <Icon name="X" size={18} />
+                  <Icon name="X" size={16} fluent={false} />
                 </button>
               </div>
 
               {/* Release Notes Content List */}
-              <div className="flex-1 overflow-y-auto pr-1 text-xs divide-y divide-white/10 space-y-1">
-                <div className="py-3.5 first:pt-0 flex flex-col gap-1.5">
+              <div className="flex-1 overflow-y-auto pr-1 text-xs space-y-3">
+                {/* SECTION 1: OS 6 FIX 1 */}
+                <div className="text-[10px] uppercase tracking-widest font-bold text-white/45 px-1">
+                  {isJa ? 'OS 6 FIX 1 アップデート新機能' : 'NEW IN OS 6 FIX 1'}
+                </div>
+
+                {/* 1. GlassiumOS Game Hub */}
+                <div
+                  className="p-4 rounded-2xl flex flex-col gap-2"
+                  style={{
+                    background: 'rgba(255,255,255,0.045)',
+                    boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.12)',
+                  }}
+                >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-bold text-cyan-300 text-sm">
-                      {isJa
-                        ? '【u5】新バックエンド移行＆接続URL一元管理'
-                        : 'u5 — New Backend Migration & Centralized URL'}
+                    <span className="font-bold text-cyan-300 text-sm flex items-center gap-2">
+                      <Icon name="Gamepad2" size={16} fluent={false} />
+                      <span>{isJa ? '【OS 6 FIX 1】GlassiumOS Game Hub ＆ 10バンドEQ / 立体音響' : 'OS 6 FIX 1 — GlassiumOS Game Hub & 10-Band EQ'}</span>
                     </span>
                     <button
                       type="button"
                       onClick={() => {
-                        localStorage.setItem('glassium_v5.0_u5_whats_new_dismissed', 'true');
+                        localStorage.setItem('glassium_v6.0_fix1_whats_new_dismissed', 'true');
+                        setShowWhatsNewModal(false);
+                        openApp('game');
+                      }}
+                      style={{ backgroundColor: resolvedAccentHex }}
+                      className="px-3 py-1 rounded-xl text-slate-950 text-[11px] font-bold hover:brightness-110 transition cursor-pointer"
+                    >
+                      {isJa ? 'Game Hub を開く →' : 'Open Game Hub →'}
+                    </button>
+                  </div>
+                  <p className="text-white/75 leading-relaxed">
+                    {isJa
+                      ? 'Liquid Glass デザインで刷新。3列無限スクロールマーキー、ホバー展開＆スクリーンショット付き詳細モーダル、曲線ライン型10バンドEQ（10プリセット＋カスタム保存）＆HRTF 3D立体音響・VC個別ミキサー、8種ウィジェット搭載のゲーム内オーバーレイ（録画・チャット・ミニブラウザ・ピン留め付箋）、Firebase 評価/お気に入り/履歴/セーブ同期を統合しました。'
+                      : 'Rebuilt in Liquid Glass with a 3-column infinite marquee, hover-expand cards & detail modals, draggable cubic-Bézier 10-band EQ with HRTF 3D audio & VC mixer, an 8-widget in-game overlay, and Firebase cloud sync.'}
+                  </p>
+                </div>
+
+                {/* 2. GlassiumOS Note */}
+                <div
+                  className="p-4 rounded-2xl flex flex-col gap-2"
+                  style={{
+                    background: 'rgba(255,255,255,0.045)',
+                    boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.12)',
+                  }}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-violet-300 text-sm flex items-center gap-2">
+                      <Icon name="PenTool" size={16} fluent={false} />
+                      <span>{isJa ? '【OS 6 FIX 1】GlassiumOS Note — スマートシェイプ手書き ＆ 付箋双方向連携' : 'OS 6 FIX 1 — GlassiumOS Note & Smart Shape Ink'}</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        localStorage.setItem('glassium_v6.0_fix1_whats_new_dismissed', 'true');
+                        setShowWhatsNewModal(false);
+                        openApp('notepad');
+                      }}
+                      className="px-3 py-1 rounded-xl bg-violet-500/25 hover:bg-violet-500/40 text-violet-200 text-[11px] font-bold transition cursor-pointer"
+                    >
+                      {isJa ? 'Note を開く →' : 'Open Note →'}
+                    </button>
+                  </div>
+                  <p className="text-white/75 leading-relaxed">
+                    {isJa
+                      ? 'ダッシュボード初期表示＆ハイブリッド編集へ進化。筆圧対応万年筆/蛍光ペン、円・四角・矢印・星を自動整形するスマートシェイプ（1ステップUndo対応）、投げ縄移動/拡縮、PDF・画像への直接注釈、音声メモ、AES-GCM パスワードロック、デスクトップ付箋との双方向転送（📌）に対応しました。'
+                      : 'Upgraded with a Dashboard home, pressure-sensitive ink, automatic Smart Shape beautification (with 1-step Undo), lasso editing, PDF/image annotation, voice memos, AES-GCM password lock, and bidirectional desktop sticky sync.'}
+                  </p>
+                </div>
+
+                {/* 3. GlassiumOS Files */}
+                <div
+                  className="p-4 rounded-2xl flex flex-col gap-2"
+                  style={{
+                    background: 'rgba(255,255,255,0.045)',
+                    boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.12)',
+                  }}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-emerald-300 text-sm flex items-center gap-2">
+                      <Icon name="FolderOpen" size={16} fluent={false} />
+                      <span>{isJa ? '【OS 6 FIX 1】GlassiumOS Files — 開閉式サイドバードック ＆ アプリ直接連携' : 'OS 6 FIX 1 — GlassiumOS Files & Collapsible Dock'}</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        localStorage.setItem('glassium_v6.0_fix1_whats_new_dismissed', 'true');
+                        setShowWhatsNewModal(false);
+                        openApp('files');
+                      }}
+                      className="px-3 py-1 rounded-xl bg-emerald-500/25 hover:bg-emerald-500/40 text-emerald-200 text-[11px] font-bold transition cursor-pointer"
+                    >
+                      {isJa ? 'Files を開く →' : 'Open Files →'}
+                    </button>
+                  </div>
+                  <p className="text-white/75 leading-relaxed">
+                    {isJa
+                      ? 'フル幅⇔コンパクトに滑らか切替する Liquid Glass 垂直サイドバードック（フォルダタブ間ドラッグ移動・円形ストレージゲージ）を新搭載。4表示モード（リスト列幅調整・グリッド・ギャラリー・プレビュー）＆フォルダ別記憶、Spaceキー Quick Look、PDF/画像を Note へ・HTML/ZIP を Game Hub へ直接登録、一括リネーム＆Firebase/IndexedDB自動フォールバック同期に対応しました。'
+                      : 'Features a collapsible Liquid Glass vertical Sidebar Dock with drag-and-drop folder tabs, 4 view modes with per-folder memory, Spacebar Quick Look, direct Note & Game Hub integration, inline Batch Rename, and hybrid Firebase/IndexedDB sync.'}
+                  </p>
+                </div>
+
+                {/* SECTION 2: OS 6 MAJOR FEATURES */}
+                <div className="text-[10px] uppercase tracking-widest font-bold text-white/45 px-1 pt-2">
+                  {isJa ? 'GlassiumOS 6 メジャー新機能' : 'GLASSIUMOS 6 FLAGSHIP FEATURES'}
+                </div>
+
+                {/* 4. Glasispect UI 2 + Generative UI */}
+                <div
+                  className="p-4 rounded-2xl flex flex-col gap-2"
+                  style={{
+                    background: 'rgba(255,255,255,0.035)',
+                    boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.10)',
+                  }}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-sky-300 text-sm flex items-center gap-2">
+                      <Icon name="Sparkles" size={16} fluent={false} />
+                      <span>{isJa ? '【OS 6】Glasispect UI 2（Glass / Material）＆ Glasispect UI: Generative' : 'OS 6 — Glasispect UI 2 & Glasispect UI: Generative'}</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        localStorage.setItem('glassium_v6.0_fix1_whats_new_dismissed', 'true');
                         setShowWhatsNewModal(false);
                         openApp('settings');
                       }}
-                      className="px-3 py-1 rounded-lg bg-cyan-500/25 hover:bg-cyan-500/40 border border-cyan-400/40 text-cyan-200 text-[11px] font-bold transition cursor-pointer"
+                      className="px-3 py-1 rounded-xl bg-sky-500/20 hover:bg-sky-500/35 text-sky-200 text-[11px] font-bold transition cursor-pointer"
                     >
-                      {isJa ? 'サーバー設定を確認 →' : 'Server Settings →'}
+                      {isJa ? 'UIスタイルを変更 →' : 'Customize UI →'}
                     </button>
                   </div>
                   <p className="text-white/75 leading-relaxed">
                     {isJa
-                      ? 'プロキシ・API・Wisp/Bare の接続ベースURLを環境変数 VITE_BACKEND_URL（標準 https://backend-fnys.onrender.com）と設定画面のカスタムサーバーURLで一元管理し、旧サーバーURLのハードコードをすべて解消しました。'
-                      : 'Centralized all proxy, API, and Wisp/Bare connections under VITE_BACKEND_URL (default https://backend-fnys.onrender.com) and custom server overrides in Settings.'}
+                      ? 'Three.js 3Dクリスタル起動、光学屈折＆Glass Lens対応の「Glasispect UI 2: Glass」、4辺スマート自動非表示ドックの「Glasispect UI 2: Material」に加え、初代 Glasispect UI ベースのジェネレーティブUIスタイル「Glasispect UI: Generative」を搭載しました。'
+                      : 'Includes the Three.js 3D crystalline boot, Glasispect UI 2 (Glass & Material with 4-edge auto-hide dock), and Glasispect UI: Generative built upon the original Glasispect UI.'}
                   </p>
                 </div>
 
-                <div className="py-3.5 flex flex-col gap-1.5">
+                {/* 5. Physilyrics + Tidal Proxy Official Hi-Fi Audio */}
+                <div
+                  className="p-4 rounded-2xl flex flex-col gap-2"
+                  style={{
+                    background: 'rgba(255,255,255,0.035)',
+                    boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.10)',
+                  }}
+                >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-bold text-emerald-300 text-sm">
-                      {isJa
-                        ? '【u5】OS起動時 /health 自動スリープ解除＆システムモニター状態表示'
-                        : 'u5 — Startup /health Wakeup & System Monitor Status'}
+                    <span className="font-bold text-rose-300 text-sm flex items-center gap-2">
+                      <Icon name="Music" size={16} fluent={false} />
+                      <span>{isJa ? '【OS 6】Glassium Physilyrics™ ＆ Tidal Proxy 公式Hi-Fi音源' : 'OS 6 — Glassium Physilyrics™ & Tidal Proxy Hi-Fi Audio'}</span>
                     </span>
                     <button
                       type="button"
                       onClick={() => {
-                        localStorage.setItem('glassium_v5.0_u5_whats_new_dismissed', 'true');
-                        setShowWhatsNewModal(false);
-                        openApp('sysmon');
-                      }}
-                      className="px-3 py-1 rounded-lg bg-emerald-500/25 hover:bg-emerald-500/40 border border-emerald-400/40 text-emerald-200 text-[11px] font-bold transition cursor-pointer"
-                    >
-                      {isJa ? 'システムモニターを開く →' : 'Open System Monitor →'}
-                    </button>
-                  </div>
-                  <p className="text-white/75 leading-relaxed">
-                    {isJa
-                      ? 'OS起動時のバックグラウンド処理で /health を1回呼び出してRenderサーバーのスリープを自動解除し、接続ステータスをシステムモニターからリアルタイムに確認・再接続できます。'
-                      : 'Automatically pings /health once at OS startup to wake Render and displays live server status inside System Monitor.'}
-                  </p>
-                </div>
-
-                <div className="py-3.5 flex flex-col gap-1.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-bold text-amber-300 text-sm">
-                      {isJa
-                        ? '【u5】通信エラー耐性強化＆セーフフォールバック保護'
-                        : 'u5 — Network Resilience & Safe Fallbacks'}
-                    </span>
-                  </div>
-                  <p className="text-white/75 leading-relaxed">
-                    {isJa
-                      ? 'プロキシ通信や外部API呼び出しでタイムアウト・接続エラーが発生した際もOS画面全体がクラッシュしないよう、ウィンドウ単位のエラーフォールバック保護と再試行表示を強化しました。'
-                      : 'Added per-window error boundaries and graceful API fallbacks so network timeouts never crash the OS.'}
-                  </p>
-                </div>
-
-                <div className="py-3.5 flex flex-col gap-1.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-bold text-fuchsia-300 text-sm">
-                      {isJa
-                        ? '【u4 Fix 1】テーマ・アクセントカラーの24bit自由選択＆Liquid Glass色反映'
-                        : 'u4 Fix 1 — 24-Bit Dynamic Theme & Liquid Glass Tint'}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        localStorage.setItem('glassium_v5.0_u5_whats_new_dismissed', 'true');
-                        setShowWhatsNewModal(false);
-                        openApp('settings');
-                      }}
-                      className="px-3 py-1 rounded-lg bg-fuchsia-500/25 hover:bg-fuchsia-500/40 border border-fuchsia-400/40 text-fuchsia-200 text-[11px] font-bold transition cursor-pointer"
-                    >
-                      {isJa ? '個人用設定を開く →' : 'Personalization →'}
-                    </button>
-                  </div>
-                  <p className="text-white/75 leading-relaxed">
-                    {isJa
-                      ? 'ライブ壁紙やカスタム画像・時間帯から連続24bitカラーを自動抽出し、OS全体のウィンドウ・Liquid Glassガラス色へ反映できるようになりました。'
-                      : 'Continuous 24-bit color extraction from live wallpapers and custom images with Liquid Glass surface tinting.'}
-                  </p>
-                </div>
-
-                <div className="py-3.5 flex flex-col gap-1.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-bold text-rose-300 text-sm">
-                      {isJa
-                        ? '【u4 Fix 1】ミュージックのフル尺再生・歌詞同期修正・再生中ピル消去'
-                        : 'u4 Fix 1 — Full-Length Music Stream, Sync & Dismissible Pill'}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        localStorage.setItem('glassium_v5.0_u5_whats_new_dismissed', 'true');
+                        localStorage.setItem('glassium_v6.0_fix1_whats_new_dismissed', 'true');
                         setShowWhatsNewModal(false);
                         openApp('synth');
                       }}
-                      className="px-3 py-1 rounded-lg bg-rose-500/25 hover:bg-rose-500/40 border border-rose-400/40 text-rose-200 text-[11px] font-bold transition cursor-pointer"
+                      className="px-3 py-1 rounded-xl bg-rose-500/20 hover:bg-rose-500/35 text-rose-200 text-[11px] font-bold transition cursor-pointer"
                     >
                       {isJa ? 'ミュージックを開く →' : 'Open Music →'}
                     </button>
                   </div>
                   <p className="text-white/75 leading-relaxed">
                     {isJa
-                      ? 'フル尺ストリーム解決を強化し、歌詞同期ズレ修正や再生中ピルの非表示対応、上部バーの自動表示に対応しました。'
-                      : 'Enhanced full-length stream resolution, synchronized lyrics alignment, dismissible player pills, and auto-hide top bar.'}
+                      ? '物理演出付き同期歌詞エンジン「Physilyrics™」と、複数公開ノード自動切替・カスタムURL対応・320kbps標準/FLACロスレス切替・Invidious/Piped自動フォールバックを備えた Tidal Proxy Hi-Fi 再生を搭載しました。'
+                      : 'Delivers Physilyrics™ synchronized physics lyrics plus Tidal Proxy Hi-Fi streaming with automatic multi-node failover, custom URLs, 320kbps/FLAC switching, and Invidious/Piped fallback.'}
                   </p>
                 </div>
 
-                <div className="py-3.5 flex flex-col gap-1.5">
+                {/* 6. Stealth Launch + Hybrid AI + Cloud Sync */}
+                <div
+                  className="p-4 rounded-2xl flex flex-col gap-2"
+                  style={{
+                    background: 'rgba(255,255,255,0.035)',
+                    boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.10)',
+                  }}
+                >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-bold text-indigo-300 text-sm">
-                      {isJa
-                        ? '【u4 Fix 1】Ultraviolet XOR復号修正・ゲームカタログ＆映画検索改善'
-                        : 'u4 Fix 1 — Ultraviolet Codec Fix, Game Catalog & Entertainment Search'}
+                    <span className="font-bold text-amber-300 text-sm flex items-center gap-2">
+                      <Icon name="ShieldCheck" size={16} fluent={false} />
+                      <span>{isJa ? '【OS 6】ステルス起動・Hybrid AI ＆ Firebase/IndexedDB クラウド同期' : 'OS 6 — Stealth Launch, Hybrid AI & Cloud Sync'}</span>
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        localStorage.setItem('glassium_v5.0_u5_whats_new_dismissed', 'true');
-                        setShowWhatsNewModal(false);
-                        openApp('browser');
-                      }}
-                      className="px-3 py-1 rounded-lg bg-indigo-500/25 hover:bg-indigo-500/40 border border-indigo-400/40 text-indigo-200 text-[11px] font-bold transition cursor-pointer"
-                    >
-                      {isJa ? 'ブラウザを開く →' : 'Open Browser →'}
-                    </button>
                   </div>
                   <p className="text-white/75 leading-relaxed">
                     {isJa
-                      ? 'Ultraviolet URLエンコード/デコード、ゲームカタログ配信、映画・アニメ検索、Renderコールドスタート待機処理を改善しました。'
-                      : 'Fixed Ultraviolet XOR encoding, standalone game catalog & entertainment search APIs, and Render cold-start tolerance.'}
-                  </p>
-                </div>
-
-                <div className="py-3.5 flex flex-col gap-1.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-bold text-cyan-300 text-sm">
-                      {isJa
-                        ? '【u4】ミュージック刷新・天気レーダー・App Store ＆ Officeスイート追加'
-                        : 'u4 — Music Overhaul, Weather Radar, App Store & Office Suite'}
-                    </span>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          localStorage.setItem('glassium_v5.0_u5_whats_new_dismissed', 'true');
-                          setShowWhatsNewModal(false);
-                          openApp('appstore');
-                        }}
-                        className="px-3 py-1 rounded-lg bg-emerald-500/25 hover:bg-emerald-500/40 border border-emerald-400/40 text-emerald-200 text-[11px] font-bold transition cursor-pointer"
-                      >
-                        {isJa ? 'アプリストアを開く →' : 'Open App Store →'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          localStorage.setItem('glassium_v5.0_u5_whats_new_dismissed', 'true');
-                          setShowWhatsNewModal(false);
-                          openApp('sonicstudio');
-                        }}
-                        className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white text-[10px] font-bold transition cursor-pointer"
-                      >
-                        Glassium Sonic 3D
-                      </button>
-                    </div>
-                  </div>
-                  <p className="text-white/75 leading-relaxed">
-                    {isJa
-                      ? 'プレイリスト取込・歌詞翻訳対応のミュージック、雨雲レーダー対応の天気、Glassium Officeスイート・Sonic 3D・TSXスタジオ、Bing日替わり壁紙に対応しました。'
-                      : 'Refreshed Music with playlist import & lyric translation, added Weather radar, Office suite, Sonic 3D, TSX Studio, and Bing daily wallpapers.'}
+                      ? 'about:blank / blob:// ステルス起動とタブ偽装、BYOK（OpenRouter/Groq/Gemini）＋Puter.js ハイブリッドAI、Firebase Auth・Firestore と IndexedDB 自動フォールバックによるシームレスなユーザーデータ同期を備えています。'
+                      : 'Combines about:blank/blob:// Stealth Launch with Tab Cloaking, Hybrid BYOK + Puter.js AI, and seamless Firebase Auth/Firestore sync with automatic IndexedDB fallback.'}
                   </p>
                 </div>
               </div>
 
               {/* Modal Footer */}
-              <div className="pt-3 border-t border-white/10 flex items-center justify-between">
+              <div className="pt-3 flex items-center justify-between" style={{ boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.1)' }}>
                 <span className="text-[11px] text-white/50 font-mono">
-                  GlassiumOS 6 · v6.0.0
+                  GlassiumOS 6 FIX 1 · v6.1.0
                 </span>
                 <button
                   onClick={() => {
-                    localStorage.setItem('glassium_v6.0_whats_new_dismissed', 'true');
+                    localStorage.setItem('glassium_v6.0_fix1_whats_new_dismissed', 'true');
                     setShowWhatsNewModal(false);
                   }}
                   style={{ backgroundColor: resolvedAccentHex }}
                   className="px-5 py-2 rounded-xl text-slate-950 font-black text-xs hover:brightness-110 transition cursor-pointer shadow-lg"
                 >
-                  {isJa ? 'GlassiumOS 6 をはじめる' : 'Get Started'}
+                  {isJa ? 'GlassiumOS 6 FIX 1 をはじめる' : 'Launch GlassiumOS 6 FIX 1'}
                 </button>
               </div>
             </motion.div>

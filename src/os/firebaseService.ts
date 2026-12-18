@@ -28,6 +28,7 @@ import {
   serverTimestamp,
   Timestamp,
 } from 'firebase/firestore';
+import { getStorage, ref as storageRef, uploadBytes, getDownloadURL } from 'firebase/storage';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 const configRecord = firebaseConfig as Record<string, string | undefined>;
@@ -37,7 +38,15 @@ export const db = getFirestore(
   configRecord.firestoreDatabaseId || configRecord.firestoreDatabaseID || '(default)'
 );
 export const auth = getAuth(app);
+export const storage = (() => {
+  try {
+    return getStorage(app);
+  } catch {
+    return null;
+  }
+})();
 export const googleProvider = new GoogleAuthProvider();
+export { storageRef, uploadBytes, getDownloadURL };
 
 export enum OperationType {
   CREATE = 'create',

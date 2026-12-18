@@ -755,27 +755,49 @@ interface OSUpdateRelease {
 
 const OS_UPDATE_HISTORY: OSUpdateRelease[] = [
   {
+    version: '6 FIX 1',
+    tagColor: 'bg-cyan-500/25 border-cyan-400/50 text-cyan-200',
+    titleJa: 'GlassiumOS 6 FIX 1 — Game Hub 刷新・GlassiumOS Note・GlassiumOS Files ＆ 双方向付箋連携',
+    titleEn: 'GlassiumOS 6 FIX 1 — Game Hub Overhaul, GlassiumOS Note, GlassiumOS Files & Bidirectional Stickies',
+    summaryJa:
+      'Liquid Glass デザインシステムで統一された GlassiumOS Game Hub（10バンド曲線EQ・HRTF立体音響・8ウィジェットオーバーレイ）、スマートシェイプ手書き＆付箋双方向連携対応の GlassiumOS Note、折りたたみ垂直サイドバードック＆4表示モード・アプリ直接連携対応の GlassiumOS Files を搭載した大型機能アップデートです。',
+    summaryEn:
+      'Feature update introducing the Liquid Glass GlassiumOS Game Hub (10-band Bézier EQ, HRTF 3D audio, 8-widget overlay), GlassiumOS Note with Smart Shape ink & bidirectional sticky sync, and GlassiumOS Files with a collapsible vertical Sidebar Dock, 4 view modes, and direct OS app integration.',
+    changesJa: [
+      'GlassiumOS Game Hub：3列無限スクロールマーキー、ホバー展開＆詳細モーダル（右下 --os-accent Playボタン）、曲線ライン型10バンドEQ・HRTF立体音響・VC個別ミキサー、8種ウィジェット搭載のゲーム内オーバーレイ、Firebase評価/お気に入り/履歴/セーブ同期を実装（CloudMoon・GameBoyを整理）',
+      'GlassiumOS Note：ダッシュボード初期表示、筆圧対応インキ・スマートシェイプ自動補正（1ステップUndo）、チェックリスト、PDF/画像直接注釈、音声メモ、AES-GCMパスワードロック、デスクトップ付箋との双方向転送（📌）を実装',
+      'GlassiumOS Files：開閉式Liquid Glass垂直サイドバードック（フォルダタブ間ドラッグ移動・円形ストレージゲージ）、4表示モード＆フォルダ別記憶、SpaceキーQuick Look、PDF/画像をNoteへ・HTML/ZIPをGame Hubへ直接連携、一括リネーム＆Firebase/IndexedDBハイブリッド同期を実装',
+      'GlassiumOS 6 新機能として Glasispect UI 2（Glass & Material）、Glasispect UI: Generative、Physilyrics™、Tidal Proxy 公式Hi-Fi音源（自動切替＋FLAC/320kbps）を統合掲載',
+    ],
+    changesEn: [
+      'GlassiumOS Game Hub: 3-column infinite marquee, hover-expand cards & detail modal, 10-band Bézier EQ with HRTF 3D audio & VC mixer, 8-widget in-game overlay, and Firebase ratings/favorites/history/cloud saves',
+      'GlassiumOS Note: Dashboard home, pressure ink & Smart Shape recognition (1-step Undo), checklists, PDF/Image annotation, voice memos, AES-GCM password lock, and bidirectional sticky note sync',
+      'GlassiumOS Files: Collapsible vertical Liquid Glass Sidebar Dock with drag-and-drop folder tabs, 4 view modes with per-folder memory, Spacebar Quick Look, direct Note/Game Hub integration, inline Batch Rename, and Firebase/IndexedDB hybrid sync',
+      'Highlights all GlassiumOS 6 flagship features including Glasispect UI 2 (Glass & Material), Glasispect UI: Generative, Physilyrics™, and Tidal Proxy Official Hi-Fi Audio',
+    ],
+  },
+  {
     version: '6',
     tagColor: 'bg-sky-500/20 border-sky-400/45 text-sky-200',
-    titleJa: 'GlassiumOS 6 — 3D起動・Glasispect UI 2・Physilyrics・ステルス起動 ＆ Hybrid AI',
-    titleEn: 'GlassiumOS 6 — 3D Boot, Glasispect UI 2, Physilyrics, Stealth Launch & Hybrid AI',
+    titleJa: 'GlassiumOS 6 — Glasispect UI 2・Generative UI・Physilyrics™・Tidal Proxy Hi-Fi ＆ Hybrid AI',
+    titleEn: 'GlassiumOS 6 — Glasispect UI 2, Generative UI, Physilyrics™, Tidal Proxy Hi-Fi & Hybrid AI',
     summaryJa:
-      'Three.js 3Dクリスタル起動演出、Glasispect UI 2（Glass / Material）、漆黒OOBEと溶け込み変身演出、Switch 2風段階的起動、Glassium Physilyrics™物理歌詞、フロストガラス統一UI、ステルス起動（about:blank / blob://）、およびBYOK＋Puter.js Hybrid AIエンジンを搭載したメジャーアップデートです。',
+      'Three.js 3Dクリスタル起動演出、Glasispect UI 2（Glass / Material）、初代ベースの Glasispect UI: Generative、Tidal Proxy 公式Hi-Fi音源（複数ノード自動切替・320kbps/FLAC切替・Invidious/Pipedフォールバック）、Glassium Physilyrics™物理歌詞、ステルス起動、Hybrid AIエンジンを搭載したメジャーアップデートです。',
     summaryEn:
-      'Major release introducing the Three.js 3D crystalline boot sequence, Glasispect UI 2 (Glass & Material), pitch-black OOBE with dissolve morph, staged Switch-style startup with device detection, Glassium Physilyrics™, floating frosted glass apps, Stealth Launch, and Hybrid BYOK + Puter.js AI.',
+      'Major release introducing the Three.js 3D crystalline boot sequence, Glasispect UI 2 (Glass & Material), Glasispect UI: Generative, Tidal Proxy Official Hi-Fi Audio (multi-node failover & FLAC/320kbps), Glassium Physilyrics™, Stealth Launch, and Hybrid BYOK + Puter.js AI.',
     changesJa: [
       'Three.js による3Dクリスタルロゴ回転→「GlassiumOS」出現→ネオンブルー「6」上昇の起動アニメーションを搭載',
-      '初代を「Glasispect UI」に統一し、光学屈折＆Glass Lens透過対応の「Glasispect UI 2: Glass」および4辺配置・ウィンドウ重なり自動非表示対応の「Glasispect UI 2: Material」を追加',
-      '漆黒OOBEに9種の象徴テクスチャカード・ライブプレビュー・溶け込み変身演出、および段階的デスクトップ起動＆端末自動判別通知を実装',
-      'ミュージックアプリに物理歌詞エンジン「Glassium Physilyrics™」（4質感・自動パーティクル・星/雪単語トリガー＆破片/上昇/落下）を搭載',
-      'ブラウザ＆ファイルに統一フロストガラスバーと layoutId モーフィング・サイドドック、設定にステルス起動（about:blank / blob://・タブ偽装）と Hybrid AI（OpenRouter/Groq/Gemini BYOK＋Puter.js）を追加',
+      '「Glasispect UI 2: Glass / Material」に加え、初代 Glasispect UI をベースにした別スタイル「Glasispect UI: Generative」を搭載',
+      'ミュージックアプリに物理歌詞エンジン「Glassium Physilyrics™」と、Tidal Proxy 公式Hi-Fi音源（公開ノード自動切替・カスタムURL・FLAC/320kbps・Invidious/Pipedフォールバック）を実装',
+      '漆黒OOBEに9種の象徴テクスチャカード・ライブプレビュー・溶け込み変身演出、段階的デスクトップ起動＆端末自動判別通知を実装',
+      'ステルス起動（about:blank / blob://・タブ偽装）と Hybrid AI（OpenRouter/Groq/Gemini BYOK＋Puter.js）を追加',
     ],
     changesEn: [
       'Added Three.js 3D crystalline boot splash with revolving prism, GlassiumOS wordmark, and rising neon-blue "6"',
-      'Unified first-gen UI as "Glasispect UI" and added "Glasispect UI 2: Glass" (optical prism + Alt Glass Lens) and "Glasispect UI 2: Material" (4-edge placement + Smart Overlap Auto-Hide)',
-      'Rebuilt pitch-black OOBE with 9 textured UI cards, live miniature preview, full-screen dissolve morph, staged startup choreography, and one-click device mode detection',
-      'Built Glassium Physilyrics™ for Music with 4 lyric materials, ambient particle canvas, and single-line word-trigger/manual exit physics',
-      'Upgraded Browser and File Explorer with floating frosted glass bars and layoutId morphing Side Dock, plus Stealth Launch (about:blank / blob:// + Tab Cloaking) and Hybrid BYOK + Puter.js AI',
+      'Added Glasispect UI 2 (Glass & Material) alongside Glasispect UI: Generative built on the original Glasispect UI foundation',
+      'Built Glassium Physilyrics™ and Tidal Proxy Official Hi-Fi Audio (multi-node auto-failover, custom URL, 320kbps/FLAC toggle, and Invidious/Piped fallback)',
+      'Rebuilt pitch-black OOBE with textured UI cards, live miniature preview, dissolve morph, and staged startup choreography',
+      'Added Stealth Launch (about:blank / blob:// + Tab Cloaking) and Hybrid BYOK + Puter.js AI',
     ],
   },
   {
@@ -1304,7 +1326,7 @@ export function SettingsApp() {
   const [systemSubView, setSystemSubView] = useState<SystemSubView>('main');
   const [personalSubView, setPersonalSubView] = useState<PersonalizationSubView>('main');
   const [accountsSubView, setAccountsSubView] = useState<AccountsSubView>('main');
-  const [expandedReleaseVersion, setExpandedReleaseVersion] = useState<string>('6.0');
+  const [expandedReleaseVersion, setExpandedReleaseVersion] = useState<string>('6 FIX 1');
   const [checkingOta, setCheckingOta] = useState(false);
   const [applyingOta, setApplyingOta] = useState(false);
   const [stealthCfg, setStealthCfg] = useState<StealthCloakConfig>(() => loadStealthCloakConfig());

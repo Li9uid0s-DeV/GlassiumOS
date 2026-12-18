@@ -898,15 +898,42 @@ Only output <os_action> if the user is asking to change an OS setting or open an
   // PRIMARY ENGINE: Multi-Node Tidal Proxy (HiFi-API / Monochrome) Resolver
   // -----------------------------------------------------------------------
   const DEFAULT_TIDAL_PROXY_NODES: string[] = [
+    'https://eu-central.monochrome.tf',
+    'https://us-west.monochrome.tf',
+    'https://arran.monochrome.tf',
     'https://api.monochrome.tf',
-    'https://singapore-1.monochrome.tf',
-    'https://frankfurt-1.monochrome.tf',
-    'https://ohio-1.monochrome.tf',
-    'https://tidal.squid.wtf',
+    'https://wolf.qqdl.site',
+    'https://tidal.kinoplus.online',
+    'https://katze.qqdl.site',
     'https://triton.squid.wtf',
-    'https://hifi.qqdl.site',
-    'https://tidal-api.binimum.org',
+    'https://hifi.p1nkhamster.xyz',
   ];
+
+  // Dynamically refresh live Tidal Proxy nodes from monochrome.tf/instances.json (cached 15 min)
+  let dynamicTidalNodesCache: { nodes: string[]; expiresAt: number } | null = null;
+  async function getLiveTidalPublicPool(): Promise<string[]> {
+    const now = Date.now();
+    if (dynamicTidalNodesCache && dynamicTidalNodesCache.expiresAt > now) {
+      return dynamicTidalNodesCache.nodes;
+    }
+    try {
+      const r = await fetch('https://monochrome.tf/instances.json', {
+        signal: AbortSignal.timeout(2500),
+      });
+      if (r.ok) {
+        const data = (await r.json()) as { api?: string[]; streaming?: string[] };
+        const raw = [...(data.api || []), ...(data.streaming || [])]
+          .map((u) => String(u || '').trim().replace(/\/+$/, ''))
+          .filter((u) => validateSafeExternalUrl(u));
+        const merged = Array.from(new Set([...raw, ...DEFAULT_TIDAL_PROXY_NODES]));
+        dynamicTidalNodesCache = { nodes: merged, expiresAt: now + 15 * 60 * 1000 };
+        return merged;
+      }
+    } catch {
+      // fall back to static list
+    }
+    return DEFAULT_TIDAL_PROXY_NODES;
+  }
 
   // Cooldown map for unreachable nodes so subsequent tracks route instantly to healthy mirrors
   const tidalNodeCooldown = new Map<string, number>();
@@ -916,7 +943,7 @@ Only output <os_action> if the user is asking to change an OS setting or open an
     url: string;
     br: number;
     qualityLabel: string;
-    source: 'tidal-proxy' | 'piped-official' | 'invidious-official';
+    source: 'tidal-proxy' | 'piped-official' | 'invidious-official' | 'official-studio';
     providerNode: string;
     resolvedId: string;
     officialVerified: boolean;
@@ -928,7 +955,7 @@ Only output <os_action> if the user is asking to change an OS setting or open an
 
   function getOrderedTidalNodes(customProxies: string[]): string[] {
     const now = Date.now();
-    const publicPool = [...DEFAULT_TIDAL_PROXY_NODES];
+    const publicPool = [...(dynamicTidalNodesCache?.nodes || DEFAULT_TIDAL_PROXY_NODES)];
     if (lastHealthyTidalNode && publicPool.includes(lastHealthyTidalNode)) {
       publicPool.sort((a, b) => (a === lastHealthyTidalNode ? -1 : b === lastHealthyTidalNode ? 1 : 0));
     }
@@ -936,6 +963,130 @@ Only output <os_action> if the user is asking to change an OS setting or open an
     const healthy = merged.filter((u) => customProxies.includes(u) || (tidalNodeCooldown.get(u) || 0) <= now);
     const cooling = merged.filter((u) => !healthy.includes(u));
     return [...healthy, ...cooling];
+  }
+
+  // Verified Official Studio Fallback (JioSaavn 320kbps Official -> NetEase Official Studio)
+  // Strictly enforces title + artist + no covers/karaoke/bootlegs so ONLY official studio tracks pass.
+  async function resolveOfficialStudioFallback(options: {
+    title: string;
+    artist: string;
+    expectedDurationSec?: number;
+    strictOfficial?: boolean;
+  }): Promise<ResolvedOfficialStream | null> {
+    const reqTitle = options.title.trim();
+    const reqArtist = options.artist.trim();
+    const strict = options.strictOfficial !== false;
+    if (!reqTitle) return null;
+
+    const queryStr = `${reqTitle} ${reqArtist}`.trim();
+
+    // 1. JioSaavn Official 320kbps Full-Length Studio API
+    try {
+      const sRes = await fetch(
+        `https://jiosaavn-api-privatecvc2.vercel.app/search/songs?query=${encodeURIComponent(queryStr)}&limit=8`,
+        { signal: AbortSignal.timeout(4500) }
+      );
+      if (sRes.ok) {
+        const sJson = (await sRes.json()) as {
+          data?: {
+            results?: Array<{
+              id?: string;
+              name?: string;
+              primaryArtists?: string;
+              duration?: string | number;
+              downloadUrl?: Array<{ quality?: string; link?: string }>;
+            }>;
+          };
+        };
+        const items = sJson?.data?.results || [];
+        for (const item of items) {
+          const candTitle = String(item.name || '').replace(/&quot;/g, '"').replace(/&amp;/g, '&').trim();
+          const candArtist = String(item.primaryArtists || '').trim();
+          const durSec = Number(item.duration || 0);
+          if (!candTitle) continue;
+          if (strict && hasDisallowedUnofficialVariant(reqTitle, candTitle, candArtist)) continue;
+          if (durSec > 0 && (durSec < 75 || durSec > 720)) continue;
+          if (!isTitleMatchStrict(reqTitle, candTitle)) continue;
+          if (reqArtist && candArtist && !isArtistMatchStrict(reqArtist, candArtist)) continue;
+
+          const dlList = Array.isArray(item.downloadUrl) ? item.downloadUrl : [];
+          const bestDl =
+            dlList.find((d) => d.quality === '320kbps' && d.link) ||
+            dlList[dlList.length - 1];
+          if (bestDl?.link && validateSafeExternalUrl(bestDl.link)) {
+            return {
+              url: bestDl.link,
+              br: 320,
+              qualityLabel: '320 kbps Official Studio',
+              source: 'official-studio',
+              providerNode: 'saavn-official',
+              resolvedId: String(item.id || ''),
+              officialVerified: true,
+              matchedTitle: candTitle,
+              matchedArtist: candArtist,
+            };
+          }
+        }
+      }
+    } catch {
+      // continue to next verified studio mirror
+    }
+
+    // 2. GDStudio Official Studio (NetEase) — strictly filtered against covers/karaoke/bootlegs
+    try {
+      const gdRes = await fetch(
+        `https://music-api.gdstudio.xyz/api.php?types=search&source=netease&name=${encodeURIComponent(queryStr)}&count=8`,
+        { signal: AbortSignal.timeout(4200) }
+      );
+      if (gdRes.ok) {
+        const rawTxt = await gdRes.text();
+        if (rawTxt.trim().startsWith('[')) {
+          const list = JSON.parse(rawTxt) as Array<{
+            id?: string | number;
+            url_id?: string | number;
+            name?: string;
+            artist?: string[] | string;
+          }>;
+          for (const g of list) {
+            const candTitle = String(g.name || '').trim();
+            const candArtist = Array.isArray(g.artist)
+              ? g.artist.join(', ')
+              : String(g.artist || '');
+            if (!candTitle || !(g.url_id || g.id)) continue;
+            if (strict && hasDisallowedUnofficialVariant(reqTitle, candTitle, candArtist)) continue;
+            if (!isTitleMatchStrict(reqTitle, candTitle)) continue;
+            if (reqArtist && candArtist && !isArtistMatchStrict(reqArtist, candArtist)) continue;
+
+            const uRes = await fetch(
+              `https://music-api.gdstudio.xyz/api.php?types=url&source=netease&id=${encodeURIComponent(
+                String(g.url_id || g.id)
+              )}&br=320`,
+              { signal: AbortSignal.timeout(4200) }
+            );
+            if (uRes.ok) {
+              const uData = (await uRes.json()) as { url?: string; br?: number };
+              if (uData?.url && validateSafeExternalUrl(uData.url)) {
+                return {
+                  url: uData.url.replace(/^http:\/\//i, 'https://'),
+                  br: Number(uData.br) || 320,
+                  qualityLabel: `${Number(uData.br) || 320} kbps Official Studio`,
+                  source: 'official-studio',
+                  providerNode: 'studio-official',
+                  resolvedId: String(g.url_id || g.id),
+                  officialVerified: true,
+                  matchedTitle: candTitle,
+                  matchedArtist: candArtist,
+                };
+              }
+            }
+          }
+        }
+      }
+    } catch {
+      // ignore
+    }
+
+    return null;
   }
 
   interface TidalCandidateTrack {
@@ -1821,6 +1972,7 @@ Only output <os_action> if the user is asking to change an OS setting or open an
     let resolved: ResolvedOfficialStream | null = null;
 
     if (source !== 'official-piped' && source !== 'piped') {
+      await getLiveTidalPublicPool();
       resolved = await resolveTidalProxyStream({
         title,
         artist,
@@ -1849,6 +2001,15 @@ Only output <os_action> if the user is asking to change an OS setting or open an
           matchedTitle: pick.title,
         };
       }
+    }
+
+    if (!resolved && source !== 'tidal-strict' && source !== 'official-piped' && title) {
+      resolved = await resolveOfficialStudioFallback({
+        title,
+        artist,
+        expectedDurationSec,
+        strictOfficial,
+      });
     }
 
     if (!resolved) {
@@ -4542,9 +4703,9 @@ Only output <os_action> if the user is asking to change an OS setting or open an
   // Ensures fast audio fallback + YouTube playback in Browser & Entertainment
   // -------------------------------------------------------------------------
   const PIPED_INSTANCES = [
+    'https://api.piped.private.coffee',
     'https://pipedapi.kavin.rocks',
     'https://pipedapi.adminforge.de',
-    'https://api.piped.private.coffee',
     'https://piped-api.lunar.icu',
     'https://pipedapi.leptons.xyz',
   ];
@@ -4630,7 +4791,7 @@ Only output <os_action> if the user is asking to change an OS setting or open an
   ): Promise<{ url: string; title?: string; videoId?: string; thumbnail?: string; instance?: string; officialVerified?: boolean } | null> {
     const searchQuery =
       filterOpts?.title && filterOpts?.artist
-        ? `${filterOpts.title} ${filterOpts.artist} official audio`
+        ? `${filterOpts.title} ${filterOpts.artist}`
         : query;
     try {
       return await Promise.any(
@@ -4640,7 +4801,7 @@ Only output <os_action> if the user is asking to change an OS setting or open an
           if (!vId) {
             const searchRes = await fetch(
               `${inst}/search?q=${encodeURIComponent(searchQuery)}&filter=music_songs`,
-              { signal: AbortSignal.timeout(2600) }
+              { signal: AbortSignal.timeout(4000) }
             );
             if (searchRes.ok) {
               const data = (await searchRes.json()) as {
@@ -5558,8 +5719,9 @@ Only output <os_action> if the user is asking to change an OS setting or open an
       officialVerified: boolean;
     }> = [];
 
-    // STAGE 1 [PRIMARY]: Tidal Proxy (HiFi-API) Cluster — Custom URLs first, then public pool
+    // STAGE 1 [PRIMARY]: Tidal Proxy (HiFi-API) Cluster — Custom URLs first, then live public pool
     if (sourceParam !== 'official-piped' && sourceParam !== 'piped') {
+      await getLiveTidalPublicPool();
       const tidalHit = await Promise.race([
         resolveTidalProxyStream({
           title,
@@ -5593,11 +5755,11 @@ Only output <os_action> if the user is asking to change an OS setting or open an
       const [pipedHit, invHit] = await Promise.all([
         Promise.race([
           resolvePipedAudioStream(queryTerm, undefined, filterOpts).catch(() => null),
-          new Promise<null>((resolve) => setTimeout(() => resolve(null), 3800)),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 4200)),
         ]),
         Promise.race([
           resolveInvidiousAudioStream(queryTerm, undefined, filterOpts).catch(() => null),
-          new Promise<null>((resolve) => setTimeout(() => resolve(null), 3800)),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 4200)),
         ]),
       ]);
       if (pipedHit?.url) {
@@ -5615,6 +5777,25 @@ Only output <os_action> if the user is asking to change an OS setting or open an
           source: 'invidious-official',
           providerNode: invHit.instance || 'invidious',
           qualityLabel: '256 kbps Official Audio',
+          officialVerified: true,
+        });
+      }
+    }
+
+    // STAGE 3 [VERIFIED OFFICIAL STUDIO FALLBACK]: Strictly verified official studio full-length track
+    if (allCandidates.length === 0 && sourceParam !== 'tidal-strict' && sourceParam !== 'official-piped') {
+      const studioHit = await resolveOfficialStudioFallback({
+        title,
+        artist: cleanArtist,
+        expectedDurationSec,
+        strictOfficial,
+      });
+      if (studioHit?.url) {
+        allCandidates.push({
+          url: studioHit.url,
+          source: studioHit.source,
+          providerNode: studioHit.providerNode,
+          qualityLabel: studioHit.qualityLabel,
           officialVerified: true,
         });
       }
@@ -5724,6 +5905,7 @@ Only output <os_action> if the user is asking to change an OS setting or open an
         .split(/[,、/]/)[0]
         .trim() || artist;
 
+    await getLiveTidalPublicPool();
     const tidalStream = await resolveTidalProxyStream({
       title,
       artist: cleanArtist,
@@ -5739,6 +5921,11 @@ Only output <os_action> if the user is asking to change an OS setting or open an
           strictOfficial: true,
         })) ||
         (await resolveInvidiousAudioStream(`${title} ${cleanArtist}`, undefined, {
+          title,
+          artist: cleanArtist,
+          strictOfficial: true,
+        })) ||
+        (await resolveOfficialStudioFallback({
           title,
           artist: cleanArtist,
           strictOfficial: true,

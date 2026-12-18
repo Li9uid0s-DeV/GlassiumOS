@@ -1,0 +1,1201 @@
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { Icon } from '../Icon';
+import { useOS } from '../OSContext';
+import { auth, onAuthStateChanged } from '../firebaseService';
+import {
+  GameRatingSummary,
+  getCachedGameRatings,
+  fetchGameRatingSummary,
+  submitGameVote,
+  subscribeUserGameFavorites,
+  toggleCloudGameFavorite,
+  recordGameHistory,
+  getLocalGameHistory,
+  syncGameCloudSave,
+  restoreGameCloudSave,
+} from '../cloudSyncService';
+import {
+  GameHubItem,
+  GameCategory,
+  getMergedGameCatalog,
+} from './gameHubCatalog';
+import { gameAudioEngine, GameAudioState } from './gameAudioEngine';
+import { GameHubAudioPanel } from './GameHubAudioPanel';
+import { GameHubOverlay } from './GameHubOverlay';
+
+type HubScreen = 'home' | 'catalog' | 'play';
+type SidebarFilter = 'All' | 'Recommended' | 'Favorite' | GameCategory;
+
+interface GlassiumGameHubProps {
+  activeNativeMode: 'velocity' | 'maze' | '2048' | 'puzzles' | null;
+  onLaunchNativeMode: (mode: 'velocity' | 'maze' | '2048' | 'puzzles' | null) => void;
+  onReloadNative: () => void;
+  initialGameId?: string;
+  renderNativeViewport: () => React.ReactNode;
+}
+
+const SIDEBAR_ITEMS: Array<{ id: SidebarFilter; label: string; labelJa: string; icon: string }> = [
+  { id: 'All', label: 'All Games', labelJa: 'すべて', icon: 'LayoutGrid' },
+  { id: 'Recommended', label: 'Recommended', labelJa: 'おすすめ', icon: 'Sparkles' },
+  { id: 'Favorite', label: 'Favorite', labelJa: 'お気に入り', icon: 'Heart' },
+  { id: 'FPS', label: 'FPS', labelJa: 'FPS', icon: 'Crosshair' },
+  { id: 'RPG', label: 'RPG', labelJa: 'RPG', icon: 'Compass' },
+  { id: 'Action', label: 'Action', labelJa: 'Action', icon: 'Zap' },
+  { id: 'Racing', label: 'Racing', labelJa: 'Racing', icon: 'Gauge' },
+  { id: 'Puzzle', label: 'Puzzle', labelJa: 'Puzzle', icon: 'Puzzle' },
+  { id: 'Horror', label: 'Horror', labelJa: 'Horror', icon: 'Eye' },
+  { id: 'Rhythm', label: 'Rhythm', labelJa: 'Rhythm', icon: 'Music' },
+];
+
+const liquidSurface: React.CSSProperties = {
+  background: 'linear-gradient(155deg, rgba(16,22,38,0.72), rgba(8,12,24,0.82))',
+  backdropFilter: 'blur(26px) saturate(180%)',
+  boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.14), 0 18px 42px rgba(0,0,0,0.45)',
+};
+
+export function GlassiumGameHub({
+  activeNativeMode,
+  onLaunchNativeMode,
+  onReloadNative,
+  initialGameId,
+  renderNativeViewport,
+}: GlassiumGameHubProps) {
+  const { language, resolvedAccentHex, resolvedAccentRgb, triggerDynamicIsland } = useOS();
+  const isJa = language === 'ja';
+
+  const [catalog, setCatalog] = useState<GameHubItem[]>(() => getMergedGameCatalog());
+  const [screen, setScreen] = useState<HubScreen>('home');
+  const [sidebarFilter, setSidebarFilter] = useState<SidebarFilter>('All');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedDetailGame, setSelectedDetailGame] = useState<GameHubItem | null>(null);
+  const [activeShotIdx, setActiveShotIdx] = useState(0);
+
+  // Active Playing Game
+  const [playingGame, setPlayingGame] = useState<GameHubItem | null>(null);
+  const [iframeKey, setIframeKey] = useState(0);
+  const [unityProgress, setUnityProgress] = useState(100);
+  const [isUnityLoading, setIsUnityLoading] = useState(false);
+
+  // Overlay, Audio Panel, Standalone Chat
+  const [overlayOpen, setOverlayOpen] = useState(false);
+  const [chatOnlyOpen, setChatOnlyOpen] = useState(false);
+  const [audioPanelOpen, setAudioPanelOpen] = useState(false);
+  const [audioState, setAudioState] = useState<GameAudioState>(() => gameAudioEngine.getState());
+
+  // Cloud State (Auth, Favorites, Ratings, Play History)
+  const [authUid, setAuthUid] = useState<string | null>(() => auth.currentUser?.uid || null);
+  const [favorites, setFavorites] = useState<string[]>([]);
+  const [ratings, setRatings] = useState<Record<string, GameRatingSummary>>(() => getCachedGameRatings());
+  const [historyMap, setHistoryMap] = useState(() => getLocalGameHistory());
+
+  // Recording State (MediaRecorder API)
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordElapsedSec, setRecordElapsedSec] = useState(0);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const recordChunksRef = useRef<Blob[]>([]);
+  const playStartTimeRef = useRef<number>(0);
+  const stageRef = useRef<HTMLDivElement>(null);
+
+  // Listen for custom games registered from Files app
+  useEffect(() => {
+    const refresh = () => setCatalog(getMergedGameCatalog());
+    window.addEventListener('glassium:custom-games-updated', refresh);
+    return () => window.removeEventListener('glassium:custom-games-updated', refresh);
+  }, []);
+
+  useEffect(() => gameAudioEngine.subscribe(setAudioState), []);
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (fbUser) => {
+      setAuthUid(fbUser?.uid || null);
+    });
+    return () => unsub();
+  }, []);
+
+  useEffect(() => {
+    return subscribeUserGameFavorites(authUid, setFavorites);
+  }, [authUid]);
+
+  // Fetch initial ratings for catalog games (bounded, cached)
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const results = await Promise.all(
+        catalog.slice(0, 14).map(async (g) => [g.id, await fetchGameRatingSummary(g.id)] as const)
+      );
+      if (cancelled) return;
+      setRatings((prev) => {
+        const next = { ...prev };
+        for (const [id, summary] of results) next[id] = summary;
+        return next;
+      });
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [catalog, authUid]);
+
+  // Recording timer
+  useEffect(() => {
+    if (!isRecording) {
+      setRecordElapsedSec(0);
+      return;
+    }
+    const id = window.setInterval(() => setRecordElapsedSec((s) => s + 1), 1000);
+    return () => window.clearInterval(id);
+  }, [isRecording]);
+
+  // Launch game handler (with Unity WebGL blur loader + Firestore history & cloud save restore)
+  const launchGame = useCallback(
+    async (game: GameHubItem) => {
+      setSelectedDetailGame(null);
+      setPlayingGame(game);
+      setScreen('play');
+      setOverlayOpen(false);
+      setChatOnlyOpen(false);
+      setAudioPanelOpen(false);
+      playStartTimeRef.current = Date.now();
+
+      if (game.nativeMode) {
+        onLaunchNativeMode(game.nativeMode);
+      } else {
+        onLaunchNativeMode(null);
+      }
+
+      if (game.engineType === 'Unity') {
+        setIsUnityLoading(true);
+        setUnityProgress(8);
+        const steps = [28, 54, 79, 94, 100];
+        steps.forEach((pct, i) => {
+          window.setTimeout(() => {
+            setUnityProgress(pct);
+            if (pct === 100) {
+              window.setTimeout(() => setIsUnityLoading(false), 180);
+            }
+          }, 180 * (i + 1));
+        });
+      } else {
+        setIsUnityLoading(false);
+        setUnityProgress(100);
+      }
+
+      void recordGameHistory(game.id, game.title, 0, true).then(() => setHistoryMap(getLocalGameHistory()));
+      const restored = await restoreGameCloudSave(game.id);
+      if (restored) {
+        triggerDynamicIsland(
+          isJa ? 'クラウドセーブを復元しました' : 'Cloud Save Restored',
+          game.title,
+          'Cloud'
+        );
+      }
+    },
+    [isJa, onLaunchNativeMode, triggerDynamicIsland]
+  );
+
+  // Auto-launch if payload passed a specific gameId
+  useEffect(() => {
+    if (!initialGameId) return;
+    const match = catalog.find(
+      (g) => g.id === initialGameId || g.nativeMode === initialGameId
+    );
+    if (match) {
+      void launchGame(match);
+    }
+  }, [initialGameId, catalog, launchGame]);
+
+  const exitGameplay = useCallback(() => {
+    if (playingGame && playStartTimeRef.current > 0) {
+      const elapsedSec = Math.max(1, Math.round((Date.now() - playStartTimeRef.current) / 1000));
+      void recordGameHistory(playingGame.id, playingGame.title, elapsedSec, false).then(() =>
+        setHistoryMap(getLocalGameHistory())
+      );
+      void syncGameCloudSave(playingGame.id, {
+        lastExitAt: Date.now(),
+        elapsedSec,
+      });
+    }
+    onLaunchNativeMode(null);
+    setPlayingGame(null);
+    setOverlayOpen(false);
+    setChatOnlyOpen(false);
+    setAudioPanelOpen(false);
+    setScreen('home');
+  }, [onLaunchNativeMode, playingGame]);
+
+  // Keyboard shortcut: Shift+Tab toggles In-Game Overlay while playing
+  useEffect(() => {
+    if (screen !== 'play') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.shiftKey && e.key === 'Tab') {
+        e.preventDefault();
+        setOverlayOpen((prev) => !prev);
+        setChatOnlyOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [screen]);
+
+  const handleToggleFav = async (gameId: string, e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    const currently = favorites.includes(gameId);
+    const next = await toggleCloudGameFavorite(gameId, currently);
+    setFavorites((prev) => (next ? Array.from(new Set([...prev, gameId])) : prev.filter((x) => x !== gameId)));
+  };
+
+  const handleVote = async (gameId: string, score: number) => {
+    if (!authUid) {
+      triggerDynamicIsland(
+        isJa ? 'ログインが必要です' : 'Sign In Required',
+        isJa ? '星評価を投稿するにはアカウントへログインしてください' : 'Sign in to submit your game rating',
+        'Star'
+      );
+      return;
+    }
+    const summary = await submitGameVote(gameId, score);
+    setRatings((prev) => ({ ...prev, [gameId]: summary }));
+    triggerDynamicIsland(isJa ? '評価を保存しました' : 'Rating Saved', `★ ${score}.0`, 'Star');
+  };
+
+  // Screenshot PNG Capture
+  const handleCaptureScreenshot = () => {
+    const canvas = stageRef.current?.querySelector('canvas');
+    let dataUrl = '';
+    if (canvas) {
+      try {
+        dataUrl = canvas.toDataURL('image/png');
+      } catch {
+        dataUrl = '';
+      }
+    }
+    if (!dataUrl) {
+      const fallback = document.createElement('canvas');
+      fallback.width = 1280;
+      fallback.height = 720;
+      const ctx = fallback.getContext('2d');
+      if (ctx) {
+        const g = ctx.createLinearGradient(0, 0, 1280, 720);
+        g.addColorStop(0, '#070b17');
+        g.addColorStop(1, '#12203b');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, 1280, 720);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 42px system-ui';
+        ctx.fillText(playingGame?.title || 'GlassiumOS Game Hub', 64, 120);
+        ctx.fillStyle = 'rgba(255,255,255,0.65)';
+        ctx.font = '20px monospace';
+        ctx.fillText(`Captured ${new Date().toLocaleString()}`, 64, 165);
+        dataUrl = fallback.toDataURL('image/png');
+      }
+    }
+    const a = document.createElement('a');
+    a.href = dataUrl;
+    a.download = `${playingGame?.id || 'game'}_${Date.now()}.png`;
+    a.click();
+    triggerDynamicIsland(isJa ? 'スクリーンショットを保存しました' : 'Screenshot Saved', 'PNG Export', 'Camera');
+  };
+
+  // MediaRecorder Screen/Canvas Recording
+  const handleToggleRecord = async () => {
+    if (isRecording && mediaRecorderRef.current) {
+      mediaRecorderRef.current.stop();
+      setIsRecording(false);
+      return;
+    }
+    try {
+      let stream: MediaStream | null = null;
+      const canvas = stageRef.current?.querySelector('canvas') as (HTMLCanvasElement & { captureStream?: (fps?: number) => MediaStream }) | null;
+      if (canvas?.captureStream) {
+        stream = canvas.captureStream(30);
+      } else if (navigator.mediaDevices?.getDisplayMedia) {
+        stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+      }
+      if (!stream) {
+        triggerDynamicIsland(isJa ? '録画を開始できませんでした' : 'Recording Unavailable', 'MediaRecorder', 'Video');
+        return;
+      }
+      const recorder = new MediaRecorder(stream, { mimeType: MediaRecorder.isTypeSupported('video/webm') ? 'video/webm' : undefined });
+      recordChunksRef.current = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) recordChunksRef.current.push(ev.data);
+      };
+      recorder.onstop = () => {
+        const blob = new Blob(recordChunksRef.current, { type: 'video/webm' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${playingGame?.id || 'gameplay'}_${Date.now()}.webm`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 5000);
+        stream?.getTracks().forEach((t) => t.stop());
+        triggerDynamicIsland(isJa ? '録画を保存しました' : 'Recording Saved', 'WebM Export', 'Video');
+      };
+      recorder.start();
+      mediaRecorderRef.current = recorder;
+      setIsRecording(true);
+    } catch {
+      setIsRecording(false);
+    }
+  };
+
+  // Recommended items for 3-column infinite marquee
+  const recommendedGames = useMemo(() => {
+    const rec = catalog.filter((g) => g.isRecommended);
+    return rec.length >= 3 ? rec : catalog;
+  }, [catalog]);
+
+  const marqueeCols = useMemo(() => {
+    const c0: GameHubItem[] = [];
+    const c1: GameHubItem[] = [];
+    const c2: GameHubItem[] = [];
+    recommendedGames.forEach((g, idx) => {
+      if (idx % 3 === 0) c0.push(g);
+      else if (idx % 3 === 1) c1.push(g);
+      else c2.push(g);
+    });
+    const pad = (arr: GameHubItem[]) => (arr.length >= 3 ? arr : [...arr, ...recommendedGames.slice(0, 3)]);
+    return [pad(c0), pad(c1), pad(c2)];
+  }, [recommendedGames]);
+
+  // Filtered catalog items
+  const filteredGames = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return catalog.filter((g) => {
+      if (sidebarFilter === 'Recommended' && !g.isRecommended) return false;
+      if (sidebarFilter === 'Favorite' && !favorites.includes(g.id)) return false;
+      if (
+        sidebarFilter !== 'All' &&
+        sidebarFilter !== 'Recommended' &&
+        sidebarFilter !== 'Favorite' &&
+        g.category !== sidebarFilter
+      ) {
+        return false;
+      }
+      if (!q) return true;
+      const hay = `${g.title} ${g.titleJa || ''} ${g.category} ${g.tags.join(' ')} ${g.shortDescription} ${g.shortDescriptionJa}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [catalog, sidebarFilter, favorites, searchQuery]);
+
+  const recentGames = useMemo(() => {
+    return Object.values(historyMap)
+      .sort((a, b) => b.lastPlayedAt - a.lastPlayedAt)
+      .slice(0, 3)
+      .map((h) => catalog.find((g) => g.id === h.gameId))
+      .filter((g): g is GameHubItem => Boolean(g));
+  }, [historyMap, catalog]);
+
+  const getRatingLabel = (gameId: string) => {
+    const r = ratings[gameId];
+    return r && r.count > 0 ? `★ ${r.average.toFixed(1)}` : '★ NEW';
+  };
+
+  return (
+    <div className="relative flex h-full w-full flex-col overflow-hidden bg-[#060913] text-white select-none">
+      {/* Embedded Marquee Keyframes */}
+      <style>{`
+        @keyframes ghMarqueeDown {
+          0% { transform: translateY(-50%); }
+          100% { transform: translateY(0%); }
+        }
+        @keyframes ghMarqueeUp {
+          0% { transform: translateY(0%); }
+          100% { transform: translateY(-50%); }
+        }
+        .gh-col-down { animation: ghMarqueeDown 28s linear infinite; }
+        .gh-col-up { animation: ghMarqueeUp 30s linear infinite; }
+        .gh-marquee-col:hover .gh-col-down,
+        .gh-marquee-col:hover .gh-col-up { animation-play-state: paused; }
+      `}</style>
+
+      {/* Ambient radial lighting tinted by --os-accent */}
+      <div
+        className="pointer-events-none absolute inset-0 opacity-60"
+        style={{
+          background: `radial-gradient(ellipse 65% 55% at 15% 18%, rgba(${resolvedAccentRgb}, 0.16), transparent 65%), radial-gradient(ellipse 55% 45% at 85% 82%, rgba(99, 102, 241, 0.14), transparent 70%)`,
+        }}
+      />
+
+      {/* =====================================================================
+          SCREEN A: HOME (Left Title & Quick Launch + Right 3-Col Infinite Marquee)
+         ===================================================================== */}
+      {screen === 'home' && (
+        <div className="relative z-10 flex-1 grid grid-cols-1 lg:grid-cols-12 h-full min-h-0 overflow-hidden">
+          {/* Left Hero & Action Cards */}
+          <div className="lg:col-span-5 flex flex-col justify-between p-6 sm:p-8 lg:p-10 z-20 overflow-y-auto">
+            <div className="space-y-6">
+              <div>
+                <div className="text-xs font-medium tracking-widest uppercase text-white/45 mb-2">
+                  GlassiumOS 6 · Game Hub
+                </div>
+                <h1
+                  className="text-3xl sm:text-4xl font-bold tracking-tight leading-tight"
+                  style={{ textWrap: 'balance' }}
+                >
+                  {isJa ? 'すべてのゲームを、\nひとつのガラス空間で。' : 'Play Without Friction,\nBuilt in Liquid Glass.'}
+                </h1>
+                <p className="mt-3 text-sm text-white/60 leading-relaxed max-w-md">
+                  {isJa
+                    ? '自社開発3Dタイトルから精選HTML5・WebGLゲームまで。10バンド曲線EQ、HRTF立体音響、ゲーム内オーバーレイ、クラウドセーブを統合。'
+                    : 'Launch native 3D worlds and curated HTML5/WebGL titles with a 10-band bezier EQ, HRTF 3D audio, in-game overlay, and cloud saves.'}
+                </p>
+              </div>
+
+              {/* Primary Action Cards */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSidebarFilter('All');
+                    setScreen('catalog');
+                  }}
+                  className="group rounded-2xl p-4 text-left transition-transform duration-200 hover:-translate-y-1 cursor-pointer"
+                  style={{
+                    background: `linear-gradient(145deg, rgba(${resolvedAccentRgb}, 0.24), rgba(14,20,36,0.85))`,
+                    backdropFilter: 'blur(24px) saturate(180%)',
+                    boxShadow: `inset 0 1px 0 rgba(255,255,255,0.22), 0 18px 36px rgba(${resolvedAccentRgb}, 0.16)`,
+                  }}
+                >
+                  <div className="flex items-center justify-between mb-3">
+                    <div
+                      className="w-10 h-10 rounded-xl flex items-center justify-center text-black"
+                      style={{ background: resolvedAccentHex }}
+                    >
+                      <Icon name="LayoutGrid" size={19} />
+                    </div>
+                    <Icon name="ArrowRight" size={16} className="text-white/60 group-hover:translate-x-1 transition" />
+                  </div>
+                  <div className="text-sm font-semibold">{isJa ? 'ゲームカタログを開く' : 'Browse Catalog'}</div>
+                  <div className="text-[11px] text-white/55 mt-0.5 tabular-nums">
+                    {catalog.length} {isJa ? 'タイトル収録 · 検索対応' : 'Titles · Live Search'}
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSidebarFilter('Favorite');
+                    setScreen('catalog');
+                  }}
+                  className="group rounded-2xl p-4 text-left transition-transform duration-200 hover:-translate-y-1 cursor-pointer"
+                  style={liquidSurface}
+                >
+                  <div className="flex items-center justify-between mb-3">
+                    <div className="w-10 h-10 rounded-xl bg-rose-500/20 text-rose-300 flex items-center justify-center">
+                      <Icon name="Heart" size={19} />
+                    </div>
+                    <Icon name="ArrowRight" size={16} className="text-white/50 group-hover:translate-x-1 transition" />
+                  </div>
+                  <div className="text-sm font-semibold">{isJa ? 'お気に入りライブラリ' : 'Favorite Library'}</div>
+                  <div className="text-[11px] text-white/55 mt-0.5 tabular-nums">
+                    {favorites.length} {isJa ? '件のお気に入り同期中' : 'Synced Favorites'}
+                  </div>
+                </button>
+              </div>
+
+              {/* Quick Launch Cards (Slope 3D & Glasia Dungeons + Recently Played) */}
+              <div className="space-y-2.5">
+                <div className="text-xs font-medium text-white/50">
+                  {recentGames.length > 0
+                    ? isJa ? 'クイック起動 ＆ 最近プレイ' : 'Quick Launch & Recent'
+                    : isJa ? 'ネイティブ3D クイック起動' : 'Native 3D Quick Launch'}
+                </div>
+                <div className="space-y-2">
+                  {(recentGames.length > 0 ? recentGames : catalog.slice(0, 2)).map((g) => (
+                    <button
+                      key={g.id}
+                      type="button"
+                      onClick={() => void launchGame(g)}
+                      className="w-full rounded-2xl p-2.5 flex items-center gap-3 text-left transition-transform duration-200 hover:-translate-y-0.5 cursor-pointer group"
+                      style={liquidSurface}
+                    >
+                      <img
+                        src={g.coverImage}
+                        alt={g.title}
+                        referrerPolicy="no-referrer"
+                        className="w-16 h-11 rounded-xl object-cover shrink-0"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-semibold truncate">{isJa ? g.titleJa || g.title : g.title}</div>
+                        <div className="text-[11px] text-white/50 truncate">
+                          {g.category} · {g.engineType} · {getRatingLabel(g.id)}
+                        </div>
+                      </div>
+                      <div
+                        className="w-8 h-8 rounded-xl flex items-center justify-center text-black shrink-0 opacity-90 group-hover:scale-105 transition"
+                        style={{ background: resolvedAccentHex }}
+                      >
+                        <Icon name="Play" size={14} />
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="pt-4 text-[11px] text-white/40 flex items-center justify-between">
+              <span>{authUid ? (isJa ? 'Firebase クラウド同期有効' : 'Firebase Cloud Sync Active') : isJa ? 'ゲストモード（ローカル保存）' : 'Guest Mode (Local Storage)'}</span>
+              <span className="font-mono">Shift+Tab · Overlay</span>
+            </div>
+          </div>
+
+          {/* Right 3-Column Infinite Marquee with mask-image fade into top/bottom/left */}
+          <div
+            className="hidden lg:grid lg:col-span-7 grid-cols-3 gap-4 pr-6 py-2 h-full overflow-hidden"
+            style={{
+              WebkitMaskImage:
+                'linear-gradient(to right, transparent 0%, black 18%, black 100%), linear-gradient(to bottom, transparent 0%, black 14%, black 86%, transparent 100%)',
+              WebkitMaskComposite: 'source-in',
+              maskImage:
+                'linear-gradient(to right, transparent 0%, black 18%, black 100%), linear-gradient(to bottom, transparent 0%, black 14%, black 86%, transparent 100%)',
+              maskComposite: 'intersect',
+            }}
+          >
+            {marqueeCols.map((colItems, colIdx) => {
+              const isDown = colIdx !== 1; // Left = Down, Center = Up, Right = Down
+              const doubled = [...colItems, ...colItems];
+              return (
+                <div key={colIdx} className="gh-marquee-col h-full overflow-hidden">
+                  <div className={`flex flex-col gap-4 ${isDown ? 'gh-col-down' : 'gh-col-up'}`}>
+                    {doubled.map((item, idx) => (
+                      <button
+                        key={`${item.id}-${idx}`}
+                        type="button"
+                        onClick={() => void launchGame(item)}
+                        className="group relative w-full aspect-[16/10] rounded-2xl overflow-hidden text-left shrink-0 cursor-pointer transition-all duration-300 hover:scale-[1.03]"
+                        style={{
+                          boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.18), 0 14px 32px rgba(0,0,0,0.55)',
+                        }}
+                      >
+                        <img
+                          src={item.coverImage}
+                          alt={item.title}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover grayscale opacity-75 group-hover:grayscale-0 group-hover:opacity-100 transition-all duration-300"
+                        />
+                        <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/20 to-transparent" />
+                        <div className="absolute bottom-2.5 left-3 right-3 flex items-end justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-white truncate">{item.title}</div>
+                            <div className="text-[10px] text-white/60">
+                              {item.category} · {getRatingLabel(item.id)}
+                            </div>
+                          </div>
+                          <span
+                            className="w-7 h-7 rounded-lg flex items-center justify-center text-black opacity-0 group-hover:opacity-100 transition shrink-0"
+                            style={{ background: resolvedAccentHex }}
+                          >
+                            <Icon name="Play" size={12} />
+                          </span>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* =====================================================================
+          SCREEN B: GAME CATALOG & DETAIL POPUP MODAL
+         ===================================================================== */}
+      {screen === 'catalog' && (
+        <div className="relative z-10 flex-1 flex flex-col min-h-0 overflow-hidden">
+          {/* Top Header: Back to Home + Real-time Search */}
+          <div
+            className="px-5 py-3.5 flex items-center justify-between gap-4 shrink-0"
+            style={{
+              background: 'rgba(10, 14, 26, 0.72)',
+              backdropFilter: 'blur(24px) saturate(180%)',
+              boxShadow: 'inset 0 -1px 0 rgba(255,255,255,0.08)',
+            }}
+          >
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setScreen('home')}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] text-xs font-medium transition cursor-pointer whitespace-nowrap"
+              >
+                <Icon name="ArrowLeft" size={15} />
+                <span>{isJa ? 'ホームへ戻る' : 'Home'}</span>
+              </button>
+              <span className="text-sm font-semibold tracking-tight hidden sm:inline">
+                {isJa ? 'ゲームカタログ' : 'Game Catalog'}
+              </span>
+            </div>
+
+            <div className="flex-1 max-w-md relative">
+              <Icon
+                name="Search"
+                size={15}
+                className="absolute left-3.5 top-1/2 -translate-y-1/2 text-white/45 pointer-events-none"
+              />
+              <input
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={isJa ? 'タイトル・タグ・ジャンルで検索...' : 'Search by title, tag, or genre...'}
+                className="w-full pl-9 pr-4 py-2 rounded-xl bg-white/[0.07] text-xs text-white placeholder-white/40 outline-none focus:bg-white/[0.11] transition"
+                style={{ boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.12)' }}
+              />
+            </div>
+
+            <div className="text-xs font-mono tabular-nums text-white/50 hidden md:block whitespace-nowrap">
+              {filteredGames.length} / {catalog.length}
+            </div>
+          </div>
+
+          <div className="flex-1 flex min-h-0 overflow-hidden">
+            {/* Left Fixed Category Sidebar */}
+            <aside
+              className="w-48 sm:w-52 shrink-0 p-3 overflow-y-auto space-y-1"
+              style={{
+                background: 'rgba(8, 12, 22, 0.65)',
+                backdropFilter: 'blur(24px)',
+                boxShadow: 'inset -1px 0 0 rgba(255,255,255,0.06)',
+              }}
+            >
+              {SIDEBAR_ITEMS.map((tab) => {
+                const active = sidebarFilter === tab.id;
+                const count =
+                  tab.id === 'All'
+                    ? catalog.length
+                    : tab.id === 'Recommended'
+                      ? catalog.filter((g) => g.isRecommended).length
+                      : tab.id === 'Favorite'
+                        ? favorites.length
+                        : catalog.filter((g) => g.category === tab.id).length;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setSidebarFilter(tab.id)}
+                    className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-medium transition cursor-pointer"
+                    style={
+                      active
+                        ? {
+                            background: `rgba(${resolvedAccentRgb}, 0.2)`,
+                            color: '#ffffff',
+                            boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.2)',
+                          }
+                        : { color: 'rgba(255,255,255,0.65)' }
+                    }
+                  >
+                    <span className="flex items-center gap-2.5 truncate">
+                      <Icon
+                        name={tab.icon}
+                        size={15}
+                        style={{ color: active ? resolvedAccentHex : undefined }}
+                      />
+                      <span className="truncate">{isJa ? tab.labelJa : tab.label}</span>
+                    </span>
+                    <span className="text-[10px] font-mono tabular-nums text-white/40">{count}</span>
+                  </button>
+                );
+              })}
+            </aside>
+
+            {/* Main Game Cards Grid with Hover Expansion */}
+            <main className="flex-1 overflow-y-auto p-5 sm:p-6">
+              {filteredGames.length === 0 ? (
+                <div className="h-full flex flex-col items-center justify-center text-center text-white/50 gap-3 py-16">
+                  <Icon name="Gamepad2" size={34} className="opacity-45" />
+                  <div className="text-sm font-medium text-white/75">
+                    {sidebarFilter === 'Favorite'
+                      ? isJa ? 'お気に入り登録されたゲームはまだありません' : 'No favorite games yet'
+                      : isJa ? '条件に一致するゲームが見つかりません' : 'No matching games found'}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSidebarFilter('All');
+                      setSearchQuery('');
+                    }}
+                    className="px-4 py-2 rounded-xl text-xs font-semibold text-black cursor-pointer"
+                    style={{ background: resolvedAccentHex }}
+                  >
+                    {isJa ? 'すべてのゲームを表示' : 'Show All Games'}
+                  </button>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-5 pb-12">
+                  {filteredGames.map((game) => {
+                    const isFav = favorites.includes(game.id);
+                    return (
+                      <div
+                        key={game.id}
+                        onClick={() => {
+                          setSelectedDetailGame(game);
+                          setActiveShotIdx(0);
+                        }}
+                        className="group relative rounded-2xl overflow-hidden cursor-pointer transition-all duration-300 hover:-translate-y-1.5"
+                        style={{
+                          background: 'linear-gradient(160deg, rgba(18,24,42,0.78), rgba(9,13,25,0.88))',
+                          backdropFilter: 'blur(24px) saturate(175%)',
+                          boxShadow:
+                            'inset 0 1px 0 rgba(255,255,255,0.14), 0 14px 32px rgba(0,0,0,0.45)',
+                        }}
+                      >
+                        {/* Top 16:10 Cover */}
+                        <div className="relative aspect-[16/10] w-full overflow-hidden">
+                          <img
+                            src={game.coverImage}
+                            alt={game.title}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+                          />
+                          <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/15 to-transparent" />
+
+                          {/* Bottom-Left Rating Score */}
+                          <div
+                            className="absolute bottom-2.5 left-2.5 px-2.5 py-1 rounded-lg text-[11px] font-mono tabular-nums font-semibold text-amber-300"
+                            style={{
+                              background: 'rgba(8, 12, 22, 0.72)',
+                              backdropFilter: 'blur(12px)',
+                              boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.16)',
+                            }}
+                          >
+                            {getRatingLabel(game.id)}
+                          </div>
+
+                          {/* Top-Right Favorite Button */}
+                          <button
+                            type="button"
+                            onClick={(e) => void handleToggleFav(game.id, e)}
+                            className="absolute top-2.5 right-2.5 w-8 h-8 rounded-xl flex items-center justify-center transition cursor-pointer"
+                            style={{
+                              background: 'rgba(8, 12, 22, 0.65)',
+                              backdropFilter: 'blur(12px)',
+                              boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.16)',
+                            }}
+                            title={isJa ? 'お気に入り登録' : 'Toggle Favorite'}
+                          >
+                            <Icon
+                              name="Heart"
+                              size={15}
+                              className={isFav ? 'text-rose-400 fill-rose-400' : 'text-white/75 hover:text-white'}
+                            />
+                          </button>
+                        </div>
+
+                        {/* Bottom Row: Square Icon + Title + Category/Engine */}
+                        <div className="p-3.5">
+                          <div className="flex items-center gap-3">
+                            <div
+                              className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
+                              style={{
+                                background: `rgba(${resolvedAccentRgb}, 0.16)`,
+                                boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.16)',
+                                color: resolvedAccentHex,
+                              }}
+                            >
+                              <span className="material-symbols-rounded text-[18px]">{game.icon}</span>
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <h3 className="text-sm font-semibold text-white truncate">
+                                {isJa ? game.titleJa || game.title : game.title}
+                              </h3>
+                              <div className="text-[11px] text-white/55 truncate">
+                                {game.category} · {game.engineType}
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Hover-Expanded Clamped Description + Instant Play Button */}
+                          <div className="grid grid-rows-[0fr] group-hover:grid-rows-[1fr] transition-all duration-300 ease-out">
+                            <div className="overflow-hidden">
+                              <div className="pt-3 mt-3 border-t border-white/[0.08] space-y-2.5">
+                                <p className="text-xs text-white/70 leading-relaxed line-clamp-2">
+                                  {isJa ? game.shortDescriptionJa : game.shortDescription}
+                                </p>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    void launchGame(game);
+                                  }}
+                                  className="w-full py-2 rounded-xl text-xs font-bold text-black flex items-center justify-center gap-1.5 transition hover:brightness-110 cursor-pointer"
+                                  style={{ background: resolvedAccentHex }}
+                                >
+                                  <Icon name="Play" size={13} />
+                                  <span>{isJa ? '今すぐプレイ' : 'Play Now'}</span>
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </main>
+          </div>
+        </div>
+      )}
+
+      {/* =====================================================================
+          DETAIL POPUP MODAL (Liquid Glass + Screenshots + Controls + Bottom-Right ▶)
+         ===================================================================== */}
+      {selectedDetailGame && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xl flex items-center justify-center p-4 sm:p-6"
+          onClick={() => setSelectedDetailGame(null)}
+        >
+          <div
+            className="relative w-full max-w-3xl max-h-[88vh] overflow-y-auto rounded-3xl p-6 text-white"
+            style={{
+              background: 'linear-gradient(155deg, rgba(16,22,38,0.9), rgba(7,10,20,0.94))',
+              backdropFilter: 'blur(34px) saturate(190%)',
+              boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.2), 0 32px 80px rgba(0,0,0,0.7)',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Modal Header */}
+            <div className="flex items-start justify-between gap-4 pb-4">
+              <div className="flex items-center gap-3.5 min-w-0">
+                <div
+                  className="w-12 h-12 rounded-2xl flex items-center justify-center shrink-0"
+                  style={{
+                    background: `rgba(${resolvedAccentRgb}, 0.18)`,
+                    boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.22)',
+                    color: resolvedAccentHex,
+                  }}
+                >
+                  <span className="material-symbols-rounded text-[24px]">{selectedDetailGame.icon}</span>
+                </div>
+                <div className="min-w-0">
+                  <h2 className="text-xl font-bold tracking-tight truncate">
+                    {isJa ? selectedDetailGame.titleJa || selectedDetailGame.title : selectedDetailGame.title}
+                  </h2>
+                  <div className="text-xs text-white/55 mt-0.5 flex items-center gap-2">
+                    <span>{selectedDetailGame.category}</span>
+                    <span>·</span>
+                    <span>{selectedDetailGame.engineType}</span>
+                    <span>·</span>
+                    <span className="text-amber-300 font-mono tabular-nums">{getRatingLabel(selectedDetailGame.id)}</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void handleToggleFav(selectedDetailGame.id)}
+                  className="px-3 py-2 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] text-xs font-medium flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Icon
+                    name="Heart"
+                    size={15}
+                    className={favorites.includes(selectedDetailGame.id) ? 'text-rose-400 fill-rose-400' : 'text-white/75'}
+                  />
+                  <span>{favorites.includes(selectedDetailGame.id) ? (isJa ? 'お気に入り済み' : 'Favorited') : isJa ? 'お気に入り' : 'Favorite'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedDetailGame(null)}
+                  className="w-9 h-9 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] flex items-center justify-center cursor-pointer"
+                >
+                  <Icon name="X" size={16} />
+                </button>
+              </div>
+            </div>
+
+            {/* Multi-Screenshot Gallery */}
+            <div className="space-y-2.5 mb-5">
+              <div className="relative aspect-[16/9] w-full rounded-2xl overflow-hidden bg-black/40">
+                <img
+                  src={selectedDetailGame.screenshots[activeShotIdx] || selectedDetailGame.coverImage}
+                  alt={selectedDetailGame.title}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover"
+                />
+              </div>
+              {selectedDetailGame.screenshots.length > 1 && (
+                <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                  {selectedDetailGame.screenshots.map((shot, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => setActiveShotIdx(idx)}
+                      className="w-24 aspect-[16/10] rounded-xl overflow-hidden shrink-0 transition cursor-pointer"
+                      style={{
+                        opacity: activeShotIdx === idx ? 1 : 0.55,
+                        boxShadow:
+                          activeShotIdx === idx ? `0 0 0 2px ${resolvedAccentHex}` : 'none',
+                      }}
+                    >
+                      <img src={shot} alt={`Preview ${idx + 1}`} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Detailed Description + Controls Guide */}
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-4 mb-6">
+              <div className="md:col-span-7 space-y-2">
+                <div className="text-xs font-semibold text-white/60">
+                  {isJa ? 'ゲーム概要' : 'About this Game'}
+                </div>
+                <p className="text-sm text-white/80 leading-relaxed">
+                  {isJa ? selectedDetailGame.fullDescriptionJa : selectedDetailGame.fullDescription}
+                </p>
+              </div>
+              <div
+                className="md:col-span-5 rounded-2xl p-4 space-y-3"
+                style={{ background: 'rgba(255,255,255,0.04)', boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.1)' }}
+              >
+                <div className="text-xs font-semibold text-white/75 flex items-center gap-1.5">
+                  <Icon name="Keyboard" size={14} style={{ color: resolvedAccentHex }} />
+                  <span>{isJa ? '操作方法' : 'Controls'}</span>
+                </div>
+                <p className="text-xs text-white/70 leading-relaxed">
+                  {isJa ? selectedDetailGame.controlsJa : selectedDetailGame.controls}
+                </p>
+                <div className="pt-2 border-t border-white/[0.08]">
+                  <div className="text-[11px] text-white/55 mb-1.5">
+                    {isJa ? 'あなたの星評価を投稿' : 'Rate this Game'}
+                  </div>
+                  <div className="flex items-center gap-1">
+                    {[1, 2, 3, 4, 5].map((s) => (
+                      <button
+                        key={s}
+                        type="button"
+                        onClick={() => void handleVote(selectedDetailGame.id, s)}
+                        className="p-1 hover:scale-110 transition cursor-pointer"
+                      >
+                        <Icon
+                          name="Star"
+                          size={16}
+                          className={
+                            (ratings[selectedDetailGame.id]?.userScore || 0) >= s
+                              ? 'text-amber-400 fill-amber-400'
+                              : 'text-white/30 hover:text-amber-300'
+                          }
+                        />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Bottom Row with Bottom-Right --os-accent Play Button with ▶ Triangle Icon */}
+            <div className="flex items-center justify-between gap-4 pt-3 border-t border-white/[0.08]">
+              <div className="text-xs text-white/45">
+                {selectedDetailGame.tags.join(' · ')}
+              </div>
+              <button
+                type="button"
+                onClick={() => void launchGame(selectedDetailGame)}
+                className="px-7 py-3 rounded-2xl text-sm font-bold text-black flex items-center gap-2.5 transition-transform duration-150 hover:scale-[1.03] active:scale-[0.98] cursor-pointer"
+                style={{
+                  background: 'var(--os-accent)',
+                  boxShadow: `0 14px 36px rgba(${resolvedAccentRgb}, 0.42)`,
+                }}
+              >
+                <span className="text-base leading-none">▶</span>
+                <span>{isJa ? 'プレイ開始' : 'Play'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* =====================================================================
+          SCREEN C: FULL-SCREEN GAMEPLAY STAGE + TOP-RIGHT PERSISTENT PILL
+         ===================================================================== */}
+      {screen === 'play' && playingGame && (
+        <div ref={stageRef} className="relative z-10 flex-1 w-full h-full overflow-hidden bg-black">
+          {/* Active Game Surface (Native 3D Engine OR Sandboxed HTML5/Unity Stage) */}
+          {activeNativeMode ? (
+            <div className="w-full h-full">{renderNativeViewport()}</div>
+          ) : playingGame.htmlContent ? (
+            <iframe
+              key={`${playingGame.id}-${iframeKey}`}
+              srcDoc={playingGame.htmlContent}
+              title={playingGame.title}
+              className="w-full h-full border-0"
+              sandbox="allow-scripts allow-pointer-lock allow-same-origin"
+            />
+          ) : (
+            <iframe
+              key={`${playingGame.id}-${iframeKey}`}
+              src={playingGame.url}
+              title={playingGame.title}
+              className="w-full h-full border-0"
+              sandbox="allow-scripts allow-pointer-lock allow-same-origin allow-forms"
+            />
+          )}
+
+          {/* Unity WebGL Blurred Backdrop + Progress Bar Loader */}
+          {isUnityLoading && (
+            <div className="absolute inset-0 z-30 flex flex-col items-center justify-center p-6">
+              <img
+                src={playingGame.coverImage}
+                alt={playingGame.title}
+                referrerPolicy="no-referrer"
+                className="absolute inset-0 w-full h-full object-cover blur-2xl scale-110 opacity-45"
+              />
+              <div className="absolute inset-0 bg-slate-950/70" />
+              <div
+                className="relative z-10 w-full max-w-md rounded-3xl p-6 text-center space-y-4"
+                style={liquidSurface}
+              >
+                <div className="text-xs tracking-widest uppercase text-white/50">Unity WebGL Runtime</div>
+                <div className="text-xl font-bold">{playingGame.title}</div>
+                <div className="w-full h-2.5 rounded-full bg-white/10 overflow-hidden">
+                  <div
+                    className="h-full rounded-full transition-all duration-200"
+                    style={{ width: `${unityProgress}%`, background: resolvedAccentHex }}
+                  />
+                </div>
+                <div className="text-xs font-mono tabular-nums text-white/65">{unityProgress}%</div>
+              </div>
+            </div>
+          )}
+
+          {/* Top-Right Persistent Capsule Control Pill */}
+          <div
+            className="absolute top-3 right-3 z-50 rounded-full px-2.5 py-1.5 flex items-center gap-1 text-white"
+            style={{
+              background: 'linear-gradient(155deg, rgba(14,19,34,0.82), rgba(7,10,20,0.88))',
+              backdropFilter: 'blur(26px) saturate(185%)',
+              boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.2), 0 12px 32px rgba(0,0,0,0.55)',
+            }}
+          >
+            <button
+              type="button"
+              onClick={exitGameplay}
+              className="w-8 h-8 rounded-full hover:bg-white/15 flex items-center justify-center transition cursor-pointer"
+              title={isJa ? 'ホームへ戻る' : 'Back to Home'}
+            >
+              <Icon name="Home" size={15} />
+            </button>
+
+            <span className="px-2 text-xs font-semibold max-w-[140px] truncate hidden sm:inline">
+              {playingGame.title}
+            </span>
+
+            {isRecording && (
+              <span className="px-2 py-0.5 rounded-full bg-rose-500/25 text-rose-300 text-[10px] font-mono tabular-nums font-bold">
+                ● REC {String(Math.floor(recordElapsedSec / 60)).padStart(2, '0')}:{String(recordElapsedSec % 60).padStart(2, '0')}
+              </span>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                if (activeNativeMode) onReloadNative();
+                else setIframeKey((k) => k + 1);
+              }}
+              className="w-8 h-8 rounded-full hover:bg-white/15 flex items-center justify-center transition cursor-pointer"
+              title={isJa ? '再読み込み' : 'Reload'}
+            >
+              <Icon name="RotateCcw" size={14} />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleToggleFav(playingGame.id)}
+              className="w-8 h-8 rounded-full hover:bg-white/15 flex items-center justify-center transition cursor-pointer"
+              title={isJa ? 'お気に入り' : 'Favorite'}
+            >
+              <Icon
+                name="Heart"
+                size={14}
+                className={favorites.includes(playingGame.id) ? 'text-rose-400 fill-rose-400' : 'text-white/80'}
+              />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setChatOnlyOpen((prev) => !prev);
+                setAudioPanelOpen(false);
+              }}
+              className="w-8 h-8 rounded-full hover:bg-white/15 flex items-center justify-center transition cursor-pointer"
+              style={chatOnlyOpen ? { background: `rgba(${resolvedAccentRgb}, 0.25)`, color: resolvedAccentHex } : undefined}
+              title={isJa ? 'チャット' : 'Chat'}
+            >
+              <Icon name="MessageSquare" size={14} />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => gameAudioEngine.update({ masterMuted: !audioState.masterMuted })}
+              className="w-8 h-8 rounded-full hover:bg-white/15 flex items-center justify-center transition cursor-pointer"
+              title={isJa ? 'ミュート切替' : 'Mute'}
+            >
+              <Icon
+                name={audioState.masterMuted ? 'VolumeX' : 'Volume2'}
+                size={14}
+                className={audioState.masterMuted ? 'text-rose-400' : 'text-white/85'}
+              />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setAudioPanelOpen((prev) => !prev);
+                setChatOnlyOpen(false);
+              }}
+              className="w-8 h-8 rounded-full hover:bg-white/15 flex items-center justify-center transition cursor-pointer"
+              style={audioPanelOpen ? { background: `rgba(${resolvedAccentRgb}, 0.25)`, color: resolvedAccentHex } : undefined}
+              title={isJa ? '音量・10バンドEQ・立体音響' : 'Audio Mixer & 10-Band EQ'}
+            >
+              <Icon name="Sliders" size={14} />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setOverlayOpen((prev) => !prev);
+                setAudioPanelOpen(false);
+                setChatOnlyOpen(false);
+              }}
+              className="px-2.5 h-8 rounded-full text-[11px] font-semibold flex items-center gap-1 transition cursor-pointer whitespace-nowrap"
+              style={
+                overlayOpen
+                  ? { background: resolvedAccentHex, color: '#060a14' }
+                  : { background: 'rgba(255,255,255,0.1)', color: '#ffffff' }
+              }
+              title={isJa ? 'ゲーム内オーバーレイ (Shift+Tab)' : 'Toggle Overlay (Shift+Tab)'}
+            >
+              <Icon name="Layers" size={13} />
+              <span className="hidden md:inline">{isJa ? 'オーバーレイ' : 'Overlay'}</span>
+            </button>
+          </div>
+
+          {/* Audio & 10-Band EQ Floating Modal */}
+          {audioPanelOpen && (
+            <div
+              className="absolute inset-0 z-50 bg-black/45 backdrop-blur-md flex items-center justify-center p-4"
+              onClick={() => setAudioPanelOpen(false)}
+            >
+              <GameHubAudioPanel onClose={() => setAudioPanelOpen(false)} />
+            </div>
+          )}
+
+          {/* In-Game Overlay + Standalone Chat + Pinned Liquid Glass Stickies */}
+          <GameHubOverlay
+            game={playingGame}
+            isOverlayOpen={overlayOpen}
+            isChatOnlyOpen={chatOnlyOpen}
+            onCloseOverlay={() => setOverlayOpen(false)}
+            onCloseChatOnly={() => setChatOnlyOpen(false)}
+            ratingSummary={ratings[playingGame.id] || { average: 0, count: 0 }}
+            onSubmitVote={(score) => handleVote(playingGame.id, score)}
+            isRecording={isRecording}
+            recordElapsedSec={recordElapsedSec}
+            onToggleRecord={() => void handleToggleRecord()}
+            onCaptureScreenshot={handleCaptureScreenshot}
+            stageRef={stageRef}
+          />
+        </div>
+      )}
+    </div>
+  );
+}

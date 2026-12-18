@@ -1,15 +1,35 @@
-import { useState, useEffect, useMemo } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { useOS } from '../OSContext';
 import { Icon } from '../Icon';
-import { requestAIChat } from '../aiClient';
 import { WordCountDiffView } from './ExtraAppsSuite';
-import { useWindowMorphDock } from '../WindowMorphDock';
-
-interface Props {
-  initialTab?: string;
-  payload?: { fileName?: string; content?: string };
-}
+import { auth, onAuthStateChanged } from '../firebaseService';
+import {
+  CloudNoteRecord,
+  loadLocalNotesV2,
+  saveLocalNotesV2,
+  subscribeLocalNotesV2,
+  subscribeCloudNotes,
+  syncNoteToCloud,
+  deleteNoteFromCloud,
+  uploadHybridAsset,
+  loadLocalAssetBlob,
+  upsertSharedStickyNote,
+  removeSharedStickyNote,
+  sanitizeDocId,
+} from '../cloudSyncService';
+import {
+  InkStroke,
+  InkPoint,
+  PenTool,
+  recognizeSmartShape,
+  renderInkStrokesToCanvas,
+  pointInPolygon,
+  strokeIntersectsPoint,
+  transformStroke,
+  encryptNoteSecret,
+  decryptNoteSecret,
+  renderPdfBlobToPageImages,
+} from './noteInkEngine';
 
 export interface MemoNote {
   id: string;
@@ -22,1841 +42,2347 @@ export interface MemoNote {
   pinned?: boolean;
 }
 
-const TEMPLATES: Array<{
+interface Props {
+  initialTab?: string;
+  payload?: {
+    fileName?: string;
+    content?: string;
+    noteId?: string;
+    importFile?: {
+      name: string;
+      type: 'image' | 'pdf' | 'text';
+      content: string;
+      localAssetId?: string;
+    };
+  };
+}
+
+type NavSection = 'home' | 'new' | 'open' | 'diff';
+type ListFilterTab = 'recent' | 'pinned' | 'category' | 'locked' | 'trash';
+type EditorMode = 'text' | 'pen' | 'shape';
+
+const NOTE_TEMPLATES: Array<{
   id: string;
   name: string;
   nameEn: string;
   desc: string;
   descEn: string;
-  category: MemoNote['category'];
+  category: CloudNoteRecord['category'];
   icon: string;
   defaultTitle: string;
   defaultTitleEn: string;
-  bgColor: MemoNote['bgColor'];
+  bgColor: CloudNoteRecord['bgColor'];
+  paperStyle: CloudNoteRecord['paperStyle'];
   content: string;
   contentEn: string;
 }> = [
   {
     id: 'blank',
-    name: '白紙',
+    name: 'Blank Note',
     nameEn: 'Blank Note',
-    desc: 'シンプルな空白のドキュメントから執筆を開始します。',
-    descEn: 'Start writing from a clean blank document.',
+    desc: '白紙からテキストと手書きを自由に開始。',
+    descEn: 'Start clean with text, ink, and smart shapes.',
     category: 'General',
     icon: 'FileText',
-    defaultTitle: '無題のメモ.txt',
-    defaultTitleEn: 'Untitled Note.txt',
+    defaultTitle: '無題のノート',
+    defaultTitleEn: 'Untitled Note',
     bgColor: 'dark',
+    paperStyle: 'plain',
     content: '',
     contentEn: '',
   },
   {
     id: 'meeting',
-    name: '📋 議事録',
-    nameEn: '📋 Meeting Notes',
-    desc: '日時、参加者、アジェンダ、決定事項、アクションアイテムを整然と整理。',
-    descEn: 'Organize date, attendees, agenda, decisions, and action items cleanly.',
+    name: 'Meeting Notes',
+    nameEn: 'Meeting Notes',
+    desc: '日時・参加者・決定事項・アクションを整理。',
+    descEn: 'Structured agenda, attendees, and action items.',
     category: 'Meeting',
     icon: 'Calendar',
-    defaultTitle: '【議事録】新規プロジェクトキックオフ.md',
-    defaultTitleEn: 'Meeting_Project_Kickoff.md',
-    bgColor: 'white',
-    content: `# 📋 議事録: [プロジェクト / 会議名]
-- **日時**: ${new Date().toLocaleDateString('ja-JP')}
-- **参加者**: 山田, 佐藤, AI Assistant
-- **場所**: オンライン会議室 / Glassium Meeting Room
-
----
-
-## 🎯 アジェンダ
-1. 前回の振り返りと進捗確認
-2. 新機能の仕様・デザインの最終チェック
-3. 開発スケジュールと役割分担の決定
-
----
-
-## 📝 決定事項
-- [x] UIフレームワークには Tailwind CSS と Framer Motion を継続採用
-- [ ] サーバーサイド AI との通信エンドポイントを最適化
-
----
-
-## ⚡ アクションアイテム
-- [ ] **@山田**: データベーススキーマの更新と動作検証
-- [ ] **@佐藤**: カスタムカラーパレットとテンプレートの追加
-- [ ] **@全員**: 次回ミーティングに向けたフィードバック収集
-
-[CHART:bar|四半期目標進捗|1Q:85, 2Q:92, 3Q:78, 4Q:95]
-`,
-    contentEn: `# 📋 Meeting Notes: [Project / Meeting Name]
-- **Date**: ${new Date().toLocaleDateString('en-US')}
-- **Attendees**: Alex, Sam, AI Assistant
-- **Location**: Online / Glassium Meeting Room
-
----
-
-## 🎯 Agenda
-1. Review previous sprint progress
-2. Finalize UI specifications & design system
-3. Confirm release timeline and ownership
-
----
-
-## 📝 Key Decisions
-- [x] Continue using Tailwind CSS and Framer Motion for UI components
-- [ ] Optimize server-side AI chat endpoint latency
-
----
-
-## ⚡ Action Items
-- [ ] **@Alex**: Update schema and verify stability
-- [ ] **@Sam**: Add custom paper palettes and templates
-- [ ] **@Team**: Gather feedback ahead of next review
-
-[CHART:bar|Quarterly Progress|Q1:85, Q2:92, Q3:78, Q4:95]
-`,
+    defaultTitle: '議事録: 定例ミーティング',
+    defaultTitleEn: 'Meeting Notes',
+    bgColor: 'slate',
+    paperStyle: 'lined',
+    content: `# 議事録\n- **日時**: ${new Date().toLocaleDateString('ja-JP')}\n- **参加者**: チームメンバー\n\n## アジェンダ\n1. 進捗共有\n2. 課題と決定事項\n\n## 次回までのアクション\n- 仕様の最終レビュー`,
+    contentEn: `# Meeting Notes\n- **Date**: ${new Date().toLocaleDateString('en-US')}\n- **Attendees**: Team\n\n## Agenda\n1. Sprint status\n2. Decisions & blockers\n\n## Action Items\n- Finalize specs`,
   },
   {
     id: 'journal',
-    name: '📔 デイリージャーナル',
-    nameEn: '📔 Daily Journal',
-    desc: '毎日の達成事項、気付き、振り返りと翌日の目標を記録。',
-    descEn: 'Track daily wins, reflections, insights, and tomorrow’s goals.',
+    name: 'Daily Journal',
+    nameEn: 'Daily Journal',
+    desc: '今日の振り返り・感謝・アイデアを記録。',
+    descEn: 'Daily reflection, gratitude, and highlights.',
     category: 'Journal',
     icon: 'BookOpen',
-    defaultTitle: `【日報】${new Date().toLocaleDateString('ja-JP').replace(/\//g, '-')}.md`,
-    defaultTitleEn: `Daily_Journal_${new Date().toISOString().slice(0, 10)}.md`,
+    defaultTitle: `デイリージャーナル (${new Date().toLocaleDateString('ja-JP')})`,
+    defaultTitleEn: `Daily Journal (${new Date().toLocaleDateString('en-US')})`,
     bgColor: 'amber',
-    content: `# 📔 デイリージャーナル - ${new Date().toLocaleDateString('ja-JP')}
-
-## 🌟 本日のハイライト & 達成したこと
-- GlassiumOS 6 エディタのダッシュボード・AI統合完了
-- 画面デザインとレスポンシブ配置のブラッシュアップ
-
-## 💡 今日の学んだこと・気づき
-- ユーザーにとって価値のある機能を分かりやすく提示することで体験が飛躍的に向上する
-- 定型作業のテンプレート化による作業効率の向上
-
-## 🎯 明日の目標 & やること
-- [ ] ユーザーフィードバックの分析と優先順位付け
-- [ ] 新機能のパフォーマンステスト
-
-[CHART:pie|作業時間の内訳|開発:60, デザイン:20, ドキュメント:20]
-`,
-    contentEn: `# 📔 Daily Journal - ${new Date().toLocaleDateString('en-US')}
-
-## 🌟 Today's Highlights & Wins
-- Completed GlassiumOS 6 Editor dashboard and AI integration
-- Refined responsive layout and glass material contrast
-
-## 💡 Reflections & Key Takeaways
-- Presenting core actions clearly dramatically improves productivity
-- Templates eliminate repetitive setup overhead
-
-## 🎯 Tomorrow's Goals
-- [ ] Review user feedback and prioritize enhancements
-- [ ] Run performance pass across workspace apps
-
-[CHART:pie|Time Allocation|Dev:60, Design:20, Docs:20]
-`,
+    paperStyle: 'dot',
+    content: `# 今日の振り返り\n\n## うまくいったこと\n-\n\n## 明日集中すること\n-`,
+    contentEn: `# Daily Reflection\n\n## Highlights\n-\n\n## Tomorrow's Focus\n-`,
   },
   {
     id: 'brainstorm',
-    name: '💡 ブレインストーミング',
-    nameEn: '💡 Brainstorming',
-    desc: 'アイデア出し、課題解決のアイデア、長所・短所をブレスト。',
-    descEn: 'Capture ideas, solutions, pros and cons in a structured canvas.',
-    category: 'Brainstorm',
-    icon: 'Sparkles',
-    defaultTitle: '【アイデア】次世代機能ブレスト.md',
-    defaultTitleEn: 'Idea_Feature_Brainstorm.md',
+    name: 'Brainstorming',
+    nameEn: 'Brainstorming',
+    desc: '図解と手書きスケッチで発想を広げるキャンバス。',
+    descEn: 'Open canvas for ideas, arrows, and sketches.',
+    category: 'Ideas',
+    icon: 'Lightbulb',
+    defaultTitle: 'ブレインストーミング',
+    defaultTitleEn: 'Brainstorming Board',
     bgColor: 'violet',
-    content: `# 💡 ブレインストーミング: [テーマ名]
-
-## 🚀 コア目標
-- ユーザー体験を革新するクリエイティブ機能の創出
-
-## 📌 アイデアリスト
-- **AIグラマー＆自動執筆アシスタント**:
-  - 文法修正、トーン変換、文章の要約・拡張を1クリックで実行
-- **インタラクティブSVGグラフ**:
-  - 棒グラフ、折れ線グラフ、円グラフをテキスト内にダイナミック描画
-- **マルチペーパーカラー**:
-  - 用途や気分に合わせてダークガラス、和紙アンバー、ミントグリーンを切り替え
-
-## ⚖️ メリット & 懸念点
-| 項目 | メリット | 懸念点 |
-| --- | --- | --- |
-| AI執筆 | 執筆スピード向上 | オフライン時のフォールバック |
-| SVGグラフ | 高解像度・軽量 | カスタマイズ性のバランス |
-`,
-    contentEn: `# 💡 Brainstorming: [Topic]
-
-## 🚀 Core Goal
-- Design creative workflows that elevate desktop productivity
-
-## 📌 Idea List
-- **AI Grammar & Writing Assistant**:
-  - Fix grammar, shift tone, summarize, and expand drafts in one click
-- **Interactive SVG Charts**:
-  - Render bar, line, and pie charts inline directly from markdown tags
-- **Multi-Paper Themes**:
-  - Switch between Dark Glass, Warm Amber, and Mint Emerald papers
-
-## ⚖️ Pros & Considerations
-| Item | Pros | Considerations |
-| --- | --- | --- |
-| AI Writing | Faster drafting | Offline fallback quality |
-| SVG Charts | Crisp & lightweight | Keeping syntax simple |
-`,
+    paperStyle: 'grid',
+    content: `# アイデアマップ\n\nテーマ: 新機能コンセプト\n- ペンツールや Smart Shape で図形・矢印を直接描いて整理できます。`,
+    contentEn: `# Idea Board\n\nTopic: Concept Exploration\n- Use Pen & Smart Shape below to sketch diagrams directly.`,
   },
   {
     id: 'project',
-    name: '🚀 プロジェクト計画',
-    nameEn: '🚀 Project Plan',
-    desc: '目的、スコープ、マイルストーン、リソース配分のフレームワーク。',
-    descEn: 'Outline objectives, scope, milestones, and resource velocity.',
+    name: 'Project Plan',
+    nameEn: 'Project Plan',
+    desc: 'マイルストーン・担当・リスク管理テンプレート。',
+    descEn: 'Milestones, deliverables, and timeline.',
     category: 'Project',
-    icon: 'Rocket',
-    defaultTitle: '【計画書】GlassiumOS-6-ロードマップ.md',
-    defaultTitleEn: 'Plan_GlassiumOS_6_Roadmap.md',
-    bgColor: 'slate',
-    content: `# 🚀 プロジェクト計画書: GlassiumOS 6 アップグレード
-
-## 🎯 プロジェクトの目的
-Glasispect UI と AI ワークフローを融合し、最高峰のデスクトップ体験を提供する。
-
-## 📅 マイルストーン & タイムライン
-- **Phase 1**: システム設定UIの統合
-- **Phase 2**: エディタのダッシュボード化・テンプレート追加
-- **Phase 3**: 高度な校正・文章生成エンジン導入
-
-[CHART:line|リソース推移|Week1:20, Week2:45, Week3:80, Week4:100]
-`,
-    contentEn: `# 🚀 Project Plan: GlassiumOS 6 Upgrade
-
-## 🎯 Objective
-Combine GlasispectUI materials with AI workflows for a fluid desktop experience.
-
-## 📅 Milestones & Timeline
-- **Phase 1**: Unified System Settings architecture
-- **Phase 2**: Editor dashboard & template library
-- **Phase 3**: Advanced proofreading and drafting engine
-
-[CHART:line|Progress Velocity|Week1:20, Week2:45, Week3:80, Week4:100]
-`,
+    icon: 'Briefcase',
+    defaultTitle: 'プロジェクト計画書: GlassiumOS 6 FIX 1',
+    defaultTitleEn: 'Project Plan: GlassiumOS 6 FIX 1',
+    bgColor: 'mint',
+    paperStyle: 'lined',
+    content: `# プロジェクト計画書\n\n## ゴール\n- Liquid Glass UI の質感統一とクラウド同期の強化\n\n## マイルストーン\n1. Phase 1: 設計・セキュリティ検証\n2. Phase 2: 実装・品質チェック`,
+    contentEn: `# Project Plan\n\n## Objectives\n- Unified Liquid Glass apps with cloud sync\n\n## Milestones\n1. Phase 1: Architecture & security\n2. Phase 2: Build & verification`,
   },
   {
     id: 'techspec',
-    name: '💻 技術仕様書',
-    nameEn: '💻 Technical Spec',
-    desc: 'システム構成、API仕様、データ構造のエンジニア向けドキュメント。',
-    descEn: 'Document architecture, API endpoints, and color profiles.',
+    name: 'Technical Spec',
+    nameEn: 'Technical Spec',
+    desc: 'アーキテクチャ・API・データモデル仕様書。',
+    descEn: 'Architecture, data schemas, and engineering notes.',
     category: 'TechSpec',
-    icon: 'Terminal',
-    defaultTitle: '【仕様書】Editor-AI-Integration.md',
-    defaultTitleEn: 'Spec_Editor_AI_Integration.md',
-    bgColor: 'mint',
-    content: `# 💻 技術仕様書: Editor Component Architecture
-
-## 1. 概要
-GlassiumOS 内部で動作するリッチエディタ兼ダッシュボードシステム。
-
-## 2. API エンドポイント仕様
-- **POST** \`/api/ai/chat\`
-  - Body: \`{ message: string, history: Array }\`
-  - Response: \`{ reply: string, model: string }\`
-
-## 3. UI カラープロファイル
-- \`dark\`: ダークガラスグラデーション
-- \`white\`: ピュアホワイトペーパー
-- \`amber\`: 和紙アンバー
-- \`slate\`: コズミックスレート
-- \`mint\`: ミントエメラルド
-- \`violet\`: サイバーバイオレット
-`,
-    contentEn: `# 💻 Technical Spec: Editor Component Architecture
-
-## 1. Overview
-Rich text editor and document dashboard running natively inside GlassiumOS.
-
-## 2. API Endpoint Specification
-- **POST** \`/api/ai/chat\`
-  - Body: \`{ message: string, history: Array }\`
-  - Response: \`{ reply: string, model: string }\`
-
-## 3. UI Paper Profiles
-- \`dark\`: Dark Glass Gradient
-- \`white\`: Pure White Paper
-- \`amber\`: Warm Amber Paper
-- \`slate\`: Cosmic Slate
-- \`mint\`: Mint Emerald
-- \`violet\`: Cyber Violet
-`,
+    icon: 'Code2',
+    defaultTitle: '技術仕様書 (Technical Spec)',
+    defaultTitleEn: 'Technical Specification',
+    bgColor: 'dark',
+    paperStyle: 'grid',
+    content: `# Technical Specification\n\n## Overview\nシステム設計とインターフェース定義。\n\n\`\`\`ts\ninterface SyncPayload {\n  id: string;\n  updatedAt: number;\n}\n\`\`\``,
+    contentEn: `# Technical Specification\n\n## Overview\nArchitecture and schema definitions.\n\n\`\`\`ts\ninterface SyncPayload {\n  id: string;\n  updatedAt: number;\n}\n\`\`\``,
   },
 ];
 
-function getDefaultNotes(isJa: boolean): MemoNote[] {
+const CATEGORIES: Array<{ id: 'All' | CloudNoteRecord['category']; label: string; icon: string }> = [
+  { id: 'All', label: 'All', icon: 'LayoutGrid' },
+  { id: 'General', label: 'General', icon: 'FileText' },
+  { id: 'Meeting', label: 'Meeting', icon: 'Calendar' },
+  { id: 'Journal', label: 'Journal', icon: 'BookOpen' },
+  { id: 'Ideas', label: 'Ideas', icon: 'Lightbulb' },
+  { id: 'Project', label: 'Project', icon: 'Briefcase' },
+  { id: 'TechSpec', label: 'Tech Spec', icon: 'Code2' },
+];
+
+const COLOR_LABELS: Array<{ id: CloudNoteRecord['colorLabel']; hex: string; name: string }> = [
+  { id: 'none', hex: 'transparent', name: 'None' },
+  { id: 'cyan', hex: '#38bdf8', name: 'Cyan' },
+  { id: 'emerald', hex: '#34d399', name: 'Emerald' },
+  { id: 'amber', hex: '#fbbf24', name: 'Amber' },
+  { id: 'rose', hex: '#fb7185', name: 'Rose' },
+  { id: 'violet', hex: '#a78bfa', name: 'Violet' },
+];
+
+const PAPER_BG_STYLES: Record<CloudNoteRecord['bgColor'], { bg: string; text: string; line: string }> = {
+  dark: { bg: '#0b1020', text: '#f1f5f9', line: 'rgba(255,255,255,0.08)' },
+  slate: { bg: '#111827', text: '#f8fafc', line: 'rgba(148,163,184,0.12)' },
+  white: { bg: '#f8fafc', text: '#0f172a', line: 'rgba(15,23,42,0.1)' },
+  amber: { bg: '#1e1912', text: '#fef3c7', line: 'rgba(251,191,36,0.12)' },
+  mint: { bg: '#0c1c1a', text: '#d1fae5', line: 'rgba(52,211,153,0.12)' },
+  violet: { bg: '#151024', text: '#ede9fe', line: 'rgba(167,139,250,0.12)' },
+};
+
+const PEN_COLORS = ['#38bdf8', '#f8fafc', '#fbbf24', '#34d399', '#fb7185', '#a78bfa', '#0f172a'];
+
+function createDefaultNotes(isJa: boolean): CloudNoteRecord[] {
+  const now = Date.now();
   return [
     {
-      id: 'demo-1',
-      title: isJa ? '⚡ GlassiumOS 6 リリースノート.md' : '⚡ GlassiumOS 6 Release Notes.md',
+      id: 'note-welcome-os6-fix1',
+      title: isJa ? 'GlassiumOS 6 FIX 1 ノートガイド' : 'GlassiumOS 6 FIX 1 Note Guide',
       content: isJa
-        ? `# ⚡ GlassiumOS 6 リリースノート
-
-GlassiumOS 6 へようこそ！エディタアプリが大幅に進化しました。
-
-## 🎉 主な新機能
-1. **ダッシュボード & テンプレート機能**:
-   - アプリ起動時にすべてのメモを一覧表示。
-   - 議事録、日報、ブレストなどのテンプレートから1タップで新規作成。
-2. **AI ライティングアシスタント**:
-   - **文法校正**: 誤字脱字や表記揺れを自動修正。
-   - **文章生成 & トーン変更**: ビジネス調、カジュアル調、要約などへ自由自在に書き換え。
-3. **リッチペーパーテーマ & SVG グラフ機能**:
-   - 用紙カラーをダーク、ホワイト、アンバー、ミント等に切り替え。
-   - テキスト内に棒グラフ、折れ線グラフ、円グラフを埋め込んで自動描画！
-
-[CHART:bar|機能利用頻度予想|エディタ:95, 設定:88, ブラウザ:82, ゲーム:75]
-`
-        : `# ⚡ GlassiumOS 6 Release Notes
-
-Welcome to GlassiumOS 6! The Editor app has been completely upgraded.
-
-## 🎉 Key Features
-1. **Dashboard & Templates**:
-   - Browse all notes in a unified view on launch.
-   - Start from meeting notes, journals, brainstorms, or tech specs in one click.
-2. **AI Writing Assistant**:
-   - **Fix Grammar**: Automatically polish spelling and phrasing.
-   - **Draft & Rewrite**: Switch tone or summarize long documents effortlessly.
-3. **Paper Themes & SVG Charts**:
-   - Pick Dark Glass, White Paper, Warm Amber, or Mint styles.
-   - Embed live bar, line, and pie charts directly inside markdown!
-
-[CHART:bar|Feature Usage|Editor:95, Settings:88, Browser:82, Games:75]
-`,
+        ? `# GlassiumOS Note へようこそ\n\nテキスト入力・Markdown・チェックリストに加えて、下部ツールバーから **本格手書きペン** や **Smart Shape（図形・矢印自動整形）**、**PDF/画像への直接書き込み**、**音声メモ録音** が同じページ上で使えます。\n\n- 上部の 📌 ボタンで **Liquid Glass 付箋** としてデスクトップ＆ゲーム画面へ即座にフロート表示できます。`
+        : `# Welcome to GlassiumOS Note\n\nCombine Markdown writing, checklists, pressure-sensitive handwriting, Smart Shape recognition, PDF/Image annotation, and voice memos on a single hybrid canvas.\n\n- Click 📌 at any time to pop out a synced Liquid Glass Sticky Note.`,
       category: 'General',
+      folder: 'Inbox',
       bgColor: 'dark',
-      createdAt: Date.now() - 86400000 * 2,
-      updatedAt: Date.now() - 3600000 * 3,
+      colorLabel: 'cyan',
+      paperStyle: 'dot',
+      tags: ['OS6', 'Guide'],
       pinned: true,
-    },
-    {
-      id: 'demo-2',
-      title: isJa ? '📋 新機能開発キックオフ議事録.md' : '📋 Feature Kickoff Meeting Notes.md',
-      content: isJa ? TEMPLATES[1].content : TEMPLATES[1].contentEn,
-      category: 'Meeting',
-      bgColor: 'white',
-      createdAt: Date.now() - 86400000 * 1,
-      updatedAt: Date.now() - 3600000 * 12,
-      pinned: false,
-    },
-    {
-      id: 'demo-3',
-      title: isJa ? '💡 AIエディタ機能アイデアメモ.md' : '💡 AI Editor Feature Ideas.md',
-      content: isJa ? TEMPLATES[3].content : TEMPLATES[3].contentEn,
-      category: 'Brainstorm',
-      bgColor: 'violet',
-      createdAt: Date.now() - 3600000 * 5,
-      updatedAt: Date.now() - 1800000,
-      pinned: false,
+      trashed: false,
+      isLocked: false,
+      checklist: [
+        { id: 'c1', text: isJa ? 'ペンモードで円や矢印を描いて自動整形を試す' : 'Try Smart Shape recognition with a circle or arrow', done: false },
+        { id: 'c2', text: isJa ? '📌 ボタンで付箋へワンクリック転送する' : 'Send this note to a floating Liquid Glass Sticky', done: false },
+      ],
+      attachments: [],
+      isStickyActive: false,
+      createdAt: now - 3600000,
+      updatedAt: now - 120000,
     },
   ];
 }
 
-// Paper Theme Configurations
-const BG_THEMES: Record<MemoNote['bgColor'], { label: string; labelJa: string; bgClass: string; textClass: string; borderClass: string; accentClass: string }> = {
-  dark: {
-    label: 'Dark Glass',
-    labelJa: 'ダークガラス',
-    bgClass: 'bg-zinc-950/80 backdrop-blur-xl',
-    textClass: 'text-zinc-100',
-    borderClass: 'border-white/10',
-    accentClass: 'bg-brand-500/20 text-brand-300 border-brand-500/30',
-  },
-  white: {
-    label: 'White Paper',
-    labelJa: 'ホワイトペーパー',
-    bgClass: 'bg-zinc-50 text-zinc-900',
-    textClass: 'text-zinc-900 font-sans',
-    borderClass: 'border-zinc-300',
-    accentClass: 'bg-blue-100 text-blue-800 border-blue-300',
-  },
-  amber: {
-    label: 'Warm Amber',
-    labelJa: 'ウォームアンバー',
-    bgClass: 'bg-amber-50/90 text-amber-950',
-    textClass: 'text-amber-950 font-serif',
-    borderClass: 'border-amber-200',
-    accentClass: 'bg-amber-200/60 text-amber-900 border-amber-300',
-  },
-  slate: {
-    label: 'Cosmic Slate',
-    labelJa: 'コズミックスレート',
-    bgClass: 'bg-slate-900 text-slate-100',
-    textClass: 'text-slate-100 font-mono',
-    borderClass: 'border-slate-700',
-    accentClass: 'bg-slate-800 text-cyan-400 border-cyan-500/30',
-  },
-  mint: {
-    label: 'Mint Emerald',
-    labelJa: 'ミントエメラルド',
-    bgClass: 'bg-emerald-950/70 text-emerald-100',
-    textClass: 'text-emerald-100',
-    borderClass: 'border-emerald-800/50',
-    accentClass: 'bg-emerald-900/60 text-emerald-300 border-emerald-700/50',
-  },
-  violet: {
-    label: 'Cyber Violet',
-    labelJa: 'サイバーバイオレット',
-    bgClass: 'bg-violet-950/70 text-violet-100',
-    textClass: 'text-violet-100',
-    borderClass: 'border-violet-800/50',
-    accentClass: 'bg-violet-900/60 text-violet-300 border-violet-700/50',
-  },
-};
-
-// Fallback local grammar engine if offline
-function fallbackCorrectGrammar(text: string, isJa: boolean): { corrected: string; changes: string[] } {
-  let result = text;
-  const changes: string[] = [];
-
-  if (result.includes('ら抜き言葉')) {
-    result = result.replace(/食べれる/g, '食べられる').replace(/見れる/g, '見られる');
-    changes.push(isJa ? 'ら抜き言葉を正調化（例: 見れる → 見られる）' : 'Fixed Japanese grammar forms');
+function getPaperPatternStyle(paperStyle: CloudNoteRecord['paperStyle'], lineColor: string): React.CSSProperties {
+  if (paperStyle === 'lined') {
+    return { backgroundImage: `repeating-linear-gradient(to bottom, transparent, transparent 27px, ${lineColor} 28px)` };
   }
-
-  if (/  +/.test(result)) {
-    result = result.replace(/  +/g, ' ');
-    changes.push(isJa ? '連続した余分なスペースを解消' : 'Removed duplicate spaces');
+  if (paperStyle === 'grid') {
+    return {
+      backgroundImage: `linear-gradient(to right, ${lineColor} 1px, transparent 1px), linear-gradient(to bottom, ${lineColor} 1px, transparent 1px)`,
+      backgroundSize: '24px 24px',
+    };
   }
-
-  result = result.replace(/([。！？])([^\n\s」』）])/g, '$1 $2');
-  if (result !== text) {
-    changes.push(isJa ? '句読点の後のスペース調整' : 'Normalized punctuation spacing');
+  if (paperStyle === 'dot') {
+    return {
+      backgroundImage: `radial-gradient(${lineColor} 1.35px, transparent 1.35px)`,
+      backgroundSize: '20px 20px',
+    };
   }
-
-  result = result.replace(/(^|[.!?]\s+)([a-z])/g, (_, p, l) => p + l.toUpperCase());
-
-  return {
-    corrected: result,
-    changes:
-      changes.length > 0
-        ? changes
-        : [isJa ? '文章の全体的なレイアウトと句読点を最適化しました。' : 'Polished spacing and capitalization.'],
-  };
+  return {};
 }
 
 export function NotepadApp({ initialTab, payload }: Props) {
-  const { saveFile, language, theme } = useOS();
+  const { language, resolvedAccentHex, resolvedAccentRgb, triggerDynamicIsland, user } = useOS();
   const isJa = language === 'ja';
-  const isLight = theme === 'light';
 
-
-  const [notes, setNotes] = useState<MemoNote[]>(() => {
-    try {
-      const saved = localStorage.getItem('glassium_editor_notes_v2');
-      if (saved) return JSON.parse(saved);
-    } catch {
-      // fallback
-    }
-    return getDefaultNotes(isJa);
+  const [authUid, setAuthUid] = useState<string | null>(() => auth.currentUser?.uid || null);
+  const [notes, setNotes] = useState<CloudNoteRecord[]>(() => {
+    const stored = loadLocalNotesV2();
+    return stored.length > 0 ? stored : createDefaultNotes(language === 'ja');
   });
+  const [customFolders, setCustomFolders] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem('glassium_note_folders_v1');
+      return raw ? JSON.parse(raw) : ['Inbox', 'Work', 'Sticky Notes'];
+    } catch {
+      return ['Inbox', 'Work', 'Sticky Notes'];
+    }
+  });
+  const [pinnedTemplates, setPinnedTemplates] = useState<string[]>(['blank', 'meeting', 'brainstorm']);
 
-  // Current View mode: 'dashboard' | 'editor' | 'wordcount'
-  const [viewMode, setViewMode] = useState<'dashboard' | 'editor' | 'wordcount'>(() =>
-    initialTab === 'wordcount' || initialTab === 'diff' ? 'wordcount' : 'dashboard'
-  );
+  // Screen & Navigation State (Dashboard Initial View -> Hybrid Editor Switch)
+  const [navSection, setNavSection] = useState<NavSection>(() => (initialTab === 'diff' ? 'diff' : 'home'));
   const [activeNoteId, setActiveNoteId] = useState<string | null>(null);
+  const [viewLayout, setViewLayout] = useState<'list' | 'grid'>('list');
+  const [listFilterTab, setListFilterTab] = useState<ListFilterTab>('recent');
+  const [selectedCategory, setSelectedCategory] = useState<'All' | CloudNoteRecord['category']>('All');
+  const [selectedFolder, setSelectedFolder] = useState<string>('All');
+  const [selectedColorFilter, setSelectedColorFilter] = useState<'all' | CloudNoteRecord['colorLabel']>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [editorSidebarOpen, setEditorSidebarOpen] = useState(true);
+  const [newFolderInput, setNewFolderInput] = useState('');
+
+  // Hybrid Editor Mode & Ink Engine State
+  const [editorMode, setEditorMode] = useState<EditorMode>('text');
+  const [penTool, setPenTool] = useState<PenTool>('fountain');
+  const [penColor, setPenColor] = useState('#38bdf8');
+  const [penWidth, setPenWidth] = useState(3);
+  const [smartShapeEnabled, setSmartShapeEnabled] = useState(true);
+  const [markdownPreview, setMarkdownPreview] = useState(false);
+
+  const [strokes, setStrokes] = useState<InkStroke[]>([]);
+  const [undoStack, setUndoStack] = useState<InkStroke[][]>([]);
+  const [redoStack, setRedoStack] = useState<InkStroke[][]>([]);
+  const [selectedStrokeIds, setSelectedStrokeIds] = useState<Set<string>>(new Set());
+  const [lassoPoly, setLassoPoly] = useState<Array<{ x: number; y: number }>>([]);
+  const [lastShapeNotice, setLastShapeNotice] = useState<string | null>(null);
+
+  const inkCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const activeStrokeRef = useRef<InkStroke | null>(null);
+  const holdTimerRef = useRef<number | null>(null);
+  const lassoDraggingRef = useRef<{ lastX: number; lastY: number } | null>(null);
+  const cloudDebounceRef = useRef<number | null>(null);
+
+  // Media Assets (PDF pages, Images, Audio Blobs)
+  const [attachmentUrls, setAttachmentUrls] = useState<Record<string, string>>({});
+  const [pdfPageImages, setPdfPageImages] = useState<Record<string, string[]>>({});
+  const [isRecordingAudio, setIsRecordingAudio] = useState(false);
+  const [audioRecSec, setAudioRecSec] = useState(0);
+  const audioRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+
+  // Checklist & Tag Inputs
+  const [newCheckText, setNewCheckText] = useState('');
+  const [newTagText, setNewTagText] = useState('');
+
+  // Password / PIN Lock State
+  const [unlockedSecrets, setUnlockedSecrets] = useState<Record<string, { content: string; inkData?: string }>>({});
+  const [lockModalMode, setLockModalMode] = useState<'set' | 'unlock' | null>(null);
+  const [lockPasswordInput, setLockPasswordInput] = useState('');
+  const [lockError, setLockError] = useState('');
+
+  // Reminder Modal
+  const [showReminderPopover, setShowReminderPopover] = useState(false);
+  const [reminderDateTime, setReminderDateTime] = useState('');
+  const [reminderRepeat, setReminderRepeat] = useState<'none' | 'daily' | 'weekly'>('none');
+
+  // Auth & Cloud Notes Sync
+  useEffect(() => onAuthStateChanged(auth, (u) => setAuthUid(u?.uid || null)), []);
 
   useEffect(() => {
-    if (initialTab === 'wordcount' || initialTab === 'diff') {
-      setViewMode('wordcount');
-    }
-  }, [initialTab]);
+    const unsubLocal = subscribeLocalNotesV2((updated) => {
+      setNotes(updated);
+    });
+    const unsubCloud = subscribeCloudNotes(authUid, (remote) => {
+      if (remote.length === 0) return;
+      setNotes((prev) => {
+        const map = new Map<string, CloudNoteRecord>();
+        prev.forEach((n) => map.set(n.id, n));
+        remote.forEach((r) => {
+          const existing = map.get(r.id);
+          if (!existing || r.updatedAt >= existing.updatedAt) {
+            map.set(r.id, r);
+          }
+        });
+        const merged = Array.from(map.values()).sort((a, b) => b.updatedAt - a.updatedAt);
+        saveLocalNotesV2(merged);
+        return merged;
+      });
+    });
+    return () => {
+      unsubLocal();
+      unsubCloud();
+    };
+  }, [authUid]);
 
-  // Active note editor state
-  const [title, setTitle] = useState('');
-  const [content, setContent] = useState('');
-  const [category, setCategory] = useState<MemoNote['category']>('General');
-  const [bgColor, setBgColor] = useState<MemoNote['bgColor']>('dark');
-  const [isSaved, setIsSaved] = useState(true);
-
-  // Dashboard filter & search
-  const [searchQuery, setSearchQuery] = useState('');
-  const [selectedCatFilter, setSelectedCatFilter] = useState<string>('all');
-
-  // Modals & Panels
-  const [showTemplateModal, setShowTemplateModal] = useState(false);
-  const [showSaveModal, setShowSaveModal] = useState(false);
-  const [saveFolder, setSaveFolder] = useState('Documents');
-  const [showAiModal, setShowAiModal] = useState(false);
-  const [aiActionType, setAiActionType] = useState<'grammar' | 'generate' | 'tone' | 'summarize'>('grammar');
-  const [aiPrompt, setAiPrompt] = useState('');
-  const [selectedTone, setSelectedTone] = useState<'business' | 'casual' | 'professional' | 'bullets'>('business');
-  const [isAiLoading, setIsAiLoading] = useState(false);
-  const [aiStatusMsg, setAiStatusMsg] = useState<string | null>(null);
-
-  // SVG Chart Insertion Modal
-  const [showChartModal, setShowChartModal] = useState(false);
-  const [chartType, setChartType] = useState<'bar' | 'line' | 'pie'>('bar');
-  const [chartTitle, setChartTitle] = useState(() => (isJa ? 'データ推移' : 'Data Trend'));
-  const [chartDataStr, setChartDataStr] = useState(() =>
-    isJa ? '1Q:100, 2Q:150, 3Q:220, 4Q:300' : 'Q1:100, Q2:150, Q3:220, Q4:300'
-  );
-
-  // Image Insertion Modal
-  const [showImageModal, setShowImageModal] = useState(false);
-  const [imageUrl, setImageUrl] = useState('');
-
-  // Save notes to localStorage
+  // Persist custom folders
   useEffect(() => {
     try {
-      localStorage.setItem('glassium_editor_notes_v2', JSON.stringify(notes));
+      localStorage.setItem('glassium_note_folders_v1', JSON.stringify(customFolders));
     } catch {
       // ignore
     }
-  }, [notes]);
+  }, [customFolders]);
 
-  // Sync payload on external file open
+  // Audio recording elapsed timer
   useEffect(() => {
-    if (payload?.content !== undefined || payload?.fileName !== undefined) {
-      const newNote: MemoNote = {
-        id: 'file-' + Date.now(),
-        title: payload.fileName || (isJa ? '開いたファイル.txt' : 'Opened File.txt'),
-        content: payload.content || '',
+    if (!isRecordingAudio) {
+      setAudioRecSec(0);
+      return;
+    }
+    const id = window.setInterval(() => setAudioRecSec((s) => s + 1), 1000);
+    return () => window.clearInterval(id);
+  }, [isRecordingAudio]);
+
+  // Reminder Alarm Watcher (Web Notifications + OS Dynamic Island)
+  useEffect(() => {
+    const checkReminders = () => {
+      const now = Date.now();
+      notes.forEach((n) => {
+        if (!n.reminderAt || n.trashed) return;
+        if (n.reminderAt <= now && n.reminderAt > now - 35000) {
+          triggerDynamicIsland(
+            isJa ? 'ノートリマインダー' : 'Note Reminder',
+            n.title || 'Untitled Note',
+            'Bell',
+            6000
+          );
+          if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+            new Notification(n.title || 'GlassiumOS Note', {
+              body: isJa ? 'リマインダーの時刻になりました' : 'Reminder alert triggered',
+            });
+          }
+          // Reschedule if repeating, else clear
+          const nextAt =
+            n.reminderRepeat === 'daily'
+              ? n.reminderAt + 86400000
+              : n.reminderRepeat === 'weekly'
+                ? n.reminderAt + 7 * 86400000
+                : undefined;
+          updateNoteRecord(n.id, { reminderAt: nextAt });
+        }
+      });
+    };
+    const timer = window.setInterval(checkReminders, 15000);
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [notes, isJa]);
+
+  const activeNote = useMemo(
+    () => notes.find((n) => n.id === activeNoteId) || null,
+    [notes, activeNoteId]
+  );
+
+  // Update note record + debounced Firestore sync + live Sticky sync if active
+  const updateNoteRecord = useCallback(
+    (id: string, patch: Partial<CloudNoteRecord>) => {
+      let updatedNote: CloudNoteRecord | null = null;
+      setNotes((prev) => {
+        const next = prev.map((n) => {
+          if (n.id !== id) return n;
+          updatedNote = { ...n, ...patch, updatedAt: Date.now() };
+          return updatedNote;
+        });
+        saveLocalNotesV2(next);
+        return next;
+      });
+
+      if (updatedNote) {
+        const snapshotNote: CloudNoteRecord = updatedNote;
+        if (snapshotNote.isStickyActive && !snapshotNote.isLocked) {
+          upsertSharedStickyNote({
+            id: `sticky-note-${snapshotNote.id}`,
+            noteId: snapshotNote.id,
+            title: snapshotNote.title || 'Note',
+            text: snapshotNote.content.slice(0, 800),
+            color: snapshotNote.colorLabel === 'none' ? 'cyan' : snapshotNote.colorLabel,
+            x: 110,
+            y: 110,
+            sketchThumb: snapshotNote.sketchThumb,
+            checklist: snapshotNote.checklist,
+            updatedAt: Date.now(),
+          });
+        }
+        if (cloudDebounceRef.current) window.clearTimeout(cloudDebounceRef.current);
+        cloudDebounceRef.current = window.setTimeout(() => {
+          void syncNoteToCloud(snapshotNote).catch(() => {});
+        }, 1400);
+      }
+    },
+    []
+  );
+
+  // Handle external payloads (from Sticky->Note, Files "Open in Note", or plain text open)
+  useEffect(() => {
+    if (!payload) return;
+    if (payload.noteId) {
+      const found = loadLocalNotesV2().find((n) => n.id === payload.noteId);
+      if (found) {
+        setNotes(loadLocalNotesV2());
+        setActiveNoteId(found.id);
+        setNavSection('home');
+      }
+      return;
+    }
+    if (payload.importFile) {
+      const imp = payload.importFile;
+      const now = Date.now();
+      const newId = sanitizeDocId(`note_file_${now}`);
+      const newNote: CloudNoteRecord = {
+        id: newId,
+        title: imp.name,
+        content: imp.type === 'text' ? imp.content : `# ${imp.name}\n\n${isJa ? 'Files から取り込んだファイルです。下のペンツールで直接書き込めます。' : 'Imported from Files. Annotate directly with the pen toolbar below.'}`,
         category: 'General',
+        folder: 'Inbox',
         bgColor: 'dark',
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
+        colorLabel: 'cyan',
+        paperStyle: 'plain',
+        tags: ['Files'],
+        pinned: false,
+        trashed: false,
+        isLocked: false,
+        checklist: [],
+        attachments:
+          imp.type === 'image' || imp.type === 'pdf'
+            ? [
+                {
+                  id: `att_${now}`,
+                  kind: imp.type,
+                  name: imp.name,
+                  localAssetId: imp.localAssetId || `url_${now}`,
+                  storageUrl: imp.content.startsWith('http') || imp.content.startsWith('data:') ? imp.content : undefined,
+                  syncStatus: 'local',
+                },
+              ]
+            : [],
+        createdAt: now,
+        updatedAt: now,
       };
-      setNotes((prev) => [newNote, ...prev]);
-      setActiveNoteId(newNote.id);
-      setTitle(newNote.title);
-      setContent(newNote.content);
-      setCategory(newNote.category);
-      setBgColor(newNote.bgColor);
-      setViewMode('editor');
+      setNotes((prev) => {
+        const next = [newNote, ...prev];
+        saveLocalNotesV2(next);
+        return next;
+      });
+      setActiveNoteId(newId);
+      setEditorMode(imp.type === 'text' ? 'text' : 'pen');
+      void syncNoteToCloud(newNote).catch(() => {});
+      return;
+    }
+    if (payload.fileName && payload.content !== undefined) {
+      const now = Date.now();
+      const newId = sanitizeDocId(`note_open_${now}`);
+      const newNote: CloudNoteRecord = {
+        id: newId,
+        title: payload.fileName,
+        content: payload.content,
+        category: 'General',
+        folder: 'Inbox',
+        bgColor: 'dark',
+        colorLabel: 'none',
+        paperStyle: 'plain',
+        tags: [],
+        pinned: false,
+        trashed: false,
+        isLocked: false,
+        checklist: [],
+        attachments: [],
+        createdAt: now,
+        updatedAt: now,
+      };
+      setNotes((prev) => {
+        const next = [newNote, ...prev];
+        saveLocalNotesV2(next);
+        return next;
+      });
+      setActiveNoteId(newId);
     }
   }, [payload, isJa]);
 
-  // Open existing note
-  const handleOpenNote = (note: MemoNote) => {
-    setActiveNoteId(note.id);
-    setTitle(note.title);
-    setContent(note.content);
-    setCategory(note.category);
-    setBgColor(note.bgColor);
-    setIsSaved(true);
-    setViewMode('editor');
-  };
-
-  // Create new note with template
-  const handleCreateNew = (templateId = 'blank') => {
-    const tmpl = TEMPLATES.find((t) => t.id === templateId) || TEMPLATES[0];
-    const newNote: MemoNote = {
-      id: 'note-' + Date.now(),
-      title: isJa ? tmpl.defaultTitle : tmpl.defaultTitleEn,
-      content: isJa ? tmpl.content : tmpl.contentEn,
-      category: tmpl.category,
-      bgColor: tmpl.bgColor,
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-    };
-    setNotes((prev) => [newNote, ...prev]);
-    setActiveNoteId(newNote.id);
-    setTitle(newNote.title);
-    setContent(newNote.content);
-    setCategory(newNote.category);
-    setBgColor(newNote.bgColor);
-    setIsSaved(true);
-    setShowTemplateModal(false);
-    setViewMode('editor');
-  };
-
-  // Save active note changes
-  const saveActiveNote = () => {
-    if (!activeNoteId) return;
-    setNotes((prev) =>
-      prev.map((n) =>
-        n.id === activeNoteId
-          ? {
-              ...n,
-              title,
-              content,
-              category,
-              bgColor,
-              updatedAt: Date.now(),
-            }
-          : n
-      )
-    );
-    setIsSaved(true);
-  };
-
-  // Auto-save debounce
+  // Load ink strokes & resolve attachment blob URLs whenever activeNoteId changes
   useEffect(() => {
-    if (viewMode !== 'editor' || !activeNoteId) return;
-    setIsSaved(false);
-    const timer = setTimeout(() => {
-      saveActiveNote();
-    }, 1200);
-    return () => clearTimeout(timer);
-  }, [title, content, category, bgColor, viewMode, activeNoteId]);
+    if (!activeNote) {
+      setStrokes([]);
+      setUndoStack([]);
+      setRedoStack([]);
+      setSelectedStrokeIds(new Set());
+      return;
+    }
+    const effectiveInk = activeNote.isLocked
+      ? unlockedSecrets[activeNote.id]?.inkData
+      : activeNote.inkData;
+    try {
+      setStrokes(effectiveInk ? (JSON.parse(effectiveInk) as InkStroke[]) : []);
+    } catch {
+      setStrokes([]);
+    }
+    setUndoStack([]);
+    setRedoStack([]);
+    setSelectedStrokeIds(new Set());
 
-  // Delete note
-  const handleDeleteNote = (id: string, e?: React.MouseEvent) => {
+    // Resolve attachments from IndexedDB or storageUrl
+    (activeNote.attachments || []).forEach(async (att) => {
+      if (att.storageUrl) {
+        setAttachmentUrls((prev) => ({ ...prev, [att.id]: att.storageUrl! }));
+      }
+      const rec = await loadLocalAssetBlob(att.localAssetId);
+      if (rec) {
+        const url = URL.createObjectURL(rec.blob);
+        setAttachmentUrls((prev) => ({ ...prev, [att.id]: url }));
+        if (att.kind === 'pdf' && !pdfPageImages[att.id]) {
+          const pages = await renderPdfBlobToPageImages(rec.blob, 5);
+          if (pages.length > 0) setPdfPageImages((prev) => ({ ...prev, [att.id]: pages }));
+        }
+      }
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeNoteId, unlockedSecrets]);
+
+  // Repaint Ink Canvas whenever strokes/selection/lasso change
+  useEffect(() => {
+    const canvas = inkCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    renderInkStrokesToCanvas(ctx, strokes, selectedStrokeIds, lassoPoly);
+  }, [strokes, selectedStrokeIds, lassoPoly, activeNoteId]);
+
+  // Persist ink strokes + compact thumbnail to active note
+  const commitStrokes = useCallback(
+    (nextStrokes: InkStroke[], pushUndoPrev?: InkStroke[]) => {
+      if (pushUndoPrev) {
+        setUndoStack((u) => [...u.slice(-24), pushUndoPrev]);
+        setRedoStack([]);
+      }
+      setStrokes(nextStrokes);
+      if (!activeNote) return;
+      const serialized = JSON.stringify(nextStrokes);
+      let thumb: string | undefined;
+      if (inkCanvasRef.current && nextStrokes.length > 0) {
+        try {
+          const off = document.createElement('canvas');
+          off.width = 240;
+          off.height = 135;
+          const octx = off.getContext('2d');
+          if (octx) {
+            octx.fillStyle = '#0f172a';
+            octx.fillRect(0, 0, off.width, off.height);
+            octx.drawImage(inkCanvasRef.current, 0, 0, off.width, off.height);
+            thumb = off.toDataURL('image/jpeg', 0.65);
+          }
+        } catch {
+          thumb = undefined;
+        }
+      }
+      if (activeNote.isLocked) {
+        setUnlockedSecrets((prev) => ({
+          ...prev,
+          [activeNote.id]: {
+            content: prev[activeNote.id]?.content ?? '',
+            inkData: serialized,
+          },
+        }));
+      } else {
+        updateNoteRecord(activeNote.id, { inkData: serialized, sketchThumb: thumb });
+      }
+    },
+    [activeNote, updateNoteRecord]
+  );
+
+  // Create note from template
+  const createFromTemplate = (tpl: (typeof NOTE_TEMPLATES)[number]) => {
+    const now = Date.now();
+    const id = sanitizeDocId(`note_${now}`);
+    const created: CloudNoteRecord = {
+      id,
+      title: isJa ? tpl.defaultTitle : tpl.defaultTitleEn,
+      content: isJa ? tpl.content : tpl.contentEn,
+      category: tpl.category,
+      folder: selectedFolder !== 'All' ? selectedFolder : 'Inbox',
+      bgColor: tpl.bgColor,
+      colorLabel: 'cyan',
+      paperStyle: tpl.paperStyle,
+      tags: [tpl.category],
+      pinned: false,
+      trashed: false,
+      isLocked: false,
+      checklist: [],
+      attachments: [],
+      isStickyActive: false,
+      createdAt: now,
+      updatedAt: now,
+    };
+    setNotes((prev) => {
+      const next = [created, ...prev];
+      saveLocalNotesV2(next);
+      return next;
+    });
+    setActiveNoteId(id);
+    setNavSection('home');
+    setEditorMode(tpl.id === 'brainstorm' ? 'pen' : 'text');
+    void syncNoteToCloud(created).catch(() => {});
+  };
+
+  // Send Note -> Floating Liquid Glass Sticky (One-Click)
+  const sendNoteToSticky = (note: CloudNoteRecord, e?: React.MouseEvent) => {
     e?.stopPropagation();
-    setNotes((prev) => prev.filter((n) => n.id !== id));
-    if (activeNoteId === id) {
-      setViewMode('dashboard');
-      setActiveNoteId(null);
+    if (note.isLocked && !unlockedSecrets[note.id]) {
+      triggerDynamicIsland(isJa ? 'ロックを解除してください' : 'Unlock Note First', note.title, 'Lock');
+      return;
+    }
+    const text = note.isLocked ? unlockedSecrets[note.id]?.content || '' : note.content;
+    const nextActive = !note.isStickyActive;
+    updateNoteRecord(note.id, { isStickyActive: nextActive });
+    if (nextActive) {
+      upsertSharedStickyNote({
+        id: `sticky-note-${note.id}`,
+        noteId: note.id,
+        title: note.title || 'Sticky Note',
+        text: text.slice(0, 800),
+        color: note.colorLabel === 'none' ? 'cyan' : note.colorLabel,
+        x: 96 + (Math.floor(Math.random() * 6) * 24),
+        y: 96 + (Math.floor(Math.random() * 4) * 24),
+        pinnedToGame: true,
+        sketchThumb: note.sketchThumb,
+        checklist: note.checklist,
+        updatedAt: Date.now(),
+      });
+      triggerDynamicIsland(
+        isJa ? 'Liquid Glass 付箋へ転送しました' : 'Popped Out to Sticky Note',
+        note.title,
+        'Pin'
+      );
+    } else {
+      removeSharedStickyNote(`sticky-note-${note.id}`);
     }
   };
 
-  // Toggle pin
-  const handleTogglePin = (id: string, e?: React.MouseEvent) => {
-    e?.stopPropagation();
-    setNotes((prev) =>
-      prev.map((n) => (n.id === id ? { ...n, pinned: !n.pinned } : n))
+  // =========================================================================
+  // Pointer Events Handwriting + Hold Smart Shape Recognition + Lasso Handlers
+  // =========================================================================
+  const getCanvasCoords = (e: React.PointerEvent<HTMLCanvasElement>): InkPoint => {
+    const canvas = inkCanvasRef.current!;
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: ((e.clientX - rect.left) / rect.width) * canvas.width,
+      y: ((e.clientY - rect.top) / rect.height) * canvas.height,
+      p: e.pressure && e.pressure > 0 ? e.pressure : e.pointerType === 'pen' ? 0.65 : 0.5,
+      t: Date.now(),
+    };
+  };
+
+  const handleInkPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (editorMode === 'text') return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const pt = getCanvasCoords(e);
+
+    if (penTool === 'eraser-stroke') {
+      const hit = strokes.find((s) => strokeIntersectsPoint(s, pt.x, pt.y, 16));
+      if (hit) commitStrokes(strokes.filter((s) => s.id !== hit.id), strokes);
+      return;
+    }
+    if (penTool === 'eraser-partial') {
+      let changed = false;
+      const next: InkStroke[] = [];
+      for (const s of strokes) {
+        if (s.shape) {
+          if (strokeIntersectsPoint(s, pt.x, pt.y, 14)) changed = true;
+          else next.push(s);
+          continue;
+        }
+        const kept = s.points.filter((p) => Math.hypot(p.x - pt.x, p.y - pt.y) > 16);
+        if (kept.length !== s.points.length) {
+          changed = true;
+          if (kept.length > 1) next.push({ ...s, points: kept });
+        } else {
+          next.push(s);
+        }
+      }
+      if (changed) commitStrokes(next, strokes);
+      return;
+    }
+    if (penTool === 'lasso') {
+      if (selectedStrokeIds.size > 0 && strokes.some((s) => selectedStrokeIds.has(s.id) && strokeIntersectsPoint(s, pt.x, pt.y, 26))) {
+        lassoDraggingRef.current = { lastX: pt.x, lastY: pt.y };
+        return;
+      }
+      setSelectedStrokeIds(new Set());
+      setLassoPoly([{ x: pt.x, y: pt.y }]);
+      return;
+    }
+
+    const activeTool: InkStroke['tool'] =
+      penTool === 'ballpoint' || penTool === 'fountain' || penTool === 'highlighter' ? penTool : 'fountain';
+
+    const newStroke: InkStroke = {
+      id: `st_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      tool: activeTool,
+      color: penColor,
+      width: penWidth,
+      points: [pt],
+    };
+    activeStrokeRef.current = newStroke;
+  };
+
+  const handleInkPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (editorMode === 'text') return;
+    const pt = getCanvasCoords(e);
+
+    if (penTool === 'eraser-stroke' && e.buttons > 0) {
+      const hit = strokes.find((s) => strokeIntersectsPoint(s, pt.x, pt.y, 16));
+      if (hit) commitStrokes(strokes.filter((s) => s.id !== hit.id), strokes);
+      return;
+    }
+    if (penTool === 'lasso') {
+      if (lassoDraggingRef.current) {
+        const dx = pt.x - lassoDraggingRef.current.lastX;
+        const dy = pt.y - lassoDraggingRef.current.lastY;
+        lassoDraggingRef.current = { lastX: pt.x, lastY: pt.y };
+        setStrokes((prev) => prev.map((s) => (selectedStrokeIds.has(s.id) ? transformStroke(s, dx, dy, 1) : s)));
+        return;
+      }
+      if (lassoPoly.length > 0 && e.buttons > 0) {
+        setLassoPoly((prev) => [...prev, { x: pt.x, y: pt.y }]);
+      }
+      return;
+    }
+
+    const st = activeStrokeRef.current;
+    if (!st) return;
+    st.points.push(pt);
+
+    // Live draw preview
+    const canvas = inkCanvasRef.current;
+    if (canvas) {
+      const ctx = canvas.getContext('2d');
+      if (ctx) renderInkStrokesToCanvas(ctx, [...strokes, st], selectedStrokeIds);
+    }
+
+    // Hold-to-snap Smart Shape timer (420ms stillness while holding pen)
+    if (holdTimerRef.current) window.clearTimeout(holdTimerRef.current);
+    if (smartShapeEnabled || editorMode === 'shape') {
+      holdTimerRef.current = window.setTimeout(() => {
+        if (!activeStrokeRef.current) return;
+        const shape = recognizeSmartShape(activeStrokeRef.current.points);
+        if (shape) {
+          activeStrokeRef.current.rawPointsBackup = [...activeStrokeRef.current.points];
+          activeStrokeRef.current.shape = shape;
+          const c = inkCanvasRef.current;
+          const cx = c?.getContext('2d');
+          if (cx) renderInkStrokesToCanvas(cx, [...strokes, activeStrokeRef.current], selectedStrokeIds);
+          setLastShapeNotice(`Smart Shape: ${shape.kind.toUpperCase()}`);
+          window.setTimeout(() => setLastShapeNotice(null), 2200);
+        }
+      }, 420);
+    }
+  };
+
+  const handleInkPointerUp = () => {
+    if (holdTimerRef.current) {
+      window.clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+    if (penTool === 'lasso') {
+      if (lassoDraggingRef.current) {
+        lassoDraggingRef.current = null;
+        commitStrokes(strokes);
+        return;
+      }
+      if (lassoPoly.length > 2) {
+        const picked = new Set<string>();
+        strokes.forEach((s) => {
+          const hit = s.points.some((p) => pointInPolygon(p, lassoPoly));
+          if (hit) picked.add(s.id);
+        });
+        setSelectedStrokeIds(picked);
+      }
+      setLassoPoly([]);
+      return;
+    }
+
+    const finished = activeStrokeRef.current;
+    activeStrokeRef.current = null;
+    if (!finished || finished.points.length < 2) return;
+
+    // Immediate Smart Shape recognition on stroke finish
+    if (!finished.shape && (smartShapeEnabled || editorMode === 'shape')) {
+      const recognized = recognizeSmartShape(finished.points);
+      if (recognized) {
+        // Push raw freehand state into Undo stack so 1-step Undo restores original freehand stroke!
+        const rawVersion: InkStroke = { ...finished };
+        const snappedVersion: InkStroke = {
+          ...finished,
+          shape: recognized,
+          rawPointsBackup: [...finished.points],
+        };
+        setUndoStack((u) => [...u.slice(-24), strokes, [...strokes, rawVersion]]);
+        setRedoStack([]);
+        commitStrokes([...strokes, snappedVersion]);
+        setLastShapeNotice(`Smart Shape: ${recognized.kind.toUpperCase()}`);
+        window.setTimeout(() => setLastShapeNotice(null), 2200);
+        return;
+      }
+    }
+
+    commitStrokes([...strokes, finished], strokes);
+  };
+
+  const handleUndoInk = () => {
+    if (undoStack.length === 0) return;
+    const prev = undoStack[undoStack.length - 1];
+    setUndoStack((u) => u.slice(0, -1));
+    setRedoStack((r) => [...r, strokes]);
+    commitStrokes(prev);
+  };
+
+  const handleRedoInk = () => {
+    if (redoStack.length === 0) return;
+    const next = redoStack[redoStack.length - 1];
+    setRedoStack((r) => r.slice(0, -1));
+    setUndoStack((u) => [...u, strokes]);
+    commitStrokes(next);
+  };
+
+  // =========================================================================
+  // Media Insert: Image / PDF (PDF.js) / Voice Memo (MediaRecorder)
+  // =========================================================================
+  const handleInsertFile = async (e: React.ChangeEvent<HTMLInputElement>, kind: 'image' | 'pdf') => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !activeNote) return;
+    const attId = sanitizeDocId(`att_${Date.now()}`);
+    const uploaded = await uploadHybridAsset('note_assets', attId, file.name, file);
+    setAttachmentUrls((prev) => ({ ...prev, [attId]: uploaded.objectUrl }));
+
+    if (kind === 'pdf') {
+      const pages = await renderPdfBlobToPageImages(file, 6);
+      if (pages.length > 0) {
+        setPdfPageImages((prev) => ({ ...prev, [attId]: pages }));
+      }
+    }
+    const nextAttachments = [
+      ...(activeNote.attachments || []),
+      {
+        id: attId,
+        kind,
+        name: file.name,
+        localAssetId: uploaded.localAssetId,
+        storageUrl: uploaded.storageUrl,
+        syncStatus: uploaded.syncStatus,
+      },
+    ];
+    updateNoteRecord(activeNote.id, { attachments: nextAttachments });
+    setEditorMode('pen');
+    triggerDynamicIsland(
+      isJa ? `${kind === 'pdf' ? 'PDF' : '画像'}を挿入しました` : `${kind.toUpperCase()} Attached`,
+      uploaded.syncStatus === 'synced' ? 'Firebase Storage' : 'IndexedDB Local',
+      kind === 'pdf' ? 'FileText' : 'Image'
     );
   };
 
-  // Save file to OS File Explorer
-  const handleExportToFileSystem = () => {
-    const path =
-      saveFolder === 'Downloads' ? ['Downloads'] :
-      saveFolder === 'Pictures' ? ['Pictures'] : ['Documents'];
-    saveFile(path, title.endsWith('.txt') || title.endsWith('.md') ? title : title + '.md', content);
-    setShowSaveModal(false);
-    setAiStatusMsg(isJa ? 'OSファイルシステムに保存しました！' : 'Saved to OS File System!');
-    setTimeout(() => setAiStatusMsg(null), 3000);
-  };
-
-  // Execute AI action via /api/ai/chat
-  const handleRunAiAction = async () => {
-    setIsAiLoading(true);
-    setAiStatusMsg(null);
-
-    let systemPrompt = '';
-    let userMsg = '';
-
-    if (aiActionType === 'grammar') {
-      systemPrompt = isJa
-        ? `あなたはプロフェッショナルな校正者・文章編集者です。提供されたテキストの誤字脱字、文法、表記揺れを正確に修正してください。修正後のテキストのみを出力してください。`
-        : `You are a professional proofreader and editor. Fix grammar, spelling, and phrasing in the provided text. Return only the corrected text.`;
-      userMsg = isJa ? `以下のテキストを校正してください:\n\n${content}` : `Proofread this text:\n\n${content}`;
-    } else if (aiActionType === 'generate') {
-      systemPrompt = isJa
-        ? `あなたは優秀なAIライティングアシスタントです。指示に従って高品質で読みやすい文章を日本語で生成してください。`
-        : `You are a helpful AI writing assistant. Generate clear, well-structured text in English based on the prompt.`;
-      userMsg = isJa
-        ? `指示: ${aiPrompt}\n\n現在のドキュメントコンテキスト: ${content.slice(0, 500)}`
-        : `Prompt: ${aiPrompt}\n\nCurrent document context: ${content.slice(0, 500)}`;
-    } else if (aiActionType === 'tone') {
-      const toneMap = isJa
-        ? {
-            business: 'フォーマルで丁寧なビジネス敬語表現',
-            casual: 'フレンドリーで親しみやすいカジュアル表現',
-            professional: '論理的で洗練されたプロフェッショナル表現',
-            bullets: '箇条書きで要点を明快に整理した構成',
-          }
-        : {
-            business: 'formal polite business tone',
-            casual: 'friendly conversational casual tone',
-            professional: 'clear analytical professional tone',
-            bullets: 'concise bullet-point summary',
-          };
-      systemPrompt = isJa
-        ? `以下の文章を「${toneMap[selectedTone]}」へリライトしてください。リライト結果のみを出力してください。`
-        : `Rewrite the following text into a ${toneMap[selectedTone]}. Return only the rewritten text.`;
-      userMsg = content;
-    } else if (aiActionType === 'summarize') {
-      systemPrompt = isJa
-        ? `以下の文章を要約し、要点を分かりやすく整理してください。`
-        : `Summarize the following text concisely into key takeaways.`;
-      userMsg = content;
+  const handleToggleVoiceMemo = async () => {
+    if (!activeNote) return;
+    if (isRecordingAudio && audioRecorderRef.current) {
+      audioRecorderRef.current.stop();
+      setIsRecordingAudio(false);
+      return;
     }
-
     try {
-      const data = await requestAIChat({
-        message: `${systemPrompt}\n\n${userMsg}`,
-      });
-      const reply = data.reply || '';
-      if (reply) {
-        if (aiActionType === 'generate') {
-          setContent((prev) => (prev ? prev + '\n\n' + reply : reply));
-        } else {
-          setContent(reply);
-        }
-        setAiStatusMsg(isJa ? '✨ AI処理が完了し、ドキュメントに反映されました！' : '✨ AI changes applied to document!');
-      } else {
-        throw new Error('Empty response');
-      }
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const rec = new MediaRecorder(stream);
+      audioChunksRef.current = [];
+      const startedAt = Date.now();
+      rec.ondataavailable = (ev) => {
+        if (ev.data.size > 0) audioChunksRef.current.push(ev.data);
+      };
+      rec.onstop = async () => {
+        const blob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
+        const dur = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
+        const attId = sanitizeDocId(`voice_${Date.now()}`);
+        const uploaded = await uploadHybridAsset('note_assets', attId, `VoiceMemo_${dur}s.webm`, blob);
+        setAttachmentUrls((prev) => ({ ...prev, [attId]: uploaded.objectUrl }));
+        const nextAttachments = [
+          ...(activeNote.attachments || []),
+          {
+            id: attId,
+            kind: 'audio' as const,
+            name: `Voice Memo (${dur}s)`,
+            localAssetId: uploaded.localAssetId,
+            storageUrl: uploaded.storageUrl,
+            syncStatus: uploaded.syncStatus,
+            durationSec: dur,
+          },
+        ];
+        updateNoteRecord(activeNote.id, { attachments: nextAttachments });
+        stream.getTracks().forEach((t) => t.stop());
+      };
+      rec.start();
+      audioRecorderRef.current = rec;
+      setIsRecordingAudio(true);
     } catch {
-      // Fallback to local grammar engine
-      if (aiActionType === 'grammar') {
-        const { corrected, changes } = fallbackCorrectGrammar(content, isJa);
-        setContent(corrected);
-        setAiStatusMsg(
-          isJa ? `✨ オフラインAI校正完了: ${changes.join(' / ')}` : `✨ Offline check complete: ${changes.join(' / ')}`
-        );
-      } else {
-        setAiStatusMsg(
-          isJa ? '⚠️ AIサーバー接続エラー。ネットワークをご確認ください。' : '⚠️ AI server connection error. Check network settings.'
-        );
-      }
-    } finally {
-      setIsAiLoading(false);
-      setShowAiModal(false);
-      setTimeout(() => setAiStatusMsg(null), 4000);
+      triggerDynamicIsland(isJa ? 'マイク権限が必要です' : 'Microphone Access Denied', 'Voice Memo', 'MicOff');
     }
   };
 
-  // Insert Chart code into note
-  const handleInsertChart = () => {
-    const chartTag = `\n\n[CHART:${chartType}|${chartTitle}|${chartDataStr}]\n\n`;
-    setContent((prev) => prev + chartTag);
-    setShowChartModal(false);
-  };
-
-  // Insert Image into note
-  const handleInsertImage = () => {
-    if (!imageUrl) return;
-    const imgTag = `\n\n![${isJa ? '画像' : 'Image'}](${imageUrl})\n\n`;
-    setContent((prev) => prev + imgTag);
-    setImageUrl('');
-    setShowImageModal(false);
-  };
-
-  // File Upload handler for images
-  const handleImageFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = (evt) => {
-      const dataUrl = evt.target?.result as string;
-      if (dataUrl) {
-        const imgTag = `\n\n![${isJa ? 'アップロード画像' : 'Uploaded Image'}](${dataUrl})\n\n`;
-        setContent((prev) => prev + imgTag);
-        setShowImageModal(false);
+  // =========================================================================
+  // Password / PIN Lock Handlers (Web Crypto AES-GCM)
+  // =========================================================================
+  const handleLockConfirm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeNote || !lockPasswordInput.trim()) return;
+    setLockError('');
+    if (lockModalMode === 'set') {
+      const secretJson = JSON.stringify({
+        content: activeNote.content,
+        inkData: JSON.stringify(strokes),
+      });
+      const { encryptedPayload, lockSalt } = await encryptNoteSecret(secretJson, lockPasswordInput);
+      updateNoteRecord(activeNote.id, {
+        isLocked: true,
+        content: '',
+        inkData: '',
+        encryptedPayload,
+        lockSalt,
+        isStickyActive: false,
+      });
+      removeSharedStickyNote(`sticky-note-${activeNote.id}`);
+      setLockModalMode(null);
+      setLockPasswordInput('');
+      triggerDynamicIsland(isJa ? 'ノートを暗号化ロックしました' : 'Note Encrypted & Locked', activeNote.title, 'Lock');
+    } else if (lockModalMode === 'unlock') {
+      try {
+        if (!activeNote.encryptedPayload || !activeNote.lockSalt) {
+          throw new Error('Missing cipher');
+        }
+        const plain = await decryptNoteSecret(activeNote.encryptedPayload, activeNote.lockSalt, lockPasswordInput);
+        const parsed = JSON.parse(plain) as { content: string; inkData?: string };
+        setUnlockedSecrets((prev) => ({ ...prev, [activeNote.id]: parsed }));
+        setLockModalMode(null);
+        setLockPasswordInput('');
+      } catch {
+        setLockError(isJa ? 'パスワードが正しくありません' : 'Incorrect password or PIN');
       }
-    };
-    reader.readAsDataURL(file);
+    }
   };
 
-  // Filtered notes for Dashboard
+  // Filtered list for Dashboard / Open
   const filteredNotes = useMemo(() => {
-    return notes.filter((n) => {
-      const matchesCat = selectedCatFilter === 'all' || n.category === selectedCatFilter;
-      const matchesQuery =
-        !searchQuery ||
-        n.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        n.content.toLowerCase().includes(searchQuery.toLowerCase());
-      return matchesCat && matchesQuery;
-    });
-  }, [notes, selectedCatFilter, searchQuery]);
+    const q = searchQuery.trim().toLowerCase();
+    return notes
+      .filter((n) => {
+        if (listFilterTab === 'trash') return Boolean(n.trashed);
+        if (n.trashed) return false;
+        if (listFilterTab === 'pinned' && !n.pinned) return false;
+        if (listFilterTab === 'locked' && !n.isLocked) return false;
+        if (selectedCategory !== 'All' && n.category !== selectedCategory) return false;
+        if (selectedFolder !== 'All' && n.folder !== selectedFolder) return false;
+        if (selectedColorFilter !== 'all' && n.colorLabel !== selectedColorFilter) return false;
+        if (!q) return true;
+        return `${n.title} ${n.content} ${n.category} ${n.folder} ${n.tags.join(' ')}`.toLowerCase().includes(q);
+      })
+      .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt);
+  }, [notes, listFilterTab, selectedCategory, selectedFolder, selectedColorFilter, searchQuery]);
 
-  // Current theme config
-  const currentTheme = BG_THEMES[bgColor] || BG_THEMES.dark;
+  // Time-of-day Greeting
+  const greetingText = useMemo(() => {
+    const h = new Date().getHours();
+    if (isJa) {
+      if (h < 11) return 'おはようございます';
+      if (h < 18) return 'こんにちは';
+      return 'こんばんは';
+    }
+    if (h < 12) return 'Good morning';
+    if (h < 18) return 'Good afternoon';
+    return 'Good evening';
+  }, [isJa]);
 
-  useWindowMorphDock({
-    subtitle: viewMode === 'editor' ? title || (isJa ? '無題のメモ' : 'Untitled') : isJa ? 'メモ帳' : 'Notepad',
-    pillQuickActions:
-      viewMode === 'editor'
-        ? [
-            { id: 'np-q-ai', label: isJa ? 'AIアシスタント' : 'AI Assistant', icon: 'Sparkles', onClick: () => setShowAiModal(true) },
-            { id: 'np-q-save', label: isJa ? 'エクスポート' : 'Export', icon: 'Save', onClick: () => setShowSaveModal(true) },
-          ]
-        : [
-            { id: 'np-q-new', label: isJa ? '新規メモ' : 'New Note', icon: 'Plus', onClick: () => handleCreateNew('blank') },
-          ],
-    items:
-      viewMode === 'editor'
-        ? [
-            { id: 'np-ai', label: isJa ? 'AIアシスタント' : 'AI Assistant', icon: 'Sparkles', onClick: () => setShowAiModal(true) },
-            { id: 'np-chart', label: isJa ? 'SVGグラフ挿入' : 'Insert Chart', icon: 'Activity', onClick: () => setShowChartModal(true) },
-            { id: 'np-img', label: isJa ? '画像挿入' : 'Insert Image', icon: 'ImageIcon', onClick: () => setShowImageModal(true) },
-            { id: 'np-export', label: isJa ? 'エクスポート' : 'Export', icon: 'Save', onClick: () => setShowSaveModal(true) },
-            { id: 'np-dash', label: isJa ? '一覧へ戻る' : 'All Notes', icon: 'Grid3x3', onClick: () => setViewMode('dashboard') },
-          ]
-        : [
-            { id: 'np-new', label: isJa ? '新規メモ' : 'New Note', icon: 'Plus', onClick: () => handleCreateNew('blank') },
-            { id: 'np-tpl', label: isJa ? 'テンプレート' : 'Templates', icon: 'Grid3x3', onClick: () => setShowTemplateModal(true) },
-            { id: 'np-wc', label: isJa ? '文字数・差分解析' : 'Word Count', icon: 'Layers', active: viewMode === 'wordcount', onClick: () => setViewMode('wordcount') },
-          ],
-  });
+  // Active note content (decrypted if unlocked)
+  const isCurrentNoteBlockedByLock = Boolean(activeNote?.isLocked && !unlockedSecrets[activeNote.id]);
+  const currentNoteContent = activeNote
+    ? activeNote.isLocked
+      ? unlockedSecrets[activeNote.id]?.content ?? ''
+      : activeNote.content
+    : '';
+
+  const paperVisual = activeNote ? PAPER_BG_STYLES[activeNote.bgColor || 'dark'] : PAPER_BG_STYLES.dark;
 
   return (
-    <div
-      className={`relative flex h-full w-full min-w-0 min-h-0 flex-col font-sans overflow-hidden ${
-        isLight ? 'bg-slate-100 text-slate-900' : 'bg-[#0b101d] text-white'
-      }`}
-    >
-        {/* Dynamic Status / Notification Banner */}
-        <AnimatePresence>
-          {aiStatusMsg && (
-            <motion.div
-              initial={{ opacity: 0, y: -20 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -20 }}
-              className="mx-3 mt-2.5 px-4 py-2 rounded-[18px] bg-gradient-to-r from-violet-600/90 to-brand-600/90 text-white text-xs font-medium flex items-center justify-between border border-white/15 z-30 shadow-lg"
-            >
-              <div className="flex items-center gap-2">
-                <Icon name="Sparkles" size={14} className="text-yellow-300 animate-pulse" />
-                <span>{aiStatusMsg}</span>
+    <div className="flex h-full w-full overflow-hidden bg-[#070b16] text-white select-none">
+      {/* =====================================================================
+          VIEW 1: DASHBOARD (Initial View) & WORD COUNT / DIFF
+         ===================================================================== */}
+      {!activeNote && (
+        <div className="flex flex-1 min-h-0 overflow-hidden">
+          {/* Left Fixed Vertical Navigation Bar */}
+          <aside
+            className="w-52 shrink-0 flex flex-col justify-between p-4"
+            style={{
+              background: 'linear-gradient(180deg, rgba(14,19,34,0.88), rgba(8,11,22,0.92))',
+              backdropFilter: 'blur(26px) saturate(180%)',
+              boxShadow: 'inset -1px 0 0 rgba(255,255,255,0.07)',
+            }}
+          >
+            <div className="space-y-6">
+              <div className="flex items-center gap-2.5 px-1">
+                <div
+                  className="w-8 h-8 rounded-xl flex items-center justify-center text-black font-bold"
+                  style={{ background: 'var(--os-accent)' }}
+                >
+                  <Icon name="FileText" size={17} />
+                </div>
+                <div>
+                  <div className="text-base font-bold tracking-tight leading-none">Note</div>
+                  <div className="text-[10px] text-white/45 mt-0.5">GlassiumOS 6</div>
+                </div>
               </div>
-              <button onClick={() => setAiStatusMsg(null)} className="hover:opacity-75 cursor-pointer">
-                <Icon name="X" size={14} />
-              </button>
-            </motion.div>
-          )}
-        </AnimatePresence>
 
-        {/* Detached Floating Liquid Glass Top Navigation Bar */}
-        <div className="mx-3 mt-2.5 mb-1.5 os-floating-glass-bar rounded-[22px] flex items-center justify-between px-4 py-1.5 text-xs shrink-0 z-20">
-          <div className="flex items-center gap-1.5">
-            <button
-              onClick={() => setViewMode('dashboard')}
-              className={`px-3 py-1.5 rounded-xl font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
-                viewMode === 'dashboard'
-                  ? isLight
-                    ? 'bg-white/90 text-sky-800 shadow-sm border border-slate-900/10'
-                    : 'bg-white/15 text-cyan-200 border border-white/15'
-                  : 'opacity-70 hover:opacity-100'
-              }`}
-            >
-              <Icon name="FileText" size={14} /> {isJa ? 'メモ一覧' : 'Notes'}
-            </button>
-            {activeNoteId && (
-              <button
-                onClick={() => setViewMode('editor')}
-                className={`px-3 py-1.5 rounded-xl font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
-                  viewMode === 'editor'
-                    ? isLight
-                      ? 'bg-white/90 text-sky-800 shadow-sm border border-slate-900/10'
-                      : 'bg-white/15 text-cyan-200 border border-white/15'
-                    : 'opacity-70 hover:opacity-100'
-                }`}
-              >
-                <Icon name="PenTool" size={14} /> {isJa ? `編集 (${title || '無題'})` : `Edit (${title || 'Untitled'})`}
-              </button>
-            )}
-            <button
-              onClick={() => setViewMode('wordcount')}
-              className={`px-3 py-1.5 rounded-xl font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
-                viewMode === 'wordcount'
-                  ? isLight
-                    ? 'bg-white/90 text-sky-800 shadow-sm border border-slate-900/10'
-                    : 'bg-white/15 text-cyan-200 border border-white/15'
-                  : 'opacity-70 hover:opacity-100'
-              }`}
-            >
-              <Icon name="Layers" size={14} /> {isJa ? '文字数・差分解析' : 'Word Count & Diff'}
-            </button>
-          </div>
+              <nav className="space-y-1">
+                {[
+                  { id: 'home' as const, label: isJa ? 'ホーム' : 'Home', icon: 'Home' },
+                  { id: 'new' as const, label: isJa ? '新規' : 'New', icon: 'Plus' },
+                  { id: 'open' as const, label: isJa ? '開く' : 'Open', icon: 'FolderOpen' },
+                  { id: 'diff' as const, label: 'Word Count & Diff', icon: 'GitCompare' },
+                ].map((item) => {
+                  const active = navSection === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setNavSection(item.id)}
+                      className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-medium transition cursor-pointer whitespace-nowrap"
+                      style={
+                        active
+                          ? {
+                              background: `rgba(${resolvedAccentRgb}, 0.2)`,
+                              color: '#ffffff',
+                              boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.2)',
+                            }
+                          : { color: 'rgba(255,255,255,0.65)' }
+                      }
+                    >
+                      <Icon name={item.icon} size={15} style={{ color: active ? resolvedAccentHex : undefined }} />
+                      <span>{item.label}</span>
+                    </button>
+                  );
+                })}
+              </nav>
 
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => setShowTemplateModal(true)}
-              className="px-2.5 py-1.5 rounded-xl os-glass-btn flex items-center gap-1.5 cursor-pointer"
-            >
-              <Icon name="Grid3x3" size={13} />
-              <span className="hidden sm:inline">{isJa ? 'テンプレート' : 'Templates'}</span>
-            </button>
-            <button
-              onClick={() => handleCreateNew('blank')}
-              className="px-3 py-1.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold transition flex items-center gap-1 cursor-pointer"
-            >
-              <Icon name="Plus" size={14} />
-              <span>{isJa ? '新規メモ' : 'New Note'}</span>
-            </button>
-          </div>
-        </div>
-
-      {/* ========================================================================= */}
-      {/* 1. DASHBOARD VIEW (Borderless Hairline Layout)                            */}
-      {/* ========================================================================= */}
-      {viewMode === 'dashboard' && (
-        <div className="flex-1 flex flex-col min-h-0 overflow-y-auto custom-scrollbar px-6 py-5 space-y-6">
-          {/* Quick Start Templates Section (Hairline Divided) */}
-          <div className="border-b border-white/10 pb-5">
-            <h2 className="text-xs font-medium text-white/50 mb-3">
-              {isJa ? 'テンプレートから作成' : 'Start from Template'}
-            </h2>
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 divide-x divide-white/10 border-t border-b border-white/10">
-              {TEMPLATES.map((tmpl) => (
+              {/* Quick Filter Shortcuts: Locked & Trash */}
+              <div className="pt-3 border-t border-white/[0.07] space-y-1">
                 <button
-                  key={tmpl.id}
-                  onClick={() => handleCreateNew(tmpl.id)}
-                  className="flex flex-col items-start p-3.5 hover:bg-white/[0.04] text-left transition group"
+                  type="button"
+                  onClick={() => {
+                    setNavSection('open');
+                    setListFilterTab('locked');
+                  }}
+                  className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs text-white/60 hover:text-white hover:bg-white/[0.06] cursor-pointer"
                 >
-                  <Icon name={tmpl.icon} size={16} className="text-cyan-400 mb-2" />
-                  <span className="text-xs font-semibold text-white group-hover:text-cyan-300 transition line-clamp-1">
-                    {isJa ? tmpl.name : tmpl.nameEn}
+                  <span className="flex items-center gap-2">
+                    <Icon name="Lock" size={14} />
+                    <span>{isJa ? 'ロック済み' : 'Locked'}</span>
                   </span>
-                  <span className="text-[10px] text-white/45 line-clamp-2 mt-1">
-                    {isJa ? tmpl.desc : tmpl.descEn}
+                  <span className="font-mono tabular-nums text-[10px] text-white/40">
+                    {notes.filter((n) => n.isLocked && !n.trashed).length}
                   </span>
                 </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Filter Bar & Search (Hairline) */}
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-2">
-            <div className="flex items-center gap-4 overflow-x-auto no-scrollbar">
-              {[
-                { id: 'all', label: isJa ? 'すべて' : 'All' },
-                { id: 'General', label: isJa ? '全般' : 'General' },
-                { id: 'Meeting', label: isJa ? '議事録' : 'Meeting' },
-                { id: 'Journal', label: isJa ? '日報' : 'Journal' },
-                { id: 'Brainstorm', label: isJa ? 'アイデア' : 'Ideas' },
-                { id: 'Project', label: isJa ? '計画' : 'Project' },
-                { id: 'TechSpec', label: isJa ? '仕様書' : 'Tech Spec' },
-              ].map((tab) => (
                 <button
-                  key={tab.id}
-                  onClick={() => setSelectedCatFilter(tab.id)}
-                  className={`py-1.5 border-b-2 text-xs font-medium whitespace-nowrap transition-colors ${
-                    selectedCatFilter === tab.id
-                      ? 'border-cyan-400 text-cyan-300 font-semibold'
-                      : 'border-transparent text-white/55 hover:text-white'
-                  }`}
+                  type="button"
+                  onClick={() => {
+                    setNavSection('open');
+                    setListFilterTab('trash');
+                  }}
+                  className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs text-white/60 hover:text-white hover:bg-white/[0.06] cursor-pointer"
                 >
-                  {tab.label}
+                  <span className="flex items-center gap-2">
+                    <Icon name="Trash2" size={14} />
+                    <span>{isJa ? 'ゴミ箱' : 'Trash'}</span>
+                  </span>
+                  <span className="font-mono tabular-nums text-[10px] text-white/40">
+                    {notes.filter((n) => n.trashed).length}
+                  </span>
                 </button>
-              ))}
+              </div>
             </div>
 
-            <div className="flex items-center gap-2 border-b border-white/20 pb-1 w-56">
-              <Icon name="Search" size={13} className="text-white/40" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={isJa ? 'メモを検索...' : 'Search notes...'}
-                className="w-full bg-transparent text-xs text-white placeholder-white/40 outline-none"
-              />
-              {searchQuery && (
-                <button
-                  onClick={() => setSearchQuery('')}
-                  className="text-white/40 hover:text-white"
-                >
-                  <Icon name="X" size={12} />
-                </button>
-              )}
+            {/* Bottom Account Sync Status */}
+            <div
+              className="rounded-2xl p-3 space-y-1"
+              style={{
+                background: 'rgba(255,255,255,0.04)',
+                boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.1)',
+              }}
+            >
+              <div className="flex items-center gap-2 text-xs font-medium">
+                <Icon name="Cloud" size={14} style={{ color: authUid ? '#34d399' : 'rgba(255,255,255,0.45)' }} />
+                <span className="truncate">{authUid ? user?.name || 'Synced' : isJa ? 'ローカル同期' : 'Local Mode'}</span>
+              </div>
+              <div className="text-[10px] text-white/45 truncate">
+                {authUid ? 'Firestore + IndexedDB' : isJa ? 'IndexedDB 自動保存' : 'IndexedDB Auto-Save'}
+              </div>
             </div>
-          </div>
+          </aside>
 
-          {/* Memo Notes Hairline List */}
-          <div className="flex-1">
-            {filteredNotes.length === 0 ? (
-              <div className="py-12 text-center border-b border-white/10">
-                <p className="text-sm font-medium text-white/60">
-                  {isJa ? 'メモが見つかりません' : 'No notes found'}
-                </p>
-                <p className="text-xs text-white/40 mt-1">
-                  {isJa
-                    ? '右上の「新規メモ作成」からドキュメントを作成できます。'
-                    : 'Click "New Note" above to create a document.'}
-                </p>
+          {/* Right Main Dashboard Content */}
+          <main className="flex-1 min-w-0 overflow-y-auto p-6 sm:p-8">
+            {navSection === 'diff' ? (
+              <div className="h-full min-h-[540px]">
+                <WordCountDiffView />
               </div>
             ) : (
-              <div className="divide-y divide-white/10 border-b border-white/10">
-                {filteredNotes.map((note) => (
-                  <div
-                    key={note.id}
-                    onClick={() => handleOpenNote(note)}
-                    className="flex items-center justify-between py-4 px-2 hover:bg-white/[0.04] cursor-pointer transition group"
-                  >
-                    <div className="min-w-0 flex-1 pr-6">
-                      <div className="flex items-center gap-3 mb-1">
-                        <span className="text-sm font-semibold text-white group-hover:text-cyan-300 transition truncate">
-                          {note.title}
-                        </span>
-                        <span className="text-[11px] font-mono text-white/45 shrink-0">
-                          {note.category}
-                        </span>
-                        {note.pinned && (
-                          <span className="text-[10px] text-amber-400 font-medium shrink-0">
-                            {isJa ? '固定済み' : 'Pinned'}
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-xs text-white/55 truncate font-mono">
-                        {note.content.replace(/#+|\*+|`+|\[CHART:[^\]]+\]/g, '').trim() ||
-                          (isJa ? '（内容なし）' : '(Empty)')}
-                      </p>
-                    </div>
-
-                    <div className="flex items-center gap-4 shrink-0 text-xs text-white/45">
-                      <span className="font-mono">
-                        {new Date(note.updatedAt).toLocaleDateString(isJa ? 'ja-JP' : 'en-US')}
-                      </span>
-                      <button
-                        onClick={(e) => handleTogglePin(note.id, e)}
-                        className={`p-1 hover:text-white ${note.pinned ? 'text-amber-400' : 'text-white/35'}`}
-                        title={note.pinned ? (isJa ? 'ピン留め解除' : 'Unpin') : isJa ? 'ピン留め' : 'Pin'}
-                      >
-                        <Icon name="Pin" size={13} />
-                      </button>
-                      <button
-                        onClick={(e) => handleDeleteNote(note.id, e)}
-                        className="p-1 text-white/35 hover:text-rose-400"
-                        title={isJa ? '削除' : 'Delete'}
-                      >
-                        <Icon name="Trash2" size={13} />
-                      </button>
-                    </div>
+              <div className="max-w-5xl mx-auto space-y-7 pb-12">
+                {/* Top Greeting & Real-Time Search Bar */}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div>
+                    <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">
+                      {greetingText}{user?.name ? (isJa ? `、${user.name}さん` : `, ${user.name}`) : ''}
+                    </h1>
+                    <p className="text-xs text-white/50 mt-1">
+                      {isJa ? 'テキスト・手書き・PDF注釈・付箋をシームレスに統合' : 'Text, pressure ink, smart shapes, PDF annotation & live stickies'}
+                    </p>
                   </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* ========================================================================= */}
-      {/* 1B. WORD COUNT & TEXT DIFF ANALYZER VIEW                                  */}
-      {/* ========================================================================= */}
-      {viewMode === 'wordcount' && (
-        <div className="flex-1 min-h-0 overflow-hidden">
-          <WordCountDiffView />
-        </div>
-      )}
-
-      {/* ========================================================================= */}
-      {/* 2. EDITOR VIEW                                                            */}
-      {/* ========================================================================= */}
-      {viewMode === 'editor' && (
-        <div className="flex-1 flex flex-col min-h-0">
-          {/* Floating Liquid Glass Editor Toolbar */}
-          <div className="mx-3 mb-1.5 os-floating-glass-bar rounded-[20px] flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 shrink-0 z-10">
-            {/* Left: Back & Title Edit */}
-            <div className="flex items-center gap-2 min-w-0 flex-1">
-              <button
-                onClick={() => {
-                  saveActiveNote();
-                  setViewMode('dashboard');
-                }}
-                className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-medium text-white transition shrink-0"
-              >
-                <Icon name="ChevronLeft" size={14} />
-                {isJa ? '一覧へ' : 'Back'}
-              </button>
-
-              <div className="h-4 w-[1px] bg-white/10 shrink-0" />
-
-              <input
-                type="text"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder={isJa ? 'ドキュメントタイトル...' : 'Document title...'}
-                className="bg-transparent border-b border-transparent hover:border-white/20 focus:border-brand-400 px-1 py-0.5 text-xs font-bold text-white outline-none min-w-[140px] max-w-[280px] truncate"
-              />
-
-              <span className="text-[10px] text-white/40 shrink-0">
-                {isSaved ? (
-                  <span className="text-emerald-400 flex items-center gap-1">
-                    <Icon name="Check" size={10} /> {isJa ? '保存済み' : 'Saved'}
-                  </span>
-                ) : (
-                  <span className="text-amber-400">{isJa ? '自動保存中...' : 'Saving...'}</span>
-                )}
-              </span>
-            </div>
-
-            {/* Right: Actions, AI, Paper Color, Chart, Save */}
-            <div className="flex items-center gap-1.5 flex-wrap">
-              {/* Paper Background Color Selector */}
-              <div className="flex items-center gap-1 bg-white/5 p-1 rounded-xl border border-white/10">
-                <span className="text-[10px] text-white/50 px-1">{isJa ? '背景:' : 'Paper:'}</span>
-                {(Object.keys(BG_THEMES) as Array<MemoNote['bgColor']>).map((key) => (
-                  <button
-                    key={key}
-                    onClick={() => setBgColor(key)}
-                    className={`w-4 h-4 rounded-full border transition ${
-                      bgColor === key ? 'scale-125 border-white ring-2 ring-brand-400/50' : 'border-white/30 hover:scale-110'
-                    }`}
-                    style={{
-                      backgroundColor:
-                        key === 'dark' ? '#09090b' :
-                        key === 'white' ? '#f4f4f5' :
-                        key === 'amber' ? '#fef3c7' :
-                        key === 'slate' ? '#0f172a' :
-                        key === 'mint' ? '#064e3b' : '#4c1d95',
-                    }}
-                    title={isJa ? BG_THEMES[key].labelJa : BG_THEMES[key].label}
-                  />
-                ))}
-              </div>
-
-              {/* AI Assistant Button */}
-              <button
-                onClick={() => setShowAiModal(true)}
-                className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-gradient-to-r from-violet-600 to-brand-500 hover:from-violet-500 hover:to-brand-400 text-xs font-semibold text-white shadow-md transition active:scale-95"
-              >
-                <Icon name="Sparkles" size={12} className="text-yellow-300" />
-                {isJa ? 'AIアシスタント' : 'AI Assistant'}
-              </button>
-
-              {/* Insert SVG Chart */}
-              <button
-                onClick={() => setShowChartModal(true)}
-                className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 text-xs text-white transition"
-                title={isJa ? 'SVGグラフを挿入' : 'Insert SVG Chart'}
-              >
-                <Icon name="Activity" size={12} className="text-cyan-300" />
-                {isJa ? 'グラフ' : 'Chart'}
-              </button>
-
-              {/* Insert Image */}
-              <button
-                onClick={() => setShowImageModal(true)}
-                className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 text-xs text-white transition"
-                title={isJa ? '画像を挿入' : 'Insert Image'}
-              >
-                <Icon name="ImageIcon" size={12} className="text-emerald-300" />
-                {isJa ? '画像' : 'Image'}
-              </button>
-
-              {/* Export to OS */}
-              <button
-                onClick={() => setShowSaveModal(true)}
-                className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-brand-500 hover:bg-brand-400 text-xs font-semibold text-white transition active:scale-95"
-              >
-                <Icon name="Save" size={12} />
-                {isJa ? 'エクスポート' : 'Export'}
-              </button>
-            </div>
-          </div>
-
-          {/* Floating Liquid Glass AI Quick Toolbar */}
-          <div className="mx-3 mb-1.5 os-floating-glass-bar rounded-[18px] flex items-center gap-2 px-3.5 py-1.5 text-xs overflow-x-auto no-scrollbar shrink-0 z-10">
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-violet-300 flex items-center gap-1 shrink-0">
-              <Icon name="Sparkles" size={10} /> {isJa ? 'クイックAI:' : 'Quick AI:'}
-            </span>
-
-            <button
-              onClick={() => {
-                setAiActionType('grammar');
-                handleRunAiAction();
-              }}
-              disabled={isAiLoading}
-              className="px-2.5 py-1 rounded-lg bg-violet-500/20 hover:bg-violet-500/30 text-violet-200 border border-violet-400/30 text-[11px] font-medium transition shrink-0 flex items-center gap-1"
-            >
-              {isJa ? '🪄 文法校正' : '🪄 Fix Grammar'}
-            </button>
-
-            <button
-              onClick={() => {
-                setAiActionType('tone');
-                setSelectedTone('business');
-                handleRunAiAction();
-              }}
-              disabled={isAiLoading}
-              className="px-2.5 py-1 rounded-lg bg-violet-500/20 hover:bg-violet-500/30 text-violet-200 border border-violet-400/30 text-[11px] font-medium transition shrink-0"
-            >
-              {isJa ? '💼 ビジネス調に変換' : '💼 Business Tone'}
-            </button>
-
-            <button
-              onClick={() => {
-                setAiActionType('tone');
-                setSelectedTone('bullets');
-                handleRunAiAction();
-              }}
-              disabled={isAiLoading}
-              className="px-2.5 py-1 rounded-lg bg-violet-500/20 hover:bg-violet-500/30 text-violet-200 border border-violet-400/30 text-[11px] font-medium transition shrink-0"
-            >
-              {isJa ? '📋 箇条書きに要約' : '📋 Bullet Summary'}
-            </button>
-
-            <button
-              onClick={() => {
-                setAiActionType('generate');
-                setShowAiModal(true);
-              }}
-              disabled={isAiLoading}
-              className="px-2.5 py-1 rounded-lg bg-violet-500/20 hover:bg-violet-500/30 text-violet-200 border border-violet-400/30 text-[11px] font-medium transition shrink-0"
-            >
-              {isJa ? '✍️ 続きをAI生成' : '✍️ AI Continue'}
-            </button>
-          </div>
-
-          {/* Main Editor Body Container */}
-          <div className={`flex-1 flex flex-col md:flex-row min-h-0 ${currentTheme.bgClass} transition-colors duration-300 overflow-hidden`}>
-            {/* Left: Raw Text Area */}
-            <div className="flex-1 flex flex-col min-h-0 border-r border-current/10">
-              <textarea
-                value={content}
-                onChange={(e) => setContent(e.target.value)}
-                placeholder={
-                  isJa
-                    ? 'ここにテキストを自由に入力してください... (AIアシスタントやグラフ挿入も利用可能です)'
-                    : 'Start writing freely... (Use AI Assistant or insert SVG charts anytime)'
-                }
-                className={`flex-1 w-full resize-none p-6 text-sm outline-none leading-relaxed bg-transparent ${currentTheme.textClass}`}
-                spellCheck={false}
-              />
-            </div>
-
-            {/* Right / Inline SVG Chart & Image Dynamic Preview Panel */}
-            <div className="w-full md:w-80 border-t md:border-t-0 border-current/10 bg-black/20 flex flex-col min-h-0 overflow-y-auto custom-scrollbar p-4 space-y-4">
-              <div className="flex items-center justify-between pb-2 border-b border-current/10 text-xs font-bold opacity-80">
-                <span className="flex items-center gap-1.5">
-                  <Icon name="Eye" size={14} /> {isJa ? 'リアルタイム・プレビュー' : 'Live Preview'}
-                </span>
-                <span className="text-[10px] font-mono opacity-60">
-                  {isJa ? 'SVGグラフ＆画像' : 'SVG Charts & Assets'}
-                </span>
-              </div>
-
-              {/* Render dynamic charts found in content */}
-              <RenderEmbeddedCharts content={content} isJa={isJa} />
-
-              {/* Render dynamic images found in content */}
-              <RenderEmbeddedImages content={content} isJa={isJa} />
-            </div>
-          </div>
-
-          {/* Status Bar */}
-          <div className="flex items-center justify-between px-4 py-1.5 border-t border-white/10 bg-black/60 text-[11px] text-white/50">
-            <div className="flex items-center gap-3">
-              <span>{isJa ? `文字数: ${content.length}` : `Chars: ${content.length}`}</span>
-              <span>{isJa ? `行数: ${content.split('\n').length}` : `Lines: ${content.split('\n').length}`}</span>
-              <span>
-                {isJa
-                  ? `読了目安: ${Math.max(1, Math.ceil(content.length / 400))} 分`
-                  : `Read time: ${Math.max(1, Math.ceil(content.length / 400))} min`}
-              </span>
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="font-mono">
-                {isJa ? `テーマ: ${currentTheme.labelJa}` : `Theme: ${currentTheme.label}`}
-              </span>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ========================================================================= */}
-      {/* 3. TEMPLATE SELECTION MODAL                                               */}
-      {/* ========================================================================= */}
-      {showTemplateModal && (
-        <div
-          className="fixed inset-0 bg-black/60 backdrop-blur-md flex items-center justify-center z-50 p-4"
-          onClick={() => setShowTemplateModal(false)}
-        >
-          <motion.div
-            initial={{ scale: 0.95, opacity: 0 }}
-            animate={{ scale: 1, opacity: 1 }}
-            className="glass-panel rounded-3xl p-6 w-full max-w-2xl border border-white/20 shadow-2xl space-y-5"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between border-b border-white/10 pb-3">
-              <h3 className="text-base font-bold text-white flex items-center gap-2">
-                <Icon name="Sparkles" size={18} className="text-yellow-400" />
-                {isJa ? 'テンプレートを選択' : 'Choose Template'}
-              </h3>
-              <button
-                onClick={() => setShowTemplateModal(false)}
-                className="p-1 rounded-lg hover:bg-white/10 text-white/60 hover:text-white"
-              >
-                <Icon name="X" size={16} />
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-[60vh] overflow-y-auto custom-scrollbar pr-1">
-              {TEMPLATES.map((tmpl) => (
-                <button
-                  key={tmpl.id}
-                  onClick={() => handleCreateNew(tmpl.id)}
-                  className="flex flex-col items-start p-4 rounded-2xl bg-white/5 hover:bg-white/10 border border-white/10 hover:border-brand-400/50 text-left transition group"
-                >
-                  <div className="flex items-center gap-2.5 mb-2">
-                    <div className="p-2 rounded-xl bg-brand-500/20 text-brand-300 border border-brand-500/30">
-                      <Icon name={tmpl.icon} size={18} />
+                  <div className="flex items-center gap-2">
+                    <div className="relative w-full sm:w-72">
+                      <Icon
+                        name="Search"
+                        size={15}
+                        className="absolute left-3.5 top-1/2 -translate-y-1/2 text-white/45 pointer-events-none"
+                      />
+                      <input
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        placeholder={isJa ? 'ノート・タグを検索...' : 'Search notes & tags...'}
+                        className="w-full pl-9 pr-3 py-2 rounded-xl bg-white/[0.07] text-xs text-white placeholder-white/40 outline-none focus:bg-white/[0.11] transition"
+                        style={{ boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.12)' }}
+                      />
                     </div>
-                    <span className="text-sm font-bold text-white group-hover:text-brand-300 transition">
-                      {isJa ? tmpl.name : tmpl.nameEn}
-                    </span>
-                  </div>
-                  <p className="text-xs text-white/60 line-clamp-2">{isJa ? tmpl.desc : tmpl.descEn}</p>
-                </button>
-              ))}
-            </div>
-          </motion.div>
-        </div>
-      )}
-
-      {/* ========================================================================= */}
-      {/* 4. AI ASSISTANT MODAL                                                     */}
-      {/* ========================================================================= */}
-      {showAiModal && (
-        <div
-          className="fixed inset-0 bg-black/60 backdrop-blur-md flex items-center justify-center z-50 p-4"
-          onClick={() => setShowAiModal(false)}
-        >
-          <motion.div
-            initial={{ scale: 0.95, opacity: 0 }}
-            animate={{ scale: 1, opacity: 1 }}
-            className="glass-panel rounded-3xl p-6 w-full max-w-lg border border-violet-500/30 shadow-2xl space-y-5"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between border-b border-white/10 pb-3">
-              <h3 className="text-base font-bold text-white flex items-center gap-2">
-                <Icon name="Sparkles" size={18} className="text-yellow-400" />
-                {isJa ? 'Gemini 3.8 Flash AI アシスタント' : 'Gemini 3.8 Flash AI Assistant'}
-              </h3>
-              <button
-                onClick={() => setShowAiModal(false)}
-                className="p-1 rounded-lg hover:bg-white/10 text-white/60 hover:text-white"
-              >
-                <Icon name="X" size={16} />
-              </button>
-            </div>
-
-            {/* AI Action Tabs */}
-            <div className="grid grid-cols-4 gap-1 bg-white/5 p-1 rounded-xl border border-white/10 text-xs">
-              {[
-                { id: 'grammar', label: isJa ? '🪄 校正' : '🪄 Proofread' },
-                { id: 'generate', label: isJa ? '✍️ 生成' : '✍️ Generate' },
-                { id: 'tone', label: isJa ? '🎭 トーン' : '🎭 Tone' },
-                { id: 'summarize', label: isJa ? '🔍 要約' : '🔍 Summarize' },
-              ].map((tab) => (
-                <button
-                  key={tab.id}
-                  onClick={() => setAiActionType(tab.id as typeof aiActionType)}
-                  className={`py-1.5 rounded-lg font-medium transition ${
-                    aiActionType === tab.id
-                      ? 'bg-violet-600 text-white shadow-md'
-                      : 'text-white/60 hover:text-white'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
-
-            {/* Sub-options depending on action type */}
-            {aiActionType === 'generate' && (
-              <div>
-                <label className="block text-xs text-white/70 mb-1 font-medium">
-                  {isJa ? '生成のプロンプト・指示を入力してください:' : 'Enter a generation prompt or instruction:'}
-                </label>
-                <textarea
-                  value={aiPrompt}
-                  onChange={(e) => setAiPrompt(e.target.value)}
-                  placeholder={
-                    isJa
-                      ? '例: 「新製品発表のメール文面を作成してください」「このテーマに関するメリットとデメリットを提案してください」'
-                      : 'e.g. "Draft a product launch email" or "List the pros and cons of this topic"'
-                  }
-                  className="w-full h-24 p-3 rounded-xl bg-black/40 border border-white/15 text-xs text-white outline-none focus:border-violet-400 resize-none"
-                />
-              </div>
-            )}
-
-            {aiActionType === 'tone' && (
-              <div>
-                <label className="block text-xs text-white/70 mb-2 font-medium">
-                  {isJa ? '変換するスタイル・トーンを選択:' : 'Choose a tone or style:'}
-                </label>
-                <div className="grid grid-cols-2 gap-2">
-                  {[
-                    { id: 'business', label: isJa ? '💼 ビジネス調' : '💼 Business Formal' },
-                    { id: 'casual', label: isJa ? '😊 カジュアル調' : '😊 Friendly Casual' },
-                    { id: 'professional', label: isJa ? '🎓 プロフェッショナル調' : '🎓 Professional' },
-                    { id: 'bullets', label: isJa ? '📋 箇条書き整理' : '📋 Bullet Summary' },
-                  ].map((t) => (
                     <button
-                      key={t.id}
-                      onClick={() => setSelectedTone(t.id as typeof selectedTone)}
-                      className={`p-2.5 rounded-xl border text-xs text-left transition ${
-                        selectedTone === t.id
-                          ? 'bg-violet-600/30 border-violet-400 text-white font-semibold'
-                          : 'bg-white/5 border-white/10 text-white/70 hover:bg-white/10'
-                      }`}
+                      type="button"
+                      onClick={() => createFromTemplate(NOTE_TEMPLATES[0])}
+                      className="px-4 py-2 rounded-xl text-xs font-bold text-black shrink-0 cursor-pointer whitespace-nowrap"
+                      style={{ background: 'var(--os-accent)' }}
                     >
-                      {t.label}
+                      + New Note
                     </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {aiActionType === 'grammar' && (
-              <p className="text-xs text-white/60 leading-relaxed bg-white/5 p-3 rounded-xl border border-white/10">
-                {isJa
-                  ? 'ドキュメント全体の誤字脱字、文法エラー、助詞の誤用を AI が自動分析して修整します。'
-                  : 'AI automatically analyzes and fixes typos, grammar issues, and phrasing across the entire document.'}
-              </p>
-            )}
-
-            {aiActionType === 'summarize' && (
-              <p className="text-xs text-white/60 leading-relaxed bg-white/5 p-3 rounded-xl border border-white/10">
-                {isJa
-                  ? '長文テキストの要点を抽出し、簡潔で分かりやすい要約文を作成します。'
-                  : 'Extracts key points from long text to create a concise, clear summary.'}
-              </p>
-            )}
-
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                onClick={() => setShowAiModal(false)}
-                className="px-4 py-2 rounded-xl text-xs text-white/70 hover:bg-white/10 transition"
-              >
-                {isJa ? 'キャンセル' : 'Cancel'}
-              </button>
-              <button
-                onClick={handleRunAiAction}
-                disabled={isAiLoading}
-                className="px-5 py-2 rounded-xl text-xs font-semibold bg-gradient-to-r from-violet-600 to-brand-500 hover:from-violet-500 hover:to-brand-400 text-white shadow-lg transition active:scale-95 disabled:opacity-50 flex items-center gap-1.5"
-              >
-                {isAiLoading ? (
-                  <>
-                    <Icon name="RefreshCw" size={14} className="animate-spin" />
-                    {isJa ? '処理中...' : 'Processing...'}
-                  </>
-                ) : (
-                  <>
-                    <Icon name="Sparkles" size={14} />
-                    {isJa ? 'AIで実行する' : 'Run with AI'}
-                  </>
-                )}
-              </button>
-            </div>
-          </motion.div>
-        </div>
-      )}
-
-      {/* ========================================================================= */}
-      {/* 5. SVG CHART BUILDER MODAL                                                */}
-      {/* ========================================================================= */}
-      {showChartModal && (
-        <div
-          className="fixed inset-0 bg-black/60 backdrop-blur-md flex items-center justify-center z-50 p-4"
-          onClick={() => setShowChartModal(false)}
-        >
-          <motion.div
-            initial={{ scale: 0.95, opacity: 0 }}
-            animate={{ scale: 1, opacity: 1 }}
-            className="glass-panel rounded-3xl p-6 w-full max-w-md border border-cyan-500/30 shadow-2xl space-y-4"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between border-b border-white/10 pb-3">
-              <h3 className="text-base font-bold text-white flex items-center gap-2">
-                <Icon name="Activity" size={18} className="text-cyan-400" />
-                {isJa ? 'SVG グラフの作成と挿入' : 'Create & Insert SVG Chart'}
-              </h3>
-              <button
-                onClick={() => setShowChartModal(false)}
-                className="p-1 rounded-lg hover:bg-white/10 text-white/60 hover:text-white"
-              >
-                <Icon name="X" size={16} />
-              </button>
-            </div>
-
-            <div>
-              <label className="block text-xs text-white/70 mb-1 font-medium">
-                {isJa ? 'グラフタイプ:' : 'Chart Type:'}
-              </label>
-              <div className="grid grid-cols-3 gap-2">
-                {[
-                  { id: 'bar', label: isJa ? '📊 棒グラフ' : '📊 Bar' },
-                  { id: 'line', label: isJa ? '📈 折れ線' : '📈 Line' },
-                  { id: 'pie', label: isJa ? '🥧 円グラフ' : '🥧 Pie' },
-                ].map((t) => (
-                  <button
-                    key={t.id}
-                    onClick={() => setChartType(t.id as typeof chartType)}
-                    className={`p-2 rounded-xl text-xs font-semibold border transition ${
-                      chartType === t.id
-                        ? 'bg-cyan-500/20 border-cyan-400 text-cyan-300'
-                        : 'bg-white/5 border-white/10 text-white/60 hover:text-white'
-                    }`}
-                  >
-                    {t.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs text-white/70 mb-1 font-medium">
-                {isJa ? 'グラフタイトル:' : 'Chart Title:'}
-              </label>
-              <input
-                type="text"
-                value={chartTitle}
-                onChange={(e) => setChartTitle(e.target.value)}
-                className="w-full px-3 py-1.5 rounded-xl bg-black/40 border border-white/15 text-xs text-white outline-none focus:border-cyan-400"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs text-white/70 mb-1 font-medium">
-                {isJa ? 'データ項目と数値 (形式: 項目:数値, 項目:数値):' : 'Data entries (format: Label:Value, Label:Value):'}
-              </label>
-              <input
-                type="text"
-                value={chartDataStr}
-                onChange={(e) => setChartDataStr(e.target.value)}
-                placeholder={isJa ? '例: 1月:100, 2月:250, 3月:180' : 'e.g. Jan:100, Feb:250, Mar:180'}
-                className="w-full px-3 py-1.5 rounded-xl bg-black/40 border border-white/15 text-xs text-white outline-none focus:border-cyan-400 font-mono"
-              />
-            </div>
-
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                onClick={() => setShowChartModal(false)}
-                className="px-4 py-2 rounded-xl text-xs text-white/70 hover:bg-white/10 transition"
-              >
-                {isJa ? 'キャンセル' : 'Cancel'}
-              </button>
-              <button
-                onClick={handleInsertChart}
-                className="px-5 py-2 rounded-xl text-xs font-semibold bg-cyan-500 hover:bg-cyan-400 text-black transition active:scale-95"
-              >
-                {isJa ? 'グラフを挿入' : 'Insert Chart'}
-              </button>
-            </div>
-          </motion.div>
-        </div>
-      )}
-
-      {/* ========================================================================= */}
-      {/* 6. IMAGE INSERTION MODAL                                                  */}
-      {/* ========================================================================= */}
-      {showImageModal && (
-        <div
-          className="fixed inset-0 bg-black/60 backdrop-blur-md flex items-center justify-center z-50 p-4"
-          onClick={() => setShowImageModal(false)}
-        >
-          <motion.div
-            initial={{ scale: 0.95, opacity: 0 }}
-            animate={{ scale: 1, opacity: 1 }}
-            className="glass-panel rounded-3xl p-6 w-full max-w-md border border-emerald-500/30 shadow-2xl space-y-4"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between border-b border-white/10 pb-3">
-              <h3 className="text-base font-bold text-white flex items-center gap-2">
-                <Icon name="ImageIcon" size={18} className="text-emerald-400" />
-                {isJa ? '画像の挿入' : 'Insert Image'}
-              </h3>
-              <button
-                onClick={() => setShowImageModal(false)}
-                className="p-1 rounded-lg hover:bg-white/10 text-white/60 hover:text-white"
-              >
-                <Icon name="X" size={16} />
-              </button>
-            </div>
-
-            <div>
-              <label className="block text-xs text-white/70 mb-1 font-medium">
-                {isJa ? '画像ファイルアップロード:' : 'Upload Image File:'}
-              </label>
-              <input
-                type="file"
-                accept="image/*"
-                onChange={handleImageFileUpload}
-                className="w-full text-xs text-white/70 file:mr-3 file:py-1.5 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-emerald-500/20 file:text-emerald-300 hover:file:bg-emerald-500/30 cursor-pointer"
-              />
-            </div>
-
-            <div className="relative flex items-center py-2">
-              <div className="flex-grow border-t border-white/10"></div>
-              <span className="flex-shrink mx-2 text-[10px] text-white/40 uppercase font-mono">
-                {isJa ? 'または URL 指定' : 'OR SPECIFY URL'}
-              </span>
-              <div className="flex-grow border-t border-white/10"></div>
-            </div>
-
-            <div>
-              <label className="block text-xs text-white/70 mb-1 font-medium">
-                {isJa ? '画像 URL:' : 'Image URL:'}
-              </label>
-              <input
-                type="text"
-                value={imageUrl}
-                onChange={(e) => setImageUrl(e.target.value)}
-                placeholder="https://..."
-                className="w-full px-3 py-1.5 rounded-xl bg-black/40 border border-white/15 text-xs text-white outline-none focus:border-emerald-400"
-              />
-            </div>
-
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                onClick={() => setShowImageModal(false)}
-                className="px-4 py-2 rounded-xl text-xs text-white/70 hover:bg-white/10 transition"
-              >
-                {isJa ? 'キャンセル' : 'Cancel'}
-              </button>
-              <button
-                onClick={handleInsertImage}
-                disabled={!imageUrl}
-                className="px-5 py-2 rounded-xl text-xs font-semibold bg-emerald-500 hover:bg-emerald-400 text-black transition active:scale-95 disabled:opacity-40"
-              >
-                {isJa ? 'URLから挿入' : 'Insert from URL'}
-              </button>
-            </div>
-          </motion.div>
-        </div>
-      )}
-
-      {/* ========================================================================= */}
-      {/* 7. SAVE TO OS EXPORT MODAL                                                */}
-      {/* ========================================================================= */}
-      {showSaveModal && (
-        <div
-          className="fixed inset-0 bg-black/60 backdrop-blur-md flex items-center justify-center z-50 p-4"
-          onClick={() => setShowSaveModal(false)}
-        >
-          <motion.div
-            initial={{ scale: 0.95, opacity: 0 }}
-            animate={{ scale: 1, opacity: 1 }}
-            className="glass-panel rounded-3xl p-6 w-full max-w-sm border border-brand-500/30 shadow-2xl space-y-4"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h3 className="text-base font-bold text-white flex items-center gap-2">
-              <Icon name="Save" size={18} className="text-brand-400" />
-              {isJa ? 'OSファイルシステムに保存' : 'Save to OS File System'}
-            </h3>
-
-            <div>
-              <label className="block text-xs text-white/70 mb-1 font-medium">
-                {isJa ? 'ファイル名:' : 'File Name:'}
-              </label>
-              <input
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                className="w-full px-3 py-1.5 rounded-xl bg-black/40 border border-white/15 text-xs text-white outline-none focus:border-brand-400"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs text-white/70 mb-1 font-medium">
-                {isJa ? '保存場所:' : 'Destination:'}
-              </label>
-              <select
-                value={saveFolder}
-                onChange={(e) => setSaveFolder(e.target.value)}
-                className="w-full px-3 py-1.5 rounded-xl bg-black/40 border border-white/15 text-xs text-white outline-none focus:border-brand-400"
-              >
-                <option value="Documents">{isJa ? 'ドキュメント' : 'Documents'}</option>
-                <option value="Downloads">{isJa ? 'ダウンロード' : 'Downloads'}</option>
-                <option value="Pictures">{isJa ? 'ピクチャ' : 'Pictures'}</option>
-              </select>
-            </div>
-
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                onClick={() => setShowSaveModal(false)}
-                className="px-4 py-2 rounded-xl text-xs text-white/70 hover:bg-white/10 transition"
-              >
-                {isJa ? 'キャンセル' : 'Cancel'}
-              </button>
-              <button
-                onClick={handleExportToFileSystem}
-                className="px-5 py-2 rounded-xl text-xs font-semibold bg-brand-500 hover:bg-brand-400 text-white shadow-md transition active:scale-95"
-              >
-                {isJa ? '保存実行' : 'Save'}
-              </button>
-            </div>
-          </motion.div>
-        </div>
-      )}
-
-    </div>
-  );
-}
-
-// =========================================================================
-// HELPER COMPONENT: Render Embedded SVG Charts directly from markdown tags
-// =========================================================================
-function RenderEmbeddedCharts({ content, isJa }: { content: string; isJa: boolean }) {
-  const chartMatches = useMemo(() => {
-    const matches: Array<{ type: 'bar' | 'line' | 'pie'; title: string; items: Array<{ label: string; val: number }> }> = [];
-    const regex = /\[CHART:(bar|line|pie)\|([^|]+)\|([^\]]+)\]/g;
-    let match;
-    while ((match = regex.exec(content)) !== null) {
-      const type = match[1] as 'bar' | 'line' | 'pie';
-      const title = match[2].trim();
-      const rawData = match[3].split(',');
-      const items = rawData
-        .map((d) => {
-          const [label, valStr] = d.split(':');
-          return { label: label?.trim() || (isJa ? '項目' : 'Item'), val: parseFloat(valStr?.trim() || '0') };
-        })
-        .filter((i) => !isNaN(i.val));
-
-      matches.push({ type, title, items });
-    }
-    return matches;
-  }, [content, isJa]);
-
-  if (chartMatches.length === 0) {
-    return (
-      <div className="p-4 rounded-xl bg-white/5 border border-white/10 text-center text-xs text-white/40">
-        <Icon name="Activity" size={24} className="mx-auto mb-2 opacity-30" />
-        {isJa ? 'グラフ埋め込みはありません' : 'No embedded charts'}
-        <p className="text-[10px] opacity-60 mt-1">
-          {isJa ? '上部の「グラフ」ボタンから追加できます。' : 'Add one using the Chart button above.'}
-        </p>
-      </div>
-    );
-  }
-
-  return (
-    <div className="space-y-4">
-      {chartMatches.map((chart, idx) => {
-        const maxVal = Math.max(...chart.items.map((i) => i.val), 1);
-        const totalVal = chart.items.reduce((acc, i) => acc + i.val, 0) || 1;
-
-        return (
-          <div key={idx} className="p-3.5 rounded-2xl bg-white/5 border border-white/10 space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-cyan-300 flex items-center gap-1">
-                <Icon name="Activity" size={12} /> {chart.title}
-              </span>
-              <span className="text-[10px] font-mono opacity-50 uppercase">{chart.type} chart</span>
-            </div>
-
-            {/* Bar Chart SVG */}
-            {chart.type === 'bar' && (
-              <div className="space-y-2 pt-1">
-                {chart.items.map((item, i) => (
-                  <div key={i} className="space-y-0.5">
-                    <div className="flex justify-between text-[10px] opacity-80">
-                      <span>{item.label}</span>
-                      <span className="font-mono font-bold">{item.val}</span>
-                    </div>
-                    <div className="w-full h-2 rounded-full bg-black/40 overflow-hidden">
-                      <motion.div
-                        initial={{ width: 0 }}
-                        animate={{ width: `${(item.val / maxVal) * 100}%` }}
-                        transition={{ duration: 0.6, delay: i * 0.1 }}
-                        className="h-full rounded-full bg-gradient-to-r from-cyan-500 to-blue-500"
-                      />
-                    </div>
                   </div>
-                ))}
-              </div>
-            )}
-
-            {/* Pie / Donut Chart representation */}
-            {chart.type === 'pie' && (
-              <div className="space-y-2 pt-1">
-                <div className="flex h-3 rounded-full overflow-hidden bg-black/40">
-                  {chart.items.map((item, i) => {
-                    const colors = ['bg-cyan-400', 'bg-violet-400', 'bg-emerald-400', 'bg-amber-400', 'bg-rose-400'];
-                    return (
-                      <div
-                        key={i}
-                        style={{ width: `${(item.val / totalVal) * 100}%` }}
-                        className={`h-full ${colors[i % colors.length]}`}
-                        title={`${item.label}: ${item.val}`}
-                      />
-                    );
-                  })}
                 </div>
-                <div className="grid grid-cols-2 gap-1.5 pt-1 text-[10px]">
-                  {chart.items.map((item, i) => {
-                    const bgColors = ['bg-cyan-400', 'bg-violet-400', 'bg-emerald-400', 'bg-amber-400', 'bg-rose-400'];
-                    return (
-                      <div key={i} className="flex items-center gap-1.5 opacity-80">
-                        <span className={`w-2 h-2 rounded-full ${bgColors[i % bgColors.length]}`} />
-                        <span className="truncate">{item.label}</span>
-                        <span className="font-mono ml-auto opacity-60">
-                          {Math.round((item.val / totalVal) * 100)}%
-                        </span>
+
+                {/* Top Section: Template Cards Row (shown in Home and New) */}
+                {(navSection === 'home' || navSection === 'new') && (
+                  <section className="space-y-3">
+                    <div className="flex items-center justify-between">
+                      <h2 className="text-sm font-semibold text-white/85">
+                        {isJa ? '新規作成・テンプレート' : 'Templates & Quick Start'}
+                      </h2>
+                      <span className="text-[11px] text-white/45">
+                        {NOTE_TEMPLATES.length} {isJa ? '種類' : 'templates'}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+                      {NOTE_TEMPLATES.map((tpl) => {
+                        const isTplPinned = pinnedTemplates.includes(tpl.id);
+                        return (
+                          <div
+                            key={tpl.id}
+                            onClick={() => createFromTemplate(tpl)}
+                            className="group relative rounded-2xl p-3 cursor-pointer transition-transform duration-200 hover:-translate-y-1 flex flex-col justify-between min-h-[138px]"
+                            style={{
+                              background: 'linear-gradient(155deg, rgba(18,24,42,0.78), rgba(9,13,26,0.88))',
+                              backdropFilter: 'blur(22px)',
+                              boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.14), 0 12px 26px rgba(0,0,0,0.4)',
+                            }}
+                          >
+                            {/* Miniature Paper Thumbnail Preview */}
+                            <div
+                              className="h-14 rounded-xl mb-2.5 p-2 flex items-start justify-between relative overflow-hidden"
+                              style={{
+                                backgroundColor: PAPER_BG_STYLES[tpl.bgColor].bg,
+                                ...getPaperPatternStyle(tpl.paperStyle, PAPER_BG_STYLES[tpl.bgColor].line),
+                                boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.12)',
+                              }}
+                            >
+                              <Icon name={tpl.icon} size={15} style={{ color: resolvedAccentHex }} />
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setPinnedTemplates((prev) =>
+                                    prev.includes(tpl.id) ? prev.filter((x) => x !== tpl.id) : [...prev, tpl.id]
+                                  );
+                                }}
+                                className="p-0.5 rounded hover:bg-white/15 cursor-pointer"
+                                title={isJa ? 'テンプレートを固定' : 'Pin template'}
+                              >
+                                <Icon
+                                  name="Pin"
+                                  size={11}
+                                  className={isTplPinned ? 'text-amber-400' : 'text-white/35'}
+                                />
+                              </button>
+                            </div>
+                            <div>
+                              <div className="text-xs font-semibold text-white truncate">
+                                {isJa ? tpl.name : tpl.nameEn}
+                              </div>
+                              <div className="text-[10px] text-white/45 line-clamp-2 mt-0.5">
+                                {isJa ? tpl.desc : tpl.descEn}
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </section>
+                )}
+
+                {/* Bottom Section: Notes List (Recent / Pinned / Category / Color / List-Grid Switch) */}
+                {navSection !== 'new' && (
+                  <section className="space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {[
+                          { id: 'recent' as const, label: isJa ? '最近使ったアイテム' : 'Recent' },
+                          { id: 'pinned' as const, label: isJa ? '固定 (Pinned)' : 'Pinned' },
+                          { id: 'category' as const, label: isJa ? 'カテゴリ別' : 'Categories' },
+                          { id: 'locked' as const, label: isJa ? 'ロック済み' : 'Locked' },
+                          { id: 'trash' as const, label: isJa ? 'ゴミ箱' : 'Trash' },
+                        ].map((t) => (
+                          <button
+                            key={t.id}
+                            type="button"
+                            onClick={() => setListFilterTab(t.id)}
+                            className="px-3 py-1.5 rounded-xl text-xs font-medium transition cursor-pointer whitespace-nowrap"
+                            style={
+                              listFilterTab === t.id
+                                ? { background: `rgba(${resolvedAccentRgb}, 0.22)`, color: '#ffffff' }
+                                : { background: 'rgba(255,255,255,0.05)', color: 'rgba(255,255,255,0.6)' }
+                            }
+                          >
+                            {t.label}
+                          </button>
+                        ))}
                       </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
 
-            {/* Line Chart Sparkline */}
-            {chart.type === 'line' && (
-              <div className="pt-2">
-                <svg className="w-full h-20 overflow-visible">
-                  {/* Generate polyline points */}
-                  {(() => {
-                    const width = 240;
-                    const height = 60;
-                    const points = chart.items
-                      .map((item, i) => {
-                        const x = (i / Math.max(chart.items.length - 1, 1)) * width;
-                        const y = height - (item.val / maxVal) * height;
-                        return `${x},${y}`;
-                      })
-                      .join(' ');
+                      <div className="flex items-center gap-2">
+                        {/* Color Label Filter */}
+                        <div className="flex items-center gap-1 px-2 py-1 rounded-xl bg-white/[0.05]">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedColorFilter('all')}
+                            className={`text-[10px] px-1.5 py-0.5 rounded cursor-pointer ${
+                              selectedColorFilter === 'all' ? 'bg-white/15 text-white' : 'text-white/45'
+                            }`}
+                          >
+                            All
+                          </button>
+                          {COLOR_LABELS.filter((c) => c.id !== 'none').map((c) => (
+                            <button
+                              key={c.id}
+                              type="button"
+                              onClick={() => setSelectedColorFilter(c.id)}
+                              className="w-3.5 h-3.5 rounded-full transition-transform cursor-pointer"
+                              style={{
+                                backgroundColor: c.hex,
+                                transform: selectedColorFilter === c.id ? 'scale(1.25)' : 'scale(1)',
+                                boxShadow: selectedColorFilter === c.id ? '0 0 0 2px #fff' : 'none',
+                              }}
+                              title={c.name}
+                            />
+                          ))}
+                        </div>
 
-                    return (
-                      <>
-                        <polyline
-                          fill="none"
-                          stroke="#22d3ee"
-                          strokeWidth="2.5"
-                          strokeLinecap="round"
-                          points={points}
-                        />
-                        {chart.items.map((item, i) => {
-                          const x = (i / Math.max(chart.items.length - 1, 1)) * width;
-                          const y = height - (item.val / maxVal) * height;
+                        {/* List / Grid Switch */}
+                        <div className="flex items-center gap-1 p-1 rounded-xl bg-white/[0.06]">
+                          <button
+                            type="button"
+                            onClick={() => setViewLayout('list')}
+                            className={`p-1.5 rounded-lg cursor-pointer ${
+                              viewLayout === 'list' ? 'bg-white/15 text-white' : 'text-white/50'
+                            }`}
+                            title={isJa ? 'リスト表示' : 'List View'}
+                          >
+                            <Icon name="List" size={14} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setViewLayout('grid')}
+                            className={`p-1.5 rounded-lg cursor-pointer ${
+                              viewLayout === 'grid' ? 'bg-white/15 text-white' : 'text-white/50'
+                            }`}
+                            title={isJa ? 'グリッドカード表示' : 'Grid View'}
+                          >
+                            <Icon name="LayoutGrid" size={14} />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Category Sub-bar when Category or Open selected */}
+                    {(listFilterTab === 'category' || navSection === 'open') && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {CATEGORIES.map((cat) => (
+                          <button
+                            key={cat.id}
+                            type="button"
+                            onClick={() => setSelectedCategory(cat.id)}
+                            className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium cursor-pointer transition"
+                            style={
+                              selectedCategory === cat.id
+                                ? { background: resolvedAccentHex, color: '#060a14' }
+                                : { background: 'rgba(255,255,255,0.06)', color: 'rgba(255,255,255,0.7)' }
+                            }
+                          >
+                            <Icon name={cat.icon} size={12} />
+                            <span>{cat.label}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Notes Rendering: Empty / List / Sticky Grid */}
+                    {filteredNotes.length === 0 ? (
+                      <div
+                        className="rounded-2xl p-12 text-center text-white/50 space-y-2"
+                        style={{ background: 'rgba(255,255,255,0.03)', boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.08)' }}
+                      >
+                        <Icon name="FileText" size={28} className="mx-auto opacity-45" />
+                        <div className="text-sm text-white/70">
+                          {isJa ? '表示するノートがありません' : 'No notes match this filter'}
+                        </div>
+                      </div>
+                    ) : viewLayout === 'list' ? (
+                      <div className="space-y-2">
+                        {filteredNotes.map((n) => {
+                          const labelHex = COLOR_LABELS.find((c) => c.id === n.colorLabel)?.hex || 'transparent';
                           return (
-                            <g key={i}>
-                              <circle cx={x} cy={y} r="4" fill="#0891b2" stroke="#fff" strokeWidth="1.5" />
-                              <text x={x} y={y - 8} fill="#a5f3fc" fontSize="9" textAnchor="middle" className="font-mono">
-                                {item.val}
-                              </text>
-                            </g>
+                            <div
+                              key={n.id}
+                              onClick={() => setActiveNoteId(n.id)}
+                              className="group rounded-2xl px-4 py-3 flex items-center justify-between gap-4 cursor-pointer transition hover:bg-white/[0.08]"
+                              style={{
+                                background: 'rgba(15,21,36,0.72)',
+                                boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.1)',
+                              }}
+                            >
+                              <div className="flex items-center gap-3 min-w-0 flex-1">
+                                <span
+                                  className="w-2.5 h-2.5 rounded-full shrink-0"
+                                  style={{
+                                    backgroundColor: labelHex === 'transparent' ? 'rgba(255,255,255,0.2)' : labelHex,
+                                  }}
+                                />
+                                {n.sketchThumb ? (
+                                  <img
+                                    src={n.sketchThumb}
+                                    alt="Sketch"
+                                    className="w-11 h-7 rounded-lg object-cover shrink-0 bg-black/30"
+                                  />
+                                ) : (
+                                  <div className="w-9 h-9 rounded-xl bg-white/[0.06] flex items-center justify-center shrink-0">
+                                    <Icon name={n.isLocked ? 'Lock' : 'FileText'} size={15} style={{ color: resolvedAccentHex }} />
+                                  </div>
+                                )}
+                                <div className="min-w-0 flex-1">
+                                  <div className="text-sm font-medium text-white truncate flex items-center gap-2">
+                                    <span className="truncate">{n.title || (isJa ? '無題のノート' : 'Untitled')}</span>
+                                    {n.isLocked && <Icon name="Lock" size={12} className="text-amber-300 shrink-0" />}
+                                  </div>
+                                  <div className="text-[11px] text-white/45 truncate">
+                                    {n.category} · {n.folder} ·{' '}
+                                    <span className="font-mono tabular-nums">
+                                      {new Date(n.updatedAt).toLocaleString()}
+                                    </span>
+                                  </div>
+                                </div>
+                              </div>
+
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    updateNoteRecord(n.id, { pinned: !n.pinned });
+                                  }}
+                                  className="p-2 rounded-xl hover:bg-white/10 transition cursor-pointer"
+                                  title={isJa ? '固定' : 'Pin'}
+                                >
+                                  <Icon name="Pin" size={14} className={n.pinned ? 'text-amber-400' : 'text-white/40'} />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={(e) => sendNoteToSticky(n, e)}
+                                  className="px-2.5 py-1.5 rounded-xl text-[11px] font-medium transition cursor-pointer flex items-center gap-1"
+                                  style={
+                                    n.isStickyActive
+                                      ? { background: `rgba(${resolvedAccentRgb}, 0.25)`, color: '#ffffff' }
+                                      : { background: 'rgba(255,255,255,0.07)', color: 'rgba(255,255,255,0.78)' }
+                                  }
+                                  title={isJa ? 'ワンクリックで付箋化' : 'Pop out as Sticky Note'}
+                                >
+                                  <span>📌</span>
+                                  <span className="hidden sm:inline">{isJa ? '付箋化' : 'Sticky'}</span>
+                                </button>
+                              </div>
+                            </div>
                           );
                         })}
-                      </>
-                    );
-                  })()}
-                </svg>
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                        {filteredNotes.map((n) => {
+                          const labelHex = COLOR_LABELS.find((c) => c.id === n.colorLabel)?.hex || 'transparent';
+                          return (
+                            <div
+                              key={n.id}
+                              onClick={() => setActiveNoteId(n.id)}
+                              className="rounded-2xl p-4 cursor-pointer transition-transform duration-200 hover:-translate-y-1 flex flex-col justify-between gap-3"
+                              style={{
+                                background: 'linear-gradient(155deg, rgba(18,25,44,0.82), rgba(9,13,26,0.9))',
+                                backdropFilter: 'blur(22px)',
+                                boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.14), 0 14px 30px rgba(0,0,0,0.42)',
+                              }}
+                            >
+                              <div className="space-y-2">
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    <span
+                                      className="w-2.5 h-2.5 rounded-full shrink-0"
+                                      style={{
+                                        backgroundColor: labelHex === 'transparent' ? 'rgba(255,255,255,0.22)' : labelHex,
+                                      }}
+                                    />
+                                    <h3 className="text-sm font-semibold text-white truncate">{n.title || 'Untitled'}</h3>
+                                  </div>
+                                  <div className="flex items-center gap-1 shrink-0">
+                                    {n.isLocked && <Icon name="Lock" size={13} className="text-amber-300" />}
+                                    <button
+                                      type="button"
+                                      onClick={(e) => sendNoteToSticky(n, e)}
+                                      className="px-1.5 py-0.5 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] cursor-pointer"
+                                      title={isJa ? '付箋化' : 'Send to Sticky'}
+                                    >
+                                      📌
+                                    </button>
+                                  </div>
+                                </div>
+                                {n.sketchThumb && (
+                                  <img
+                                    src={n.sketchThumb}
+                                    alt="Handwriting preview"
+                                    className="w-full h-24 rounded-xl object-cover bg-black/30"
+                                  />
+                                )}
+                                <p className="text-xs text-white/60 line-clamp-3 leading-relaxed">
+                                  {n.isLocked
+                                    ? isJa ? '暗号化ロック中 — クリックしてパスワードで復号' : 'Encrypted — click to unlock'
+                                    : n.content || (isJa ? '内容なし' : 'Empty note')}
+                                </p>
+                              </div>
+                              <div className="flex items-center justify-between text-[10px] text-white/45 pt-2 border-t border-white/[0.06]">
+                                <span>{n.category} · {n.folder}</span>
+                                <span className="font-mono tabular-nums">
+                                  {new Date(n.updatedAt).toLocaleDateString()}
+                                </span>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </section>
+                )}
+              </div>
+            )}
+          </main>
+        </div>
+      )}
+
+      {/* =====================================================================
+          VIEW 2: HYBRID NOTE EDITOR (Text + Ink + Smart Shape + PDF/Audio + Sticky)
+         ===================================================================== */}
+      {activeNote && (
+        <div className="flex flex-1 min-h-0 overflow-hidden relative">
+          {/* Collapsible Folder / Tag / Notes Tree Sidebar */}
+          {editorSidebarOpen && (
+            <aside
+              className="w-56 shrink-0 flex flex-col p-3 overflow-y-auto space-y-4"
+              style={{
+                background: 'rgba(10, 14, 26, 0.84)',
+                backdropFilter: 'blur(24px)',
+                boxShadow: 'inset -1px 0 0 rgba(255,255,255,0.07)',
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => setActiveNoteId(null)}
+                className="w-full flex items-center gap-2 px-3 py-2 rounded-xl bg-white/[0.07] hover:bg-white/[0.12] text-xs font-medium transition cursor-pointer"
+              >
+                <Icon name="ArrowLeft" size={14} />
+                <span>{isJa ? 'ダッシュボードへ戻る' : 'Back to Dashboard'}</span>
+              </button>
+
+              {/* Folders */}
+              <div className="space-y-1">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-white/45 px-2">
+                  {isJa ? 'フォルダ' : 'Folders'}
+                </div>
+                {['All', ...customFolders].map((f) => (
+                  <button
+                    key={f}
+                    type="button"
+                    onClick={() => setSelectedFolder(f)}
+                    className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs cursor-pointer transition"
+                    style={
+                      selectedFolder === f
+                        ? { background: `rgba(${resolvedAccentRgb}, 0.2)`, color: '#fff' }
+                        : { color: 'rgba(255,255,255,0.65)' }
+                    }
+                  >
+                    <span className="truncate">{f}</span>
+                  </button>
+                ))}
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const trimmed = newFolderInput.trim();
+                    if (!trimmed || customFolders.includes(trimmed)) return;
+                    setCustomFolders((prev) => [...prev, trimmed]);
+                    setNewFolderInput('');
+                  }}
+                  className="flex items-center gap-1 pt-1"
+                >
+                  <input
+                    value={newFolderInput}
+                    onChange={(e) => setNewFolderInput(e.target.value)}
+                    placeholder={isJa ? '+ フォルダ追加' : '+ Add folder'}
+                    className="flex-1 min-w-0 px-2 py-1 rounded-lg bg-white/[0.06] text-[11px] text-white outline-none"
+                  />
+                </form>
+              </div>
+
+              {/* Quick Switch Notes List */}
+              <div className="space-y-1 flex-1 min-h-0">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-white/45 px-2">
+                  {isJa ? 'ノート一覧' : 'Notes'}
+                </div>
+                {notes
+                  .filter((n) => !n.trashed && (selectedFolder === 'All' || n.folder === selectedFolder))
+                  .map((n) => (
+                    <button
+                      key={n.id}
+                      type="button"
+                      onClick={() => setActiveNoteId(n.id)}
+                      className="w-full text-left px-2.5 py-2 rounded-xl text-xs transition cursor-pointer truncate flex items-center justify-between gap-1.5"
+                      style={
+                        n.id === activeNote.id
+                          ? { background: 'rgba(255,255,255,0.12)', color: '#fff', fontWeight: 600 }
+                          : { color: 'rgba(255,255,255,0.6)' }
+                      }
+                    >
+                      <span className="truncate">{n.title || 'Untitled'}</span>
+                      {n.isLocked && <Icon name="Lock" size={11} className="text-amber-300 shrink-0" />}
+                    </button>
+                  ))}
+              </div>
+            </aside>
+          )}
+
+          {/* Right Main Hybrid Canvas Pane */}
+          <div className="flex-1 flex flex-col min-w-0 min-h-0 relative">
+            {/* Top Editor Toolbar */}
+            <header
+              className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 shrink-0"
+              style={{
+                background: 'rgba(10, 14, 26, 0.8)',
+                backdropFilter: 'blur(24px)',
+                boxShadow: 'inset 0 -1px 0 rgba(255,255,255,0.08)',
+              }}
+            >
+              <div className="flex items-center gap-2 min-w-0 flex-1">
+                <button
+                  type="button"
+                  onClick={() => setEditorSidebarOpen((s) => !s)}
+                  className="w-8 h-8 rounded-xl bg-white/[0.07] hover:bg-white/[0.14] flex items-center justify-center shrink-0 cursor-pointer"
+                  title={isJa ? 'サイドバー切替' : 'Toggle Sidebar'}
+                >
+                  <Icon name="PanelLeft" size={15} />
+                </button>
+                <input
+                  value={activeNote.title}
+                  onChange={(e) => updateNoteRecord(activeNote.id, { title: e.target.value })}
+                  placeholder={isJa ? 'ノートタイトル...' : 'Note title...'}
+                  className="flex-1 min-w-[140px] bg-transparent text-sm sm:text-base font-bold text-white outline-none truncate"
+                />
+              </div>
+
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {/* Paper Style Selector */}
+                <select
+                  value={activeNote.paperStyle}
+                  onChange={(e) =>
+                    updateNoteRecord(activeNote.id, { paperStyle: e.target.value as CloudNoteRecord['paperStyle'] })
+                  }
+                  className="px-2 py-1.5 rounded-xl bg-white/[0.07] text-[11px] text-white outline-none cursor-pointer"
+                >
+                  <option value="plain" className="bg-slate-900">{isJa ? '無地' : 'Plain'}</option>
+                  <option value="lined" className="bg-slate-900">{isJa ? '横罫線' : 'Lined'}</option>
+                  <option value="grid" className="bg-slate-900">{isJa ? '方眼' : 'Grid'}</option>
+                  <option value="dot" className="bg-slate-900">{isJa ? 'ドット方眼' : 'Dot Grid'}</option>
+                </select>
+
+                {/* Paper Theme */}
+                <select
+                  value={activeNote.bgColor}
+                  onChange={(e) =>
+                    updateNoteRecord(activeNote.id, { bgColor: e.target.value as CloudNoteRecord['bgColor'] })
+                  }
+                  className="px-2 py-1.5 rounded-xl bg-white/[0.07] text-[11px] text-white outline-none cursor-pointer"
+                >
+                  <option value="dark" className="bg-slate-900">Obsidian</option>
+                  <option value="slate" className="bg-slate-900">Slate</option>
+                  <option value="white" className="bg-slate-900">Paper Light</option>
+                  <option value="amber" className="bg-slate-900">Warm Amber</option>
+                  <option value="mint" className="bg-slate-900">Deep Mint</option>
+                  <option value="violet" className="bg-slate-900">Midnight Violet</option>
+                </select>
+
+                {/* Color Label Dot Cycle */}
+                <div className="flex items-center gap-1 px-2 py-1.5 rounded-xl bg-white/[0.06]">
+                  {COLOR_LABELS.map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => updateNoteRecord(activeNote.id, { colorLabel: c.id })}
+                      className="w-3.5 h-3.5 rounded-full cursor-pointer transition-transform"
+                      style={{
+                        backgroundColor: c.id === 'none' ? 'rgba(255,255,255,0.2)' : c.hex,
+                        transform: activeNote.colorLabel === c.id ? 'scale(1.25)' : 'scale(1)',
+                        boxShadow: activeNote.colorLabel === c.id ? '0 0 0 1.5px #fff' : 'none',
+                      }}
+                      title={`Label: ${c.name}`}
+                    />
+                  ))}
+                </div>
+
+                {/* Reminder Alarm Button */}
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setShowReminderPopover((v) => !v)}
+                    className="w-8 h-8 rounded-xl bg-white/[0.07] hover:bg-white/[0.14] flex items-center justify-center cursor-pointer"
+                    style={activeNote.reminderAt ? { color: resolvedAccentHex } : undefined}
+                    title={isJa ? 'リマインダー＆アラーム' : 'Reminder & Alarm'}
+                  >
+                    <Icon name="Bell" size={14} />
+                  </button>
+                  {showReminderPopover && (
+                    <div
+                      className="absolute right-0 top-10 z-50 w-64 rounded-2xl p-3.5 space-y-2.5 text-white"
+                      style={{
+                        background: 'rgba(12,17,32,0.95)',
+                        backdropFilter: 'blur(26px)',
+                        boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.18), 0 18px 42px rgba(0,0,0,0.6)',
+                      }}
+                    >
+                      <div className="text-xs font-semibold">{isJa ? 'リマインダー設定' : 'Set Reminder'}</div>
+                      <input
+                        type="datetime-local"
+                        value={reminderDateTime}
+                        onChange={(e) => setReminderDateTime(e.target.value)}
+                        className="w-full px-2.5 py-1.5 rounded-xl bg-black/40 text-xs text-white outline-none"
+                      />
+                      <select
+                        value={reminderRepeat}
+                        onChange={(e) => setReminderRepeat(e.target.value as 'none' | 'daily' | 'weekly')}
+                        className="w-full px-2.5 py-1.5 rounded-xl bg-black/40 text-xs text-white outline-none"
+                      >
+                        <option value="none">{isJa ? '繰り返しなし' : 'One-time'}</option>
+                        <option value="daily">{isJa ? '毎日' : 'Daily'}</option>
+                        <option value="weekly">{isJa ? '毎週' : 'Weekly'}</option>
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const ts = reminderDateTime ? new Date(reminderDateTime).getTime() : Date.now() + 60000;
+                          if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
+                            void Notification.requestPermission().catch(() => {});
+                          }
+                          updateNoteRecord(activeNote.id, { reminderAt: ts, reminderRepeat });
+                          setShowReminderPopover(false);
+                          triggerDynamicIsland(isJa ? 'リマインダー登録完了' : 'Reminder Set', new Date(ts).toLocaleString(), 'Bell');
+                        }}
+                        className="w-full py-1.5 rounded-xl text-xs font-bold text-black cursor-pointer"
+                        style={{ background: resolvedAccentHex }}
+                      >
+                        {isJa ? 'アラームを設定' : 'Save Alarm'}
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {/* Password Lock Toggle */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (activeNote.isLocked && unlockedSecrets[activeNote.id]) {
+                      // Remove lock
+                      updateNoteRecord(activeNote.id, {
+                        isLocked: false,
+                        content: unlockedSecrets[activeNote.id].content,
+                        inkData: unlockedSecrets[activeNote.id].inkData,
+                        encryptedPayload: undefined,
+                        lockSalt: undefined,
+                      });
+                      triggerDynamicIsland(isJa ? 'ロックを解除しました' : 'Lock Removed', activeNote.title, 'Unlock');
+                    } else if (activeNote.isLocked) {
+                      setLockModalMode('unlock');
+                    } else {
+                      setLockModalMode('set');
+                    }
+                  }}
+                  className="w-8 h-8 rounded-xl bg-white/[0.07] hover:bg-white/[0.14] flex items-center justify-center cursor-pointer"
+                  style={activeNote.isLocked ? { color: '#fbbf24' } : undefined}
+                  title={isJa ? 'パスワードロック' : 'Password Lock'}
+                >
+                  <Icon name={activeNote.isLocked ? 'Lock' : 'Unlock'} size={14} />
+                </button>
+
+                {/* Send to Sticky Button (Note -> Sticky) */}
+                <button
+                  type="button"
+                  onClick={() => sendNoteToSticky(activeNote)}
+                  className="px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap"
+                  style={
+                    activeNote.isStickyActive
+                      ? { background: 'var(--os-accent)', color: '#060a14' }
+                      : { background: 'rgba(255,255,255,0.1)', color: '#ffffff' }
+                  }
+                >
+                  <span>📌</span>
+                  <span>{isJa ? '付箋としてフロート表示' : 'Send to Sticky'}</span>
+                </button>
+
+                {/* Trash / Delete */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (activeNote.trashed) {
+                      const next = notes.filter((n) => n.id !== activeNote.id);
+                      setNotes(next);
+                      saveLocalNotesV2(next);
+                      void deleteNoteFromCloud(activeNote.id).catch(() => {});
+                    } else {
+                      updateNoteRecord(activeNote.id, { trashed: true, isStickyActive: false });
+                      removeSharedStickyNote(`sticky-note-${activeNote.id}`);
+                    }
+                    setActiveNoteId(null);
+                  }}
+                  className="w-8 h-8 rounded-xl bg-white/[0.07] hover:bg-rose-500/25 hover:text-rose-300 flex items-center justify-center cursor-pointer"
+                  title={isJa ? 'ゴミ箱へ移動' : 'Move to Trash'}
+                >
+                  <Icon name="Trash2" size={14} />
+                </button>
+              </div>
+            </header>
+
+            {/* Locked Gate OR Hybrid Text + Ink + Media Canvas */}
+            {isCurrentNoteBlockedByLock ? (
+              <div className="flex-1 flex flex-col items-center justify-center p-6 text-center gap-4">
+                <div className="w-14 h-14 rounded-2xl bg-amber-500/15 text-amber-300 flex items-center justify-center">
+                  <Icon name="Lock" size={26} />
+                </div>
+                <div>
+                  <h3 className="text-lg font-bold">{isJa ? 'このノートは暗号化ロックされています' : 'This Note is Encrypted'}</h3>
+                  <p className="text-xs text-white/55 mt-1">
+                    {isJa ? 'AES-GCM で保護されています。パスワードまたはPINを入力して復号してください。' : 'Protected with AES-GCM encryption. Enter password or PIN to decrypt.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setLockModalMode('unlock')}
+                  className="px-5 py-2.5 rounded-xl text-xs font-bold text-black cursor-pointer"
+                  style={{ background: 'var(--os-accent)' }}
+                >
+                  {isJa ? 'ロックを解除する' : 'Unlock Note'}
+                </button>
+              </div>
+            ) : (
+              <div
+                className="flex-1 overflow-y-auto relative pb-24"
+                style={{
+                  backgroundColor: paperVisual.bg,
+                  color: paperVisual.text,
+                  ...getPaperPatternStyle(activeNote.paperStyle, paperVisual.line),
+                }}
+              >
+                <div className="relative max-w-4xl mx-auto min-h-[760px] p-6 sm:p-8 space-y-5">
+                  {/* Tags & Category Row */}
+                  <div className="flex flex-wrap items-center gap-2 text-xs relative z-20">
+                    <select
+                      value={activeNote.category}
+                      onChange={(e) =>
+                        updateNoteRecord(activeNote.id, { category: e.target.value as CloudNoteRecord['category'] })
+                      }
+                      className="px-2.5 py-1 rounded-lg bg-black/25 text-inherit text-[11px] outline-none"
+                    >
+                      {CATEGORIES.filter((c) => c.id !== 'All').map((c) => (
+                        <option key={c.id} value={c.id} className="bg-slate-900 text-white">
+                          {c.label}
+                        </option>
+                      ))}
+                    </select>
+                    {activeNote.tags.map((tag) => (
+                      <span
+                        key={tag}
+                        className="text-[11px] opacity-70 flex items-center gap-1"
+                      >
+                        #{tag}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateNoteRecord(activeNote.id, { tags: activeNote.tags.filter((t) => t !== tag) })
+                          }
+                          className="hover:text-rose-400 cursor-pointer"
+                        >
+                          ×
+                        </button>
+                      </span>
+                    ))}
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const t = newTagText.trim().slice(0, 24);
+                        if (!t || activeNote.tags.includes(t)) return;
+                        updateNoteRecord(activeNote.id, { tags: [...activeNote.tags, t] });
+                        setNewTagText('');
+                      }}
+                    >
+                      <input
+                        value={newTagText}
+                        onChange={(e) => setNewTagText(e.target.value)}
+                        placeholder="+ tag"
+                        className="w-20 bg-transparent text-[11px] opacity-65 outline-none border-b border-current/20"
+                      />
+                    </form>
+                    <button
+                      type="button"
+                      onClick={() => setMarkdownPreview((p) => !p)}
+                      className="ml-auto px-2.5 py-1 rounded-lg bg-black/20 text-[11px] cursor-pointer"
+                    >
+                      {markdownPreview ? (isJa ? '編集へ戻る' : 'Edit') : 'Markdown Preview'}
+                    </button>
+                  </div>
+
+                  {/* Text / Markdown Layer */}
+                  <div className="relative z-10">
+                    {markdownPreview ? (
+                      <div className="prose prose-invert max-w-none text-sm leading-relaxed whitespace-pre-wrap">
+                        {currentNoteContent || (isJa ? '内容がありません' : 'Empty note')}
+                      </div>
+                    ) : (
+                      <textarea
+                        value={currentNoteContent}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          if (activeNote.isLocked) {
+                            setUnlockedSecrets((prev) => ({
+                              ...prev,
+                              [activeNote.id]: { ...prev[activeNote.id], content: val },
+                            }));
+                          } else {
+                            updateNoteRecord(activeNote.id, { content: val });
+                          }
+                        }}
+                        placeholder={isJa ? 'Markdown・テキストを入力... 下部バーから手書きペンやSmart Shapeにいつでも切替できます。' : 'Write Markdown or switch to Pen / Smart Shape below...'}
+                        className="w-full min-h-[240px] bg-transparent text-sm leading-7 outline-none resize-y placeholder-current/35"
+                        style={{ pointerEvents: editorMode === 'text' ? 'auto' : 'none' }}
+                      />
+                    )}
+                  </div>
+
+                  {/* Interactive Checklist (To-Do with Reorder) */}
+                  <div
+                    className="relative z-20 rounded-2xl p-4 space-y-2"
+                    style={{
+                      background: 'rgba(0,0,0,0.18)',
+                      boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.08)',
+                      pointerEvents: editorMode === 'text' ? 'auto' : 'none',
+                    }}
+                  >
+                    <div className="text-xs font-semibold opacity-75 flex items-center gap-1.5">
+                      <Icon name="CheckSquare" size={14} style={{ color: resolvedAccentHex }} />
+                      <span>{isJa ? 'チェックリスト (To-Do)' : 'Checklist'}</span>
+                    </div>
+                    {(activeNote.checklist || []).map((item, idx) => (
+                      <div key={item.id} className="flex items-center gap-2 text-xs">
+                        <input
+                          type="checkbox"
+                          checked={item.done}
+                          onChange={() => {
+                            const next = (activeNote.checklist || []).map((c) =>
+                              c.id === item.id ? { ...c, done: !c.done } : c
+                            );
+                            updateNoteRecord(activeNote.id, { checklist: next });
+                          }}
+                          style={{ accentColor: resolvedAccentHex }}
+                          className="cursor-pointer"
+                        />
+                        <span className={`flex-1 ${item.done ? 'line-through opacity-45' : ''}`}>{item.text}</span>
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => {
+                            const arr = [...(activeNote.checklist || [])];
+                            [arr[idx - 1], arr[idx]] = [arr[idx], arr[idx - 1]];
+                            updateNoteRecord(activeNote.id, { checklist: arr });
+                          }}
+                          className="p-1 opacity-55 hover:opacity-100 disabled:opacity-20 cursor-pointer"
+                        >
+                          ↑
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === (activeNote.checklist || []).length - 1}
+                          onClick={() => {
+                            const arr = [...(activeNote.checklist || [])];
+                            [arr[idx + 1], arr[idx]] = [arr[idx], arr[idx + 1]];
+                            updateNoteRecord(activeNote.id, { checklist: arr });
+                          }}
+                          className="p-1 opacity-55 hover:opacity-100 disabled:opacity-20 cursor-pointer"
+                        >
+                          ↓
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateNoteRecord(activeNote.id, {
+                              checklist: (activeNote.checklist || []).filter((c) => c.id !== item.id),
+                            })
+                          }
+                          className="p-1 opacity-55 hover:text-rose-400 cursor-pointer"
+                        >
+                          ×
+                        </button>
+                      </div>
+                    ))}
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const t = newCheckText.trim();
+                        if (!t) return;
+                        updateNoteRecord(activeNote.id, {
+                          checklist: [...(activeNote.checklist || []), { id: `chk_${Date.now()}`, text: t, done: false }],
+                        });
+                        setNewCheckText('');
+                      }}
+                      className="flex items-center gap-2 pt-1"
+                    >
+                      <input
+                        value={newCheckText}
+                        onChange={(e) => setNewCheckText(e.target.value)}
+                        placeholder={isJa ? '+ タスクを追加して Enter...' : '+ Add checklist item...'}
+                        className="flex-1 bg-transparent text-xs outline-none opacity-80 placeholder-current/40"
+                      />
+                    </form>
+                  </div>
+
+                  {/* Embedded Media Blocks: Voice Memos, Images & PDF Pages (under the Ink Canvas for Direct Annotation!) */}
+                  {(activeNote.attachments || []).length > 0 && (
+                    <div className="space-y-4 relative z-10">
+                      {(activeNote.attachments || []).map((att) => {
+                        const url = attachmentUrls[att.id] || att.storageUrl;
+                        const pdfPages = pdfPageImages[att.id];
+                        return (
+                          <div
+                            key={att.id}
+                            className="rounded-2xl p-3 space-y-2"
+                            style={{ background: 'rgba(0,0,0,0.24)', boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.1)' }}
+                          >
+                            <div className="flex items-center justify-between text-[11px] opacity-75">
+                              <span className="truncate font-medium">
+                                {att.name} · {att.syncStatus === 'synced' ? 'Cloud' : 'IndexedDB'}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateNoteRecord(activeNote.id, {
+                                    attachments: (activeNote.attachments || []).filter((a) => a.id !== att.id),
+                                  })
+                                }
+                                className="hover:text-rose-400 cursor-pointer relative z-30"
+                              >
+                                {isJa ? '削除' : 'Remove'}
+                              </button>
+                            </div>
+                            {att.kind === 'audio' && url && (
+                              <audio controls src={url} className="w-full h-9 relative z-30" />
+                            )}
+                            {att.kind === 'image' && url && (
+                              <img src={url} alt={att.name} referrerPolicy="no-referrer" className="w-full max-h-[420px] object-contain rounded-xl" />
+                            )}
+                            {att.kind === 'pdf' && (
+                              <div className="space-y-3">
+                                {pdfPages && pdfPages.length > 0 ? (
+                                  pdfPages.map((pg, idx) => (
+                                    <img
+                                      key={idx}
+                                      src={pg}
+                                      alt={`${att.name} Page ${idx + 1}`}
+                                      className="w-full rounded-xl shadow-md"
+                                    />
+                                  ))
+                                ) : (
+                                  <div className="text-xs opacity-65 p-4 rounded-xl bg-black/20">
+                                    {isJa ? 'PDF ページプレビュー準備済み（この上から直接ペン注釈できます）' : 'PDF attached — annotate directly over this layer with Pen tools'}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {/* Full-Page Vector Handwriting & Smart Shape Canvas Overlay */}
+                  <canvas
+                    ref={inkCanvasRef}
+                    width={900}
+                    height={920}
+                    onPointerDown={handleInkPointerDown}
+                    onPointerMove={handleInkPointerMove}
+                    onPointerUp={handleInkPointerUp}
+                    onPointerCancel={handleInkPointerUp}
+                    className={`absolute inset-0 w-full h-full z-20 touch-none ${
+                      editorMode === 'text' ? 'pointer-events-none' : 'pointer-events-auto cursor-crosshair'
+                    }`}
+                  />
+
+                  {/* Smart Shape Snap Toast */}
+                  {lastShapeNotice && (
+                    <div
+                      className="fixed top-20 left-1/2 -translate-x-1/2 z-50 px-4 py-1.5 rounded-full text-xs font-semibold text-black shadow-xl"
+                      style={{ background: resolvedAccentHex }}
+                    >
+                      {lastShapeNotice} · {isJa ? 'Undoで元の手書き線に戻せます' : 'Undo restores freehand'}
+                    </div>
+                  )}
+
+                  {/* Lasso Selection Action Bar (Move / Scale / Recolor / Delete) */}
+                  {selectedStrokeIds.size > 0 && editorMode !== 'text' && (
+                    <div
+                      className="fixed top-20 right-8 z-50 rounded-2xl px-3 py-2 flex items-center gap-2 text-xs text-white"
+                      style={{
+                        background: 'rgba(12,17,32,0.92)',
+                        backdropFilter: 'blur(20px)',
+                        boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.2), 0 12px 30px rgba(0,0,0,0.55)',
+                      }}
+                    >
+                      <span className="text-[11px] text-white/60">
+                        {selectedStrokeIds.size} {isJa ? '選択中（ドラッグで移動）' : 'selected (drag)'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          commitStrokes(
+                            strokes.map((s) => (selectedStrokeIds.has(s.id) ? transformStroke(s, 0, 0, 1.15) : s)),
+                            strokes
+                          )
+                        }
+                        className="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 cursor-pointer"
+                      >
+                        +15%
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          commitStrokes(
+                            strokes.map((s) => (selectedStrokeIds.has(s.id) ? transformStroke(s, 0, 0, 0.85) : s)),
+                            strokes
+                          )
+                        }
+                        className="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 cursor-pointer"
+                      >
+                        -15%
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          commitStrokes(
+                            strokes.map((s) => (selectedStrokeIds.has(s.id) ? { ...s, color: penColor } : s)),
+                            strokes
+                          )
+                        }
+                        className="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 cursor-pointer"
+                      >
+                        {isJa ? '色変更' : 'Recolor'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          commitStrokes(strokes.filter((s) => !selectedStrokeIds.has(s.id)), strokes);
+                          setSelectedStrokeIds(new Set());
+                        }}
+                        className="px-2 py-1 rounded-lg bg-rose-500/25 text-rose-300 cursor-pointer"
+                      >
+                        {isJa ? '削除' : 'Delete'}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Bottom Liquid Glass Floating Toolbar (Text / Pen / Smart Shape / Media Insert) */}
+            {!isCurrentNoteBlockedByLock && (
+              <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-40 max-w-[96%] overflow-x-auto">
+                <div
+                  className="rounded-2xl px-3 py-2 flex items-center gap-2 text-white whitespace-nowrap"
+                  style={{
+                    background: 'linear-gradient(155deg, rgba(14,20,36,0.88), rgba(7,10,20,0.92))',
+                    backdropFilter: 'blur(28px) saturate(185%)',
+                    boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.2), 0 18px 42px rgba(0,0,0,0.6)',
+                  }}
+                >
+                  {/* Primary Mode Switch: Text / Pen / Smart Shape */}
+                  {[
+                    { id: 'text' as const, label: isJa ? 'テキスト' : 'Text', icon: 'Type' },
+                    { id: 'pen' as const, label: isJa ? 'ペン' : 'Pen', icon: 'PenTool' },
+                    { id: 'shape' as const, label: isJa ? '図形整形' : 'Shape', icon: 'Shapes' },
+                  ].map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => {
+                        setEditorMode(m.id);
+                        if (m.id === 'shape') setSmartShapeEnabled(true);
+                      }}
+                      className="px-2.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
+                      style={
+                        editorMode === m.id
+                          ? { background: resolvedAccentHex, color: '#060a14' }
+                          : { background: 'rgba(255,255,255,0.06)', color: 'rgba(255,255,255,0.75)' }
+                      }
+                    >
+                      <Icon name={m.icon} size={13} />
+                      <span>{m.label}</span>
+                    </button>
+                  ))}
+
+                  {/* Pen Sub-Tools when Pen or Shape mode active */}
+                  {editorMode !== 'text' && (
+                    <>
+                      <div className="h-5 w-px bg-white/15" />
+                      {[
+                        { id: 'ballpoint' as const, label: isJa ? 'ボール' : 'Ball' },
+                        { id: 'fountain' as const, label: isJa ? '万年筆' : 'Fountain' },
+                        { id: 'highlighter' as const, label: isJa ? '蛍光' : 'Highlight' },
+                        { id: 'eraser-stroke' as const, label: isJa ? '線消し' : 'Erase' },
+                        { id: 'eraser-partial' as const, label: isJa ? '部分消' : 'Part' },
+                        { id: 'lasso' as const, label: isJa ? '投げ縄' : 'Lasso' },
+                      ].map((pt) => (
+                        <button
+                          key={pt.id}
+                          type="button"
+                          onClick={() => setPenTool(pt.id)}
+                          className={`px-2 py-1 rounded-lg text-[11px] cursor-pointer transition ${
+                            penTool === pt.id ? 'bg-white/20 text-white font-semibold' : 'text-white/60 hover:text-white'
+                          }`}
+                        >
+                          {pt.label}
+                        </button>
+                      ))}
+
+                      <div className="h-5 w-px bg-white/15" />
+
+                      {/* Pen Colors */}
+                      <div className="flex items-center gap-1">
+                        {PEN_COLORS.map((hex) => (
+                          <button
+                            key={hex}
+                            type="button"
+                            onClick={() => setPenColor(hex)}
+                            className="w-4 h-4 rounded-full cursor-pointer transition-transform"
+                            style={{
+                              backgroundColor: hex,
+                              transform: penColor === hex ? 'scale(1.25)' : 'scale(1)',
+                              boxShadow: penColor === hex ? '0 0 0 1.5px #fff' : 'none',
+                            }}
+                          />
+                        ))}
+                      </div>
+
+                      <input
+                        type="range"
+                        min={1.5}
+                        max={10}
+                        step={0.5}
+                        value={penWidth}
+                        onChange={(e) => setPenWidth(Number(e.target.value))}
+                        className="w-16 h-1 rounded-full appearance-none bg-white/20 cursor-pointer"
+                        style={{ accentColor: resolvedAccentHex }}
+                        title={isJa ? '線の太さ' : 'Stroke Width'}
+                      />
+
+                      <button
+                        type="button"
+                        onClick={() => setSmartShapeEnabled((v) => !v)}
+                        className={`px-2 py-1 rounded-lg text-[10px] font-semibold cursor-pointer ${
+                          smartShapeEnabled ? 'bg-emerald-500/25 text-emerald-300' : 'bg-white/5 text-white/45'
+                        }`}
+                        title={isJa ? '図形・矢印自動整形 ON/OFF' : 'Auto Smart Shape'}
+                      >
+                        Smart {smartShapeEnabled ? 'ON' : 'OFF'}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleUndoInk}
+                        disabled={undoStack.length === 0}
+                        className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-30 cursor-pointer"
+                        title="Undo"
+                      >
+                        <Icon name="Undo2" size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleRedoInk}
+                        disabled={redoStack.length === 0}
+                        className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-30 cursor-pointer"
+                        title="Redo"
+                      >
+                        <Icon name="Redo2" size={13} />
+                      </button>
+                    </>
+                  )}
+
+                  <div className="h-5 w-px bg-white/15" />
+
+                  {/* Media Insertion: Image / PDF / Voice Memo */}
+                  <label className="px-2 py-1.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] text-[11px] flex items-center gap-1 cursor-pointer">
+                    <Icon name="Image" size={13} />
+                    <span>{isJa ? '画像' : 'Img'}</span>
+                    <input type="file" accept="image/*" className="hidden" onChange={(e) => void handleInsertFile(e, 'image')} />
+                  </label>
+                  <label className="px-2 py-1.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] text-[11px] flex items-center gap-1 cursor-pointer">
+                    <Icon name="FileText" size={13} />
+                    <span>PDF</span>
+                    <input type="file" accept="application/pdf,.pdf" className="hidden" onChange={(e) => void handleInsertFile(e, 'pdf')} />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => void handleToggleVoiceMemo()}
+                    className={`px-2.5 py-1.5 rounded-xl text-[11px] font-medium flex items-center gap-1 cursor-pointer ${
+                      isRecordingAudio ? 'bg-rose-500 text-white' : 'bg-white/[0.08] hover:bg-white/[0.15]'
+                    }`}
+                  >
+                    <Icon name={isRecordingAudio ? 'Square' : 'Mic'} size={13} />
+                    <span>{isRecordingAudio ? `${audioRecSec}s` : isJa ? '音声メモ' : 'Voice'}</span>
+                  </button>
+                </div>
               </div>
             )}
           </div>
-        );
-      })}
-    </div>
-  );
-}
-
-// =========================================================================
-// HELPER COMPONENT: Render Embedded Images
-// =========================================================================
-function RenderEmbeddedImages({ content, isJa }: { content: string; isJa: boolean }) {
-  const images = useMemo(() => {
-    const urls: string[] = [];
-    const regex = /!\[[^\]]*\]\(([^)]+)\)/g;
-    let match;
-    while ((match = regex.exec(content)) !== null) {
-      if (match[1]) urls.push(match[1]);
-    }
-    return urls;
-  }, [content]);
-
-  if (images.length === 0) return null;
-
-  return (
-    <div className="space-y-3 pt-2">
-      <div className="text-xs font-bold text-emerald-300 flex items-center gap-1.5 border-t border-current/10 pt-3">
-        <Icon name="ImageIcon" size={14} /> {isJa ? `埋め込み画像 (${images.length})` : `Embedded Images (${images.length})`}
-      </div>
-      {images.map((url, i) => (
-        <div key={i} className="rounded-xl overflow-hidden border border-white/10 bg-black/40">
-          <img src={url} alt="Embedded Asset" className="w-full h-auto object-cover max-h-48" />
         </div>
-      ))}
+      )}
+
+      {/* Password / PIN Lock Modal */}
+      {lockModalMode && activeNote && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xl flex items-center justify-center p-4"
+          onClick={() => {
+            setLockModalMode(null);
+            setLockPasswordInput('');
+            setLockError('');
+          }}
+        >
+          <form
+            onSubmit={handleLockConfirm}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-3xl p-6 text-white space-y-4"
+            style={{
+              background: 'linear-gradient(155deg, rgba(16,22,38,0.92), rgba(7,10,20,0.95))',
+              backdropFilter: 'blur(30px)',
+              boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.2), 0 28px 70px rgba(0,0,0,0.7)',
+            }}
+          >
+            <h3 className="text-base font-bold">
+              {lockModalMode === 'set'
+                ? isJa ? 'ノートの暗号化ロックを設定' : 'Set Note Password / PIN'
+                : isJa ? 'ロックを解除' : 'Unlock Encrypted Note'}
+            </h3>
+            <p className="text-xs text-white/60">
+              {lockModalMode === 'set'
+                ? isJa ? '本文と手書きデータを AES-GCM で暗号化します。' : 'Encrypts text & handwriting with AES-GCM.'
+                : isJa ? '設定したパスワードまたはPINを入力してください。' : 'Enter your password or PIN to decrypt.'}
+            </p>
+            <input
+              type="password"
+              value={lockPasswordInput}
+              onChange={(e) => setLockPasswordInput(e.target.value)}
+              placeholder={isJa ? 'パスワード / PIN...' : 'Password or PIN...'}
+              className="w-full px-3.5 py-2.5 rounded-xl bg-black/40 text-sm text-white outline-none"
+              style={{ boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.12)' }}
+              autoFocus
+            />
+            {lockError && <div className="text-xs text-rose-400">{lockError}</div>}
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setLockModalMode(null);
+                  setLockPasswordInput('');
+                  setLockError('');
+                }}
+                className="px-4 py-2 rounded-xl bg-white/10 text-xs cursor-pointer"
+              >
+                {isJa ? 'キャンセル' : 'Cancel'}
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-xl text-xs font-bold text-black cursor-pointer"
+                style={{ background: 'var(--os-accent)' }}
+              >
+                {lockModalMode === 'set' ? (isJa ? 'ロックする' : 'Encrypt & Lock') : isJa ? '復号して開く' : 'Unlock'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }
-
