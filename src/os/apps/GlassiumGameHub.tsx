@@ -17,14 +17,21 @@ import {
 import {
   GameHubItem,
   GameCategory,
+  GameSourceType,
   getMergedGameCatalog,
 } from './gameHubCatalog';
+import {
+  ensureServiceWorkerReady,
+  fetchHtmlViaProxyCascade,
+  getServiceWorkerProxyUrl,
+} from '../proxyService';
 import { gameAudioEngine, GameAudioState } from './gameAudioEngine';
 import { GameHubAudioPanel } from './GameHubAudioPanel';
 import { GameHubOverlay } from './GameHubOverlay';
 
 type HubScreen = 'home' | 'catalog' | 'play';
 type SidebarFilter = 'All' | 'Recommended' | 'Favorite' | GameCategory;
+type SourceFilter = 'All' | GameSourceType;
 
 interface GlassiumGameHubProps {
   activeNativeMode: 'velocity' | 'maze' | '2048' | 'puzzles' | null;
@@ -66,13 +73,21 @@ export function GlassiumGameHub({
   const [catalog, setCatalog] = useState<GameHubItem[]>(() => getMergedGameCatalog());
   const [screen, setScreen] = useState<HubScreen>('home');
   const [sidebarFilter, setSidebarFilter] = useState<SidebarFilter>('All');
+  const [sourceFilter, setSourceFilter] = useState<SourceFilter>('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedDetailGame, setSelectedDetailGame] = useState<GameHubItem | null>(null);
   const [activeShotIdx, setActiveShotIdx] = useState(0);
 
-  // Active Playing Game
+  // Active Playing Game + Multi-Mirror & OS Proxy Failover State
   const [playingGame, setPlayingGame] = useState<GameHubItem | null>(null);
   const [iframeKey, setIframeKey] = useState(0);
+  const [mirrorIdx, setMirrorIdx] = useState(0);
+  const [useOsProxy, setUseOsProxy] = useState(false);
+  const [proxyResolvedUrl, setProxyResolvedUrl] = useState<string | null>(null);
+  const [proxySrcDoc, setProxySrcDoc] = useState<string | null>(null);
+  const [proxyLoading, setProxyLoading] = useState(false);
+  const [frameLoaded, setFrameLoaded] = useState(false);
+  const [showSlowMirrorHint, setShowSlowMirrorHint] = useState(false);
   const [unityProgress, setUnityProgress] = useState(100);
   const [isUnityLoading, setIsUnityLoading] = useState(false);
 
@@ -145,7 +160,113 @@ export function GlassiumGameHub({
     return () => window.clearInterval(id);
   }, [isRecording]);
 
-  // Launch game handler (with Unity WebGL blur loader + Firestore history & cloud save restore)
+  // Active mirror list for external games
+  const activeMirrorList = useMemo(() => {
+    if (!playingGame || playingGame.nativeMode || playingGame.htmlContent) return [];
+    return playingGame.mirrorUrls && playingGame.mirrorUrls.length > 0
+      ? playingGame.mirrorUrls
+      : [playingGame.url];
+  }, [playingGame]);
+
+  const activeExternalUrl = activeMirrorList[mirrorIdx] || playingGame?.url || '';
+
+  // Activate GlassiumOS Proxy Fallback (SW Proxy first, HTML Cascade srcDoc second)
+  const activateOsProxyFallback = useCallback(
+    async (targetUrl: string, gameTitle: string) => {
+      if (!targetUrl || targetUrl.startsWith('native://') || targetUrl.startsWith('local://')) return;
+      setUseOsProxy(true);
+      setProxyLoading(true);
+      setProxySrcDoc(null);
+      setProxyResolvedUrl(null);
+      setFrameLoaded(false);
+      try {
+        const swReady = await ensureServiceWorkerReady();
+        if (swReady) {
+          setProxyResolvedUrl(getServiceWorkerProxyUrl(targetUrl, 'scramjet'));
+          setProxyLoading(false);
+          triggerDynamicIsland(
+            isJa ? 'OSプロキシ経由で読み込み中' : 'Loading via OS Proxy',
+            gameTitle,
+            'Shield'
+          );
+          return;
+        }
+      } catch {
+        // Fall through to HTML relay cascade
+      }
+      try {
+        const res = await fetchHtmlViaProxyCascade(targetUrl, 'auto');
+        const baseHref = res.finalUrl || targetUrl;
+        const injected = res.html.includes('<base ')
+          ? res.html
+          : res.html.replace(/<head([^>]*)>/i, `<head$1><base href="${baseHref}">`);
+        setProxySrcDoc(injected);
+        triggerDynamicIsland(
+          isJa ? 'リレープロキシへ切替完了' : 'Relay Proxy Active',
+          gameTitle,
+          'Globe'
+        );
+      } catch {
+        setProxyResolvedUrl(targetUrl);
+      } finally {
+        setProxyLoading(false);
+      }
+    },
+    [isJa, triggerDynamicIsland]
+  );
+
+  // Advance to next mirror or OS Proxy automatically / manually
+  const switchToNextMirrorOrProxy = useCallback(
+    (isAuto = false) => {
+      if (!playingGame || activeMirrorList.length === 0) return;
+      if (!useOsProxy && mirrorIdx + 1 < activeMirrorList.length) {
+        const nextIdx = mirrorIdx + 1;
+        setMirrorIdx(nextIdx);
+        setFrameLoaded(false);
+        setShowSlowMirrorHint(false);
+        setIframeKey((k) => k + 1);
+        if (isAuto) {
+          triggerDynamicIsland(
+            isJa ? `ミラー ${nextIdx + 1} へ自動切替` : `Auto-switched to Mirror ${nextIdx + 1}`,
+            playingGame.title,
+            'RefreshCw'
+          );
+        }
+      } else if (!useOsProxy) {
+        void activateOsProxyFallback(activeMirrorList[0], playingGame.title);
+      } else {
+        // Cycle back to Mirror 1 direct playback
+        setUseOsProxy(false);
+        setProxyResolvedUrl(null);
+        setProxySrcDoc(null);
+        setMirrorIdx(0);
+        setFrameLoaded(false);
+        setShowSlowMirrorHint(false);
+        setIframeKey((k) => k + 1);
+      }
+    },
+    [activateOsProxyFallback, activeMirrorList, isJa, mirrorIdx, playingGame, triggerDynamicIsland, useOsProxy]
+  );
+
+  // Watchdog: show hint after 4.5s and auto-failover if direct mirror fails to load within 11s
+  useEffect(() => {
+    if (screen !== 'play' || !playingGame || playingGame.nativeMode || playingGame.htmlContent || frameLoaded) {
+      setShowSlowMirrorHint(false);
+      return;
+    }
+    const hintTimer = window.setTimeout(() => setShowSlowMirrorHint(true), 4500);
+    const failoverTimer = window.setTimeout(() => {
+      if (!useOsProxy) {
+        switchToNextMirrorOrProxy(true);
+      }
+    }, 11500);
+    return () => {
+      window.clearTimeout(hintTimer);
+      window.clearTimeout(failoverTimer);
+    };
+  }, [screen, playingGame, frameLoaded, mirrorIdx, useOsProxy, iframeKey, switchToNextMirrorOrProxy]);
+
+  // Launch game handler (with Unity WebGL blur loader + Multi-mirror reset + Firestore cloud save restore)
   const launchGame = useCallback(
     async (game: GameHubItem) => {
       setSelectedDetailGame(null);
@@ -154,6 +275,14 @@ export function GlassiumGameHub({
       setOverlayOpen(false);
       setChatOnlyOpen(false);
       setAudioPanelOpen(false);
+      setMirrorIdx(0);
+      setUseOsProxy(false);
+      setProxyResolvedUrl(null);
+      setProxySrcDoc(null);
+      setProxyLoading(false);
+      setFrameLoaded(Boolean(game.nativeMode || game.htmlContent));
+      setShowSlowMirrorHint(false);
+      setIframeKey((k) => k + 1);
       playStartTimeRef.current = Date.now();
 
       if (game.nativeMode) {
@@ -357,10 +486,11 @@ export function GlassiumGameHub({
     return [pad(c0), pad(c1), pad(c2)];
   }, [recommendedGames]);
 
-  // Filtered catalog items
+  // Filtered catalog items (Category + Source + Instant Search)
   const filteredGames = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return catalog.filter((g) => {
+      if (sourceFilter !== 'All' && g.source !== sourceFilter) return false;
       if (sidebarFilter === 'Recommended' && !g.isRecommended) return false;
       if (sidebarFilter === 'Favorite' && !favorites.includes(g.id)) return false;
       if (
@@ -372,10 +502,10 @@ export function GlassiumGameHub({
         return false;
       }
       if (!q) return true;
-      const hay = `${g.title} ${g.titleJa || ''} ${g.category} ${g.tags.join(' ')} ${g.shortDescription} ${g.shortDescriptionJa}`.toLowerCase();
+      const hay = `${g.title} ${g.titleJa || ''} ${g.category} ${g.source} ${g.tags.join(' ')} ${g.shortDescription} ${g.shortDescriptionJa}`.toLowerCase();
       return hay.includes(q);
     });
-  }, [catalog, sidebarFilter, favorites, searchQuery]);
+  }, [catalog, sidebarFilter, sourceFilter, favorites, searchQuery]);
 
   const recentGames = useMemo(() => {
     return Object.values(historyMap)
@@ -436,8 +566,8 @@ export function GlassiumGameHub({
                 </h1>
                 <p className="mt-3 text-sm text-white/60 leading-relaxed max-w-md">
                   {isJa
-                    ? '自社開発3Dタイトルから精選HTML5・WebGLゲームまで。10バンド曲線EQ、HRTF立体音響、ゲーム内オーバーレイ、クラウドセーブを統合。'
-                    : 'Launch native 3D worlds and curated HTML5/WebGL titles with a 10-band bezier EQ, HRTF 3D audio, in-game overlay, and cloud saves.'}
+                    ? '3kh0-Assets・Fancade の実在人気Webタイトル群と GlassiumOS オリジナル3D作品を一挙収録。複数ミラー＆OSプロキシ自動フォールバック、10バンドEQ、立体音響を統合。'
+                    : 'Play 90+ real 3kh0-Assets & Fancade web hits alongside GlassiumOS originals—with multi-mirror & OS proxy failover, 10-band EQ, 3D audio, and in-game overlay.'}
                 </p>
               </div>
 
@@ -641,6 +771,36 @@ export function GlassiumGameHub({
               />
             </div>
 
+            <div className="flex items-center gap-1.5 hidden lg:flex">
+              {(['All', '3kh0', 'Fancade', 'Original'] as SourceFilter[]).map((src) => {
+                const active = sourceFilter === src;
+                const label =
+                  src === 'All' ? (isJa ? '全ソース' : 'All Sources') : src;
+                return (
+                  <button
+                    key={src}
+                    type="button"
+                    onClick={() => setSourceFilter(src)}
+                    className="px-2.5 py-1 rounded-lg text-[11px] font-medium transition cursor-pointer whitespace-nowrap"
+                    style={
+                      active
+                        ? {
+                            background: `rgba(${resolvedAccentRgb}, 0.24)`,
+                            color: '#ffffff',
+                            boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.2)',
+                          }
+                        : {
+                            background: 'rgba(255,255,255,0.05)',
+                            color: 'rgba(255,255,255,0.6)',
+                          }
+                    }
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+
             <div className="text-xs font-mono tabular-nums text-white/50 hidden md:block whitespace-nowrap">
               {filteredGames.length} / {catalog.length}
             </div>
@@ -710,6 +870,7 @@ export function GlassiumGameHub({
                     type="button"
                     onClick={() => {
                       setSidebarFilter('All');
+                      setSourceFilter('All');
                       setSearchQuery('');
                     }}
                     className="px-4 py-2 rounded-xl text-xs font-semibold text-black cursor-pointer"
@@ -797,7 +958,7 @@ export function GlassiumGameHub({
                                 {isJa ? game.titleJa || game.title : game.title}
                               </h3>
                               <div className="text-[11px] text-white/55 truncate">
-                                {game.category} · {game.engineType}
+                                {game.category} · {game.source} · {game.engineType}
                               </div>
                             </div>
                           </div>
@@ -1009,7 +1170,7 @@ export function GlassiumGameHub({
          ===================================================================== */}
       {screen === 'play' && playingGame && (
         <div ref={stageRef} className="relative z-10 flex-1 w-full h-full overflow-hidden bg-black">
-          {/* Active Game Surface (Native 3D Engine OR Sandboxed HTML5/Unity Stage) */}
+          {/* Active Game Surface (Native 3D Engine OR Multi-Mirror / OS Proxy Stage) */}
           {activeNativeMode ? (
             <div className="w-full h-full">{renderNativeViewport()}</div>
           ) : playingGame.htmlContent ? (
@@ -1020,14 +1181,62 @@ export function GlassiumGameHub({
               className="w-full h-full border-0"
               sandbox="allow-scripts allow-pointer-lock allow-same-origin"
             />
+          ) : useOsProxy && proxySrcDoc ? (
+            <iframe
+              key={`${playingGame.id}-proxy-doc-${iframeKey}`}
+              srcDoc={proxySrcDoc}
+              title={playingGame.title}
+              onLoad={() => setFrameLoaded(true)}
+              className="w-full h-full border-0"
+              sandbox="allow-scripts allow-pointer-lock allow-same-origin allow-forms allow-popups"
+            />
           ) : (
             <iframe
-              key={`${playingGame.id}-${iframeKey}`}
-              src={playingGame.url}
+              key={`${playingGame.id}-${mirrorIdx}-${useOsProxy ? 'proxy' : 'direct'}-${iframeKey}`}
+              src={useOsProxy && proxyResolvedUrl ? proxyResolvedUrl : activeExternalUrl}
               title={playingGame.title}
+              onLoad={() => {
+                setFrameLoaded(true);
+                setShowSlowMirrorHint(false);
+              }}
+              onError={() => switchToNextMirrorOrProxy(true)}
+              allow="autoplay; fullscreen; gamepad; pointer-lock"
               className="w-full h-full border-0"
-              sandbox="allow-scripts allow-pointer-lock allow-same-origin allow-forms"
+              sandbox="allow-scripts allow-pointer-lock allow-same-origin allow-forms allow-popups allow-modals"
             />
+          )}
+
+          {/* External Game Connecting / Mirror Failover Overlay Hint */}
+          {!activeNativeMode && !playingGame.htmlContent && (proxyLoading || showSlowMirrorHint) && !frameLoaded && !isUnityLoading && (
+            <div className="pointer-events-none absolute inset-x-0 bottom-5 z-30 flex justify-center px-4">
+              <div
+                className="pointer-events-auto flex items-center gap-3 rounded-2xl px-4 py-2.5 text-xs text-white"
+                style={liquidSurface}
+              >
+                <span className="h-2 w-2 rounded-full animate-pulse" style={{ background: resolvedAccentHex }} />
+                <span className="text-white/80">
+                  {proxyLoading
+                    ? isJa ? 'OSプロキシ経由で取得しています...' : 'Fetching via OS Proxy...'
+                    : useOsProxy
+                      ? isJa ? 'プロキシ経由で読み込み中...' : 'Loading via OS Proxy...'
+                      : isJa
+                        ? `ミラー ${mirrorIdx + 1}/${Math.max(1, activeMirrorList.length)} を読み込み中...`
+                        : `Loading Mirror ${mirrorIdx + 1}/${Math.max(1, activeMirrorList.length)}...`}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => switchToNextMirrorOrProxy(false)}
+                  className="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-black cursor-pointer hover:brightness-110 transition whitespace-nowrap"
+                  style={{ background: resolvedAccentHex }}
+                >
+                  {useOsProxy
+                    ? isJa ? '直接再生へ戻す' : 'Try Direct'
+                    : mirrorIdx + 1 < activeMirrorList.length
+                      ? isJa ? '次のミラーへ' : 'Next Mirror'
+                      : isJa ? 'OSプロキシで開く' : 'Use OS Proxy'}
+                </button>
+              </div>
+            </div>
           )}
 
           {/* Unity WebGL Blurred Backdrop + Progress Bar Loader */}
@@ -1085,11 +1294,30 @@ export function GlassiumGameHub({
               </span>
             )}
 
+            {!activeNativeMode && !playingGame.htmlContent && (
+              <button
+                type="button"
+                onClick={() => switchToNextMirrorOrProxy(false)}
+                className="px-2 h-7 rounded-full bg-white/[0.08] hover:bg-white/[0.16] text-[10px] font-mono font-semibold text-white/85 flex items-center gap-1 transition cursor-pointer whitespace-nowrap"
+                title={
+                  isJa
+                    ? 'クリックでミラー / OSプロキシを切替'
+                    : 'Click to cycle CDN Mirror / OS Proxy'
+                }
+              >
+                <Icon name="Globe" size={12} />
+                <span>{useOsProxy ? 'Proxy' : `M${mirrorIdx + 1}`}</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => {
                 if (activeNativeMode) onReloadNative();
-                else setIframeKey((k) => k + 1);
+                else {
+                  setFrameLoaded(false);
+                  setIframeKey((k) => k + 1);
+                }
               }}
               className="w-8 h-8 rounded-full hover:bg-white/15 flex items-center justify-center transition cursor-pointer"
               title={isJa ? '再読み込み' : 'Reload'}

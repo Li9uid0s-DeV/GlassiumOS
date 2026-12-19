@@ -56,6 +56,8 @@ import { Glassium6MaterialLightOverlay } from './Glassium6BetaOverlay';
 import { GlasispectGenUIDesktopSurface } from './genui/GlasispectGenUIDesktopSurface';
 import { auth, db, doc, getDoc, onAuthStateChanged } from './firebaseService';
 import { SettingsApp } from './apps/Settings';
+import { BrowserApp } from './apps/Browser';
+import { SynthVisualizerApp } from './apps/SynthVisualizer';
 
 // Automatic multi-retry for dynamic chunks so transient network/SW hiccups never break app launch
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -79,11 +81,7 @@ function lazyWithRetry<T extends React.ComponentType<any>>(
   });
 }
 
-const BrowserApp = lazyWithRetry(() => import('./apps/Browser').then((m) => ({ default: m.BrowserApp })));
 const GameApp = lazyWithRetry(() => import('./apps/Game').then((m) => ({ default: m.GameApp })));
-const SynthVisualizerApp = lazyWithRetry(() =>
-  import('./apps/SynthVisualizer').then((m) => ({ default: m.SynthVisualizerApp }))
-);
 const EntertainmentApp = lazyWithRetry(() =>
   import('./apps/Entertainment').then((m) => ({ default: m.EntertainmentApp }))
 );
@@ -2855,7 +2853,7 @@ export function Desktop() {
                       onClick={() => {
                         localStorage.setItem('glassium_v6.0_fix1_whats_new_dismissed', 'true');
                         setShowWhatsNewModal(false);
-                        openApp('files');
+                        openApp('explorer');
                       }}
                       className="px-3 py-1 rounded-xl bg-emerald-500/25 hover:bg-emerald-500/40 text-emerald-200 text-[11px] font-bold transition cursor-pointer"
                     >

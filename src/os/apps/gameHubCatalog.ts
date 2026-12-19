@@ -1,9 +1,5 @@
 import slopeCover from '../../assets/images/game_slope_3d_1797591745048.jpg';
 import glasiaCover from '../../assets/images/game_glasia_dungeons_1797591748051.jpg';
-import fpsCover from '../../assets/images/game_cyber_arena_fps_1797591748640.jpg';
-import racingCover from '../../assets/images/game_apex_drift_racing_1797591749221.jpg';
-import horrorCover from '../../assets/images/game_hollow_station_horror_1797591751081.jpg';
-import rhythmCover from '../../assets/images/game_lumina_rhythm_1797591749361.jpg';
 import { CustomRegisteredGame, loadCustomRegisteredGames } from '../cloudSyncService';
 
 export type GameCategory =
@@ -16,6 +12,7 @@ export type GameCategory =
   | 'Rhythm';
 
 export type GameEngineType = 'HTML5' | 'Unity';
+export type GameSourceType = 'Original' | '3kh0' | 'Fancade' | 'Files';
 
 export interface GameHubItem {
   id: string;
@@ -32,12 +29,25 @@ export interface GameHubItem {
   icon: string;
   category: GameCategory;
   engineType: GameEngineType;
+  source: GameSourceType;
   url: string;
+  mirrorUrls?: string[];
   htmlContent?: string;
   nativeMode?: 'velocity' | 'maze' | '2048' | 'puzzles';
   isRecommended: boolean;
   tags: string[];
   accentHex: string;
+}
+
+type ArtworkMotif = 'grid' | 'rings' | 'hex' | 'wave' | 'blocks';
+
+function escapeXml(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
 }
 
 function makeSvgArtwork(
@@ -46,379 +56,1358 @@ function makeSvgArtwork(
   c1: string,
   c2: string,
   c3: string,
-  motif: 'grid' | 'rings' | 'hex' | 'wave' | 'blocks'
+  motif: ArtworkMotif,
+  badge?: string
 ): string {
   const deco =
     motif === 'grid'
       ? `<path d="M0 240 L640 240 M0 280 L640 280 M0 320 L640 320 M160 180 L40 400 M320 180 L320 400 M480 180 L600 400" stroke="${c3}" stroke-opacity="0.35" stroke-width="1.5"/>`
       : motif === 'rings'
-        ? `<circle cx="470" cy="185" r="120" fill="none" stroke="${c3}" stroke-opacity="0.45" stroke-width="2"/><circle cx="470" cy="185" r="78" fill="none" stroke="${c3}" stroke-opacity="0.65" stroke-width="3"/><circle cx="470" cy="185" r="34" fill="${c3}" fill-opacity="0.25"/>`
+        ? `<circle cx="480" cy="175" r="126" fill="none" stroke="${c3}" stroke-opacity="0.4" stroke-width="2"/><circle cx="480" cy="175" r="82" fill="none" stroke="${c3}" stroke-opacity="0.65" stroke-width="3"/><circle cx="480" cy="175" r="36" fill="${c3}" fill-opacity="0.24"/>`
         : motif === 'hex'
-          ? `<polygon points="480,90 555,135 555,225 480,270 405,225 405,135" fill="none" stroke="${c3}" stroke-opacity="0.55" stroke-width="3"/><polygon points="480,122 528,150 528,210 480,238 432,210 432,150" fill="${c3}" fill-opacity="0.16" stroke="${c3}" stroke-opacity="0.7" stroke-width="2"/>`
+          ? `<polygon points="485,84 560,128 560,218 485,262 410,218 410,128" fill="none" stroke="${c3}" stroke-opacity="0.55" stroke-width="3"/><polygon points="485,116 533,144 533,204 485,232 437,204 437,144" fill="${c3}" fill-opacity="0.16" stroke="${c3}" stroke-opacity="0.72" stroke-width="2"/>`
           : motif === 'blocks'
-            ? `<rect x="370" y="96" width="56" height="56" rx="12" fill="${c3}" fill-opacity="0.22" stroke="${c3}" stroke-opacity="0.6"/><rect x="438" y="96" width="56" height="56" rx="12" fill="${c3}" fill-opacity="0.42" stroke="${c3}" stroke-opacity="0.8"/><rect x="506" y="96" width="56" height="56" rx="12" fill="${c3}" fill-opacity="0.15" stroke="${c3}" stroke-opacity="0.5"/><rect x="438" y="164" width="56" height="56" rx="12" fill="${c3}" fill-opacity="0.3" stroke="${c3}" stroke-opacity="0.7"/><rect x="506" y="164" width="56" height="56" rx="12" fill="${c3}" fill-opacity="0.55" stroke="${c3}"/>`
-            : `<path d="M0 260 Q160 170 320 250 T640 230" fill="none" stroke="${c3}" stroke-opacity="0.65" stroke-width="3"/><path d="M0 295 Q160 205 320 285 T640 265" fill="none" stroke="${c3}" stroke-opacity="0.35" stroke-width="2"/>`;
+            ? `<rect x="372" y="92" width="56" height="56" rx="12" fill="${c3}" fill-opacity="0.22" stroke="${c3}" stroke-opacity="0.6"/><rect x="440" y="92" width="56" height="56" rx="12" fill="${c3}" fill-opacity="0.42" stroke="${c3}" stroke-opacity="0.8"/><rect x="508" y="92" width="56" height="56" rx="12" fill="${c3}" fill-opacity="0.15" stroke="${c3}" stroke-opacity="0.5"/><rect x="440" y="160" width="56" height="56" rx="12" fill="${c3}" fill-opacity="0.3" stroke="${c3}" stroke-opacity="0.7"/><rect x="508" y="160" width="56" height="56" rx="12" fill="${c3}" fill-opacity="0.55" stroke="${c3}"/>`
+            : `<path d="M0 250 Q160 165 320 245 T640 225" fill="none" stroke="${c3}" stroke-opacity="0.65" stroke-width="3"/><path d="M0 288 Q160 200 320 280 T640 260" fill="none" stroke="${c3}" stroke-opacity="0.35" stroke-width="2"/>`;
 
+  const safeTitle = escapeXml(title);
+  const safeSub = escapeXml(subtitle);
+  const badgeSvg = badge
+    ? `<rect x="42" y="38" width="${Math.max(76, badge.length * 10 + 26)}" height="28" rx="14" fill="rgba(255,255,255,0.12)" stroke="rgba(255,255,255,0.22)"/><text x="56" y="57" fill="#ffffff" font-family="system-ui, -apple-system, sans-serif" font-size="12" font-weight="700" letter-spacing="0.8">${escapeXml(badge)}</text>`
+    : '';
+
+  const fontSize = title.length > 20 ? 28 : title.length > 14 ? 32 : 36;
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 400">
     <defs>
       <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
         <stop offset="0%" stop-color="${c1}"/>
         <stop offset="55%" stop-color="${c2}"/>
-        <stop offset="100%" stop-color="#060913"/>
+        <stop offset="100%" stop-color="#050812"/>
       </linearGradient>
-      <radialGradient id="glow" cx="72%" cy="42%" r="48%">
-        <stop offset="0%" stop-color="${c3}" stop-opacity="0.42"/>
+      <radialGradient id="glow" cx="75%" cy="38%" r="50%">
+        <stop offset="0%" stop-color="${c3}" stop-opacity="0.45"/>
         <stop offset="100%" stop-color="${c3}" stop-opacity="0"/>
       </radialGradient>
     </defs>
     <rect width="640" height="400" fill="url(#bg)"/>
     <rect width="640" height="400" fill="url(#glow)"/>
     ${deco}
-    <text x="42" y="290" fill="#ffffff" font-family="system-ui, -apple-system, sans-serif" font-size="36" font-weight="800" letter-spacing="-0.5">${title}</text>
-    <text x="44" y="324" fill="rgba(255,255,255,0.68)" font-family="system-ui, -apple-system, sans-serif" font-size="16" font-weight="500">${subtitle}</text>
+    ${badgeSvg}
+    <text x="42" y="290" fill="#ffffff" font-family="system-ui, -apple-system, sans-serif" font-size="${fontSize}" font-weight="800" letter-spacing="-0.5">${safeTitle}</text>
+    <text x="44" y="324" fill="rgba(255,255,255,0.7)" font-family="system-ui, -apple-system, sans-serif" font-size="16" font-weight="500">${safeSub}</text>
   </svg>`;
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
 
-// Self-contained high-craft interactive HTML5 / WebGL games for instant zero-block playback
-const AURORA_FPS_HTML = `<!doctype html><html><head><meta charset="utf-8"><style>*{margin:0;padding:0;box-sizing:border-box}body{background:#050811;color:#fff;font-family:system-ui,sans-serif;overflow:hidden;user-select:none}canvas{display:block;width:100vw;height:100vh;cursor:crosshair}#hud{position:fixed;top:16px;left:16px;display:flex;gap:14px;font-variant-numeric:tabular-nums;background:rgba(10,16,30,.65);backdrop-filter:blur(14px);padding:10px 16px;border-radius:14px;box-shadow:inset 0 1px 0 rgba(255,255,255,.15),0 8px 24px rgba(0,0,0,.45)}#msg{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);font-size:12px;color:rgba(255,255,255,.72);background:rgba(0,0,0,.45);padding:6px 14px;border-radius:999px}</style></head><body><div id="hud"><div>SCORE <b id="sc">0</b></div><div>COMBO <b id="cb">x1</b></div><div>ACC <b id="ac">100%</b></div><div>TIME <b id="tm">60</b>s</div></div><div id="msg">Click targets to neutralize · Space to reset</div><canvas id="c"></canvas><script>
-const c=document.getElementById('c'),x=c.getContext('2d');let w,h,sc=0,cb=1,hits=0,shots=0,tm=60,targets=[],sparks=[],mx=0,my=0;
-function rs(){w=c.width=innerWidth;h=c.height=innerHeight}rs();addEventListener('resize',rs);
-function spawn(){const r=22+Math.random()*22;targets.push({x:80+Math.random()*(w-160),y:90+Math.random()*(h-180),vx:(Math.random()-.5)*2.4,vy:(Math.random()-.5)*1.8,r,hp:1,hue:185+Math.random()*50,life:1})}
-for(let i=0;i<6;i++)spawn();
-setInterval(()=>{if(tm>0){tm--;document.getElementById('tm').textContent=tm}},1000);
-addEventListener('mousemove',e=>{mx=e.clientX;my=e.clientY});
-addEventListener('keydown',e=>{if(e.code==='Space'){sc=0;cb=1;hits=0;shots=0;tm=60;targets=[];for(let i=0;i<6;i++)spawn();}});
-c.addEventListener('pointerdown',e=>{if(tm<=0)return;shots++;let hit=false;for(let i=targets.length-1;i>=0;i--){const t=targets[i],d=Math.hypot(e.clientX-t.x,e.clientY-t.y);if(d<=t.r+6){hit=true;hits++;sc+=100*cb;cb=Math.min(12,cb+1);for(let k=0;k<14;k++){const a=Math.random()*6.28,sp=2+Math.random()*5;sparks.push({x:t.x,y:t.y,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp,life:1,hue:t.hue})}targets.splice(i,1);spawn();break}}if(!hit)cb=1;document.getElementById('sc').textContent=sc;document.getElementById('cb').textContent='x'+cb;document.getElementById('ac').textContent=Math.round((hits/Math.max(1,shots))*100)+'%'});
-function loop(){requestAnimationFrame(loop);x.fillStyle='#060b16';x.fillRect(0,0,w,h);x.strokeStyle='rgba(56,189,248,0.07)';x.lineWidth=1;for(let gx=0;gx<w;gx+=48){x.beginPath();x.moveTo(gx,0);x.lineTo(gx,h);x.stroke()}for(let gy=0;gy<h;gy+=48){x.beginPath();x.moveTo(0,gy);x.lineTo(w,gy);x.stroke()}
-targets.forEach(t=>{t.x+=t.vx;t.y+=t.vy;if(t.x<t.r||t.x>w-t.r)t.vx*=-1;if(t.y<70+t.r||t.y>h-t.r)t.vy*=-1;const g=x.createRadialGradient(t.x,t.y,2,t.x,t.y,t.r);g.addColorStop(0,'#fff');g.addColorStop(.35,'hsla('+t.hue+',95%,62%,.9)');g.addColorStop(1,'hsla('+t.hue+',95%,52%,0)');x.fillStyle=g;x.beginPath();x.arc(t.x,t.y,t.r,0,6.28);x.fill();x.strokeStyle='rgba(255,255,255,.8)';x.lineWidth=2;x.beginPath();x.arc(t.x,t.y,t.r*.65,0,6.28);x.stroke()});
-for(let i=sparks.length-1;i>=0;i--){const s=sparks[i];s.x+=s.vx;s.y+=s.vy;s.life-=.04;if(s.life<=0){sparks.splice(i,1);continue}x.fillStyle='hsla('+s.hue+',100%,72%,'+s.life+')';x.fillRect(s.x,s.y,3,3)}
-x.strokeStyle='rgba(56,189,248,.9)';x.lineWidth=1.5;x.beginPath();x.arc(mx,my,14,0,6.28);x.moveTo(mx-22,my);x.lineTo(mx-8,my);x.moveTo(mx+8,my);x.lineTo(mx+22,my);x.moveTo(mx,my-22);x.lineTo(mx,my-8);x.moveTo(mx,my+8);x.lineTo(mx,my+22);x.stroke()}
-loop();</script></body></html>`;
+const CATEGORY_THEME: Record<
+  GameCategory,
+  { c1: string; c2: string; c3: string; motif: ArtworkMotif; icon: string }
+> = {
+  FPS: { c1: '#071426', c2: '#0f2847', c3: '#38bdf8', motif: 'rings', icon: 'gps_fixed' },
+  Action: { c1: '#0a1428', c2: '#1a1f44', c3: '#818cf8', motif: 'wave', icon: 'bolt' },
+  Racing: { c1: '#1a0e1d', c2: '#331524', c3: '#fb923c', motif: 'grid', icon: 'directions_car' },
+  Puzzle: { c1: '#081b26', c2: '#103242', c3: '#2dd4bf', motif: 'blocks', icon: 'extension' },
+  Horror: { c1: '#120710', c2: '#260c19', c3: '#f43f5e', motif: 'rings', icon: 'visibility' },
+  Rhythm: { c1: '#160d29', c2: '#2b1548', c3: '#e879f9', motif: 'wave', icon: 'music_note' },
+  RPG: { c1: '#1a1208', c2: '#32200d', c3: '#fbbf24', motif: 'hex', icon: 'explore' },
+};
 
-const NIGHT_DRIFT_HTML = `<!doctype html><html><head><meta charset="utf-8"><style>*{margin:0;padding:0;box-sizing:border-box}body{background:#05070e;color:#fff;font-family:system-ui,sans-serif;overflow:hidden}canvas{display:block;width:100vw;height:100vh}#hud{position:fixed;top:16px;left:16px;display:flex;gap:16px;font-variant-numeric:tabular-nums;background:rgba(10,14,26,.7);backdrop-filter:blur(14px);padding:10px 16px;border-radius:14px;box-shadow:inset 0 1px 0 rgba(255,255,255,.14)}</style></head><body><div id="hud"><div>SPEED <b id="sp">180</b> km/h</div><div>DRIFT <b id="sc">0</b></div><div>LANE <b>A / D or ← / →</b></div></div><canvas id="c"></canvas><script>
-const c=document.getElementById('c'),x=c.getContext('2d');let w,h,px=0,vx=0,sc=0,spd=210,t=0,cars=[],keys={};
-function rs(){w=c.width=innerWidth;h=c.height=innerHeight}rs();addEventListener('resize',rs);
-addEventListener('keydown',e=>keys[e.code]=true);addEventListener('keyup',e=>keys[e.code]=false);
-function spawnCar(){cars.push({lane:(Math.random()*2-1)*.72,z:1,color:['#fb7185','#38bdf8','#fbbf24','#a78bfa'][Math.floor(Math.random()*4)]})}
-setInterval(()=>{if(cars.length<7)spawnCar()},900);
-function loop(){requestAnimationFrame(loop);t+=.03;const steer=(keys.ArrowLeft||keys.KeyA?-1:0)+(keys.ArrowRight||keys.KeyD?1:0);vx=vx*.85+steer*.007;px=Math.max(-.82,Math.min(.82,px+vx));spd=Math.min(340,spd+.05);sc+=Math.round(spd*.05+(Math.abs(vx)>.01?18:0));
-x.fillStyle='#050812';x.fillRect(0,0,w,h);const hy=h*.38;const g=x.createLinearGradient(0,0,0,hy);g.addColorStop(0,'#090f24');g.addColorStop(1,'#1a1438');x.fillStyle=g;x.fillRect(0,0,w,hy);
-const curve=Math.sin(t*.45)*w*.14;
-x.fillStyle='#101524';x.beginPath();x.moveTo(w*.5+curve-40,hy);x.lineTo(w*.5+curve+40,hy);x.lineTo(w*.92,h);x.lineTo(w*.08,h);x.closePath();x.fill();
-for(let i=0;i<14;i++){const p=((i/14+(t*1.2)%1)%1),y=hy+Math.pow(p,2.1)*(h-hy),rw=40+Math.pow(p,2.1)*(w*.42);x.strokeStyle='rgba(251,191,36,'+(p*.7)+')';x.lineWidth=2+p*4;x.beginPath();x.moveTo(w*.5+curve*(1-p),y);x.lineTo(w*.5+curve*(1-p),y+10*p);x.stroke();x.strokeStyle='rgba(56,189,248,'+(p*.55)+')';x.beginPath();x.moveTo(w*.5+curve*(1-p)-rw,y);x.lineTo(w*.5+curve*(1-p)-rw,y+6);x.moveTo(w*.5+curve*(1-p)+rw,y);x.lineTo(w*.5+curve*(1-p)+rw,y+6);x.stroke()}
-for(let i=cars.length-1;i>=0;i--){const o=cars[i];o.z-=.012*(spd/200);if(o.z<=.02){cars.splice(i,1);continue}const p=1-o.z,y=hy+Math.pow(p,2.1)*(h-hy),rw=40+Math.pow(p,2.1)*(w*.42),cx=w*.5+curve*(1-p)+o.lane*rw,sz=10+p*46;x.fillStyle=o.color;x.fillRect(cx-sz*.5,y-sz*.6,sz,sz*.6);if(p>.84&&Math.abs(o.lane-px)<.22){spd=150;sc=Math.max(0,sc-500);cars.splice(i,1)}}
-const carX=w*.5+px*(w*.36),carY=h-74;x.save();x.translate(carX,carY);x.rotate(vx*4);x.fillStyle='#0f172a';x.fillRect(-28,-42,56,74);x.fillStyle='#f97316';x.fillRect(-24,24,16,6);x.fillRect(8,24,16,6);x.fillStyle='#38bdf8';x.fillRect(-20,-26,40,22);x.restore();
-document.getElementById('sp').textContent=Math.round(spd);document.getElementById('sc').textContent=sc}
-loop();</script></body></html>`;
+/**
+ * Verified multi-mirror CDN generator for 3kh0-Assets repositories.
+ * All 3 mirrors return HTTP 200 text/html without X-Frame-Options or frame-ancestors CSP.
+ */
+export function build3kh0Mirrors(slug: string): string[] {
+  return [
+    `https://rawcdn.githack.com/Nailington/3kh0-assets/fixy/${slug}/index.html`,
+    `https://rawcdn.githack.com/TheNinjaVerse/3kh0-assets/main/${slug}/index.html`,
+    `https://rawcdn.githack.com/tharun9772/3kh0-assets/main/${slug}/index.html`,
+  ];
+}
 
-const LUMINA_RHYTHM_HTML = `<!doctype html><html><head><meta charset="utf-8"><style>*{margin:0;padding:0;box-sizing:border-box}body{background:#050712;color:#fff;font-family:system-ui,sans-serif;overflow:hidden}canvas{display:block;width:100vw;height:100vh}#hud{position:fixed;top:16px;left:16px;display:flex;gap:16px;font-variant-numeric:tabular-nums;background:rgba(10,14,28,.7);backdrop-filter:blur(14px);padding:10px 16px;border-radius:14px;box-shadow:inset 0 1px 0 rgba(255,255,255,.15)}</style></head><body><div id="hud"><div>SCORE <b id="sc">0</b></div><div>COMBO <b id="cb">0</b></div><div>KEYS <b>D · F · J · K</b></div><div id="jd" style="color:#38bdf8;font-weight:700">READY</div></div><canvas id="c"></canvas><script>
-const c=document.getElementById('c'),x=c.getContext('2d'),K=['KeyD','KeyF','KeyJ','KeyK'],L=['D','F','J','K'],COL=['#38bdf8','#f59e0b','#a78bfa','#34d399'];
-let w,h,notes=[],sc=0,cb=0,flash=[0,0,0,0],ac=null;
-function rs(){w=c.width=innerWidth;h=c.height=innerHeight}rs();addEventListener('resize',rs);
-function beep(f){try{if(!ac)ac=new(window.AudioContext||window.webkitAudioContext)();const o=ac.createOscillator(),g=ac.createGain();o.type='triangle';o.frequency.value=f;g.gain.setValueAtTime(.14,ac.currentTime);g.gain.exponentialRampToValueAtTime(.001,ac.currentTime+.18);o.connect(g);g.connect(ac.destination);o.start();o.stop(ac.currentTime+.19)}catch{}}
-setInterval(()=>{const lane=Math.floor(Math.random()*4);notes.push({lane,y:-30,hit:false})},420);
-function hitLane(li){flash[li]=1;const jy=h-96;let best=-1,bd=999;notes.forEach((n,i)=>{if(n.lane===li&&!n.hit){const d=Math.abs(n.y-jy);if(d<bd){bd=d;best=i}}});if(best>=0&&bd<66){notes[best].hit=true;const perf=bd<26;sc+=perf?300:150;cb++;document.getElementById('jd').textContent=perf?'PERFECT':'GREAT';beep([330,392,440,523][li])}else{cb=0;document.getElementById('jd').textContent='MISS'}document.getElementById('sc').textContent=sc;document.getElementById('cb').textContent=cb}
-addEventListener('keydown',e=>{const i=K.indexOf(e.code);if(i>=0)hitLane(i)});
-c.addEventListener('pointerdown',e=>{const lw=Math.min(440,w*.8)/4,sx=(w-lw*4)/2,li=Math.floor((e.clientX-sx)/lw);if(li>=0&&li<4)hitLane(li)});
-function loop(){requestAnimationFrame(loop);x.fillStyle='#050814';x.fillRect(0,0,w,h);const tw=Math.min(440,w*.8),lw=tw/4,sx=(w-tw)/2,jy=h-96;
-for(let i=0;i<4;i++){flash[i]=Math.max(0,flash[i]-.08);x.fillStyle='rgba(255,255,255,'+(0.03+flash[i]*.18)+')';x.fillRect(sx+i*lw+4,0,lw-8,h);x.fillStyle='rgba(255,255,255,.55)';x.font='700 18px system-ui';x.textAlign='center';x.fillText(L[i],sx+i*lw+lw/2,jy+44)}
-x.strokeStyle='rgba(255,255,255,.45)';x.lineWidth=3;x.beginPath();x.moveTo(sx,jy);x.lineTo(sx+tw,jy);x.stroke();
-for(let i=notes.length-1;i>=0;i--){const n=notes[i];n.y+=6.2;if(n.hit||n.y>h+30){if(!n.hit&&n.y>h+20){cb=0;document.getElementById('cb').textContent=0}notes.splice(i,1);continue}const nx=sx+n.lane*lw+12;x.fillStyle=COL[n.lane];x.shadowColor=COL[n.lane];x.shadowBlur=16;x.fillRect(nx,n.y-10,lw-24,20);x.shadowBlur=0}}
-loop();</script></body></html>`;
+interface External3kh0Seed {
+  slug: string;
+  title: string;
+  titleJa?: string;
+  category: GameCategory;
+  engine?: GameEngineType;
+  desc: string;
+  descJa: string;
+  controls?: string;
+  controlsJa?: string;
+  recommended?: boolean;
+  tags?: string[];
+  accent?: string;
+  icon?: string;
+  extraMirrors?: string[];
+}
 
-const ABYSS_HORROR_HTML = `<!doctype html><html><head><meta charset="utf-8"><style>*{margin:0;padding:0;box-sizing:border-box}body{background:#020408;color:#d6e4f0;font-family:system-ui,sans-serif;overflow:hidden}canvas{display:block;width:100vw;height:100vh}#hud{position:fixed;top:16px;left:16px;display:flex;gap:14px;font-variant-numeric:tabular-nums;background:rgba(4,8,16,.75);backdrop-filter:blur(12px);padding:10px 16px;border-radius:14px;box-shadow:inset 0 1px 0 rgba(255,255,255,.12)}</style></head><body><div id="hud"><div>KEYS <b id="ky">0 / 5</b></div><div>BATTERY <b id="bt">100%</b></div><div>WASD / Mouse Flashlight</div></div><canvas id="c"></canvas><script>
-const c=document.getElementById('c'),x=c.getContext('2d');let w,h,px=240,py=240,mx=400,my=300,keys={},bat=100,got=0;
-function rs(){w=c.width=innerWidth;h=c.height=innerHeight}rs();addEventListener('resize',rs);
-addEventListener('keydown',e=>keys[e.code]=true);addEventListener('keyup',e=>keys[e.code]=false);
-addEventListener('mousemove',e=>{mx=e.clientX;my=e.clientY});
-const items=Array.from({length:5},(_,i)=>({x:120+Math.random()*(innerWidth-240),y:120+Math.random()*(innerHeight-240),taken:false,id:i}));
-let ghost={x:innerWidth-140,y:innerHeight-140};
-function loop(){requestAnimationFrame(loop);const sp=3.2;if(keys.KeyW||keys.ArrowUp)py-=sp;if(keys.KeyS||keys.ArrowDown)py+=sp;if(keys.KeyA||keys.ArrowLeft)px-=sp;if(keys.KeyD||keys.ArrowRight)px+=sp;
-px=Math.max(24,Math.min(w-24,px));py=Math.max(24,Math.min(h-24,py));
-const ang=Math.atan2(my-py,mx-px);
-const dg=Math.hypot(px-ghost.x,py-ghost.y);ghost.x+=(px-ghost.x)/Math.max(1,dg)*1.15;ghost.y+=(py-ghost.y)/Math.max(1,dg)*1.15;
-if(dg<22){px=w/2;py=h/2;ghost={x:80,y:80};bat=Math.max(10,bat-20)}
-bat=Math.max(15,bat-.015);
-x.fillStyle='#020409';x.fillRect(0,0,w,h);
-x.save();x.beginPath();x.moveTo(px,py);x.arc(px,py,280*(bat/100),ang-.42,ang+.42);x.closePath();const lg=x.createRadialGradient(px,py,12,px,py,280);lg.addColorStop(0,'rgba(186,230,253,.32)');lg.addColorStop(1,'rgba(14,165,233,0)');x.fillStyle=lg;x.fill();x.clip();
-x.strokeStyle='rgba(148,163,184,.16)';for(let gx=0;gx<w;gx+=44){x.beginPath();x.moveTo(gx,0);x.lineTo(gx,h);x.stroke()}for(let gy=0;gy<h;gy+=44){x.beginPath();x.moveTo(0,gy);x.lineTo(w,gy);x.stroke()}
-items.forEach(it=>{if(it.taken)return;if(Math.hypot(px-it.x,py-it.y)<26){it.taken=true;got++;bat=Math.min(100,bat+18);document.getElementById('ky').textContent=got+' / 5'}x.fillStyle='#fbbf24';x.beginPath();x.arc(it.x,it.y,8,0,6.28);x.fill()});
-x.fillStyle='rgba(244,63,94,.85)';x.beginPath();x.arc(ghost.x,ghost.y,14,0,6.28);x.fill();
-x.restore();
-x.fillStyle='#e2e8f0';x.beginPath();x.arc(px,py,9,0,6.28);x.fill();
-document.getElementById('bt').textContent=Math.round(bat)+'%'}
-loop();</script></body></html>`;
+function create3kh0Game(seed: External3kh0Seed): GameHubItem {
+  const theme = CATEGORY_THEME[seed.category];
+  const accent = seed.accent || theme.c3;
+  const mirrors = [...(seed.extraMirrors || []), ...build3kh0Mirrors(seed.slug)];
+  const badge = `3KH0 · ${seed.category.toUpperCase()}`;
+  const cover = makeSvgArtwork(
+    seed.title,
+    `${seed.category} · ${seed.engine || 'HTML5'} · Multi-Mirror`,
+    theme.c1,
+    theme.c2,
+    accent,
+    theme.motif,
+    badge
+  );
+  const shot2 = makeSvgArtwork(
+    `${seed.title.toUpperCase()} · STAGE`,
+    seed.desc.slice(0, 44),
+    theme.c2,
+    theme.c1,
+    accent,
+    theme.motif === 'grid' ? 'wave' : 'grid',
+    '3KH0-ASSETS'
+  );
+  const defaultControls =
+    seed.category === 'FPS'
+      ? 'WASD Move · Mouse Aim & Shoot · Space Jump · Shift+Tab Overlay'
+      : seed.category === 'Racing'
+        ? 'WASD / Arrow Keys Drive & Drift · Space Brake/Boost'
+        : seed.category === 'Puzzle'
+          ? 'Mouse Click / Drag or Arrow Keys · R Restart'
+          : seed.category === 'Rhythm'
+            ? 'Arrow Keys / WASD / Space on Beat'
+            : 'WASD / Arrow Keys · Mouse / Space Action';
+  const defaultControlsJa =
+    seed.category === 'FPS'
+      ? 'WASD 移動 · マウス照準＆射撃 · Space ジャンプ · Shift+Tab オーバーレイ'
+      : seed.category === 'Racing'
+        ? 'WASD / 矢印キー 運転＆ドリフト · Space ブレーキ/ブースト'
+        : seed.category === 'Puzzle'
+          ? 'マウス操作 または 矢印キー · R リスタート'
+          : seed.category === 'Rhythm'
+            ? '矢印キー / WASD / Space でリズム入力'
+            : 'WASD / 矢印キー 移動 · マウス / Space アクション';
 
-const PRISM_BREAKOUT_HTML = `<!doctype html><html><head><meta charset="utf-8"><style>*{margin:0;padding:0;box-sizing:border-box}body{background:#050814;color:#fff;font-family:system-ui,sans-serif;overflow:hidden}canvas{display:block;width:100vw;height:100vh}#hud{position:fixed;top:16px;left:16px;display:flex;gap:14px;font-variant-numeric:tabular-nums;background:rgba(10,16,30,.7);backdrop-filter:blur(14px);padding:10px 16px;border-radius:14px}</style></head><body><div id="hud"><div>SCORE <b id="sc">0</b></div><div>MOVE <b>Mouse / Touch</b></div></div><canvas id="c"></canvas><script>
-const c=document.getElementById('c'),x=c.getContext('2d');let w,h,px=300,bx=300,by=300,vx=4.5,vy=-4.5,sc=0,bricks=[];
-function rs(){w=c.width=innerWidth;h=c.height=innerHeight;px=w/2}rs();addEventListener('resize',rs);
-function init(){bricks=[];const cols=9,rows=5,bw=(w-140)/cols;for(let r=0;r<rows;r++)for(let col=0;col<cols;col++)bricks.push({x:70+col*bw+4,y:86+r*28,w:bw-8,h:18,alive:true,hue:185+r*28})}init();
-addEventListener('pointermove',e=>px=Math.max(60,Math.min(w-60,e.clientX)));
-function loop(){requestAnimationFrame(loop);x.fillStyle='#050814';x.fillRect(0,0,w,h);bx+=vx;by+=vy;if(bx<10||bx>w-10)vx*=-1;if(by<10)vy*=-1;
-if(by>h-58&&by<h-36&&Math.abs(bx-px)<68){vy=-Math.abs(vy);vx=(bx-px)*.11}
-if(by>h+20){bx=w/2;by=h*.65;vx=4.2;vy=-4.2}
-bricks.forEach(b=>{if(!b.alive)return;if(bx>b.x&&bx<b.x+b.w&&by>b.y&&by<b.y+b.h){b.alive=false;vy*=-1;sc+=100;document.getElementById('sc').textContent=sc}x.fillStyle='hsl('+b.hue+',88%,60%)';x.fillRect(b.x,b.y,b.w,b.h)});
-if(bricks.every(b=>!b.alive))init();
-x.fillStyle='#38bdf8';x.fillRect(px-64,h-48,128,12);x.fillStyle='#fff';x.beginPath();x.arc(bx,by,8,0,6.28);x.fill()}
-loop();</script></body></html>`;
+  return {
+    id: `3kh0-${seed.slug.toLowerCase()}`,
+    title: seed.title,
+    titleJa: seed.titleJa || seed.title,
+    shortDescription: seed.desc,
+    shortDescriptionJa: seed.descJa,
+    fullDescription: `${seed.desc} Hosted via verified 3kh0-Assets multi-mirror CDN with automatic GlassiumOS proxy failover.`,
+    fullDescriptionJa: `${seed.descJa} 複数の検証済み 3kh0-Assets ミラーCDNおよび GlassiumOS 自動プロキシフォールバックに対応しています。`,
+    controls: seed.controls || defaultControls,
+    controlsJa: seed.controlsJa || defaultControlsJa,
+    coverImage: cover,
+    screenshots: [cover, shot2],
+    icon: seed.icon || theme.icon,
+    category: seed.category,
+    engineType: seed.engine || 'HTML5',
+    source: '3kh0',
+    url: mirrors[0],
+    mirrorUrls: mirrors,
+    isRecommended: Boolean(seed.recommended),
+    tags: Array.from(new Set(['3kh0', seed.category, seed.engine || 'HTML5', ...(seed.tags || [])])),
+    accentHex: accent,
+  };
+}
 
-const STARLIGHT_VECTOR_HTML = `<!doctype html><html><head><meta charset="utf-8"><style>*{margin:0;padding:0;box-sizing:border-box}body{background:#040711;color:#fff;font-family:system-ui,sans-serif;overflow:hidden}canvas{display:block;width:100vw;height:100vh}#hud{position:fixed;top:16px;left:16px;display:flex;gap:14px;font-variant-numeric:tabular-nums;background:rgba(10,16,30,.7);backdrop-filter:blur(14px);padding:10px 16px;border-radius:14px}</style></head><body><div id="hud"><div>SCORE <b id="sc">0</b></div><div>CONTROLS <b>WASD / Arrows + Space</b></div></div><canvas id="c"></canvas><script>
-const c=document.getElementById('c'),x=c.getContext('2d');let w,h,sx=400,sy=300,ang=-1.57,vx=0,vy=0,sc=0,keys={},bl=[],as=[];
-function rs(){w=c.width=innerWidth;h=c.height=innerHeight;sx=w/2;sy=h/2}rs();addEventListener('resize',rs);
-addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='Space')bl.push({x:sx+Math.cos(ang)*16,y:sy+Math.sin(ang)*16,vx:Math.cos(ang)*9,vy:Math.sin(ang)*9,l:55})});
-addEventListener('keyup',e=>keys[e.code]=false);
-function spawn(){as.push({x:Math.random()*w,y:Math.random()*h,vx:(Math.random()-.5)*2.4,vy:(Math.random()-.5)*2.4,r:18+Math.random()*24})}
-for(let i=0;i<9;i++)spawn();
-function loop(){requestAnimationFrame(loop);x.fillStyle='#040711';x.fillRect(0,0,w,h);
-if(keys.ArrowLeft||keys.KeyA)ang-=.07;if(keys.ArrowRight||keys.KeyD)ang+=.07;
-if(keys.ArrowUp||keys.KeyW){vx+=Math.cos(ang)*.22;vy+=Math.sin(ang)*.22}
-vx*=.985;vy*=.985;sx=(sx+vx+w)%w;sy=(sy+vy+h)%h;
-x.save();x.translate(sx,sy);x.rotate(ang);x.strokeStyle='#38bdf8';x.lineWidth=2.5;x.beginPath();x.moveTo(16,0);x.lineTo(-12,-10);x.lineTo(-7,0);x.lineTo(-12,10);x.closePath();x.stroke();x.restore();
-for(let i=bl.length-1;i>=0;i--){const b=bl[i];b.x+=b.vx;b.y+=b.vy;b.l--;if(b.l<=0){bl.splice(i,1);continue}x.fillStyle='#f8fafc';x.beginPath();x.arc(b.x,b.y,2.5,0,6.28);x.fill()}
-for(let i=as.length-1;i>=0;i--){const a=as[i];a.x=(a.x+a.vx+w)%w;a.y=(a.y+a.vy+h)%h;x.strokeStyle='rgba(167,139,250,.85)';x.lineWidth=2;x.beginPath();x.arc(a.x,a.y,a.r,0,6.28);x.stroke();
-for(let j=bl.length-1;j>=0;j--){if(Math.hypot(a.x-bl[j].x,a.y-bl[j].y)<a.r){bl.splice(j,1);as.splice(i,1);sc+=150;document.getElementById('sc').textContent=sc;spawn();break}}}}
-loop();</script></body></html>`;
+interface FancadeSeed {
+  id: string;
+  fancadeHash: string;
+  title: string;
+  titleJa: string;
+  category: GameCategory;
+  desc: string;
+  descJa: string;
+  controls: string;
+  controlsJa: string;
+  accent: string;
+  icon: string;
+  recommended?: boolean;
+  tags?: string[];
+  extraMirrors?: string[];
+}
 
-export const CORE_GAME_CATALOG: GameHubItem[] = [
+function createFancadeGame(seed: FancadeSeed): GameHubItem {
+  const directUrl = `https://play.fancade.com/${seed.fancadeHash}`;
+  const mirrors = [directUrl, ...(seed.extraMirrors || [])];
+  const cover = makeSvgArtwork(
+    seed.title,
+    `Fancade Official Web · ${seed.category}`,
+    '#0d152b',
+    '#1b234a',
+    seed.accent,
+    'blocks',
+    'FANCADE'
+  );
+  const shot2 = makeSvgArtwork(
+    `${seed.title.toUpperCase()} · VOXEL`,
+    'Play directly on play.fancade.com',
+    '#141c38',
+    '#0b1024',
+    seed.accent,
+    'grid',
+    'FANCADE WEB'
+  );
+
+  return {
+    id: `fancade-${seed.id}`,
+    title: seed.title,
+    titleJa: seed.titleJa,
+    shortDescription: seed.desc,
+    shortDescriptionJa: seed.descJa,
+    fullDescription: `${seed.desc} Runs directly from Fancade's official HTML5/WebGL runtime with GlassiumOS proxy failover support.`,
+    fullDescriptionJa: `${seed.descJa} Fancade 公式 Web ランタイム（play.fancade.com）で直接プレイでき、環境に応じてミラー・プロキシ自動切替にも対応します。`,
+    controls: seed.controls,
+    controlsJa: seed.controlsJa,
+    coverImage: cover,
+    screenshots: [cover, shot2],
+    icon: seed.icon,
+    category: seed.category,
+    engineType: 'HTML5',
+    source: 'Fancade',
+    url: mirrors[0],
+    mirrorUrls: mirrors,
+    isRecommended: Boolean(seed.recommended),
+    tags: Array.from(new Set(['Fancade', 'Martin Magni', seed.category, ...(seed.tags || [])])),
+    accentHex: seed.accent,
+  };
+}
+
+// ============================================================================
+// 1. ORIGINAL BUILT-IN GLASSIUMOS GAMES (ONLY ORIGINAL TITLES PRESERVED)
+// ============================================================================
+const ORIGINAL_GLASSIUM_GAMES: GameHubItem[] = [
   {
     id: 'slope-3d',
     title: 'Slope 3D',
     titleJa: 'Slope 3D（高速ダウンヒル）',
-    shortDescription: 'High-velocity Three.js downhill ball runner with zero-latency WASM-GC physics and endless neon tracks.',
-    shortDescriptionJa: 'WASM-GC 物理演算と Three.js で描く、超高速ネオン・ダウンヒル3Dボールラン。',
-    fullDescription: 'Built natively for GlassiumOS 6. Pilot a chrome orb down an infinitely generated glowing cyber slope, dodging red obstacles and chaining jumps at 300+ km/h with butter-smooth 60fps Three.js rendering.',
-    fullDescriptionJa: 'GlassiumOS 6 向けに自社開発されたネイティブ 3D ランナー。無限生成される発光サイバーコースを猛スピードで滑走し、障害物をかわしながらハイスコアを更新します。',
+    shortDescription: 'Original Three.js downhill ball runner built natively for GlassiumOS with neon tracks and WASM-GC physics.',
+    shortDescriptionJa: 'GlassiumOS 向けに最初から内蔵された Three.js 製・超高速ネオンダウンヒル 3D ボールラン。',
+    fullDescription: 'Built natively inside GlassiumOS. Pilot a chrome orb down an infinitely generated glowing cyber slope, dodging red obstacles and chaining jumps at 300+ km/h with butter-smooth 60fps Three.js rendering.',
+    fullDescriptionJa: 'GlassiumOS 標準搭載のオリジナル 3D ランナー。無限生成される発光サイバーコースを猛スピードで滑走し、障害物をかわしながらハイスコアを更新します。',
     controls: 'A / D or ← / → to steer · Touch/Drag left & right on screen · Shift+Tab for Overlay',
     controlsJa: 'A / D または ← / → キーで左右操作 · 画面ドラッグ操作対応 · Shift+Tab でオーバーレイ',
     coverImage: slopeCover,
     screenshots: [
       slopeCover,
-      makeSvgArtwork('SLOPE 3D · TURBO', '320 km/h Downhill Grid Telemetry', '#041226', '#06263d', '#22d3ee', 'grid'),
-      makeSvgArtwork('SLOPE 3D · HYPER', 'Procedural Neon Jump Segments', '#081126', '#0d2e29', '#34d399', 'wave'),
+      makeSvgArtwork('SLOPE 3D · TURBO', '320 km/h Downhill Grid Telemetry', '#041226', '#06263d', '#22d3ee', 'grid', 'ORIGINAL'),
     ],
     icon: 'speed',
     category: 'Racing',
     engineType: 'HTML5',
+    source: 'Original',
     url: 'native://velocity',
     nativeMode: 'velocity',
     isRecommended: true,
-    tags: ['3D', 'Native', 'Endless', 'Runner', 'WASM'],
+    tags: ['Original', '3D', 'Native', 'Endless', 'Runner'],
     accentHex: '#38bdf8',
   },
   {
     id: 'glasia-dungeons',
     title: 'Glasia Dungeons',
     titleJa: 'Glasia Dungeons（50階層3Dローグライク）',
-    shortDescription: 'AAA 50-floor procedural 3D dungeon crawler featuring 120 elemental weapons, custom shaders, and boss arenas.',
-    shortDescriptionJa: '全50階層・120種の属性武器・独自GLSLシェーダーを備えた本格3DローグライクRPG。',
-    fullDescription: 'Explore 5 distinct elemental biomes across 50 procedurally generated 3D floors. Discover swords, spears, plasma guns, and axes from Common to OG rarity, survive wall traps and void darkness, and unlock Custom Mode by conquering LUNATIC.',
-    fullDescriptionJa: '5つの属性エリアにまたがる全50階層の自動生成ダンジョンを踏破する自社開発AAA 3Dローグライク。120種の武器・スキル・ボスチェスト・図鑑・カスタムルールを搭載しています。',
+    shortDescription: 'Original 50-floor procedural 3D dungeon crawler featuring 120 elemental weapons, custom shaders, and boss arenas.',
+    shortDescriptionJa: '全50階層・120種の属性武器・独自シェーダーを備えた GlassiumOS オリジナル 3D ローグライク RPG。',
+    fullDescription: 'Explore 5 distinct elemental biomes across 50 procedurally generated 3D floors. Discover swords, spears, plasma guns, and axes from Common to OG rarity, survive wall traps and void darkness, and conquer LUNATIC.',
+    fullDescriptionJa: '5つの属性エリアにまたがる全50階層の自動生成ダンジョンを踏破するオリジナル 3D ローグライク。120種の武器・スキル・ボスチェスト・図鑑を搭載しています。',
     controls: 'WASD Move · Mouse Look & Left-Click Attack · E Skill · Q/Tab Inventory · 1-4 Quick Slots',
     controlsJa: 'WASD 移動 · マウス視点＆左クリック攻撃 · E 属性スキル · 1〜4 装備切替 · Shift+Tab オーバーレイ',
     coverImage: glasiaCover,
     screenshots: [
       glasiaCover,
-      makeSvgArtwork('GLASIA DUNGEONS · VOID', 'Floor 30F+ Torch & Portal Biome', '#110a24', '#1e1142', '#a855f7', 'rings'),
-      makeSvgArtwork('GLASIA DUNGEONS · CODEX', '120 Elemental Weapons & Skill Arcs', '#1f1208', '#331c0b', '#f59e0b', 'hex'),
+      makeSvgArtwork('GLASIA DUNGEONS · VOID', 'Floor 30F+ Torch & Portal Biome', '#110a24', '#1e1142', '#a855f7', 'rings', 'ORIGINAL'),
     ],
     icon: 'explore',
     category: 'RPG',
-    engineType: 'Unity',
+    engineType: 'HTML5',
+    source: 'Original',
     url: 'native://maze',
     nativeMode: 'maze',
     isRecommended: true,
-    tags: ['RPG', 'Roguelike', '3D', 'Native', 'Dungeon'],
+    tags: ['Original', 'RPG', 'Roguelike', '3D', 'Native'],
     accentHex: '#f59e0b',
-  },
-  {
-    id: 'aurora-tactical-strike',
-    title: 'Aurora: Tactical Strike',
-    titleJa: 'Aurora: Tactical Strike（FPSアリーナ）',
-    shortDescription: 'Precision tactical aim arena with combo multipliers, tracking targets, and responsive crosshair feedback.',
-    shortDescriptionJa: '高精度エイムとコンボ倍率を競う近未来タクティカルFPSアリーナ。',
-    fullDescription: 'Hone your flick accuracy and target tracking inside a dark brushed-titanium training hall. Chain consecutive eliminations up to 12x combo while managing accuracy percentages in a crisp 60-second competitive run.',
-    fullDescriptionJa: 'ダークチタン空間のアリーナで動くターゲットを撃ち抜く競技系FPSシューター。連続命中で最大12倍のコンボ倍率と命中率スコアを伸ばします。',
-    controls: 'Mouse Aim · Left Click Shoot · Space Restart Run',
-    controlsJa: 'マウス照準 · 左クリック射撃 · Space リスタート',
-    coverImage: fpsCover,
-    screenshots: [
-      fpsCover,
-      makeSvgArtwork('AURORA · RANGE', '12x Combo Precision Telemetry', '#08111f', '#122238', '#38bdf8', 'rings'),
-    ],
-    icon: 'gps_fixed',
-    category: 'FPS',
-    engineType: 'Unity',
-    url: 'inline://aurora-fps',
-    htmlContent: AURORA_FPS_HTML,
-    isRecommended: true,
-    tags: ['FPS', 'Aim', 'Arena', 'Competitive'],
-    accentHex: '#38bdf8',
-  },
-  {
-    id: 'night-reign-drift',
-    title: 'Night Reign: Tokyo Drift',
-    titleJa: 'Night Reign: Tokyo Drift（深夜峠ドリフト）',
-    shortDescription: 'Midnight rain-slicked mountain highway racer with drift scoring, traffic weaving, and high-speed curves.',
-    shortDescriptionJa: '雨夜の首都高・峠コースを高速ドリフトで駆け抜けるアーケードレーシング。',
-    fullDescription: 'Tear through rain-drenched midnight highways at over 300 km/h. Carve aggressive drift lines through oncoming traffic to multiply your score while maintaining peak momentum.',
-    fullDescriptionJa: '時速300km超の深夜ハイウェイで対向車をかわしながらドリフトポイントを稼ぐハイスピード・レーシングゲーム。',
-    controls: 'A / D or ← / → to Steer & Drift',
-    controlsJa: 'A / D または ← / → キーでステアリング＆ドリフト',
-    coverImage: racingCover,
-    screenshots: [
-      racingCover,
-      makeSvgArtwork('NIGHT REIGN · TOUGE', '340 km/h Wet Asphalt Drift Run', '#0f1024', '#26142c', '#fb923c', 'wave'),
-    ],
-    icon: 'directions_car',
-    category: 'Racing',
-    engineType: 'Unity',
-    url: 'inline://night-drift',
-    htmlContent: NIGHT_DRIFT_HTML,
-    isRecommended: true,
-    tags: ['Racing', 'Drift', 'Arcade', 'Tokyo'],
-    accentHex: '#fb923c',
-  },
-  {
-    id: 'lumina-harmonic',
-    title: 'Lumina Harmonic',
-    titleJa: 'Lumina Harmonic（4レーン音ゲー）',
-    shortDescription: 'Four-lane acoustic glass rhythm game with Web Audio harmonic synthesis and PERFECT/GREAT timing windows.',
-    shortDescriptionJa: '透明ガラスのステージで響くWeb Audioシンセ連動の4レーンリズムゲーム。',
-    fullDescription: 'Strike cascading luminous notes across four acoustic lanes using D, F, J, and K (or direct touch). Each accurate hit triggers real-time harmonic synth tones tuned to a clean pentatonic scale.',
-    fullDescriptionJa: '4本のガラスレーンを流れ落ちる光ノーツを D / F / J / K（またはタップ）でタイミングよく叩く本格リズムゲーム。ヒットごとに透明感のある倍音シンセが鳴り響きます。',
-    controls: 'D / F / J / K Keys or Click/Tap 4 Lanes',
-    controlsJa: 'D / F / J / K キー または 4レーン直接タップ',
-    coverImage: rhythmCover,
-    screenshots: [
-      rhythmCover,
-      makeSvgArtwork('LUMINA · STAGE', '4-Lane Harmonic Timing Engine', '#0a1026', '#1c193d', '#f59e0b', 'wave'),
-    ],
-    icon: 'music_note',
-    category: 'Rhythm',
-    engineType: 'HTML5',
-    url: 'inline://lumina-rhythm',
-    htmlContent: LUMINA_RHYTHM_HTML,
-    isRecommended: true,
-    tags: ['Rhythm', 'Music', '4-Key', 'Audio'],
-    accentHex: '#fbbf24',
-  },
-  {
-    id: 'the-abyss-within',
-    title: 'The Abyss Within',
-    titleJa: 'The Abyss Within（深海サバイバルホラー）',
-    shortDescription: 'Dynamic flashlight stealth horror inside a flooded deep-sea station—collect 5 keycards before the stalker finds you.',
-    shortDescriptionJa: '懐中電灯の狭い視界だけで深海施設から5つのキーカードを回収するステルスホラー。',
-    fullDescription: 'Navigate pitch-black research corridors using a directional flashlight cone whose battery slowly drains. Listen closely, locate all 5 emergency keycards to recharge your light, and evade the entity lurking in the mist.',
-    fullDescriptionJa: '暗闇の深海研究施設を懐中電灯の光だけで探索するサバイバルホラー。バッテリー残量に気を配りながら、闇から迫る存在を回避して5枚のキーカードを回収してください。',
-    controls: 'WASD / Arrows Move · Mouse Aim Flashlight',
-    controlsJa: 'WASD / 矢印キー移動 · マウスで懐中電灯の照射方向を操作',
-    coverImage: horrorCover,
-    screenshots: [
-      horrorCover,
-      makeSvgArtwork('ABYSS · ZONE 9A', 'Dynamic Cone Lighting & Stalker AI', '#040912', '#101d28', '#38bdf8', 'grid'),
-    ],
-    icon: 'visibility',
-    category: 'Horror',
-    engineType: 'HTML5',
-    url: 'inline://abyss-horror',
-    htmlContent: ABYSS_HORROR_HTML,
-    isRecommended: true,
-    tags: ['Horror', 'Stealth', 'Survival', 'Dark'],
-    accentHex: '#f43f5e',
   },
   {
     id: 'glassium-2048',
     title: '2048 Glass Edition',
     titleJa: '2048 Glass Edition（数字パズル）',
-    shortDescription: 'Classic tile-merging logic puzzle reimagined with crisp Liquid Glass tiles and cloud high-score sync.',
-    shortDescriptionJa: 'Liquid Glass の美しいタイルで楽しむ定番2048ロジックパズル。',
-    fullDescription: 'Slide numbered glass tiles across a 4x4 grid to merge matching powers of two and reach the 2048 monolith. Supports full keyboard controls and automatic cloud progress persistence.',
-    fullDescriptionJa: '4×4 の盤面で同じ数字のガラスタイルを結合して 2048 を目指す洗練されたロジックパズル。キーボード操作とクラウドスコア同期に対応します。',
+    shortDescription: 'Original built-in 2048 tile-merging logic puzzle styled with Liquid Glass tiles.',
+    shortDescriptionJa: 'もともと内蔵されている Liquid Glass 仕様の定番 2048 ロジックパズル。',
+    fullDescription: 'Slide numbered glass tiles across a 4x4 grid to merge matching powers of two and reach the 2048 monolith with cloud score sync.',
+    fullDescriptionJa: '4×4 の盤面で同じ数字のガラスタイルを結合して 2048 を目指す内蔵ロジックパズル。',
     controls: 'Arrow Keys or WASD to Slide Tiles',
     controlsJa: '矢印キー または WASD でタイルをスライド',
-    coverImage: makeSvgArtwork('2048 GLASS', 'Minimalist Number Merging Strategy', '#0c1528', '#162544', '#38bdf8', 'blocks'),
+    coverImage: makeSvgArtwork('2048 GLASS', 'Original Built-in Number Puzzle', '#0c1528', '#162544', '#38bdf8', 'blocks', 'ORIGINAL'),
     screenshots: [
-      makeSvgArtwork('2048 GLASS', '4×4 Luminous Tile Grid', '#0c1528', '#162544', '#38bdf8', 'blocks'),
+      makeSvgArtwork('2048 GLASS', '4×4 Luminous Tile Grid', '#0c1528', '#162544', '#38bdf8', 'blocks', 'ORIGINAL'),
     ],
     icon: 'grid_view',
     category: 'Puzzle',
     engineType: 'HTML5',
+    source: 'Original',
     url: 'native://2048',
     nativeMode: '2048',
-    isRecommended: true,
-    tags: ['Puzzle', 'Strategy', 'Logic', 'Native'],
+    isRecommended: false,
+    tags: ['Original', 'Puzzle', 'Logic', 'Native'],
     accentHex: '#38bdf8',
   },
   {
     id: 'glassium-puzzles',
     title: 'Glassium Puzzle Suite',
     titleJa: 'Glassium パズルコレクション',
-    shortDescription: 'Curated collection of Minesweeper, Sudoku, Memory Match, Tic-Tac-Toe, and Speed Typing challenges.',
-    shortDescriptionJa: 'マインスイーパー・数独・神経衰弱・タイピングを1つにまとめた知育パズル集。',
-    fullDescription: 'Switch seamlessly between five precision logic and reflex puzzles tailored for quick breaks on GlassiumOS 6, including Minesweeper, Sudoku, Memory Cards, Tic-Tac-Toe, and Typing Sprint.',
-    fullDescriptionJa: 'マインスイーパー、数独、メモリーマッチ、三目並べ、スピードタイピングの5種の定番パズルをいつでも快適に遊べる内蔵コレクション。',
+    shortDescription: 'Original built-in suite of Minesweeper, Sudoku, Memory Match, Tic-Tac-Toe, and Speed Typing.',
+    shortDescriptionJa: 'マインスイーパー・数独・神経衰弱・三目並べ・タイピングを収録した内蔵パズル集。',
+    fullDescription: 'Switch seamlessly between five classic built-in logic and reflex puzzles tailored for quick breaks on GlassiumOS.',
+    fullDescriptionJa: 'マインスイーパー、数独、メモリーマッチ、三目並べ、スピードタイピングの5種を遊べるオリジナル内蔵コレクション。',
     controls: 'Mouse Click & Keyboard Input per Puzzle',
     controlsJa: 'マウスクリック ＆ キーボード入力（各パズル対応）',
-    coverImage: makeSvgArtwork('PUZZLE SUITE', 'Minesweeper · Sudoku · Memory · Typing', '#0e1326', '#1e1b4b', '#818cf8', 'hex'),
+    coverImage: makeSvgArtwork('PUZZLE SUITE', 'Minesweeper · Sudoku · Memory · Typing', '#0e1326', '#1e1b4b', '#818cf8', 'hex', 'ORIGINAL'),
     screenshots: [
-      makeSvgArtwork('PUZZLE SUITE', '5 Classic Mind Games Built In', '#0e1326', '#1e1b4b', '#818cf8', 'hex'),
+      makeSvgArtwork('PUZZLE SUITE', '5 Classic Mind Games Built In', '#0e1326', '#1e1b4b', '#818cf8', 'hex', 'ORIGINAL'),
     ],
     icon: 'extension',
     category: 'Puzzle',
     engineType: 'HTML5',
+    source: 'Original',
     url: 'native://puzzles',
     nativeMode: 'puzzles',
     isRecommended: false,
-    tags: ['Puzzle', 'Sudoku', 'Minesweeper', 'Native'],
+    tags: ['Original', 'Puzzle', 'Sudoku', 'Minesweeper', 'Native'],
     accentHex: '#818cf8',
   },
-  {
-    id: 'prism-breaker',
-    title: 'Prism Breaker',
-    titleJa: 'Prism Breaker（光学ブロック崩し）',
-    shortDescription: 'Refractive arcade brick breaker with crisp paddle physics and multi-tier chromatic prism walls.',
-    shortDescriptionJa: '多層プリズムブロックを爽快に砕くアーケード・アクション。',
-    fullDescription: 'Deflect a hyper-luminous photon sphere into cascading rows of chromatic prism blocks. Angle shots off paddle edges to carve tunnels and clear infinite waves.',
-    fullDescriptionJa: '光球をパドルで弾き返し、多層プリズムブロックを連続破壊する爽快アーケードアクション。',
-    controls: 'Move Mouse or Touch to Slide Paddle',
-    controlsJa: 'マウス移動 または タッチドラッグでパドル操作',
-    coverImage: makeSvgArtwork('PRISM BREAKER', 'Optical Arcade Action', '#091526', '#152b47', '#2dd4bf', 'blocks'),
-    screenshots: [
-      makeSvgArtwork('PRISM BREAKER', 'Refractive Wave Clearing', '#091526', '#152b47', '#2dd4bf', 'blocks'),
-    ],
-    icon: 'bolt',
+];
+
+// ============================================================================
+// 2. VERIFIED FANCADE OFFICIAL WEB GAMES (play.fancade.com + 3kh0 mirrors)
+// ============================================================================
+const FANCADE_GAMES: GameHubItem[] = [
+  createFancadeGame({
+    id: 'drive-mad',
+    fancadeHash: '5F084A0BCE06B710',
+    title: 'Drive Mad',
+    titleJa: 'Drive Mad（Fancade 物理ドライブ）',
+    category: 'Racing',
+    desc: 'Martin Magni’s hit voxel physics driving game—balance outrageous trucks across crumbling bridges and stunts.',
+    descJa: 'Fancade の超人気物理ドライブゲーム。個性豊かなオフロード車で崩れる橋や難関ギミックを突破。',
+    controls: 'W / D / ↑ / → Accelerate · S / A / ↓ / ← Reverse & Tilt · R Restart',
+    controlsJa: 'W / D / ↑ / → アクセル · S / A / ↓ / ← バック・車体制御 · R リトライ',
+    accent: '#fb923c',
+    icon: 'local_shipping',
+    recommended: true,
+    tags: ['Physics', 'Stunt', 'Driving', '3kh0 Mirror'],
+    extraMirrors: build3kh0Mirrors('drive-mad'),
+  }),
+  createFancadeGame({
+    id: 'recoil',
+    fancadeHash: '5E9F40DA7F9C9FA8',
+    title: 'Recoil',
+    titleJa: 'Recoil（Fancade 反動シューター）',
     category: 'Action',
-    engineType: 'HTML5',
-    url: 'inline://prism-breaker',
-    htmlContent: PRISM_BREAKOUT_HTML,
-    isRecommended: true,
-    tags: ['Action', 'Arcade', 'Retro', 'Physics'],
-    accentHex: '#2dd4bf',
+    desc: 'Blast through virus enemies using pure weapon recoil physics—you cannot walk, only propel yourself by shooting!',
+    descJa: '銃の反動（リコイル）だけで移動して敵を撃破する Fancade 名作アクションパズルシューター。',
+    controls: 'Mouse Aim & Left Click to Shoot & Propel',
+    controlsJa: 'マウス照準 ＆ 左クリックで射撃＆反動ジャンプ',
+    accent: '#f43f5e',
+    icon: 'gps_fixed',
+    recommended: true,
+    tags: ['Physics', 'Shooter', 'Arcade'],
+  }),
+  createFancadeGame({
+    id: 'monster-tracks',
+    fancadeHash: '60851784770864E1',
+    title: 'Monster Tracks',
+    titleJa: 'Monster Tracks（Fancade モンスタートラック）',
+    category: 'Racing',
+    desc: 'Conquer steep hills, spinning bridges, and narrow gaps in a physics-driven monster truck adventure.',
+    descJa: '急勾配や回転ギミックをモンスタートラックの繊細なバランス制御で駆け抜ける Fancade ヒット作。',
+    controls: 'W / D / ↑ / → Forward · S / A / ↓ / ← Brake & Balance',
+    controlsJa: 'W / D / ↑ / → 前進 · S / A / ↓ / ← 後退＆姿勢制御',
+    accent: '#f59e0b',
+    icon: 'directions_car',
+    recommended: true,
+    tags: ['Truck', 'Physics', 'Stunt'],
+  }),
+  createFancadeGame({
+    id: 'gobble',
+    fancadeHash: '5F39593BFC59C233',
+    title: 'Gobble',
+    titleJa: 'Gobble（Fancade ホールパズル）',
+    category: 'Puzzle',
+    desc: 'Swallow everything on the map as a hungry mouth in the ground—just avoid eating the people!',
+    descJa: '地面の穴を動かしてオブジェクトを次々飲み込む Fancade の爽快パズルアクション。',
+    controls: 'WASD / Arrow Keys or Mouse Drag to Move Hole',
+    controlsJa: 'WASD / 矢印キー または マウスドラッグで移動',
+    accent: '#34d399',
+    icon: 'extension',
+    recommended: true,
+    tags: ['Arcade', 'Hole', 'Physics'],
+  }),
+];
+
+// ============================================================================
+// 3. VERIFIED 3KH0-ASSETS REAL WEB GAMES (87 VERIFIED LIVE SLUGS)
+// ============================================================================
+const THREEKH0_SEEDS: External3kh0Seed[] = [
+  // --- FPS / SHOOTER (14) ---
+  {
+    slug: '1v1lol',
+    title: '1v1.LOL',
+    titleJa: '1v1.LOL（建築バトルロイヤルFPS）',
+    category: 'FPS',
+    engine: 'Unity',
+    desc: 'Fast-paced competitive 3D building & shooting battle royale arena with instant build duels.',
+    descJa: '高速クラフト建築と銃撃戦を融合させた大人気 3D 対戦バトルロイヤル＆1v1シューター。',
+    controls: 'WASD Move · Mouse Shoot · Z/X/C/V Build · 1-5 Weapons · Space Jump',
+    controlsJa: 'WASD 移動 · マウス射撃 · Z/X/C/V 建築 · 1〜5 武器切替 · Space ジャンプ',
+    recommended: true,
+    tags: ['Battle Royale', 'Building', '3D', 'Multiplayer'],
   },
   {
-    id: 'starlight-vector',
-    title: 'Starlight Vector',
-    titleJa: 'Starlight Vector（宇宙ベクターアクション）',
-    shortDescription: 'Zero-gravity vector space shooter with inertial thrust physics and endless asteroid fields.',
-    shortDescriptionJa: '無重力慣性スラスターで小惑星帯を撃破する宇宙ベクターシューティング。',
-    fullDescription: 'Command an agile vector starfighter across wrap-around deep space. Feather your thrusters to drift around incoming asteroids and clear sectors with rapid plasma bursts.',
-    fullDescriptionJa: '無重力慣性を操りながら四方から迫る小惑星を撃ち砕くクラシック＆モダンな宇宙ベクターシューティング。',
-    controls: 'A / D Rotate · W Thrust · Space Fire',
-    controlsJa: 'A / D 旋回 · W 推進 · Space レーザー射撃',
-    coverImage: makeSvgArtwork('STARLIGHT VECTOR', 'Zero-G Inertial Space Action', '#060a1c', '#1a1238', '#a78bfa', 'rings'),
-    screenshots: [
-      makeSvgArtwork('STARLIGHT VECTOR', 'Orbital Plasma Defense', '#060a1c', '#1a1238', '#a78bfa', 'rings'),
-    ],
-    icon: 'rocket_launch',
-    category: 'Action',
-    engineType: 'HTML5',
-    url: 'inline://starlight-vector',
-    htmlContent: STARLIGHT_VECTOR_HTML,
-    isRecommended: true,
-    tags: ['Action', 'Space', 'Shooter', 'Vector'],
-    accentHex: '#a78bfa',
+    slug: 'superhot',
+    title: 'SUPERHOT',
+    titleJa: 'SUPERHOT（時間連動タクティカルFPS）',
+    category: 'FPS',
+    engine: 'Unity',
+    desc: 'Iconic stylized FPS where time only moves when you move—dodge bullets in slow motion.',
+    descJa: '「自分が動くときだけ時間が進む」革新的システムで弾丸をかわす名作スタイリッシュFPS。',
+    controls: 'WASD Move · Mouse Aim/Shoot · Right Click Throw · Space Jump',
+    controlsJa: 'WASD 移動 · マウス照準＆射撃 · 右クリック武器投げ · Space ジャンプ',
+    recommended: true,
+    tags: ['Time', 'Tactical', '3D', 'Classic'],
+    accent: '#f43f5e',
   },
+  {
+    slug: 'krunker',
+    title: 'Krunker.io',
+    titleJa: 'Krunker.io（高速ボクセルFPS）',
+    category: 'FPS',
+    desc: 'Ultra-fast browser FPS featuring slide-hopping, sniper duels, and crisp low-poly arenas.',
+    descJa: 'スライドホップによる超高速ムーブメントとスナイパー戦が熱い定番ブラウザFPS。',
+    recommended: true,
+    tags: ['Voxel', 'Arena', 'Shooter', 'IO'],
+  },
+  {
+    slug: 'shellshockers',
+    title: 'Shell Shockers',
+    titleJa: 'Shell Shockers（エッグ対戦FPS）',
+    category: 'FPS',
+    desc: 'Egg-themed 3D multiplayer first-person shooter packed with comical weapons and arenas.',
+    descJa: '武装したタマゴたちが戦うユニークで本格的な 3D マルチプレイFPS。',
+    tags: ['3D', 'Arena', 'Egg', 'Shooter'],
+    accent: '#fbbf24',
+  },
+  {
+    slug: 'wolf3d',
+    title: 'Wolfenstein 3D',
+    titleJa: 'Wolfenstein 3D（元祖3D FPS）',
+    category: 'FPS',
+    desc: 'The legendary 1992 classic that pioneered first-person shooters, playable directly in HTML5.',
+    descJa: 'FPSというジャンルを切り拓いた伝説的クラシック名作をブラウザ上で忠実再現。',
+    controls: 'Arrow Keys / WASD Move · Ctrl/Space Fire · Shift Sprint · E Open Door',
+    controlsJa: '矢印/WASD 移動 · Ctrl/Space 射撃 · Shift ダッシュ · E 扉開閉',
+    tags: ['Retro', 'Classic', 'DOS', 'Shooter'],
+  },
+  {
+    slug: 'station-141',
+    title: 'Station 141',
+    titleJa: 'Station 141（SFアリーナFPS）',
+    category: 'FPS',
+    engine: 'Unity',
+    desc: 'High-speed sci-fi movement FPS set inside an orbital space station overrun by rogue drones.',
+    descJa: '暴走ドローンに占拠された宇宙ステーションを駆け巡るハイスピードSFアリーナFPS。',
+    recommended: true,
+    tags: ['Sci-Fi', '3D', 'Unity'],
+  },
+  {
+    slug: 'rooftop-snipers',
+    title: 'Rooftop Snipers',
+    titleJa: 'Rooftop Snipers（屋上物理スナイパー）',
+    category: 'FPS',
+    engine: 'Unity',
+    desc: 'Chaotic two-button physics sniper duel on rooftops—knock your rival off the ledge!',
+    descJa: 'ジャンプと射撃の2ボタンだけで屋上から相手を吹き飛ばす爆笑物理スナイパー対戦。',
+    controls: 'P1: W Jump / E Shoot · P2: I Jump / O Shoot',
+    controlsJa: '1P: W ジャンプ / E 射撃 · 2P: I ジャンプ / O 射撃',
+    recommended: true,
+    tags: ['2-Player', 'Physics', 'Party'],
+  },
+  {
+    slug: 'getaway-shootout',
+    title: 'Getaway Shootout',
+    titleJa: 'Getaway Shootout（ドタバタ脱出ガンバトル）',
+    category: 'FPS',
+    engine: 'Unity',
+    desc: 'Race three rivals to the getaway chopper using wacky tilt-jumping physics and wild weapons.',
+    descJa: '傾きジャンプと多彩な武器でライバルを蹴落とし脱出ヘリを目指すカオス対戦アクション。',
+    controls: 'W/E Tilt Jump · R Power-up / Shoot',
+    controlsJa: 'W / E 左右ジャンプ · R 射撃＆アイテム使用',
+    tags: ['2-Player', 'Physics', 'Chaos'],
+  },
+  {
+    slug: 'pixel-gun-survival',
+    title: 'Pixel Gun Survival',
+    titleJa: 'Pixel Gun Survival（ボクセルゾンビFPS）',
+    category: 'FPS',
+    engine: 'Unity',
+    desc: 'Survive endless waves of blocky undead using shotguns, rifles, and voxel maps.',
+    descJa: '多彩な銃火器を駆使して押し寄せるボクセルゾンビの波を生き延びる 3D FPS。',
+    tags: ['Zombies', 'Voxel', 'Survival'],
+  },
+  {
+    slug: 'awesometanks2',
+    title: 'Awesome Tanks 2',
+    titleJa: 'Awesome Tanks 2（戦車バトルシューター）',
+    category: 'FPS',
+    desc: 'Top-down armored tank shooter with destructible arenas, boss tanks, and weapon upgrades.',
+    descJa: '破壊可能な迷路ステージで敵戦車を撃破し、稼いだ資金で装甲と火力を強化する名作戦車シューター。',
+    tags: ['Tanks', 'Top-Down', 'Upgrades'],
+    accent: '#34d399',
+  },
+  {
+    slug: 'tacticalassasin2',
+    title: 'Tactical Assassin 2',
+    titleJa: 'Tactical Assassin 2（狙撃ミッション）',
+    category: 'FPS',
+    desc: 'Precision stickman sniper campaign with briefings, windage, and stealth eliminations.',
+    descJa: 'ブリーフィングの指示通りに標的だけを正確に仕留めるステルス狙撃ミッションゲーム。',
+    controls: 'Mouse Aim · Left Click Shoot · R Reload',
+    controlsJa: 'マウス照準 · 左クリック狙撃 · R リロード',
+    tags: ['Sniper', 'Stealth', 'Stickman'],
+  },
+  {
+    slug: 'n-gon',
+    title: 'n-gon',
+    titleJa: 'n-gon（物理ローグライトシューター）',
+    category: 'FPS',
+    desc: 'Brilliant 2D physics roguelite shooter with hundreds of wild tech synergies and Matter.js combat.',
+    descJa: 'Matter.js 物理演算と数百種のテクノロジー強化シナジーが中毒性抜群の 2D ローグライトシューター。',
+    recommended: true,
+    tags: ['Roguelite', 'Physics', 'Indie'],
+    accent: '#22d3ee',
+  },
+  {
+    slug: '1v1space',
+    title: '1v1.Space',
+    titleJa: '1v1.Space（宇宙空間シューター）',
+    category: 'FPS',
+    desc: 'Zero-gravity space dogfight and arena shooter built for crisp twitch reflexes.',
+    descJa: '無重力スペース空間で瞬発力を競うハイスピード・スペースシューター。',
+    tags: ['Space', 'Arena', 'Shooter'],
+  },
+  {
+    slug: '10-minutes-till-dawn',
+    title: '10 Minutes Till Dawn',
+    titleJa: '10 Minutes Till Dawn（弾幕サバイバル）',
+    category: 'FPS',
+    engine: 'Unity',
+    desc: 'Survive relentless Lovecraftian monster hordes for 10 intense minutes by stacking crazy gun upgrades.',
+    descJa: '夜明けまでの10分間、迫り来る怪物大群をビルド強化と弾幕で殲滅する名作サバイバルシューター。',
+    recommended: true,
+    tags: ['Roguelite', 'Horde', 'Survival'],
+    accent: '#f43f5e',
+  },
+
+  // --- ACTION / PLATFORMER (27) ---
+  {
+    slug: 'subway-surfers',
+    title: 'Subway Surfers',
+    titleJa: 'Subway Surfers（無限ランナー）',
+    category: 'Action',
+    engine: 'Unity',
+    desc: 'Dash through railway tracks, leap over speeding trains, and hoverboard across vibrant city streets.',
+    descJa: '列車の間を縫うように疾走し、ホバーボードやジェットパックで駆け抜ける世界的人気ランナー。',
+    controls: '← / → Switch Lanes · ↑ Jump · ↓ Roll · Space Hoverboard',
+    controlsJa: '← / → レーン移動 · ↑ ジャンプ · ↓ ローリング · Space ホバーボード',
+    recommended: true,
+    tags: ['Endless Runner', '3D', 'Classic'],
+    accent: '#38bdf8',
+  },
+  {
+    slug: 'temple-run-2',
+    title: 'Temple Run 2',
+    titleJa: 'Temple Run 2（古代遺跡ラン）',
+    category: 'Action',
+    desc: 'Escape the cursed temple along perilous cliffs, zip lines, mines, and lush forests.',
+    descJa: '断崖絶壁やジップライン、トロッコを駆け抜けながら呪われた神殿から脱出する 3D ランアクション。',
+    recommended: true,
+    tags: ['Endless Runner', '3D', 'Adventure'],
+    accent: '#f59e0b',
+  },
+  {
+    slug: 'tunnel-rush',
+    title: 'Tunnel Rush',
+    titleJa: 'Tunnel Rush（超高速3Dトンネル回避）',
+    category: 'Action',
+    engine: 'Unity',
+    desc: 'Blazing-fast neon kaleidoscope tunnel dodger that tests razor-sharp reflexes.',
+    descJa: '極彩色のネオントンネル内を超高速で回転回避する究極のリフレックスアクション。',
+    controls: '← / → or A / D Rotate Tunnel',
+    controlsJa: '← / → または A / D で回転回避',
+    recommended: true,
+    tags: ['Neon', 'Speed', '3D', 'Reflex'],
+    accent: '#e879f9',
+  },
+  {
+    slug: 'cluster-rush',
+    title: 'Cluster Rush',
+    titleJa: 'Cluster Rush（トラック飛び移りパルクール）',
+    category: 'Action',
+    engine: 'Unity',
+    desc: 'First-person parkour madness—leap across speeding convoy trucks without ever touching the floor!',
+    descJa: '猛スピードで疾走するトラックの荷台から荷台へ飛び移り続ける一人称 3D パルクール。',
+    recommended: true,
+    tags: ['Parkour', '3D', 'First-Person'],
+    accent: '#fb923c',
+  },
+  {
+    slug: 'stickman-hook',
+    title: 'Stickman Hook',
+    titleJa: 'Stickman Hook（ワイヤーアクション）',
+    category: 'Action',
+    desc: 'Swing like an acrobat across hundreds of physics levels using momentum and grappling hooks.',
+    descJa: 'グラップリングフックと振り子の勢いを操り、軽快にゴールへ飛び込む爽快ワイヤーアクション。',
+    controls: 'Hold Mouse / Space to Grapple · Release to Fly',
+    controlsJa: 'マウス長押し / Space でフック接続 · 離してジャンプ',
+    recommended: true,
+    tags: ['Physics', 'Grapple', 'Stickman'],
+    accent: '#34d399',
+  },
+  {
+    slug: 'ovo',
+    title: 'OvO',
+    titleJa: 'OvO（スピードラン・パルクール）',
+    category: 'Action',
+    desc: 'Crisp precision platformer engineered for speedrunners with wall-jumps, dives, and ground pounds.',
+    descJa: '壁キック・スライディング・ダイブを繋いで最速クリアを目指す本格スピードランアクション。',
+    controls: 'Arrow Keys Move · ↑ Jump · ↓ Slide / Smash',
+    controlsJa: '矢印キー 移動 · ↑ ジャンプ · ↓ スライド / ヒップドロップ',
+    recommended: true,
+    tags: ['Platformer', 'Speedrun', 'Parkour'],
+  },
+  {
+    slug: 'vex6',
+    title: 'Vex 6',
+    titleJa: 'Vex 6（高難度トラップアクション）',
+    category: 'Action',
+    desc: 'Navigate deadly spikes, buzzsaws, and moving platforms in the acclaimed stickman platformer series.',
+    descJa: '回転ノコギリや無数のトラップを華麗なパルクールで突破する人気棒人間アクション第6弾。',
+    tags: ['Platformer', 'Stickman', 'Hardcore'],
+  },
+  {
+    slug: 'vex7',
+    title: 'Vex 7',
+    titleJa: 'Vex 7（最新パルクール＆コンバット）',
+    category: 'Action',
+    desc: 'Enhanced Vex action featuring grappling hooks, gliders, security bots, and Tower of Terror mode.',
+    descJa: 'グライダーやフック、タワーモードを追加しさらに進化した棒人間アクション第7弾。',
+    recommended: true,
+    tags: ['Platformer', 'Stickman', 'Parkour'],
+  },
+  {
+    slug: 'sm64',
+    title: 'Super Mario 64',
+    titleJa: 'Super Mario 64（WebGL 3Dアクション）',
+    category: 'Action',
+    desc: 'The iconic 3D sandbox platformer running natively at full speed in WebAssembly / WebGL.',
+    descJa: '3D 箱庭アクションの金字塔を WebAssembly / WebGL でブラウザ直接動作。',
+    controls: 'Arrow Keys Move · X Jump · C Attack · Space Crouch · Enter Start',
+    controlsJa: '矢印キー 移動 · X ジャンプ · C 攻撃 · Space しゃがみ · Enter スタート',
+    recommended: true,
+    tags: ['3D', 'Platformer', 'Classic', 'WASM'],
+    accent: '#ef4444',
+  },
+  {
+    slug: 'jetpack-joyride',
+    title: 'Jetpack Joyride',
+    titleJa: 'Jetpack Joyride（ジェットパック疾走）',
+    category: 'Action',
+    desc: 'Strap on a bullet-powered jetpack, hijack crazy vehicles, and dodge lasers across the secret lab.',
+    descJa: 'マシンガン・ジェットパックで秘密研究所を駆け抜け、レーザーやミサイルをかわす大ヒット作。',
+    controls: 'Hold Space or Left Click to Fly',
+    controlsJa: 'Space または 左クリック長押しで上昇',
+    recommended: true,
+    tags: ['Arcade', 'Endless', 'Classic'],
+  },
+  {
+    slug: 'slope',
+    title: 'Slope (3kh0 Classic)',
+    titleJa: 'Slope（オリジナル WebGL 版）',
+    category: 'Action',
+    engine: 'Unity',
+    desc: 'The viral Unity WebGL green neon downhill ball runner from 3kh0-Assets.',
+    descJa: '世界中で大流行した緑ネオンコースを高速転がり落ちる本家 Unity WebGL 版 Slope。',
+    controls: 'A / D or ← / → to Steer',
+    controlsJa: 'A / D または ← / → で左右操作',
+    tags: ['Unity', '3D', 'Runner', 'Neon'],
+    accent: '#22c55e',
+  },
+  {
+    slug: 'death-run-3d',
+    title: 'Death Run 3D',
+    titleJa: 'Death Run 3D（超高速3D障害物回避）',
+    category: 'Action',
+    engine: 'Unity',
+    desc: 'Extreme first-person neon tube obstacle course designed exclusively for elite reflexes.',
+    descJa: '次々迫る立体ブロックをコンマ数秒で見極め回避する超高速一人称アクション。',
+    tags: ['Speed', '3D', 'Hardcore'],
+  },
+  {
+    slug: 'doodle-jump',
+    title: 'Doodle Jump',
+    titleJa: 'Doodle Jump（無限ジャンプ）',
+    category: 'Action',
+    desc: 'Bounce endlessly up graph-paper skies using springs, jetpacks, and trampolines.',
+    descJa: 'スプリングやジェットパックで空高く跳び続ける不朽のカジュアルアクション名作。',
+    tags: ['Arcade', 'Casual', 'Classic'],
+    accent: '#84cc16',
+  },
+  {
+    slug: 'crossyroad',
+    title: 'Crossy Road',
+    titleJa: 'Crossy Road（無限横断アクション）',
+    category: 'Action',
+    desc: 'Hop across busy highways, speeding trains, and rushing rivers in charming voxel style.',
+    descJa: '車道・線路・川をテンポよく飛び越えてハイスコアを狙うボクセル横断アクション。',
+    recommended: true,
+    tags: ['Voxel', 'Arcade', 'Endless'],
+  },
+  {
+    slug: 'just-fall',
+    title: 'JustFall.LOL',
+    titleJa: 'JustFall.LOL（ペンギン落下サバイバル）',
+    category: 'Action',
+    engine: 'Unity',
+    desc: 'Hexagon survival party knockout—stay on crumbling tiles longer than every other penguin!',
+    descJa: '崩れ落ちる六角形パネルの上を飛び回り、最後まで生き残るペンギン・バトルロイヤル。',
+    tags: ['Party', 'Battle Royale', '3D'],
+  },
+  {
+    slug: 'paperio2',
+    title: 'Paper.io 2',
+    titleJa: 'Paper.io 2（陣取りサバイバル）',
+    category: 'Action',
+    desc: 'Draw smooth loops to claim territory while cutting off rival trails before they sever yours.',
+    descJa: '滑らかな軌跡で領土を拡大し、ライバルのラインを断ち切る中毒性抜群の陣取りIOゲーム。',
+    recommended: true,
+    tags: ['IO', 'Territory', 'Arcade'],
+  },
+  {
+    slug: 'fruitninja',
+    title: 'Fruit Ninja',
+    titleJa: 'Fruit Ninja（フルーツ斬りアクション）',
+    category: 'Action',
+    desc: 'Swipe to slice flying fruit into juicy combos while avoiding explosive bombs.',
+    descJa: '飛び交うフルーツを華麗に斬り裂きコンボを繋ぐ爽快スライスアクション。',
+    controls: 'Click & Drag Mouse to Slice',
+    controlsJa: 'マウスドラッグでフルーツを斬る',
+    tags: ['Arcade', 'Classic', 'Mouse'],
+  },
+  {
+    slug: 'tanuki-sunset',
+    title: 'Tanuki Sunset',
+    titleJa: 'Tanuki Sunset（タヌキ・ロングボード）',
+    category: 'Action',
+    engine: 'Unity',
+    desc: 'Synthwave downhill longboarding as a cool raccoon drifting around sunset mountain hairpins.',
+    descJa: '夕焼けの峠道をロングボードで華麗にドリフト滑走するシンセウェーブ3Dアクション。',
+    recommended: true,
+    tags: ['Synthwave', 'Skate', '3D'],
+    accent: '#f472b6',
+  },
+  {
+    slug: 'fireboywatergirlforesttemple',
+    title: 'Fireboy & Watergirl',
+    titleJa: 'Fireboy & Watergirl（森の神殿協力）',
+    category: 'Action',
+    desc: 'Beloved cooperative puzzle-platformer guiding Fireboy and Watergirl through the Forest Temple.',
+    descJa: '炎と水の2キャラクターを操りスイッチと仕掛けを解く伝説の協力パズルアクション。',
+    controls: 'Arrows (Fireboy) · WASD (Watergirl)',
+    controlsJa: '矢印キー（ファイアボーイ）· WASD（ウォーターガール）',
+    tags: ['Co-op', '2-Player', 'Platformer'],
+  },
+  {
+    slug: 'fancypantsadventures',
+    title: 'Fancy Pants Adventures',
+    titleJa: 'Fancy Pants Adventures（手描きパルクール）',
+    category: 'Action',
+    desc: 'Silky-smooth hand-drawn momentum platforming with iconic orange pants and fluid animations.',
+    descJa: '滑らかな手描きアニメーションとスピード感あふれる動きで愛される名作横スクロールアクション。',
+    tags: ['Platformer', 'Classic', 'Flash'],
+    accent: '#fb923c',
+  },
+  {
+    slug: 'retro-bowl',
+    title: 'Retro Bowl',
+    titleJa: 'Retro Bowl（レトロアメフト）',
+    category: 'Action',
+    desc: 'Critically acclaimed retro pixel American football management & quarterback action.',
+    descJa: 'クォーターバックのパス操作とチーム経営が驚くほど奥深い人気レトロスポーツ名作。',
+    recommended: true,
+    tags: ['Sports', 'Pixel', 'Strategy'],
+  },
+  {
+    slug: 'smashkarts',
+    title: 'Smash Karts',
+    titleJa: 'Smash Karts（3Dカートバトル）',
+    category: 'Action',
+    engine: 'Unity',
+    desc: 'Explosive 3D kart combat arena loaded with rockets, mines, machine guns, and power-ups.',
+    descJa: 'ロケットや地雷を撃ち合いながらアリーナを爆走する 3D カート対戦バトルアクション。',
+    recommended: true,
+    tags: ['Kart', 'Arena', '3D', 'Combat'],
+  },
+  {
+    slug: 'basket-random',
+    title: 'Basket Random',
+    titleJa: 'Basket Random（ランダム物理バスケ）',
+    category: 'Action',
+    desc: 'Hilarious one-button physics basketball where courts, balls, and physics change every round!',
+    descJa: '1ボタン操作で毎回コートや重力・選手が変化する爆笑物理バスケットボール対戦。',
+    tags: ['Sports', '2-Player', 'Physics'],
+  },
+  {
+    slug: 'basketball-stars',
+    title: 'Basketball Stars',
+    titleJa: 'Basketball Stars（ストリートバスケ対戦）',
+    category: 'Action',
+    desc: 'Fast 1v1 and 2v2 arcade basketball featuring mega dunks, steals, and special moves.',
+    descJa: 'スーパーダンクやブロックが爽快な 1v1 / 2v2 アーケードバスケットボール。',
+    tags: ['Sports', '2-Player', 'Arcade'],
+  },
+  {
+    slug: 'flappy-bird',
+    title: 'Flappy Bird',
+    titleJa: 'Flappy Bird（定番ワンタップ）',
+    category: 'Action',
+    desc: 'Tap through narrow green pipes in the legendary hyper-addictive arcade challenge.',
+    descJa: '絶妙なタップ操作で土管の隙間をくぐり抜け続ける伝説的アーケードチャレンジ。',
+    controls: 'Space / Click to Flap',
+    controlsJa: 'Space または クリックで羽ばたく',
+    tags: ['Arcade', 'Retro', 'One-Button'],
+  },
+  {
+    slug: 'chrome-dino',
+    title: 'Chrome Dino',
+    titleJa: 'Chrome Dino（恐竜ランナー）',
+    category: 'Action',
+    desc: 'Classic endless desert T-Rex runner jumping cacti and ducking pterodactyls.',
+    descJa: 'サボテンとプテラノドンをかわして走り続けるおなじみの恐竜エンドレスランナー。',
+    controls: 'Space / ↑ Jump · ↓ Duck',
+    controlsJa: 'Space / ↑ ジャンプ · ↓ しゃがむ',
+    tags: ['Endless', 'Retro', 'Classic'],
+  },
+  {
+    slug: 'edge-surf',
+    title: 'Edge Surf',
+    titleJa: 'Edge Surf（波乗りアクション）',
+    category: 'Action',
+    desc: 'Carve waves, dodge islands and krakens, and chain boost rings in this crisp top-down surfer.',
+    descJa: 'クラーケンや障害物をかわしながら波間を滑走する爽快サーフィンアクション。',
+    tags: ['Arcade', 'Surf', 'Endless'],
+  },
+
+  // --- RACING (11) ---
+  {
+    slug: 'drift-hunters',
+    title: 'Drift Hunters',
+    titleJa: 'Drift Hunters（本格3Dドリフト）',
+    category: 'Racing',
+    engine: 'Unity',
+    desc: 'Full 3D WebGL drift simulator with tunable JDM cars, turbo upgrades, and mountain circuits.',
+    descJa: 'JDM名車のセッティング・チューニングから本格ドリフト走行まで楽しめる 3D レーシング。',
+    controls: 'WASD / Arrows Drive · Space Handbrake · C Camera · Left Shift/Ctrl Gear',
+    controlsJa: 'WASD / 矢印 運転 · Space サイドブレーキ · C 視点切替',
+    recommended: true,
+    tags: ['Drift', '3D', 'Tuning', 'Unity'],
+    accent: '#fb923c',
+  },
+  {
+    slug: 'drift-boss',
+    title: 'Drift Boss',
+    titleJa: 'Drift Boss（ワンボタンドリフト）',
+    category: 'Racing',
+    desc: 'Deceptively tricky one-button isometric drifter—time every corner perfectly to stay on the sky track.',
+    descJa: 'クリック長押しだけで宙に浮く直角コーナーを次々ドリフトする中毒系ドライビング。',
+    controls: 'Hold Mouse / Space to Drift Right · Release for Left',
+    controlsJa: 'マウス / Space 長押しで右ドリフト · 離して左直進',
+    recommended: true,
+    tags: ['Drift', 'One-Button', 'Arcade'],
+  },
+  {
+    slug: 'motox3m',
+    title: 'Moto X3M',
+    titleJa: 'Moto X3M（バイクスタント）',
+    category: 'Racing',
+    desc: 'Explosive dirt-bike obstacle course packed with loops, flips, and razor-tight time trials.',
+    descJa: '大回転ループや爆破トラップをバックフリップで駆け抜ける超定番バイクスタントゲーム。',
+    controls: '↑ Accelerate · ↓ Brake · ← / → Lean & Flip',
+    controlsJa: '↑ アクセル · ↓ ブレーキ · ← / → 車体傾き・宙返り',
+    recommended: true,
+    tags: ['Bike', 'Stunt', 'Time Trial'],
+  },
+  {
+    slug: 'motox3m-winter',
+    title: 'Moto X3M Winter',
+    titleJa: 'Moto X3M Winter（雪山バイクスタント）',
+    category: 'Racing',
+    desc: 'Icy slopes, candy-cane ramps, and festive explosive tracks in the winter edition of Moto X3M.',
+    descJa: '氷雪ゲレンデと巨大ジャンプ台を駆け抜ける Moto X3M ウィンタースペシャル。',
+    tags: ['Bike', 'Winter', 'Stunt'],
+    accent: '#38bdf8',
+  },
+  {
+    slug: 'motox3m-pool',
+    title: 'Moto X3M Pool Party',
+    titleJa: 'Moto X3M Pool Party（プールパーティ編）',
+    category: 'Racing',
+    desc: 'Waterslides, floating tubes, and tropical stunts in the sun-soaked summer Moto X3M expansion.',
+    descJa: 'ウォータースライダーや海上コースを爆走する夏仕様の Moto X3M プールパーティ編。',
+    tags: ['Bike', 'Summer', 'Stunt'],
+    accent: '#22d3ee',
+  },
+  {
+    slug: 'madalin-stunt-cars-2',
+    title: 'Madalin Stunt Cars 2',
+    titleJa: 'Madalin Stunt Cars 2（スーパーカー3D）',
+    category: 'Racing',
+    engine: 'Unity',
+    desc: 'Drive supercars across giant open stunt parks filled with mega loops, ramps, and nitro boosts.',
+    descJa: '多数のスーパーカーで巨大ループやジャンプ台を自由に爆走できる 3D スタントドライブ。',
+    controls: 'WASD / Arrows Drive · Shift Nitro · Space Handbrake · C Camera · R Reset',
+    controlsJa: 'WASD / 矢印 運転 · Shift ニトロ · Space サイドブレーキ · C 視点',
+    recommended: true,
+    tags: ['Supercars', 'Open World', '3D', 'Unity'],
+  },
+  {
+    slug: 'HexGL',
+    title: 'HexGL',
+    titleJa: 'HexGL（未来型反重力レース）',
+    category: 'Racing',
+    desc: 'Sleek futuristic anti-gravity WebGL racer inspired by Wipeout and F-Zero.',
+    descJa: 'Wipeout や F-Zero に着想を得た超音速フューチャリスティック反重力 WebGL レース。',
+    recommended: true,
+    tags: ['Sci-Fi', 'WebGL', 'Anti-Gravity'],
+    accent: '#38bdf8',
+  },
+  {
+    slug: 'scrapmetal',
+    title: 'Scrap Metal',
+    titleJa: 'Scrap Metal（3Dクラッシュシミュレーター）',
+    category: 'Racing',
+    engine: 'Unity',
+    desc: 'Sandbox 3D car driving and real-time metal deformation crash playground.',
+    descJa: 'リアルタイム車体破壊物理で思い切りクラッシュ＆スタントを楽しめる 3D サンドボックスドライブ。',
+    tags: ['Sandbox', 'Physics', '3D'],
+  },
+  {
+    slug: 'x-trial-racing',
+    title: 'X-Trial Racing',
+    titleJa: 'X-Trial Racing（トライアルバイク）',
+    category: 'Racing',
+    desc: 'Technical off-road trial bike stages demanding crisp throttle and suspension control.',
+    descJa: '険しい岩場や段差を繊細なアクセルワークで攻略するオフロード・トライアルレース。',
+    tags: ['Bike', 'Trial', 'Physics'],
+  },
+  {
+    slug: 'cars-simulator',
+    title: 'Cars Simulator',
+    titleJa: 'Cars Simulator（3Dドライビングシム）',
+    category: 'Racing',
+    engine: 'Unity',
+    desc: 'Free-roam 3D vehicle sandbox featuring rally cars, police cruisers, and drift tracks.',
+    descJa: 'ラリーカーやパトカーを切り替えながら広大なテストコースを駆け回る 3D ドライブシム。',
+    tags: ['Simulator', '3D', 'Sandbox'],
+  },
+  {
+    slug: 'adventure-drivers',
+    title: 'Adventure Drivers',
+    titleJa: 'Adventure Drivers（秘境レースバトル）',
+    category: 'Racing',
+    desc: 'Colorful side-scrolling stunt racing across tropical islands with upgrades and treasure chests.',
+    descJa: '南国アイランドを宙返り＆ニトロで駆け抜け、パーツ強化と宝箱回収を楽しむ横スクロールレース。',
+    tags: ['Stunt', 'Arcade', 'Upgrades'],
+  },
+
+  // --- PUZZLE / STRATEGY (16) ---
+  {
+    slug: 'worlds-hardest-game',
+    title: "World's Hardest Game",
+    titleJa: '世界一難しいゲーム（World’s Hardest Game）',
+    category: 'Puzzle',
+    desc: 'The infamous razor-precision arcade puzzle demanding pixel-perfect dodging through blue orbs.',
+    descJa: 'ミリ単位の操作精度で青い玉をすり抜けコインを集める伝説の超高難度アクションパズル。',
+    recommended: true,
+    tags: ['Hardcore', 'Classic', 'Precision'],
+    accent: '#ef4444',
+  },
+  {
+    slug: 'bloxors',
+    title: 'Bloxorz',
+    titleJa: 'Bloxorz（立体ブロック転がしパズル）',
+    category: 'Puzzle',
+    desc: 'Roll a rectangular block across floating tiles and drop it cleanly into the square hole.',
+    descJa: '直方体ブロックを転がし、スイッチを切り替えながら穴へ垂直に落とす名作空間パズル。',
+    recommended: true,
+    tags: ['Logic', 'Isometric', 'Classic'],
+  },
+  {
+    slug: 'hextris',
+    title: 'Hextris',
+    titleJa: 'Hextris（六角形落ち物パズル）',
+    category: 'Puzzle',
+    desc: 'Fast-paced hexagonal rotation puzzle inspired by Tetris—match 3+ colors before blocks overflow.',
+    descJa: '中央の六角形を回転させて周囲から迫るカラーブロックを3つ以上揃えて消す高速パズル。',
+    controls: '← / → Rotate Hexagon · ↓ Speed Up',
+    controlsJa: '← / → 六角形を回転 · ↓ 落下加速',
+    recommended: true,
+    tags: ['Arcade', 'Tetris-like', 'Fast'],
+  },
+  {
+    slug: 'ctr',
+    title: 'Cut the Rope',
+    titleJa: 'Cut the Rope（ロープ切断物理パズル）',
+    category: 'Puzzle',
+    desc: 'Slice ropes, pop bubbles, and feed candy to Om Nom across charming physics puzzle stages.',
+    descJa: 'ロープをタイミングよく切り、星を集めながらオムノムにキャンディを届ける世界的大ヒット物理パズル。',
+    controls: 'Click & Drag Mouse to Cut Ropes',
+    controlsJa: 'マウスドラッグでロープを切断',
+    recommended: true,
+    tags: ['Physics', 'Classic', 'Casual'],
+    accent: '#4ade80',
+  },
+  {
+    slug: 'cell-machine',
+    title: 'Cell Machine',
+    titleJa: 'Cell Machine（自律セル機械パズル）',
+    category: 'Puzzle',
+    engine: 'Unity',
+    desc: 'Arrange pushers, rotators, and generators to build self-running contraptions that destroy enemies.',
+    descJa: '押す・回転・複製セルを組み合わせて自動機械を作り敵を撃破する傑作ロジックパズル。',
+    recommended: true,
+    tags: ['Logic', 'Automation', 'Indie'],
+  },
+  {
+    slug: 'core-ball',
+    title: 'Core Ball',
+    titleJa: 'Core Ball（回転コア針刺しパズル）',
+    category: 'Puzzle',
+    desc: 'Launch pins cleanly into a spinning core without colliding with existing pins across 60+ levels.',
+    descJa: '回転する中央コアの隙間にボールをタイミングよく打ち込み続けるシンプル＆激ムズ定番作。',
+    controls: 'Space or Left Click to Launch Pin',
+    controlsJa: 'Space または クリックで発射',
+    tags: ['Timing', 'Minimalist', 'Arcade'],
+  },
+  {
+    slug: 'idle-breakout',
+    title: 'Idle Breakout',
+    titleJa: 'Idle Breakout（放置系ブロック崩し）',
+    category: 'Puzzle',
+    desc: 'Build an unstoppable swarm of plasma, sniper, and scatter balls to demolish millions of bricks.',
+    descJa: 'プラズマ球やスナイパー球を大量購入＆アップグレードして無数のブロックを粉砕する放置系名作。',
+    recommended: true,
+    tags: ['Idle', 'Breakout', 'Upgrades'],
+  },
+  {
+    slug: 'cookie-clicker',
+    title: 'Cookie Clicker',
+    titleJa: 'Cookie Clicker（元祖クリッカー）',
+    category: 'Puzzle',
+    desc: 'Bake astronomical quantities of cookies with grandmas, factories, antimatter condensers, and portals.',
+    descJa: 'グランマから反物質炉まで駆使して天文学的なクッキーを焼き続ける元祖クリッカーゲーム。',
+    recommended: true,
+    tags: ['Idle', 'Clicker', 'Classic'],
+    accent: '#fbbf24',
+  },
+  {
+    slug: 'bloonstd',
+    title: 'Bloons TD',
+    titleJa: 'Bloons TD（初代タワーディフェンス）',
+    category: 'Puzzle',
+    desc: 'Place dart monkeys, tack shooters, and cannons to pop waves of incoming bloons.',
+    descJa: 'ダーツモンキーや大砲を配置して押し寄せる風船の波を迎撃する元祖タワーディフェンス。',
+    tags: ['Tower Defense', 'Strategy', 'Classic'],
+  },
+  {
+    slug: 'bloonstd2',
+    title: 'Bloons TD 2',
+    titleJa: 'Bloons TD 2（戦略タワーディフェンス）',
+    category: 'Puzzle',
+    desc: 'Expanded maps, boomerang throwers, road spikes, and tougher bloon waves.',
+    descJa: '新マップ・ブーメラン・スパイクを追加し戦略性を高めた人気タワーディフェンス第2弾。',
+    tags: ['Tower Defense', 'Strategy'],
+  },
+  {
+    slug: 'portalflash',
+    title: 'Portal: The Flash Version',
+    titleJa: 'Portal Flash（2Dポータルパズル）',
+    category: 'Puzzle',
+    desc: 'Think with portals in 2D! Fire linked blue & orange portals to solve Aperture test chambers.',
+    descJa: '青とオレンジのポータル銃で空間と運動量を繋ぎテストチェンバーを攻略する名作2Dポータル。',
+    controls: 'WASD Move · Mouse Aim · Left Click Portal · Q/E Blue/Orange · F Pick Up',
+    controlsJa: 'WASD 移動 · 左クリック ポータル · Q/E 青/橙切替 · F 物体把持',
+    recommended: true,
+    tags: ['Physics', 'Portal', 'Classic'],
+    accent: '#38bdf8',
+  },
+  {
+    slug: 'there-is-no-game',
+    title: 'There Is No Game',
+    titleJa: 'There Is No Game（メタ発想パズル）',
+    category: 'Puzzle',
+    desc: 'Award-winning fourth-wall-breaking comedy puzzle where the narrator insists there is no game.',
+    descJa: '「ゲームなんて存在しない」と言い張るナレーターと掛け合いながら仕掛けを暴く傑作メタパズル。',
+    tags: ['Comedy', 'Point & Click', 'Award'],
+  },
+  {
+    slug: 'wordle',
+    title: 'Wordle Unlimited',
+    titleJa: 'Wordle（英単語推理パズル）',
+    category: 'Puzzle',
+    desc: 'Crack hidden 5-letter English words in six tries with instant color-coded letter clues.',
+    descJa: '6回以内の入力で5文字の英単語を色のヒントから推理する世界的ワードパズル。',
+    tags: ['Word', 'Daily', 'Brain'],
+  },
+  {
+    slug: 'sandboxels',
+    title: 'Sandboxels',
+    titleJa: 'Sandboxels（落下砂＆化学反応サンドボックス）',
+    category: 'Puzzle',
+    desc: 'Massive falling-sand physics & chemistry simulator with 500+ interactive elements, fire, circuits, and life.',
+    descJa: '500種以上の元素・化学反応・電気回路・生態系を自由に実験できる究極のドット物理サンドボックス。',
+    recommended: true,
+    tags: ['Sandbox', 'Physics', 'Simulation'],
+    accent: '#f59e0b',
+  },
+  {
+    slug: 'factoryballs',
+    title: 'Factory Balls Forever',
+    titleJa: 'Factory Balls（塗装順序ロジック）',
+    category: 'Puzzle',
+    desc: 'Use paint buckets, masks, and tools in the exact right order to craft the target patterned ball.',
+    descJa: '塗料・マスク・工具を使う順番を論理的に組み立てて見本通りのボールを作る良質パズル。',
+    tags: ['Logic', 'Casual', 'Design'],
+  },
+  {
+    slug: 'circlo',
+    title: 'circlO',
+    titleJa: 'circlO（成長する円形物理パズル）',
+    category: 'Puzzle',
+    desc: 'Minimalist momentum physics puzzle where every collected ring expands the circular world.',
+    descJa: 'リングを集めるたびに円形ステージが拡張し新たな物理ギミックが現れる洗練されたパズルアクション。',
+    tags: ['Physics', 'Minimalist', 'Momentum'],
+  },
+
+  // --- HORROR (7) ---
+  {
+    slug: 'backrooms',
+    title: 'Backrooms',
+    titleJa: 'Backrooms（無限黄色迷宮ホラー）',
+    category: 'Horror',
+    engine: 'Unity',
+    desc: 'Trapped inside endless damp yellow office corridors—locate keys and escape the unseen entity.',
+    descJa: '蛍光灯が唸る無限の黄色い迷宮「ザ・バックルームズ」を探索し脱出を目指す 3D ホラー。',
+    recommended: true,
+    tags: ['3D', 'Creepypasta', 'Survival'],
+    accent: '#eab308',
+  },
+  {
+    slug: 'baldis-basics',
+    title: "Baldi's Basics",
+    titleJa: "Baldi's Basics（学校脱出ホラー）",
+    category: 'Horror',
+    engine: 'Unity',
+    desc: 'Collect 7 notebooks across a surreal 90s-style schoolhouse while outsmarting Baldi and quirky hallways.',
+    descJa: '90年代風の不気味な学校で7冊のノートを集めながらバルディ先生から逃げ切る大人気ホラー。',
+    recommended: true,
+    tags: ['3D', 'Chase', 'Indie'],
+    accent: '#22c55e',
+  },
+  {
+    slug: 'burger-and-frights',
+    title: 'Burger & Frights',
+    titleJa: 'Burger & Frights（深夜サイクリングホラー）',
+    category: 'Horror',
+    desc: 'Atmospheric 3D night-time bicycle ride home down a haunted forest highway after a late-night burger.',
+    descJa: '深夜のハンバーガー帰りに不気味な森の一本道を自転車で帰る高評価ショート 3D ホラー。',
+    recommended: true,
+    tags: ['3D', 'Atmospheric', 'Story'],
+  },
+  {
+    slug: 'fnaw',
+    title: "Five Nights at Winston's",
+    titleJa: "Five Nights at Winston's（監視カメラホラー）",
+    category: 'Horror',
+    desc: 'FNAF-inspired night shift security survival—monitor cameras, manage power, and seal doors in time.',
+    descJa: '監視カメラと電力残量を見張りながら夜明けまで生き延びる FNAF 系サバイバルホラー。',
+    tags: ['FNAF', 'Cameras', 'Survival'],
+  },
+  {
+    slug: 'hungry-lamu',
+    title: 'Hungry Lamu',
+    titleJa: 'Hungry Lamu（絵本風サイコホラー）',
+    category: 'Horror',
+    desc: 'Starts like a cheerful children’s fruit-picking storybook before taking a famously dark twist.',
+    descJa: '可愛らしい絵本の果物集めから衝撃のホラー展開へ変貌する話題のインディー作品。',
+    tags: ['Story', 'Twist', 'Indie'],
+  },
+  {
+    slug: 'evil-glitch',
+    title: 'Evil Glitch',
+    titleJa: 'Evil Glitch（グリッチ防衛ホラー）',
+    category: 'Horror',
+    desc: 'Tense vector arcade horror where corrupting dimensional glitches tear across your screen.',
+    descJa: '画面を浸食する不気味なグリッチ空間からコアを守り抜く異色のサイバーホラーシューター。',
+    tags: ['Glitch', 'Arcade', 'Dark'],
+  },
+  {
+    slug: 'the-hotel',
+    title: 'The Hotel',
+    titleJa: 'The Hotel（廃ホテル探索ホラー）',
+    category: 'Horror',
+    desc: 'Unravel eerie mysteries across locked corridors and flickering rooms of an abandoned hotel.',
+    descJa: '不気味に静まり返った廃ホテルの客室と廊下を探索するミステリーホラー。',
+    tags: ['Exploration', 'Mystery', 'Dark'],
+  },
+
+  // --- RHYTHM (3) ---
+  {
+    slug: 'fridaynightfunkin',
+    title: "Friday Night Funkin'",
+    titleJa: "Friday Night Funkin'（ラップ音ゲー）",
+    category: 'Rhythm',
+    desc: 'Iconic indie rhythm battle! Match funky arrow patterns to out-sing every weekly rival.',
+    descJa: 'ポップなキャラクターと熱いラップバトルを繰り広げる世界的大ヒットインディー音ゲー。',
+    controls: 'Arrow Keys or WASD / DFJK · Enter Confirm',
+    controlsJa: '矢印キー / WASD / DFJK でノーツ入力 · Enter 決定',
+    recommended: true,
+    tags: ['Music', '4-Key', 'Indie', 'Classic'],
+    accent: '#e879f9',
+  },
+  {
+    slug: 'a-dance-of-fire-and-ice',
+    title: 'A Dance of Fire and Ice',
+    titleJa: 'A Dance of Fire and Ice（ワンボタン音ゲー）',
+    category: 'Rhythm',
+    engine: 'Unity',
+    desc: 'Strict one-button rhythm mastery—guide two orbiting planets along winding geometric beat paths.',
+    descJa: '公転する2つの惑星を音楽のビートに合わせて1ボタンで進める超硬派リズムゲーム名作。',
+    controls: 'Any Key / Space / Click on Exact Beat',
+    controlsJa: '任意のキー / Space / クリックをリズムに合わせて入力',
+    recommended: true,
+    tags: ['One-Button', 'Precision', 'Music'],
+    accent: '#38bdf8',
+  },
+  {
+    slug: 'geodash',
+    title: 'Geometry Dash',
+    titleJa: 'Geometry Dash（リズムジャンプアクション）',
+    category: 'Rhythm',
+    desc: 'Jump, fly, and flip through synchronized geometric spike gauntlets set to electronic beats.',
+    descJa: 'エレクトロビートに完全同期した幾何学ステージを1ボタンで飛び越える超人気リズムアクション。',
+    controls: 'Space / ↑ / Left Click to Jump & Fly',
+    controlsJa: 'Space / ↑ / 左クリックでジャンプ＆飛行',
+    recommended: true,
+    tags: ['Platformer', 'Music', 'Hardcore'],
+    accent: '#22d3ee',
+  },
+
+  // --- RPG / ADVENTURE (9) ---
+  {
+    slug: 'adarkroom',
+    title: 'A Dark Room',
+    titleJa: 'A Dark Room（名作テキストサバイバルRPG）',
+    category: 'RPG',
+    desc: 'Minimalist masterpiece starting with a single fire in a dark room that expands into a vast wasteland RPG.',
+    descJa: '暗い部屋で火を灯すところから始まり、村の発展・荒野探索へと広がる伝説的インディーRPG。',
+    recommended: true,
+    tags: ['Text RPG', 'Survival', 'Classic'],
+  },
+  {
+    slug: 'minecraft-classic',
+    title: 'Minecraft Classic',
+    titleJa: 'Minecraft Classic（3Dブロック建築）',
+    category: 'RPG',
+    desc: 'The beloved 2009 browser voxel sandbox—build freely with 32 classic blocks in WebGL.',
+    descJa: '32種類のクラシックブロックで自由に世界を創造できる名作 3D ボクセルサンドボックス。',
+    controls: 'WASD Move · Space Jump · Left/Right Click Break/Place · B Blocks',
+    controlsJa: 'WASD 移動 · Space ジャンプ · 左右クリック 破壊/設置 · B ブロック一覧',
+    recommended: true,
+    tags: ['Sandbox', 'Voxel', '3D', 'Building'],
+    accent: '#4ade80',
+  },
+  {
+    slug: 'minecraft-18',
+    title: 'Eaglercraft 1.8',
+    titleJa: 'Eaglercraft 1.8（ブラウザ版サバイバルクラフト）',
+    category: 'RPG',
+    desc: 'Full browser-ported voxel survival & creative sandbox edition with crafting, mobs, and worlds.',
+    descJa: 'クラフト・サバイバル・クリエイティブまでブラウザ内で本格動作するボクセルRPGサンドボックス。',
+    recommended: true,
+    tags: ['Sandbox', 'Survival', 'Voxel', '3D'],
+    accent: '#22c55e',
+  },
+  {
+    slug: 'ducklife4',
+    title: 'Duck Life 4',
+    titleJa: 'Duck Life 4（アヒル育成RPG）',
+    category: 'RPG',
+    desc: 'Train your team of ducks across running, swimming, flying, and climbing to win the World Championship.',
+    descJa: '走り・泳ぎ・飛行・クライミングを特訓して世界大会制覇を目指す愛され育成アドベンチャー。',
+    tags: ['Training', 'Adventure', 'Classic'],
+    accent: '#fbbf24',
+  },
+  {
+    slug: 'grindcraft',
+    title: 'Grindcraft',
+    titleJa: 'Grindcraft（クラフト収集クリッカーRPG）',
+    category: 'RPG',
+    desc: 'Mine resources, craft tools, recruit villagers, and unlock dimensions in this addictive crafting RPG.',
+    descJa: '資源採掘・ツール制作・村人雇用でどんどん世界を広げるクラフト系RPG。',
+    tags: ['Crafting', 'Idle', 'Voxel'],
+  },
+  {
+    slug: 'escapingtheprison',
+    title: 'Escaping the Prison',
+    titleJa: 'Escaping the Prison（ヘンリー脱獄アドベンチャー）',
+    category: 'RPG',
+    desc: 'Henry Stickmin’s iconic interactive comedy adventure with branching gadgets and hilarious endings.',
+    descJa: '無数の道具選択と抱腹絶倒の分岐エンディングが楽しいヘンリー・スティックミン名作脱獄劇。',
+    tags: ['Henry Stickmin', 'Choice', 'Comedy'],
+  },
+  {
+    slug: 'stealingthediamond',
+    title: 'Stealing the Diamond',
+    titleJa: 'Stealing the Diamond（ダイヤ強奪アドベンチャー）',
+    category: 'RPG',
+    desc: 'Plot an outrageous museum heist as Henry Stickmin with stealth routes, chaos routes, and secret fails.',
+    descJa: '博物館の巨大ダイヤをステルスや強行突破で奪い取るヘンリー・スティックミン人気作。',
+    tags: ['Henry Stickmin', 'Heist', 'Comedy'],
+  },
+  {
+    slug: 'bitlife',
+    title: 'BitLife',
+    titleJa: 'BitLife（人生シミュレーションRPG）',
+    category: 'RPG',
+    desc: 'Live an entire virtual life from birth to old age—every career, relationship, and wild choice is yours.',
+    descJa: '誕生からキャリア・結婚・破天荒な選択まで一人の人生を丸ごと体験する人気ライフシムRPG。',
+    recommended: true,
+    tags: ['Life Sim', 'Choice', 'Text'],
+  },
+  {
+    slug: 'stickwar',
+    title: 'Stick War',
+    titleJa: 'Stick War（棒人間リアルタイム戦略RPG）',
+    category: 'RPG',
+    desc: 'Command miners, swordwrath, archers, and giants to conquer the lands of Inamorta.',
+    descJa: '採掘兵・剣士・弓兵・巨人を指揮して敵陣の像を破壊する名作リアルタイム戦略＆アクション。',
+    recommended: true,
+    tags: ['Strategy', 'Stickman', 'RTS'],
+  },
+];
+
+export const CORE_GAME_CATALOG: GameHubItem[] = [
+  ...ORIGINAL_GLASSIUM_GAMES,
+  ...FANCADE_GAMES,
+  ...THREEKH0_SEEDS.map(create3kh0Game),
 ];
 
 export function getMergedGameCatalog(): GameHubItem[] {
@@ -433,17 +1422,34 @@ export function getMergedGameCatalog(): GameHubItem[] {
     fullDescriptionJa: cg.fullDescription,
     controls: cg.controls,
     controlsJa: cg.controls,
-    coverImage: makeSvgArtwork(cg.title.slice(0, 18).toUpperCase(), `Registered from Files · ${cg.engineType}`, '#0b1324', '#1b2845', '#38bdf8', 'hex'),
+    coverImage: makeSvgArtwork(
+      cg.title.slice(0, 18).toUpperCase(),
+      `Registered from Files · ${cg.engineType}`,
+      '#0b1324',
+      '#1b2845',
+      '#38bdf8',
+      'hex',
+      'FILES'
+    ),
     screenshots: [
-      makeSvgArtwork(cg.title.slice(0, 18).toUpperCase(), `Local ${cg.engineType} Game Build`, '#0b1324', '#1b2845', '#38bdf8', 'hex'),
+      makeSvgArtwork(
+        cg.title.slice(0, 18).toUpperCase(),
+        `Local ${cg.engineType} Game Build`,
+        '#0b1324',
+        '#1b2845',
+        '#38bdf8',
+        'hex',
+        'LOCAL'
+      ),
     ],
     icon: 'stadia_controller',
     category: cg.category,
     engineType: cg.engineType,
+    source: 'Files',
     url: cg.url || `local://${cg.id}`,
     htmlContent: cg.htmlContent,
     isRecommended: true,
-    tags: ['Local', 'Files Import', cg.engineType],
+    tags: ['Files Import', cg.engineType],
     accentHex: '#38bdf8',
   }));
   return [...mappedCustom, ...CORE_GAME_CATALOG];

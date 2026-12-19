@@ -726,7 +726,7 @@ export function StartMenu({ open, onClose, startPos }: Props) {
                     </div>
                     <div className="min-w-0 leading-tight">
                       <div className="text-xs font-semibold truncate">
-                        {user?.username || 'Glassium User'}
+                        {user?.name || 'Glassium User'}
                       </div>
                       <div className={`text-[10px] truncate ${subTextMuted}`}>GlassiumOS 6</div>
                     </div>

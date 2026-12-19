@@ -335,7 +335,7 @@ export function Taskbar(_props?: TaskbarProps) {
     setStartOpen(false);
     setTrayOpen(false);
     setSearchFocused(false);
-    setCalendarOpen(false);
+    setCalendarFlyoutOpen(false);
     setLiveClipOpen(false);
     const wins = currentDesktopWindows.filter((w) => w.appId === appId);
     if (wins.length === 0) {
@@ -358,7 +358,7 @@ export function Taskbar(_props?: TaskbarProps) {
     setStartOpen(false);
     setTrayOpen(false);
     setSearchFocused(false);
-    setCalendarOpen(false);
+    setCalendarFlyoutOpen(false);
     setLiveClipOpen(false);
     const wins = currentDesktopWindows.filter((w) => w.appId === appId);
     if (wins.length === 0) {
@@ -741,8 +741,8 @@ export function Taskbar(_props?: TaskbarProps) {
           dateStr={dateStr}
           onAppClick={handleAppClick}
           onInstalledAppClick={handleInstalledAppClick}
-          musicPlaying={Boolean(musicState?.playing)}
-          musicTrackTitle={musicState?.track?.title}
+          musicPlaying={Boolean(musicState?.isPlaying)}
+          musicTrackTitle={musicState?.currentTrack?.title}
         />
       )}
 

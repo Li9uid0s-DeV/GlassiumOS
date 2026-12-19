@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { CSSProperties, useEffect, useState } from 'react';
 import { FluentAppIcon, resolveFluentIconType } from './FluentAppIcon';
 import { Frosted25DIcon } from './Frosted25DIcon';
 import {
@@ -370,6 +370,7 @@ export function Icon({
   strokeWidth = 1.65,
   forceIconStyle,
   forceMaterialId,
+  style,
 }: {
   name: IconName | string;
   className?: string;
@@ -379,6 +380,7 @@ export function Icon({
   strokeWidth?: number;
   forceIconStyle?: GlasispectIconStyle | string;
   forceMaterialId?: GlasispectMaterialId | string;
+  style?: CSSProperties;
 }) {
   const [betaCfg, setBetaCfg] = useState<{
     iconStyle: GlasispectIconStyle;
@@ -514,5 +516,5 @@ export function Icon({
   }
 
   const C = (map as Record<string, typeof FolderOpen>)[name] ?? File;
-  return <C className={className} size={size} strokeWidth={strokeWidth} onClick={onClick} />;
+  return <C className={className} size={size} strokeWidth={strokeWidth} onClick={onClick} style={style} />;
 }

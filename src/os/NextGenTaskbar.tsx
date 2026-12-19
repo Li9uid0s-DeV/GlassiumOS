@@ -135,7 +135,7 @@ interface SearchableAppEntry {
 
 interface NextGenTaskbarProps {
   betaCfg: Glassium6BetaConfig;
-  startBtnRef: React.RefObject<HTMLButtonElement | null>;
+  startBtnRef: React.RefObject<HTMLButtonElement>;
   startOpen: boolean;
   onStartClick: (btnEl?: HTMLButtonElement | React.MouseEvent<HTMLButtonElement> | null) => void;
   trayOpen: boolean;

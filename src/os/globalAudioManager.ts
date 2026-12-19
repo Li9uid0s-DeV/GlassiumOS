@@ -268,7 +268,7 @@ export interface GlobalAudioState {
   dolbyAtmosPreset: 'theater' | 'studio' | 'binaural';
   spatialDetails: SpatialAudioDetails;
   streamingQuality: 'lossless' | '320' | '192' | '128';
-  sourceSite: 'auto' | 'monochrome' | 'netease' | 'saavn' | 'kuwo';
+  sourceSite: MusicSettingsConfig['sourceSite'];
   eqEnabled: boolean;
   eqBands: number[];
   eqPreampDb: number;

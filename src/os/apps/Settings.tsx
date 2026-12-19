@@ -2311,7 +2311,7 @@ export function SettingsApp() {
         activeMaterial: matId,
       });
       if (uiStyle !== 'glasispect2-material') {
-        setUIStyle('glasispect2-material');
+        setUiStyle('glasispect2-material');
       }
       materialAcousticSynth.playClick(matId);
     };

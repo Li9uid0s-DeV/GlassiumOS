@@ -21,7 +21,18 @@ export default defineConfig({
     allowedHosts: true,
   },
   optimizeDeps: {
-    include: ['lucide-react', 'three', 'framer-motion'],
+    include: [
+      'lucide-react',
+      'three',
+      'framer-motion',
+      '@json-render/core',
+      '@json-render/react',
+      'zod',
+      'firebase/app',
+      'firebase/auth',
+      'firebase/firestore',
+      'firebase/storage',
+    ],
   },
   build: {
     emptyOutDir: true,

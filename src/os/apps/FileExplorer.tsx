@@ -13,6 +13,7 @@ import {
   sanitizeDocId,
 } from '../cloudSyncService';
 import { renderPdfBlobToPageImages } from './noteInkEngine';
+import { auth, onAuthStateChanged } from '../firebaseService';
 
 interface Props {
   payload?: { folderPath?: string[] };
@@ -256,8 +257,16 @@ export function FileExplorerApp({ payload }: Props) {
     triggerDynamicIsland,
     playSound,
     language,
-    currentUser,
   } = useOS();
+  const [currentUser, setCurrentUser] = useState<{ uid: string; displayName?: string | null; email?: string | null } | null>(
+    () => (auth?.currentUser ? { uid: auth.currentUser.uid, displayName: auth.currentUser.displayName, email: auth.currentUser.email } : null)
+  );
+  useEffect(() => {
+    if (!auth) return;
+    return onAuthStateChanged(auth, (u) => {
+      setCurrentUser(u ? { uid: u.uid, displayName: u.displayName, email: u.email } : null);
+    });
+  }, []);
   const isJa = language === 'ja';
 
   const startPath = useMemo(

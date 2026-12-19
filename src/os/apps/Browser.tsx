@@ -876,8 +876,8 @@ export function BrowserApp({ payload }: Props) {
         id: 'br-settings',
         label: isJa ? 'ブラウザ設定' : 'Browser Settings',
         icon: 'Settings',
-        active: showSettings,
-        onClick: () => setShowSettings((v) => !v),
+        active: showSettingsDrawer,
+        onClick: () => setShowSettingsDrawer((v) => !v),
       },
     ],
   });

@@ -1,7 +1,8 @@
-import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { LayoutGroup, motion } from 'framer-motion';
 import { Icon } from './Icon';
 import { useOS } from './OSContext';
+import { AppId } from './types';
 
 export interface WindowDockItem {
   id: string;
@@ -191,9 +192,12 @@ const WindowMorphOverlay: React.FC<WindowMorphOverlayProps> = ({
   onToggleMaximize,
   onSnapLeft,
 }) => {
-  const { theme, toggleTheme, language, openApp } = useOS();
+  const { theme, setTheme, language, openApp } = useOS();
   const isLight = theme === 'light';
   const isJa = language === 'ja';
+  const toggleTheme = useCallback(() => {
+    setTheme(isLight ? 'dark' : 'light');
+  }, [isLight, setTheme]);
 
   const universalItems: WindowDockItem[] = useMemo(() => {
     const items: WindowDockItem[] = [
@@ -224,7 +228,7 @@ const WindowMorphOverlay: React.FC<WindowMorphOverlayProps> = ({
     ];
 
     // Quick jump to core apps (skipping current app)
-    const quickApps: Array<{ id: string; label: string; icon: string }> = [
+    const quickApps: Array<{ id: AppId; label: string; icon: string }> = [
       { id: 'browser', label: isJa ? 'ブラウザ' : 'Browser', icon: 'Globe' },
       { id: 'explorer', label: isJa ? 'ファイル' : 'Files', icon: 'Folder' },
       { id: 'ai', label: 'AI', icon: 'Sparkles' },

@@ -1998,14 +1998,14 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
   // Restore vanished lyrics automatically on replay from start, repeat loop, or backward seek
   useEffect(() => {
     const prevT = prevPlayheadRef.current;
-    prevPlayheadRef.current = effectivePlayhead;
-    if (effectivePlayhead + 0.55 < prevT) {
+    prevPlayheadRef.current = effectiveLyricTime;
+    if (effectiveLyricTime + 0.55 < prevT) {
       if (exitTimerRef.current !== null) {
         window.clearTimeout(exitTimerRef.current);
         exitTimerRef.current = null;
       }
       setExitingLyricState(null);
-      if (effectivePlayhead < 1.5) {
+      if (effectiveLyricTime < 1.5) {
         setVanishedLyrics({ trackId: currentTrack.id, indices: [] });
       } else {
         const lyricsArr = currentTrack.lyrics || [];
@@ -2013,13 +2013,13 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
           if (curr.trackId !== currentTrack.id) return { trackId: currentTrack.id, indices: [] };
           const kept = curr.indices.filter((i) => {
             const line = lyricsArr[i];
-            return line && line.time < effectivePlayhead - 0.35;
+            return line && line.time < effectiveLyricTime - 0.35;
           });
           return kept.length === curr.indices.length ? curr : { trackId: currentTrack.id, indices: kept };
         });
       }
     }
-  }, [effectivePlayhead, currentTrack.id, currentTrack.lyrics]);
+  }, [effectiveLyricTime, currentTrack.id, currentTrack.lyrics]);
 
   // Trigger single-line exit physics ONLY for the 1 line that just finished singing
   useEffect(() => {

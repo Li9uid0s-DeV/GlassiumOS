@@ -1115,7 +1115,7 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
         {/* ===================================================================
             MAIN CONTENT AREA
            =================================================================== */}
-        <div className={`flex-1 flex flex-col min-h-0 relative overflow-hidden ${isSideDock ? 'pl-16' : 'pb-16'}`}>
+        <div className={`flex-1 flex flex-col min-h-0 relative overflow-hidden ${dockMode === 'left' ? 'pl-16' : 'pb-16'}`}>
         {/* TAB 1 & 2: MOVIES & ANIME */}
         {(activeTab === 'movies' || activeTab === 'anime') && (
           <div className="flex-1 flex flex-col min-h-0 overflow-y-auto">
