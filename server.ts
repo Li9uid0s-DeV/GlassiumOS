@@ -6,6 +6,7 @@ import { GoogleGenAI, Type } from '@google/genai';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { Readable } from 'node:stream';
+import { WebSocketServer, WebSocket } from 'ws';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -4736,7 +4737,13 @@ Only output <os_action> if the user is asking to change an OS setting or open an
     const reqArtist = (opts?.artist || '').trim();
     const strict = opts?.strictOfficial !== false;
 
-    if (strict && hasDisallowedUnofficialVariant(reqTitle, candTitle, candUploader)) {
+    const EXTRA_UNOFFICIAL_RX =
+      /\b(cover|live|remix|nightcore|slowed|reverb|instrumental|off\s*vocal|sped\s*up|karaoke|8d\s*audio)\b|歌ってみた|ライブ|カラオケ|オフボーカル|弾いてみた/i;
+    if (
+      strict &&
+      (hasDisallowedUnofficialVariant(reqTitle, candTitle, candUploader) ||
+        (!EXTRA_UNOFFICIAL_RX.test(reqTitle) && EXTRA_UNOFFICIAL_RX.test(`${candTitle} ${candUploader}`)))
+    ) {
       return -9999;
     }
 
@@ -4765,7 +4772,7 @@ Only output <os_action> if the user is asking to change an OS setting or open an
     }
 
     let score = 20;
-    if (isTopicChannel) score += 130; // YouTube Music Auto-Generated official studio track
+    if (isTopicChannel) score += 155; // YouTube Music Auto-Generated official studio track
     if (candVerified) score += 65;
     if (/vevo/i.test(candUploader)) score += 55;
     if (isOfficialChannel) score += 45;
@@ -4773,11 +4780,12 @@ Only output <os_action> if the user is asking to change an OS setting or open an
     if (artistMatched) score += 70;
     if (/official\s*(?:audio|music\s*video|mv)/i.test(candTitle)) score += 25;
 
-    if (opts?.expectedDurationSec && opts.expectedDurationSec > 60 && candDurationSec > 0) {
+    if (opts?.expectedDurationSec && opts.expectedDurationSec > 40 && candDurationSec > 0) {
       const diff = Math.abs(candDurationSec - opts.expectedDurationSec);
-      if (diff <= 15) score += 40;
-      else if (diff <= 35) score += 10;
-      else if (strict && diff > 55) return -9999;
+      if (diff <= 4) score += 95; // Exact LRCLIB / catalog studio duration match (±4s)
+      else if (diff <= 12) score += 45;
+      else if (diff <= 30) score += 10;
+      else if (strict && diff > 50) return -9999;
       else score -= 45;
     }
 
@@ -4977,13 +4985,22 @@ Only output <os_action> if the user is asking to change an OS setting or open an
 
   app.get('/api/music/piped', async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
-    const q = String(req.query.q || `${req.query.title || ''} ${req.query.artist || ''}`).trim();
+    const title = String(req.query.title || '').trim();
+    const artist = String(req.query.artist || '').trim();
+    const q = String(req.query.q || `${title} ${artist}`).trim();
     const vId = String(req.query.v || '').trim();
+    const expectedDurationSec = Number(req.query.duration || 0) || undefined;
+    const strictOfficial = req.query.strict !== '0';
     if (!q && !vId) {
       res.status(400).json({ error: 'Query or videoId required' });
       return;
     }
-    const result = await resolvePipedAudioStream(q, vId);
+    const result = await resolvePipedAudioStream(q, vId, {
+      title: title || undefined,
+      artist: artist || undefined,
+      expectedDurationSec,
+      strictOfficial,
+    });
     if (result) {
       res.json({
         ...result,
@@ -4996,13 +5013,22 @@ Only output <os_action> if the user is asking to change an OS setting or open an
 
   app.get('/api/music/invidious', async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
-    const q = String(req.query.q || `${req.query.title || ''} ${req.query.artist || ''}`).trim();
+    const title = String(req.query.title || '').trim();
+    const artist = String(req.query.artist || '').trim();
+    const q = String(req.query.q || `${title} ${artist}`).trim();
     const vId = String(req.query.v || '').trim();
+    const expectedDurationSec = Number(req.query.duration || 0) || undefined;
+    const strictOfficial = req.query.strict !== '0';
     if (!q && !vId) {
       res.status(400).json({ error: 'Query or videoId required' });
       return;
     }
-    const result = await resolveInvidiousAudioStream(q, vId);
+    const result = await resolveInvidiousAudioStream(q, vId, {
+      title: title || undefined,
+      artist: artist || undefined,
+      expectedDurationSec,
+      strictOfficial,
+    });
     if (result) {
       res.json({
         ...result,
@@ -7476,9 +7502,213 @@ ${contextInfo ? `Current OS context: ${contextInfo}` : ''}`;
     });
   }
 
+  // -------------------------------------------------------------------------
+  // Glassium Connect Real-Time WebSocket Hub (/ws/connect)
+  // Groups connected clients by Glassium Account (Firebase UID) and Same Wi-Fi (IP/Subnet)
+  // -------------------------------------------------------------------------
+  interface ConnectPeerClient {
+    ws: WebSocket;
+    deviceId: string;
+    deviceName: string;
+    deviceType: 'desktop' | 'mobile' | 'tablet' | 'tv';
+    userId: string | null;
+    clientIp: string;
+    subnetKey: string;
+    isPlaying: boolean;
+    track: Record<string, unknown> | null;
+    currentTime: number;
+    duration: number;
+    volume: number;
+    updatedAt: number;
+  }
+
+  const connectClients = new Map<WebSocket, ConnectPeerClient>();
+  const connectWss = new WebSocketServer({ noServer: true });
+
+  const extractConnectIp = (req: http.IncomingMessage): { ip: string; subnetKey: string } => {
+    const xff = req.headers['x-forwarded-for'];
+    const raw =
+      (Array.isArray(xff) ? xff[0] : typeof xff === 'string' ? xff.split(',')[0] : '') ||
+      req.socket.remoteAddress ||
+      '127.0.0.1';
+    const ip = raw.trim().replace(/^::ffff:/i, '');
+    const ipv4Parts = ip.split('.');
+    const subnetKey =
+      ipv4Parts.length === 4 ? `${ipv4Parts[0]}.${ipv4Parts[1]}.${ipv4Parts[2]}.0/24` : ip;
+    return { ip, subnetKey };
+  };
+
+  const broadcastConnectDevices = () => {
+    const allPeers = Array.from(connectClients.values());
+    for (const peer of allPeers) {
+      if (peer.ws.readyState !== WebSocket.OPEN) continue;
+      const visible = allPeers
+        .filter((other) => {
+          if (other.deviceId === peer.deviceId) return true;
+          const sameAccount = Boolean(peer.userId && other.userId && peer.userId === other.userId);
+          const sameWifi = Boolean(peer.subnetKey && other.subnetKey && peer.subnetKey === other.subnetKey);
+          return sameAccount || sameWifi;
+        })
+        .map((other) => {
+          const sameAccount = Boolean(peer.userId && other.userId && peer.userId === other.userId);
+          return {
+            deviceId: other.deviceId,
+            deviceName: other.deviceName,
+            deviceType: other.deviceType,
+            relation: sameAccount ? 'account' : 'wifi',
+            isSelf: other.deviceId === peer.deviceId,
+            isPlaying: other.isPlaying,
+            track: other.track,
+            currentTime: other.currentTime,
+            duration: other.duration,
+            volume: other.volume,
+            updatedAt: other.updatedAt,
+          };
+        });
+      try {
+        peer.ws.send(JSON.stringify({ type: 'devices_update', devices: visible }));
+      } catch {
+        // ignore broken socket write
+      }
+    }
+  };
+
+  connectWss.on('connection', (ws: WebSocket, req: http.IncomingMessage) => {
+    const { ip, subnetKey } = extractConnectIp(req);
+    const defaultId = `dev-${Math.random().toString(36).slice(2, 10)}`;
+    const peer: ConnectPeerClient = {
+      ws,
+      deviceId: defaultId,
+      deviceName: 'GlassiumOS Device',
+      deviceType: 'desktop',
+      userId: null,
+      clientIp: ip,
+      subnetKey,
+      isPlaying: false,
+      track: null,
+      currentTime: 0,
+      duration: 0,
+      volume: 0.85,
+      updatedAt: Date.now(),
+    };
+    connectClients.set(ws, peer);
+
+    ws.on('message', (rawMsg) => {
+      try {
+        const msg = JSON.parse(String(rawMsg || '{}')) as Record<string, unknown>;
+        const msgType = String(msg.type || '');
+
+        if (msgType === 'ping') {
+          ws.send(JSON.stringify({ type: 'pong', ts: Date.now() }));
+          return;
+        }
+
+        if (msgType === 'register') {
+          if (typeof msg.deviceId === 'string' && msg.deviceId.trim()) {
+            peer.deviceId = msg.deviceId.trim().slice(0, 80);
+          }
+          if (typeof msg.deviceName === 'string' && msg.deviceName.trim()) {
+            peer.deviceName = msg.deviceName.trim().slice(0, 64);
+          }
+          if (
+            msg.deviceType === 'desktop' ||
+            msg.deviceType === 'mobile' ||
+            msg.deviceType === 'tablet' ||
+            msg.deviceType === 'tv'
+          ) {
+            peer.deviceType = msg.deviceType;
+          }
+          peer.userId =
+            typeof msg.userId === 'string' && msg.userId.trim() ? msg.userId.trim().slice(0, 128) : null;
+          if (typeof msg.isPlaying === 'boolean') peer.isPlaying = msg.isPlaying;
+          if (msg.track !== undefined) {
+            peer.track = (msg.track && typeof msg.track === 'object' ? msg.track : null) as Record<
+              string,
+              unknown
+            > | null;
+          }
+          if (typeof msg.currentTime === 'number' && Number.isFinite(msg.currentTime)) {
+            peer.currentTime = msg.currentTime;
+          }
+          if (typeof msg.duration === 'number' && Number.isFinite(msg.duration)) {
+            peer.duration = msg.duration;
+          }
+          if (typeof msg.volume === 'number' && Number.isFinite(msg.volume)) {
+            peer.volume = msg.volume;
+          }
+          peer.updatedAt = Date.now();
+          broadcastConnectDevices();
+          return;
+        }
+
+        if (msgType === 'state_update') {
+          if (typeof msg.deviceName === 'string' && msg.deviceName.trim()) {
+            peer.deviceName = msg.deviceName.trim().slice(0, 64);
+          }
+          if (typeof msg.isPlaying === 'boolean') peer.isPlaying = msg.isPlaying;
+          if (msg.track !== undefined) {
+            peer.track = (msg.track && typeof msg.track === 'object' ? msg.track : null) as Record<
+              string,
+              unknown
+            > | null;
+          }
+          if (typeof msg.currentTime === 'number' && Number.isFinite(msg.currentTime)) {
+            peer.currentTime = msg.currentTime;
+          }
+          if (typeof msg.duration === 'number' && Number.isFinite(msg.duration)) {
+            peer.duration = msg.duration;
+          }
+          if (typeof msg.volume === 'number' && Number.isFinite(msg.volume)) {
+            peer.volume = msg.volume;
+          }
+          peer.updatedAt = Date.now();
+          broadcastConnectDevices();
+          return;
+        }
+
+        if (msgType === 'transfer_playback' || msgType === 'remote_command') {
+          const targetId = typeof msg.targetDeviceId === 'string' ? msg.targetDeviceId : '';
+          if (!targetId) return;
+          for (const target of connectClients.values()) {
+            if (target.deviceId === targetId && target.ws.readyState === WebSocket.OPEN) {
+              const allowed =
+                (peer.userId && target.userId && peer.userId === target.userId) ||
+                (peer.subnetKey && target.subnetKey && peer.subnetKey === target.subnetKey);
+              if (!allowed) continue;
+              target.ws.send(
+                JSON.stringify({
+                  ...msg,
+                  fromDeviceId: peer.deviceId,
+                  fromDeviceName: peer.deviceName,
+                })
+              );
+            }
+          }
+        }
+      } catch {
+        // ignore malformed message
+      }
+    });
+
+    ws.on('close', () => {
+      connectClients.delete(ws);
+      broadcastConnectDevices();
+    });
+
+    ws.on('error', () => {
+      connectClients.delete(ws);
+    });
+  });
+
   const attachWispUpgradeHandler = (srv: import('node:http').Server) => {
-    srv.on('upgrade', (req, socket) => {
+    srv.on('upgrade', (req, socket, head) => {
       const url = req.url || '';
+      if (url.startsWith('/ws/connect') || url.startsWith('/api/ws/connect')) {
+        connectWss.handleUpgrade(req, socket, head, (ws) => {
+          connectWss.emit('connection', ws, req);
+        });
+        return;
+      }
       if (url.startsWith('/wisp') || url.startsWith('/api/wisp')) {
         const key = req.headers['sec-websocket-key'];
         if (!key) {

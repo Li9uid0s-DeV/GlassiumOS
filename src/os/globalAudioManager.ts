@@ -6,6 +6,9 @@
 import {
   MonochromeTrack,
   MusicSettingsConfig,
+  AudioQualityTier,
+  deriveTrackQualityTier,
+  fetchLrclibDurationHint,
   getMusicSettings,
   saveMusicSettings,
   buildOfficialPlayUrl,
@@ -13,6 +16,33 @@ import {
   resolveFullLengthAudioStream,
 } from './proxyService';
 import { resolveBackendUrl, backendFetch } from './backendConfig';
+
+export interface DeviceAudioCapability {
+  sampleRateHz: number;
+  maxChannelCount: number;
+  supportsAtmosEac3: boolean;
+  supportsFlac: boolean;
+  outputKind: 'bluetooth' | 'wired-dac' | 'builtin';
+  outputDeviceLabel: string;
+  maxTier: AudioQualityTier;
+  maxSpecLabel: string;
+  bandwidthNoteJa: string;
+  bandwidthNoteEn: string;
+  probedAt: number;
+}
+
+export interface AudioQualityDiagnostics {
+  trackMaxTier: AudioQualityTier;
+  trackMaxSpec: string;
+  deviceCapability: DeviceAudioCapability;
+  currentOutputTier: AudioQualityTier;
+  currentOutputSpec: string;
+  spatialDspActive: boolean;
+  spatialRoomModel: string;
+  eqActive: boolean;
+  eqPresetName: string;
+  atmosFallbackUsed: boolean;
+}
 
 export const EQ_BAND_FREQUENCIES = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000] as const;
 export const EQ_BAND_LABELS = [
@@ -312,6 +342,10 @@ class GlobalAudioManager {
   private orbitTimer: number | null = null;
   private lastImpulseRoomModel: string = '';
   private lastImpulseDecay: number = 0;
+  private activeSinkId: string = 'default';
+  private cachedCapability: DeviceAudioCapability | null = null;
+  private atmosFallbackUsed = false;
+  private freqBuffer: Uint8Array<ArrayBuffer> | null = null;
 
   private constructor() {
     this.audio = new Audio();
@@ -883,9 +917,254 @@ class GlobalAudioManager {
 
   public getFrequencySpectrum(): Uint8Array | null {
     if (!this.analyserNode || !this.state.isPlaying) return null;
-    const data = new Uint8Array(this.analyserNode.frequencyBinCount);
-    this.analyserNode.getByteFrequencyData(data);
-    return data;
+    if (!this.freqBuffer || this.freqBuffer.length !== this.analyserNode.frequencyBinCount) {
+      this.freqBuffer = new Uint8Array(new ArrayBuffer(this.analyserNode.frequencyBinCount));
+    }
+    this.analyserNode.getByteFrequencyData(this.freqBuffer);
+    return this.freqBuffer;
+  }
+
+  /**
+   * Returns normalized low/mid beat energy (0.0 .. 1.0) for beat-reactive Physilyrics particles.
+   */
+  public getBeatEnergy(): number {
+    if (!this.state.isPlaying) return 0;
+    const spec = this.getFrequencySpectrum();
+    if (!spec || spec.length === 0) return 0.18;
+    const bins = Math.min(12, spec.length);
+    let sum = 0;
+    for (let i = 0; i < bins; i++) {
+      sum += spec[i];
+    }
+    return Math.max(0, Math.min(1, sum / (bins * 255)));
+  }
+
+  /**
+   * Live hardware & browser audio capability probe (Amazon Music-style diagnostics).
+   */
+  public async probeDeviceAudioCapability(forceRefresh = false): Promise<DeviceAudioCapability> {
+    if (this.cachedCapability && !forceRefresh && Date.now() - this.cachedCapability.probedAt < 15000) {
+      return this.cachedCapability;
+    }
+
+    let sampleRateHz = this.audioCtx?.sampleRate || 48000;
+    let maxChannelCount = this.audioCtx?.destination?.maxChannelCount || 2;
+
+    if (!this.audioCtx && typeof window !== 'undefined') {
+      try {
+        const AC =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (AC) {
+          const probeCtx = new AC();
+          sampleRateHz = probeCtx.sampleRate || 48000;
+          maxChannelCount = probeCtx.destination?.maxChannelCount || 2;
+          probeCtx.close().catch(() => {});
+        }
+      } catch {
+        // ignore probe error
+      }
+    }
+
+    let supportsAtmosEac3 = false;
+    let supportsFlac = true;
+    try {
+      if (typeof navigator !== 'undefined' && navigator.mediaCapabilities?.decodingInfo) {
+        const [ec3Info, flacInfo] = await Promise.all([
+          navigator.mediaCapabilities
+            .decodingInfo({
+              type: 'file',
+              audio: {
+                contentType: 'audio/mp4; codecs="ec-3"',
+                channels: '6',
+                bitrate: 768000,
+                samplerate: 48000,
+              },
+            })
+            .catch(() => ({ supported: false })),
+          navigator.mediaCapabilities
+            .decodingInfo({
+              type: 'file',
+              audio: {
+                contentType: 'audio/flac',
+                channels: '2',
+                bitrate: 1411000,
+                samplerate: 48000,
+              },
+            })
+            .catch(() => ({ supported: true })),
+        ]);
+        supportsAtmosEac3 = Boolean(ec3Info?.supported);
+        supportsFlac = Boolean(flacInfo?.supported);
+      } else if (typeof this.audio.canPlayType === 'function') {
+        supportsAtmosEac3 = this.audio.canPlayType('audio/mp4; codecs="ec-3"') !== '';
+        supportsFlac = this.audio.canPlayType('audio/flac') !== '';
+      }
+    } catch {
+      supportsAtmosEac3 = false;
+    }
+
+    let outputKind: 'bluetooth' | 'wired-dac' | 'builtin' = 'builtin';
+    let outputDeviceLabel = 'System Audio Output';
+    try {
+      if (typeof navigator !== 'undefined' && navigator.mediaDevices?.enumerateDevices) {
+        const devs = await navigator.mediaDevices.enumerateDevices();
+        const outputs = devs.filter((d) => d.kind === 'audiooutput');
+        const active =
+          outputs.find((d) => d.deviceId === this.activeSinkId) ||
+          outputs.find((d) => d.deviceId === 'default') ||
+          outputs[0];
+        if (active?.label) {
+          outputDeviceLabel = active.label;
+          if (
+            /bluetooth|airpods|buds|wf-|wh-|xm4|xm5|bose|jbl|zealot|beats|wireless|a2dp|hands-free/i.test(
+              active.label
+            )
+          ) {
+            outputKind = 'bluetooth';
+          } else if (/usb|dac|interface|scarlett|fiio|ifi|headphone|aux|line out|hdmi|displayport/i.test(active.label)) {
+            outputKind = 'wired-dac';
+          }
+        }
+      }
+    } catch {
+      // ignore enumeration restrictions
+    }
+
+    const khzLabel = sampleRateHz >= 1000 ? `${(sampleRateHz / 1000).toFixed(sampleRateHz % 1000 === 0 ? 0 : 1)}kHz` : `${sampleRateHz}Hz`;
+    const maxTier: AudioQualityTier = supportsAtmosEac3
+      ? 'DOLBY ATMOS'
+      : sampleRateHz >= 96000 && outputKind !== 'bluetooth'
+      ? 'ULTRA HD'
+      : supportsFlac
+      ? 'HD'
+      : 'SD';
+
+    const maxSpecLabel =
+      outputKind === 'bluetooth'
+        ? `Bluetooth A2DP · 16-bit / ${khzLabel} (${maxChannelCount}ch)`
+        : supportsAtmosEac3
+        ? `Dolby Atmos E-AC-3 · 24-bit / ${khzLabel} (${maxChannelCount}ch)`
+        : `24-bit / ${khzLabel} PCM (${maxChannelCount}ch)`;
+
+    const bandwidthNoteJa =
+      outputKind === 'bluetooth'
+        ? 'Bluetooth 接続を検出：無線帯域の制約により AAC / SBC / LDAC 等で再エンコード出力されます。'
+        : outputKind === 'wired-dac'
+        ? `有線 / USB DAC 出力を検出：最大 ${khzLabel} の広帯域ロスレス出力に対応しています。`
+        : supportsAtmosEac3
+        ? `ネイティブ Dolby Atmos (E-AC-3) デコード対応 · 最大 ${khzLabel} (${maxChannelCount}ch)`
+        : `ブラウザはネイティブ E-AC-3 非対応のため、Atmos 楽曲は自動的に FLAC ロスレスへ無音フォールバックし、必要に応じて HRTF 空間オーディオ DSP を適用します。`;
+
+    const bandwidthNoteEn =
+      outputKind === 'bluetooth'
+        ? 'Bluetooth audio output detected: wireless codec bandwidth limits true hi-res bit-perfect transport.'
+        : outputKind === 'wired-dac'
+        ? `Wired / USB DAC output detected: supports wide-bandwidth lossless output up to ${khzLabel}.`
+        : supportsAtmosEac3
+        ? `Native Dolby Atmos (E-AC-3) decode supported · Up to ${khzLabel} (${maxChannelCount}ch)`
+        : `Browser lacks native E-AC-3 decode; Atmos tracks silently fall back to Lossless FLAC with optional HRTF Spatial Audio DSP.`;
+
+    const cap: DeviceAudioCapability = {
+      sampleRateHz,
+      maxChannelCount,
+      supportsAtmosEac3,
+      supportsFlac,
+      outputKind,
+      outputDeviceLabel,
+      maxTier,
+      maxSpecLabel,
+      bandwidthNoteJa,
+      bandwidthNoteEn,
+      probedAt: Date.now(),
+    };
+    this.cachedCapability = cap;
+    return cap;
+  }
+
+  public getQualityDiagnostics(): AudioQualityDiagnostics {
+    const fallbackCap: DeviceAudioCapability = this.cachedCapability || {
+      sampleRateHz: this.audioCtx?.sampleRate || 48000,
+      maxChannelCount: this.audioCtx?.destination?.maxChannelCount || 2,
+      supportsAtmosEac3: false,
+      supportsFlac: true,
+      outputKind: 'builtin',
+      outputDeviceLabel: 'System Audio Output',
+      maxTier: 'HD',
+      maxSpecLabel: `24-bit / ${((this.audioCtx?.sampleRate || 48000) / 1000).toFixed(0)}kHz PCM (2ch)`,
+      bandwidthNoteJa: '出力デバイスの音響性能を診断しています...',
+      bandwidthNoteEn: 'Probing audio output capability...',
+      probedAt: 0,
+    };
+
+    const trackQuality = deriveTrackQualityTier(this.state.track);
+    const khz = `${(fallbackCap.sampleRateHz / 1000).toFixed(fallbackCap.sampleRateHz % 1000 === 0 ? 0 : 1)}kHz`;
+    const effectiveOutputTier: AudioQualityTier =
+      this.state.dolbyAtmosEnabled && fallbackCap.supportsAtmosEac3
+        ? 'DOLBY ATMOS'
+        : this.state.streamingQuality === 'lossless'
+        ? fallbackCap.sampleRateHz >= 96000 && fallbackCap.outputKind !== 'bluetooth'
+          ? 'ULTRA HD'
+          : 'HD'
+        : 'SD';
+
+    const currentOutputSpec =
+      this.state.streamingQuality === 'lossless'
+        ? `${fallbackCap.sampleRateHz >= 96000 ? '24-bit' : '16-bit'} / ${khz} FLAC${
+            this.state.dolbyAtmosEnabled ? ' + HRTF 3D Spatial DSP' : ''
+          }`
+        : `${this.state.streamingQuality} kbps Stream / ${khz}${
+            this.state.dolbyAtmosEnabled ? ' + HRTF 3D Spatial DSP' : ''
+          }`;
+
+    return {
+      trackMaxTier: trackQuality.tier,
+      trackMaxSpec: trackQuality.specLabel,
+      deviceCapability: fallbackCap,
+      currentOutputTier: effectiveOutputTier,
+      currentOutputSpec,
+      spatialDspActive: this.state.dolbyAtmosEnabled,
+      spatialRoomModel: this.state.spatialDetails.roomModel || this.state.dolbyAtmosPreset,
+      eqActive: this.state.eqEnabled,
+      eqPresetName: this.state.eqPresetName,
+      atmosFallbackUsed: this.atmosFallbackUsed,
+    };
+  }
+
+  public getActiveSinkId(): string {
+    return this.activeSinkId;
+  }
+
+  public async setSinkId(deviceId: string): Promise<boolean> {
+    const audioEl = this.audio as HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> };
+    if (typeof audioEl.setSinkId !== 'function') {
+      return false;
+    }
+    try {
+      await audioEl.setSinkId(deviceId);
+      this.activeSinkId = deviceId || 'default';
+      await this.probeDeviceAudioCapability(true);
+      this.listeners.forEach((l) => l(this.getState()));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  public async promptRemotePlayback(): Promise<{ ok: boolean; reason?: string }> {
+    const audioEl = this.audio as HTMLAudioElement & {
+      remote?: { prompt?: () => Promise<void>; state?: string };
+    };
+    if (!audioEl.remote || typeof audioEl.remote.prompt !== 'function') {
+      return { ok: false, reason: 'unsupported' };
+    }
+    try {
+      await audioEl.remote.prompt();
+      return { ok: true };
+    } catch (err) {
+      const name = err instanceof Error ? err.name : '';
+      return { ok: false, reason: name || 'cancelled' };
+    }
   }
 
   private setupAudioListeners() {
@@ -1255,9 +1534,32 @@ class GlobalAudioManager {
 
     const settings = getMusicSettings();
     const cleanArtist = this.extractCleanArtist(track.artist);
+
+    // Probe browser Dolby Atmos (E-AC-3) capability silently; auto-fallback to Lossless FLAC on Chrome/ChromeOS
+    const cap = await this.probeDeviceAudioCapability().catch(() => null);
+    this.atmosFallbackUsed = Boolean(
+      (track.qualityTier === 'DOLBY ATMOS' || this.state.dolbyAtmosEnabled) &&
+        cap &&
+        !cap.supportsAtmosEac3
+    );
+
+    // Fetch exact LRCLIB studio duration hint (±4s matching) if track duration looks generic
+    let resolvedDurationHint = track.duration;
+    if (!resolvedDurationHint || resolvedDurationHint === 215 || resolvedDurationHint <= 40) {
+      const hint = await Promise.race([
+        fetchLrclibDurationHint(track.title, cleanArtist),
+        new Promise<null>((r) => setTimeout(() => r(null), 900)),
+      ]).catch(() => null);
+      if (hint && hint > 40) {
+        resolvedDurationHint = hint;
+      }
+    }
+
     const qualityBadge =
       settings.streamingQuality === 'lossless'
-        ? 'FLAC Lossless'
+        ? this.atmosFallbackUsed
+          ? 'FLAC Lossless (Atmos Auto-Fallback)'
+          : 'FLAC Lossless'
         : `${settings.streamingQuality} kbps HIGH`;
     const sourceBadge =
       settings.sourceSite === 'official-piped'
@@ -1271,7 +1573,7 @@ class GlobalAudioManager {
           monoTrackId: track.monoTrackId,
           title: track.title,
           artist: cleanArtist,
-          duration: track.duration,
+          duration: resolvedDurationHint,
         },
         settings
       )
@@ -1598,6 +1900,7 @@ class GlobalAudioManager {
   }
 
   public stop(): void {
+    this.pendingTrack = null;
     this.audio.pause();
     this.audio.removeAttribute('src');
     this.audio.load();
@@ -1605,9 +1908,15 @@ class GlobalAudioManager {
       isPlaying: false,
       isBuffering: false,
       currentTime: 0,
+      duration: 0,
       track: null,
-      statusMessage: 'Stopped',
+      statusMessage: 'Ready',
+      error: null,
     });
+  }
+
+  public clearTrack(): void {
+    this.stop();
   }
 }
 

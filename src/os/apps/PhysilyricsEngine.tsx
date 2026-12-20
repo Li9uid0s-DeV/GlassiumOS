@@ -296,6 +296,8 @@ interface AmbientCanvasProps {
   mode: ResolvedParticleMode;
   intensity?: PhysilyricsIntensity;
   accentHex?: string;
+  getBeatEnergy?: () => number;
+  paused?: boolean;
 }
 
 interface SnowFlake {
@@ -366,8 +368,14 @@ export const PhysilyricsAmbientCanvas: React.FC<AmbientCanvasProps> = ({
   mode,
   intensity = 'balanced',
   accentHex = '#38bdf8',
+  getBeatEnergy,
+  paused = false,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const getBeatEnergyRef = useRef(getBeatEnergy);
+  const pausedRef = useRef(paused);
+  getBeatEnergyRef.current = getBeatEnergy;
+  pausedRef.current = paused;
 
   useEffect(() => {
     if (mode === 'none') return;
@@ -484,16 +492,26 @@ export const PhysilyricsAmbientCanvas: React.FC<AmbientCanvasProps> = ({
         : [];
 
     let t = 0;
+    let smoothBeat = 0;
 
     const tick = () => {
-      t += 0.016;
+      if (pausedRef.current) {
+        rafId = requestAnimationFrame(tick);
+        return;
+      }
+      const rawBeat = getBeatEnergyRef.current ? getBeatEnergyRef.current() : 0;
+      smoothBeat = smoothBeat * 0.84 + Math.max(0, Math.min(1, rawBeat)) * 0.16;
+      const speedMul = 1 + smoothBeat * 0.55;
+      const beatGlow = glowMul * (1 + smoothBeat * 0.32);
+
+      t += 0.016 * speedMul;
       ctx.clearRect(0, 0, width, height);
 
       if (mode === 'snow') {
         for (const f of flakes) {
-          f.wobble += 0.018;
-          f.x += f.vx + Math.sin(f.wobble) * (0.35 + f.depth * 0.25);
-          f.y += f.vy;
+          f.wobble += 0.018 * speedMul;
+          f.x += (f.vx + Math.sin(f.wobble) * (0.35 + f.depth * 0.25)) * speedMul;
+          f.y += f.vy * speedMul;
           if (f.y > height + 12) {
             f.y = -12;
             f.x = Math.random() * width;
@@ -502,9 +520,9 @@ export const PhysilyricsAmbientCanvas: React.FC<AmbientCanvasProps> = ({
           if (f.x > width + 12) f.x = -12;
 
           // Depth-of-field bokeh softness increases for near foreground flakes
-          const blurRadius = f.r * (f.depth > 1.05 ? 2.5 : 1.75);
+          const blurRadius = f.r * (f.depth > 1.05 ? 2.5 : 1.75) * (1 + smoothBeat * 0.15);
           const grad = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, blurRadius);
-          grad.addColorStop(0, `rgba(255,255,255,${Math.min(0.95, f.alpha * glowMul).toFixed(2)})`);
+          grad.addColorStop(0, `rgba(255,255,255,${Math.min(0.95, f.alpha * beatGlow).toFixed(2)})`);
           grad.addColorStop(0.55, `rgba(224,242,254,${(f.alpha * 0.42).toFixed(2)})`);
           grad.addColorStop(1, 'rgba(219,234,254,0)');
           ctx.fillStyle = grad;
@@ -515,8 +533,8 @@ export const PhysilyricsAmbientCanvas: React.FC<AmbientCanvasProps> = ({
       } else if (mode === 'rain') {
         ctx.lineCap = 'round';
         for (const d of drops) {
-          d.x += d.vx;
-          d.y += d.vy;
+          d.x += d.vx * speedMul;
+          d.y += d.vy * speedMul;
           if (d.y > height - 6) {
             if (splashes.length < Math.round(32 * densityMul)) {
               splashes.push({
@@ -698,6 +716,42 @@ export const FrostCrystalCap: React.FC<{ progress: number }> = ({ progress }) =>
         maskImage: `linear-gradient(90deg, black ${Math.round(clamped * 100)}%, transparent ${Math.min(100, Math.round(clamped * 100) + 18)}%)`,
         WebkitMaskImage: `linear-gradient(90deg, black ${Math.round(clamped * 100)}%, transparent ${Math.min(100, Math.round(clamped * 100) + 18)}%)`,
         boxShadow: 'inset 0 0 18px rgba(186,230,253,0.34)',
+      }}
+    />
+  );
+};
+
+export const ActiveLineWordAura: React.FC<{ text: string; progress: number }> = ({
+  text,
+  progress,
+}) => {
+  const trigger = useMemo(() => detectWordTriggerEffect(text), [text]);
+  if (!trigger) return null;
+  const clamped = Math.max(0.08, Math.min(1, progress));
+  const auraColor =
+    trigger === 'star-strike'
+      ? 'rgba(253, 224, 71, 0.28)'
+      : trigger === 'thunder-burn'
+      ? 'rgba(56, 189, 248, 0.34)'
+      : trigger === 'paper-burn'
+      ? 'rgba(251, 146, 60, 0.32)'
+      : trigger === 'petal-scatter'
+      ? 'rgba(244, 114, 182, 0.28)'
+      : trigger === 'heart-ripple'
+      ? 'rgba(251, 113, 133, 0.32)'
+      : trigger === 'wave-dissolve'
+      ? 'rgba(56, 189, 248, 0.28)'
+      : trigger === 'ice-shatter' || trigger === 'snow-crumble'
+      ? 'rgba(186, 230, 253, 0.28)'
+      : 'rgba(167, 139, 250, 0.24)';
+
+  return (
+    <div
+      aria-hidden="true"
+      className="pointer-events-none absolute -inset-x-4 -inset-y-2 rounded-2xl blur-xl transition-opacity duration-300 -z-10"
+      style={{
+        opacity: 0.25 + clamped * 0.55,
+        background: `radial-gradient(ellipse at ${Math.round(clamped * 100)}% 50%, ${auraColor} 0%, transparent 72%)`,
       }}
     />
   );
