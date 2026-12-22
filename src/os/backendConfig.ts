@@ -5,7 +5,10 @@
 // -------------------------------------------------------------------------
 
 const BACKEND_URL_STORAGE_KEY = 'glassium_koyeb_backend_url';
-const OBSOLETE_BACKEND_URLS = ['https://glassiumos-backend-2.onrender.com'];
+const BACKEND_URL_VERSION_KEY = 'glassium_backend_url_schema_v';
+const BACKEND_CUSTOM_ENABLED_KEY = 'glassium_backend_custom_enabled';
+const CURRENT_BACKEND_URL_SCHEMA_VERSION = '2026-render-fnys-v2';
+export const OBSOLETE_BACKEND_HOSTS = ['glassiumos-backend-2.onrender.com'] as const;
 export const FALLBACK_BACKEND_URL = 'https://backend-fnys.onrender.com';
 
 export function normalizeBackendBaseUrl(rawUrl: string): string {
@@ -83,6 +86,7 @@ export interface BackendDiagnosticResult {
   titleEn: string;
   detailJa: string;
   detailEn: string;
+  technicalDetail?: string;
   engines: string[];
 }
 
@@ -127,22 +131,103 @@ export function getBackendConnectionState(): BackendConnectionState {
   return currentConnectionState;
 }
 
-function isObsoleteDefaultUrl(url: string): boolean {
-  const cleaned = url.trim().replace(/\/+$/, '').toLowerCase();
-  return OBSOLETE_BACKEND_URLS.some((oldUrl) => cleaned.startsWith(oldUrl));
+function extractHostnameForCheck(rawUrl: string): string {
+  const trimmed = (rawUrl || '').trim().toLowerCase();
+  if (!trimmed) return '';
+  try {
+    const normalized = normalizeBackendBaseUrl(trimmed);
+    if (normalized) {
+      return new URL(normalized).hostname.toLowerCase();
+    }
+  } catch {
+    // fall through to string host extraction
+  }
+  const stripped = trimmed.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '');
+  return (stripped.split(/[/?#:]/)[0] || '').trim().toLowerCase();
+}
+
+export function isObsoleteBackendUrl(rawUrl: string): boolean {
+  if (!rawUrl || typeof rawUrl !== 'string') return false;
+  const host = extractHostnameForCheck(rawUrl);
+  if (!host) return false;
+  return OBSOLETE_BACKEND_HOSTS.some(
+    (oldHost) => host === oldHost || host.endsWith(`.${oldHost}`)
+  );
+}
+
+function migrateBackendUrlStorageIfNeeded(): void {
+  if (typeof window === 'undefined') return;
+  const envDefault = getEnvBackendUrl();
+  try {
+    const storedVersion = localStorage.getItem(BACKEND_URL_VERSION_KEY);
+    if (storedVersion !== CURRENT_BACKEND_URL_SCHEMA_VERSION) {
+      // One-time reset when the default backend changes so stale Koyeb / legacy custom URLs are cleared
+      localStorage.setItem(BACKEND_URL_STORAGE_KEY, envDefault);
+      localStorage.setItem(BACKEND_CUSTOM_ENABLED_KEY, '0');
+      localStorage.setItem(BACKEND_URL_VERSION_KEY, CURRENT_BACKEND_URL_SCHEMA_VERSION);
+      return;
+    }
+
+    const saved = localStorage.getItem(BACKEND_URL_STORAGE_KEY);
+    if (saved && (isObsoleteBackendUrl(saved) || !isValidBackendUrl(saved))) {
+      localStorage.setItem(BACKEND_URL_STORAGE_KEY, envDefault);
+      localStorage.setItem(BACKEND_CUSTOM_ENABLED_KEY, '0');
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function isCustomBackendUrlEnabled(): boolean {
+  if (typeof window === 'undefined') return false;
+  migrateBackendUrlStorageIfNeeded();
+  try {
+    const enabled = localStorage.getItem(BACKEND_CUSTOM_ENABLED_KEY) === '1';
+    if (!enabled) return false;
+    const saved = localStorage.getItem(BACKEND_URL_STORAGE_KEY);
+    if (!saved || isObsoleteBackendUrl(saved) || !isValidBackendUrl(saved)) {
+      return false;
+    }
+    return normalizeBackendBaseUrl(saved) !== getEnvBackendUrl();
+  } catch {
+    return false;
+  }
+}
+
+export function setCustomBackendUrlEnabled(enabled: boolean): void {
+  if (typeof window === 'undefined') return;
+  const envDefault = getEnvBackendUrl();
+  try {
+    localStorage.setItem(BACKEND_URL_VERSION_KEY, CURRENT_BACKEND_URL_SCHEMA_VERSION);
+    localStorage.setItem(BACKEND_CUSTOM_ENABLED_KEY, enabled ? '1' : '0');
+    if (!enabled) {
+      localStorage.setItem(BACKEND_URL_STORAGE_KEY, envDefault);
+    }
+    const activeUrl = getBackendBaseUrl();
+    window.dispatchEvent(
+      new CustomEvent('glassium-backend-url-changed', {
+        detail: { url: activeUrl, isCustom: isCustomBackendUrlEnabled() },
+      })
+    );
+  } catch {
+    // ignore
+  }
 }
 
 export function getBackendBaseUrl(): string {
   const envDefault = getEnvBackendUrl();
   if (typeof window === 'undefined') return envDefault;
+  migrateBackendUrlStorageIfNeeded();
   try {
     const saved = localStorage.getItem(BACKEND_URL_STORAGE_KEY);
     if (saved) {
-      if (isObsoleteDefaultUrl(saved)) {
+      if (isObsoleteBackendUrl(saved)) {
         localStorage.setItem(BACKEND_URL_STORAGE_KEY, envDefault);
+        localStorage.setItem(BACKEND_CUSTOM_ENABLED_KEY, '0');
         return envDefault;
       }
-      if (isValidBackendUrl(saved)) {
+      const customEnabled = localStorage.getItem(BACKEND_CUSTOM_ENABLED_KEY) === '1';
+      if (customEnabled && isValidBackendUrl(saved)) {
         return normalizeBackendBaseUrl(saved);
       }
     }
@@ -159,18 +244,28 @@ export function getBackendWsBaseUrl(): string {
   return base;
 }
 
-export function setBackendBaseUrl(url: string): void {
+export function setBackendBaseUrl(
+  url: string,
+  options?: { enableCustom?: boolean }
+): void {
   if (typeof window === 'undefined') return;
   const envDefault = getEnvBackendUrl();
   const normalized = normalizeBackendBaseUrl(url || '');
-  const cleaned =
-    normalized && isValidBackendUrl(normalized) && !isObsoleteDefaultUrl(normalized)
-      ? normalized
-      : envDefault;
+  const isAllowedCustom =
+    Boolean(normalized) &&
+    isValidBackendUrl(normalized) &&
+    !isObsoleteBackendUrl(normalized) &&
+    normalized !== envDefault &&
+    options?.enableCustom !== false;
+  const cleaned = isAllowedCustom ? normalized : envDefault;
   try {
+    localStorage.setItem(BACKEND_URL_VERSION_KEY, CURRENT_BACKEND_URL_SCHEMA_VERSION);
     localStorage.setItem(BACKEND_URL_STORAGE_KEY, cleaned);
+    localStorage.setItem(BACKEND_CUSTOM_ENABLED_KEY, isAllowedCustom ? '1' : '0');
     window.dispatchEvent(
-      new CustomEvent('glassium-backend-url-changed', { detail: { url: cleaned } })
+      new CustomEvent('glassium-backend-url-changed', {
+        detail: { url: cleaned, isCustom: isAllowedCustom },
+      })
     );
   } catch {
     // ignore
@@ -482,12 +577,13 @@ export async function diagnoseBackendUrl(customUrl?: string): Promise<BackendDia
         statusCode: remoteProbe.res.status,
         latencyMs,
         errorType: 'cold_start',
-        titleJa: `スリープ起動中 (HTTP ${remoteProbe.res.status})`,
-        titleEn: `Waking from sleep (HTTP ${remoteProbe.res.status})`,
+        titleJa: 'サーバーを起動しています',
+        titleEn: 'Server is waking up',
         detailJa:
-          'Renderサーバーがスリープから起動中です。15〜30秒待ってから再接続してください。',
+          'バックエンドサーバーがスリープから復帰中です。15〜30秒ほど待ってから「再試行」を押してください。',
         detailEn:
-          'Render instance is waking up from sleep. Retry in 15-30 seconds.',
+          'The backend server is waking from sleep. Please wait 15-30 seconds and retry.',
+        technicalDetail: `HTTP ${remoteProbe.res.status} · ${remoteProbe.healthUrl}`,
         engines: [],
       };
     }
@@ -499,10 +595,11 @@ export async function diagnoseBackendUrl(customUrl?: string): Promise<BackendDia
       statusCode: remoteProbe.res.status,
       latencyMs,
       errorType: 'http_error',
-      titleJa: `サーバーエラー (HTTP ${remoteProbe.res.status})`,
-      titleEn: `Server Error (HTTP ${remoteProbe.res.status})`,
-      detailJa: `バックエンド ${remoteProbe.healthUrl} がステータス ${remoteProbe.res.status} を返しました。`,
-      detailEn: `Backend ${remoteProbe.healthUrl} returned HTTP ${remoteProbe.res.status}.`,
+      titleJa: 'サーバーから応答エラーが返されました',
+      titleEn: 'Server returned an error',
+      detailJa: 'バックエンド側で一時的なエラーが発生しています。しばらくしてから再試行してください。',
+      detailEn: 'The backend returned a temporary error. Please retry shortly.',
+      technicalDetail: `HTTP ${remoteProbe.res.status} · ${remoteProbe.healthUrl}`,
       engines: [],
     };
   }
@@ -525,12 +622,13 @@ export async function diagnoseBackendUrl(customUrl?: string): Promise<BackendDia
       statusCode: 0,
       latencyMs,
       errorType: 'cold_start',
-      titleJa: `スリープ起動中 / タイムアウト (${Math.round(latencyMs / 1000)}s)`,
-      titleEn: `Waking from sleep / Timeout (${Math.round(latencyMs / 1000)}s)`,
+      titleJa: 'サーバーの応答に時間がかかっています',
+      titleEn: 'Server response timed out',
       detailJa:
-        'Render インスタンスがスリープから起動中です。数秒後に自動または「再確認」で接続できます。',
+        'バックエンドが起動中の可能性があります。数秒待ってから「再試行」を押してください。',
       detailEn:
-        'Render instance is waking up from sleep. Click Recheck in a few seconds.',
+        'The backend may still be starting up. Wait a few seconds and click Retry.',
+      technicalDetail: `Timeout (${Math.round(latencyMs / 1000)}s) · ${remoteProbe.healthUrl}`,
       engines: [],
     };
   }
@@ -543,10 +641,11 @@ export async function diagnoseBackendUrl(customUrl?: string): Promise<BackendDia
       statusCode: 0,
       latencyMs,
       errorType: 'network',
-      titleJa: 'オフライン / ネットワーク未接続',
-      titleEn: 'Offline / Network Unavailable',
+      titleJa: 'オフライン状態です',
+      titleEn: 'You appear to be offline',
       detailJa: 'インターネット接続を確認してから再試行してください。',
       detailEn: 'Check your internet connection and try again.',
+      technicalDetail: `navigator.onLine=false · ${remoteProbe.healthUrl}`,
       engines: [],
     };
   }
@@ -564,10 +663,13 @@ export async function diagnoseBackendUrl(customUrl?: string): Promise<BackendDia
       statusCode: 0,
       latencyMs,
       errorType: 'cors',
-      titleJa: 'スリープ起動中またはCORS応答待機 (Failed to fetch)',
-      titleEn: 'Waking from sleep or CORS Unavailable',
-      detailJa: `対象URL (${base}) がスリープ起動中、または CORS ポリシーにより待機状態です。`,
-      detailEn: `Backend ${base} is waking from sleep or blocked by CORS policy.`,
+      titleJa: 'バックエンドに接続できませんでした',
+      titleEn: 'Could not reach the backend server',
+      detailJa:
+        'サーバーがスリープから起動中、または一時的に応答していません。少し待ってから「再試行」を押すか、接続先URLを確認してください。',
+      detailEn:
+        'The server may be waking up or unreachable right now. Wait a moment and click Retry, or verify the server URL.',
+      technicalDetail: `${errName || 'NetworkError'}: ${errMsg || 'Failed to fetch'} · ${remoteProbe.healthUrl}`,
       engines: [],
     };
   }
@@ -579,10 +681,11 @@ export async function diagnoseBackendUrl(customUrl?: string): Promise<BackendDia
     statusCode: 0,
     latencyMs,
     errorType: 'network',
-    titleJa: `通信エラー (${errMsg || 'Unknown'})`,
-    titleEn: `Network Error (${errMsg || 'Unknown'})`,
-    detailJa: `${remoteProbe.healthUrl} への接続に失敗しました。`,
-    detailEn: `Failed to connect to ${remoteProbe.healthUrl}.`,
+    titleJa: '接続に失敗しました',
+    titleEn: 'Connection failed',
+    detailJa: 'バックエンドへの通信に失敗しました。設定URLまたは通信環境を確認して再試行してください。',
+    detailEn: 'Could not connect to the backend. Check the URL or network and retry.',
+    technicalDetail: `${errMsg || 'Unknown error'} · ${remoteProbe.healthUrl}`,
     engines: [],
   };
 }
@@ -723,11 +826,13 @@ export function installBackendFetchInterceptor(): void {
   if (typeof window === 'undefined' || interceptorInstalled) return;
   interceptorInstalled = true;
 
+  migrateBackendUrlStorageIfNeeded();
   try {
     const envDefault = getEnvBackendUrl();
     const existing = localStorage.getItem(BACKEND_URL_STORAGE_KEY);
-    if (!existing || !isValidBackendUrl(existing) || isObsoleteDefaultUrl(existing)) {
+    if (!existing || !isValidBackendUrl(existing) || isObsoleteBackendUrl(existing)) {
       localStorage.setItem(BACKEND_URL_STORAGE_KEY, envDefault);
+      localStorage.setItem(BACKEND_CUSTOM_ENABLED_KEY, '0');
     } else {
       const normalized = normalizeBackendBaseUrl(existing);
       if (normalized && normalized !== existing) {

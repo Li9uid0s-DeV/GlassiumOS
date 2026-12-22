@@ -18,6 +18,7 @@ import {
   generateGcsStandaloneLauncherHtml,
 } from '../proxyService';
 import { useOS } from '../OSContext';
+import { Icon } from '../Icon';
 import { useWindowMorphDock } from '../WindowMorphDock';
 import {
   BackendDiagnosticResult,
@@ -200,6 +201,14 @@ export function BrowserApp({ payload }: Props) {
   const [forceRawIframe, setForceRawIframe] = useState(true);
   const [swIframeSrc, setSwIframeSrc] = useState<string>('');
   const [proxiedSrcDoc, setProxiedSrcDoc] = useState<string>('');
+  const loadGenRef = useRef<number>(0);
+  const loadAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      loadAbortRef.current?.abort();
+    };
+  }, []);
 
   // storage.googleapis.com Gateway state
   const [gcsBucketInput, setGcsBucketInput] = useState('https://storage.googleapis.com/tfjs-models/');
@@ -540,6 +549,12 @@ export function BrowserApp({ payload }: Props) {
       engineToUse: ProxyEngine = engine
     ) => {
       if (!targetUrl || targetUrl === 'about:start' || targetUrl.startsWith('about:')) return;
+      const gen = ++loadGenRef.current;
+      loadAbortRef.current?.abort();
+      const controller = new AbortController();
+      loadAbortRef.current = controller;
+      const isStale = () => gen !== loadGenRef.current || controller.signal.aborted;
+
       setIsLoading(true);
       setFrameError(false);
       setProxyDiagnostic(null);
@@ -555,11 +570,13 @@ export function BrowserApp({ payload }: Props) {
 
       try {
         await ensureProxyRuntimesReady();
+        if (isStale()) return;
         configureServiceWorkerWisp(wispServer, engineToUse, nodeToUse, bareUrl);
         const [readyRes, muxRes] = await Promise.all([
           ensureServiceWorkerReady(),
           ensureBareMuxTransport(wispServer, bareUrl),
         ]);
+        if (isStale()) return;
         swReady = readyRes;
         muxStatus = {
           transport: muxRes.transport,
@@ -567,9 +584,12 @@ export function BrowserApp({ payload }: Props) {
           latencyMs: muxRes.latencyMs,
         };
       } catch (err) {
+        if (isStale()) return;
         const msg = err instanceof Error ? err.message : 'Proxy initialization failed';
         addLog(`[Warn] SW init fallback -> HTTP cascade (${msg})`);
       }
+
+      if (isStale()) return;
 
       const useDirectServiceWorkerRoute =
         swReady &&
@@ -578,6 +598,7 @@ export function BrowserApp({ payload }: Props) {
       if (useDirectServiceWorkerRoute) {
         try {
           const swRoute = getServiceWorkerProxyUrl(targetUrl, engineToUse);
+          if (isStale()) return;
           setProxiedSrcDoc('');
           setSwIframeSrc(swRoute);
           const transportTag =
@@ -589,9 +610,12 @@ export function BrowserApp({ payload }: Props) {
           setActiveNodeLabel(`${engineToUse.toUpperCase()} · ${transportTag}`);
           setLatency(Math.max(5, Math.round(performance.now() - t0)));
           addLog(`[SW Route] ${engineToUse} -> ${swRoute}`);
-          setTimeout(() => setIsLoading(false), 450);
+          setTimeout(() => {
+            if (gen === loadGenRef.current) setIsLoading(false);
+          }, 450);
           return;
         } catch (err) {
+          if (isStale()) return;
           const msg = err instanceof Error ? err.message : 'SW route generation error';
           addLog(`[Warn] SW route error, falling back to HTTP cascade: ${msg}`);
         }
@@ -600,18 +624,22 @@ export function BrowserApp({ payload }: Props) {
       addLog(`[Proxy Cascade] Fetching ${targetUrl} via ${nodeToUse}`);
       try {
         const result = await fetchHtmlViaProxyCascade(targetUrl, nodeToUse);
+        if (isStale()) return;
         setSwIframeSrc('');
         setProxiedSrcDoc(result.html);
         setActiveNodeLabel(result.usedNode);
         setLatency(Math.max(8, Math.round(performance.now() - t0)));
         addLog(`[200 OK] Rendered ${result.finalUrl} via ${result.usedNode}`);
       } catch (err) {
+        if (isStale()) return;
         const msg = err instanceof Error ? err.message : 'Proxy relay error';
         addLog(`[Error] ${msg}`);
         setFrameError(true);
         void runBackendDiagnostics();
       } finally {
-        setIsLoading(false);
+        if (!isStale()) {
+          setIsLoading(false);
+        }
       }
     },
     [addLog, engine, relayNode, runBackendDiagnostics, wispServer]
@@ -655,8 +683,11 @@ export function BrowserApp({ payload }: Props) {
   }, []);
 
   const navigateTo = useCallback(
-    (url: string, overrideForceRaw = true) => {
+    (url: string, overrideForceRaw = true, options?: { pushHistory?: boolean }) => {
       const norm = normalizeUrl(url);
+      // Invalidate any in-flight proxied page load before switching views
+      loadGenRef.current += 1;
+      loadAbortRef.current?.abort();
       setIsLoading(true);
       setFrameError(false);
       setProxyDiagnostic(null);
@@ -712,18 +743,43 @@ export function BrowserApp({ payload }: Props) {
         setIsLoading(false);
       }
 
-      setHistory((prev) => [...prev.slice(0, historyIdx + 1), norm]);
-      setHistoryIdx((prev) => prev + 1);
+      if (options?.pushHistory !== false) {
+        setHistory((prev) => [...prev.slice(0, historyIdx + 1), norm]);
+        setHistoryIdx((prev) => prev + 1);
+      }
     },
     [engine, ghQuery, historyIdx, loadProxiedWebpage, openGitHubRepoDetail, relayNode, runSmartSearch, searchGitHubRepos, searchYouTubeProxy]
   );
 
   useEffect(() => {
+    const isSafeNavUrl = (raw: string): boolean => {
+      try {
+        const parsed = new URL(raw.trim());
+        return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+      } catch {
+        return false;
+      }
+    };
+
     const onMessage = (e: MessageEvent) => {
       if (!e.data || typeof e.data !== 'object') return;
+      const frameWin = iframeRef.current?.contentWindow;
+      if (!frameWin || e.source !== frameWin) return;
+
+      // Same-origin SW proxy iframe must match window.location.origin;
+      // opaque sandboxed srcDoc iframe (without allow-same-origin) emits origin === 'null'.
+      const isSwMode = Boolean(swIframeSrc);
+      const isSrcDocMode = !isSwMode && Boolean(proxiedSrcDoc);
+      const originValid =
+        (isSwMode && e.origin === window.location.origin) ||
+        (isSrcDocMode && e.origin === 'null');
+      if (!originValid) return;
+
       if (e.data.type === 'LIQUID_BROWSER_NAV' && typeof e.data.url === 'string') {
+        if (!isSafeNavUrl(e.data.url)) return;
         navigateTo(e.data.url, true);
       } else if (e.data.type === 'LIQUID_BROWSER_URL_SYNC' && typeof e.data.url === 'string') {
+        if (!isSafeNavUrl(e.data.url)) return;
         setAddress(e.data.url);
         setInputVal(e.data.url);
         setLoadedUrl(e.data.url);
@@ -731,7 +787,7 @@ export function BrowserApp({ payload }: Props) {
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [navigateTo]);
+  }, [navigateTo, proxiedSrcDoc, swIframeSrc]);
 
   useEffect(() => {
     if (payload?.url && payload.url !== 'about:start') {
@@ -822,12 +878,12 @@ export function BrowserApp({ payload }: Props) {
     const id = `tab-${Date.now()}`;
     setTabs((prev) => [...prev, { id, url: 'about:start', title: isJa ? '新しいタブ' : 'New Tab' }]);
     setActiveTabId(id);
-    navigateTo('about:start');
+    navigateTo('about:start', true, { pushHistory: false });
   };
 
   const handleCloseTab = (tabId: string) => {
     if (tabs.length <= 1) {
-      navigateTo('about:start');
+      navigateTo('about:start', true, { pushHistory: false });
       return;
     }
     const idx = tabs.findIndex((t) => t.id === tabId);
@@ -836,7 +892,7 @@ export function BrowserApp({ payload }: Props) {
     if (activeTabId === tabId) {
       const fallback = nextTabs[Math.max(0, idx - 1)] || nextTabs[0];
       setActiveTabId(fallback.id);
-      navigateTo(fallback.url);
+      navigateTo(fallback.url, true, { pushHistory: false });
     }
   };
 
@@ -883,9 +939,9 @@ export function BrowserApp({ payload }: Props) {
   });
 
   const layoutModeItems = [
-    { id: 'floating-top' as const, icon: 'dock_to_top', label: isJa ? '上部バー' : 'Top Bar' },
-    { id: 'vertical-dock' as const, icon: 'dock_to_left', label: isJa ? '左サイドバー' : 'Left Sidebar' },
-    { id: 'minimal' as const, icon: 'minimize', label: isJa ? 'ミニマルモード' : 'Minimal Mode' },
+    { id: 'floating-top' as const, icon: 'PanelTop', label: isJa ? '上部バー' : 'Top Bar' },
+    { id: 'vertical-dock' as const, icon: 'PanelLeft', label: isJa ? '左サイドバー' : 'Left Sidebar' },
+    { id: 'minimal' as const, icon: 'Minimize2', label: isJa ? 'ミニマルモード' : 'Minimal Mode' },
   ];
 
   return (
@@ -930,7 +986,9 @@ export function BrowserApp({ payload }: Props) {
                       transition={{ type: 'spring', stiffness: 460, damping: 32 }}
                       onClick={() => {
                         setActiveTabId(tab.id);
-                        if (tab.url !== loadedUrl) navigateTo(tab.url);
+                        if (tab.url !== loadedUrl) {
+                          navigateTo(tab.url, true, { pushHistory: false });
+                        }
                       }}
                       className={`relative group px-2.5 py-1.5 rounded-xl text-xs font-medium flex items-center justify-between gap-2 cursor-pointer shrink-0 ${
                         isVerticalDock ? 'w-full' : 'max-w-[195px]'
@@ -1038,7 +1096,9 @@ export function BrowserApp({ payload }: Props) {
                               }`}
                             />
                           )}
-                          <span className="relative z-10 material-symbols-rounded text-[15px]">{lay.icon}</span>
+                          <span className="relative z-10 flex items-center justify-center overflow-hidden">
+                            <Icon name={lay.icon} size={15} fluent={false} />
+                          </span>
                         </button>
                       );
                     })}
@@ -1056,7 +1116,7 @@ export function BrowserApp({ payload }: Props) {
                       type="button"
                       onClick={() => setBrowserSkin(sk.id)}
                       title={sk.label}
-                      className={`w-7 h-7 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
+                      className={`w-7 h-7 rounded-lg flex items-center justify-center overflow-hidden transition-colors cursor-pointer ${
                         browserSkin === sk.id
                           ? isLight
                             ? 'bg-slate-900/12 text-sky-700'
@@ -1066,7 +1126,7 @@ export function BrowserApp({ payload }: Props) {
                           : 'text-white/50 hover:text-white hover:bg-white/10'
                       }`}
                     >
-                      <span className="material-symbols-rounded text-[15px]">{sk.icon}</span>
+                      <span className="material-symbols-rounded text-[15px] leading-none">{sk.icon}</span>
                     </button>
                   ))}
                 </div>
@@ -1176,7 +1236,9 @@ export function BrowserApp({ payload }: Props) {
                             }`}
                           />
                         )}
-                        <span className="relative z-10 material-symbols-rounded text-[15px]">{lay.icon}</span>
+                        <span className="relative z-10 flex items-center justify-center overflow-hidden">
+                          <Icon name={lay.icon} size={15} fluent={false} />
+                        </span>
                       </button>
                     );
                   })}
@@ -1478,7 +1540,7 @@ export function BrowserApp({ payload }: Props) {
                           : 'os-glass-btn'
                       }`}
                     >
-                      <span className="material-symbols-rounded text-[14px]">{lay.icon}</span>
+                      <Icon name={lay.icon} size={14} fluent={false} />
                       <span>{lay.label}</span>
                     </button>
                   ))}

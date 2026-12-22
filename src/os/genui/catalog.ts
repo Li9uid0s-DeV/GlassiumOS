@@ -1,6 +1,7 @@
 import { defineCatalog, autoFixSpec, isNonEmptySpec, type Spec } from '@json-render/core';
 import { schema } from '@json-render/react';
 import { z } from 'zod';
+import { backendFetch } from '../backendConfig';
 
 /**
  * GlassiumOS 6 — Glasispect UI: Generative Catalog
@@ -177,7 +178,7 @@ export function normalizeGenUISpec(rawSpec: unknown): GenUISpec | null {
 export async function requestGenerativeUI(
   req: GenerateUIRequest
 ): Promise<GenerateUIResponse> {
-  const res = await fetch('/api/genui/generate', {
+  const res = await backendFetch('/api/genui/generate', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -186,6 +187,7 @@ export async function requestGenerativeUI(
       language: req.language || 'ja',
       context: req.context || '',
     }),
+    signal: AbortSignal.timeout(8000),
   });
 
   const data = (await res.json().catch(() => ({}))) as {

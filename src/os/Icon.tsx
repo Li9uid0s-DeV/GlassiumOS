@@ -166,6 +166,22 @@ import {
   StickyNote,
   Type,
   Undo2,
+  Mail,
+  Delete,
+  BellOff,
+  AlertTriangle,
+  LogOut,
+  Github,
+  ArrowUpRight,
+  ArrowDown,
+  Code,
+  ShoppingBag,
+  Columns2,
+  Music2,
+  PanelTop,
+  PanelBottom,
+  PanelRight,
+  Bookmark,
 } from 'lucide-react';
 
 const uiStyleSubscribers = new Set<(style: string) => void>();
@@ -357,7 +373,29 @@ const map = {
   Server,
   ListMusic,
   Disc,
+  Mail,
+  Delete,
+  BellOff,
+  AlertTriangle,
+  LogOut,
+  Github,
+  ArrowUpRight,
+  ArrowDown,
+  Code,
+  ShoppingBag,
+  Columns: Columns2,
+  Columns2,
+  Piano: Music2,
+  Music2,
+  PanelTop,
+  PanelBottom,
+  PanelRight,
+  Bookmark,
 };
+
+const lowerCaseMap: Record<string, typeof FolderOpen> = Object.fromEntries(
+  Object.entries(map).map(([k, v]) => [k.toLowerCase(), v])
+);
 
 export type IconName = keyof typeof map;
 
@@ -515,6 +553,7 @@ export function Icon({
     );
   }
 
-  const C = (map as Record<string, typeof FolderOpen>)[name] ?? File;
+  const exact = (map as Record<string, typeof FolderOpen>)[name];
+  const C = exact ?? lowerCaseMap[name.toLowerCase()] ?? File;
   return <C className={className} size={size} strokeWidth={strokeWidth} onClick={onClick} style={style} />;
 }

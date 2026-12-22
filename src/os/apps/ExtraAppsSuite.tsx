@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
+import QRCode from 'qrcode';
 import { useOS } from '../OSContext';
 import { requestAIChat } from '../aiClient';
 
@@ -49,15 +50,38 @@ export const EXTRA_APPS_LIST: ExtraAppMeta[] = [
    INDIVIDUAL MINIMAL BORDERLESS TOOL VIEWS
    ============================================================================ */
 
+const PAINT_AUTOSAVE_KEY = 'glassium_paint_canvas_autosave_v1';
+
 export function PaintView() {
-  const { language } = useOS();
+  const { language, triggerDynamicIsland } = useOS();
   const isJa = language === 'ja';
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [color, setColor] = useState('#06b6d4');
   const [size, setSize] = useState(4);
   const [tool, setTool] = useState<'brush' | 'eraser'>('brush');
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const isDrawing = useRef(false);
+  const lastPointRef = useRef<{ x: number; y: number } | null>(null);
 
+  const showToast = (msg: string) => {
+    setStatusMessage(msg);
+    window.setTimeout(() => {
+      setStatusMessage((curr) => (curr === msg ? null : curr));
+    }, 2400);
+  };
+
+  const persistCanvas = () => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    try {
+      const dataUrl = canvas.toDataURL('image/png');
+      localStorage.setItem(PAINT_AUTOSAVE_KEY, dataUrl);
+    } catch {
+      // Ignore storage quota errors
+    }
+  };
+
+  // Initialize background and restore last auto-saved artwork
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -65,36 +89,96 @@ export function PaintView() {
     if (!ctx) return;
     ctx.fillStyle = '#090d16';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    try {
+      const saved = localStorage.getItem(PAINT_AUTOSAVE_KEY);
+      if (saved && saved.startsWith('data:image/')) {
+        const img = new Image();
+        img.onload = () => {
+          const targetCanvas = canvasRef.current;
+          const targetCtx = targetCanvas?.getContext('2d');
+          if (targetCanvas && targetCtx) {
+            targetCtx.drawImage(img, 0, 0, targetCanvas.width, targetCanvas.height);
+          }
+        };
+        img.src = saved;
+      }
+    } catch {
+      // Ignore storage read errors
+    }
   }, []);
+
+  const getScaledPoint = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return null;
+    const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    const scaleX = canvas.width / rect.width;
+    const scaleY = canvas.height / rect.height;
+    return {
+      x: (e.clientX - rect.left) * scaleX,
+      y: (e.clientY - rect.top) * scaleY,
+    };
+  };
 
   const startDraw = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const rect = canvas.getBoundingClientRect();
+    const pt = getScaledPoint(e);
     const ctx = canvas.getContext('2d');
-    if (!ctx) return;
+    if (!ctx || !pt) return;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore pointer capture errors on synthetic events
+    }
     isDrawing.current = true;
+    lastPointRef.current = pt;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = size;
+    ctx.strokeStyle = tool === 'eraser' ? '#090d16' : color;
+    ctx.fillStyle = tool === 'eraser' ? '#090d16' : color;
     ctx.beginPath();
-    ctx.moveTo(e.clientX - rect.left, e.clientY - rect.top);
+    ctx.arc(pt.x, pt.y, Math.max(1, size / 2), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(pt.x, pt.y);
   };
 
   const moveDraw = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (!isDrawing.current) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const rect = canvas.getBoundingClientRect();
+    const pt = getScaledPoint(e);
     const ctx = canvas.getContext('2d');
-    if (!ctx) return;
+    if (!ctx || !pt) return;
+    const prev = lastPointRef.current || pt;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.lineWidth = size;
     ctx.strokeStyle = tool === 'eraser' ? '#090d16' : color;
-    ctx.lineTo(e.clientX - rect.left, e.clientY - rect.top);
+    ctx.beginPath();
+    ctx.moveTo(prev.x, prev.y);
+    ctx.lineTo(pt.x, pt.y);
     ctx.stroke();
+    lastPointRef.current = pt;
   };
 
-  const stopDraw = () => {
+  const stopDraw = (e?: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!isDrawing.current) return;
     isDrawing.current = false;
+    lastPointRef.current = null;
+    if (e) {
+      try {
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        }
+      } catch {
+        // Ignore
+      }
+    }
+    persistCanvas();
   };
 
   const clearCanvas = () => {
@@ -104,48 +188,99 @@ export function PaintView() {
     if (!ctx) return;
     ctx.fillStyle = '#090d16';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
+    try {
+      localStorage.removeItem(PAINT_AUTOSAVE_KEY);
+    } catch {
+      // Ignore
+    }
+    showToast(isJa ? 'キャンバスを消去しました' : 'Canvas cleared');
   };
 
   const downloadImage = () => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const link = document.createElement('a');
-    link.download = `glassium5-canvas-${Date.now()}.png`;
-    link.href = canvas.toDataURL('image/png');
-    link.click();
+    const filename = `glassium5-canvas-${Date.now()}.png`;
+    const finalize = (blobUrl: string, shouldRevoke: boolean) => {
+      const link = document.createElement('a');
+      link.download = filename;
+      link.href = blobUrl;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      if (shouldRevoke) {
+        window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1500);
+      }
+      const msg = isJa ? `PNG画像を保存しました (${filename})` : `Saved PNG (${filename})`;
+      showToast(msg);
+      triggerDynamicIsland(isJa ? 'お絵かき保存完了' : 'Canvas Saved', filename, 'Check');
+    };
+
+    if (typeof canvas.toBlob === 'function') {
+      canvas.toBlob((blob) => {
+        if (!blob) {
+          finalize(canvas.toDataURL('image/png'), false);
+          return;
+        }
+        const blobUrl = URL.createObjectURL(blob);
+        finalize(blobUrl, true);
+      }, 'image/png');
+    } else {
+      finalize(canvas.toDataURL('image/png'), false);
+    }
   };
 
   const PALETTE = ['#06b6d4', '#3b82f6', '#8b5cf6', '#ec4899', '#f43f5e', '#f59e0b', '#10b981', '#ffffff'];
 
   return (
-    <div className="flex h-full w-full flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-4 pb-3 border-b border-white/[0.08]">
-        <div className="flex items-center gap-2.5">
+    <div className="flex h-full w-full flex-col gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-white/[0.08]">
+        <div className="flex items-center gap-2">
           {PALETTE.map((c) => (
             <button
               key={c}
+              type="button"
               onClick={() => { setColor(c); setTool('brush'); }}
-              className={`h-5 w-5 rounded-full transition ${color === c && tool === 'brush' ? 'scale-125 ring-2 ring-white' : 'opacity-65 hover:opacity-100'}`}
+              className={`h-5 w-5 rounded-full transition cursor-pointer ${color === c && tool === 'brush' ? 'scale-125 ring-2 ring-white' : 'opacity-65 hover:opacity-100'}`}
               style={{ backgroundColor: c }}
             />
           ))}
         </div>
-        <div className="flex items-center gap-4 text-xs">
-          <label className="flex items-center gap-2 text-white/70">
+        <div className="flex flex-wrap items-center gap-3 text-xs">
+          <label className="flex items-center gap-2 text-white/80">
             <span>{isJa ? `線幅 ${size}px` : `Size ${size}px`}</span>
             <input type="range" min={1} max={32} value={size} onChange={(e) => setSize(Number(e.target.value))} className="w-24 accent-cyan-400" />
           </label>
           <button
+            type="button"
             onClick={() => setTool(tool === 'eraser' ? 'brush' : 'eraser')}
-            className={`px-3 py-1.5 transition ${tool === 'eraser' ? 'text-cyan-400 font-semibold border-b-2 border-cyan-400' : 'text-white/70 hover:text-white'}`}
+            className={`px-3 py-1.5 rounded-lg transition cursor-pointer ${tool === 'eraser' ? 'bg-cyan-500/20 text-cyan-300 font-semibold border border-cyan-400/50' : 'text-white/75 hover:text-white bg-white/[0.06]'}`}
           >
             {isJa ? '消しゴム' : 'Eraser'}
           </button>
-          <button onClick={clearCanvas} className="px-3 py-1.5 text-white/70 hover:text-white">{isJa ? '消去' : 'Clear'}</button>
-          <button onClick={downloadImage} className="px-3.5 py-1.5 bg-cyan-500 text-black font-semibold">{isJa ? 'PNG保存' : 'Save PNG'}</button>
+          <button
+            type="button"
+            onClick={clearCanvas}
+            className="px-3 py-1.5 rounded-lg bg-white/[0.06] text-white/75 hover:text-white cursor-pointer"
+          >
+            {isJa ? '消去' : 'Clear'}
+          </button>
+          <button
+            type="button"
+            onClick={downloadImage}
+            className="px-3.5 py-1.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-black font-semibold cursor-pointer"
+          >
+            {isJa ? 'PNG保存' : 'Save PNG'}
+          </button>
         </div>
       </div>
-      <div className="flex-1 flex items-center justify-center overflow-hidden bg-black/30">
+
+      {statusMessage && (
+        <div className="px-3 py-1.5 rounded-xl bg-emerald-500/15 border border-emerald-400/35 text-emerald-200 text-xs font-medium">
+          {statusMessage}
+        </div>
+      )}
+
+      <div className="flex-1 min-h-0 flex items-center justify-center overflow-hidden bg-black/30 rounded-xl p-1">
         <canvas
           ref={canvasRef}
           width={760}
@@ -153,9 +288,13 @@ export function PaintView() {
           onPointerDown={startDraw}
           onPointerMove={moveDraw}
           onPointerUp={stopDraw}
-          onPointerLeave={stopDraw}
-          className="cursor-crosshair touch-none max-w-full max-h-full"
+          onPointerCancel={stopDraw}
+          className="cursor-crosshair touch-none max-w-full max-h-full aspect-[760/420] rounded-lg border border-white/10"
         />
+      </div>
+      <div className="text-[11px] text-white/45 flex items-center justify-between">
+        <span>{isJa ? '描画内容は自動で端末に保存されます' : 'Artwork is auto-saved locally'}</span>
+        <span>760 × 420 px</span>
       </div>
     </div>
   );
@@ -207,49 +346,146 @@ export function ColorPickerView() {
 }
 
 export function QRCodeView() {
-  const { language } = useOS();
+  const { language, triggerDynamicIsland } = useOS();
   const isJa = language === 'ja';
   const [text, setText] = useState('https://glassium.os');
-  const grid = useMemo(() => {
-    const size = 15;
-    const cells: boolean[][] = Array.from({ length: size }, () => Array(size).fill(false));
-    let hash = 2166136261;
-    for (let i = 0; i < text.length; i++) {
-      hash ^= text.charCodeAt(i);
-      hash = Math.imul(hash, 16777619);
+  const [eccLevel, setEccLevel] = useState<'L' | 'M' | 'Q' | 'H'>('M');
+  const [qrDataUrl, setQrDataUrl] = useState<string>('');
+  const [qrError, setQrError] = useState<string | null>(null);
+  const [savedNotice, setSavedNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    const trimmed = text.trim();
+    if (!trimmed) {
+      setQrDataUrl('');
+      setQrError(null);
+      return;
     }
-    for (let r = 0; r < size; r++) {
-      for (let c = 0; c < size; c++) {
-        const isCorner = (r < 4 && c < 4) || (r < 4 && c >= size - 4) || (r >= size - 4 && c < 4);
-        if (isCorner) {
-          cells[r][c] = r === 0 || r === 3 || c === 0 || c === 3 || (r >= 1 && r <= 2 && c >= 1 && c <= 2);
-        } else {
-          const v = Math.abs(Math.imul(hash ^ (r * 31 + c * 17), 2654435761));
-          cells[r][c] = v % 2 === 0;
+
+    QRCode.toDataURL(trimmed, {
+      width: 240,
+      margin: 2,
+      errorCorrectionLevel: eccLevel,
+      color: {
+        dark: '#020617',
+        light: '#ffffff',
+      },
+    })
+      .then((url) => {
+        if (!cancelled) {
+          setQrDataUrl(url);
+          setQrError(null);
         }
-      }
-    }
-    return cells;
-  }, [text]);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setQrDataUrl('');
+          setQrError(
+            err instanceof Error
+              ? err.message
+              : isJa
+              ? 'QRコードを生成できませんでした（文字数が多すぎる可能性があります）。'
+              : 'Failed to generate QR code (input may be too long).'
+          );
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [text, eccLevel, isJa]);
+
+  const handleDownloadQr = () => {
+    if (!qrDataUrl) return;
+    const filename = `glassium-qr-${Date.now()}.png`;
+    fetch(qrDataUrl)
+      .then((r) => r.blob())
+      .then((blob) => {
+        const blobUrl = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = blobUrl;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1500);
+        const msg = isJa ? `QRコードを保存しました (${filename})` : `Saved QR PNG (${filename})`;
+        setSavedNotice(msg);
+        window.setTimeout(() => setSavedNotice((curr) => (curr === msg ? null : curr)), 2400);
+        triggerDynamicIsland(isJa ? 'QRコード保存完了' : 'QR Saved', filename, 'Check');
+      })
+      .catch(() => {
+        const a = document.createElement('a');
+        a.href = qrDataUrl;
+        a.download = filename;
+        a.click();
+      });
+  };
 
   return (
-    <div className="flex flex-col items-center justify-center py-6 gap-6">
-      <input
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        placeholder={isJa ? 'URL またはテキストを入力' : 'Enter URL or text'}
-        className="w-full max-w-md bg-transparent border-b border-white/20 px-2 py-2 text-sm text-white outline-none focus:border-cyan-400"
-      />
-      <div className="p-4 bg-white">
-        <div className="grid gap-0.5" style={{ gridTemplateColumns: 'repeat(15, minmax(0, 1fr))' }}>
-          {grid.flatMap((row, rIdx) =>
-            row.map((on, cIdx) => (
-              <div key={`${rIdx}-${cIdx}`} className={`w-3.5 h-3.5 ${on ? 'bg-slate-950' : 'bg-white'}`} />
-            ))
-          )}
+    <div className="flex flex-col items-center justify-center py-5 gap-5">
+      <div className="w-full max-w-md space-y-2">
+        <input
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          placeholder={isJa ? 'URL またはテキストを入力' : 'Enter URL or text'}
+          className="w-full bg-white/[0.06] rounded-xl border border-white/15 px-3 py-2 text-sm text-white outline-none focus:border-cyan-400"
+        />
+        <div className="flex items-center justify-between text-xs text-white/70">
+          <span>{isJa ? '誤り訂正レベル' : 'Error Correction'}</span>
+          <div className="flex items-center gap-1">
+            {(['L', 'M', 'Q', 'H'] as const).map((lvl) => (
+              <button
+                key={lvl}
+                type="button"
+                onClick={() => setEccLevel(lvl)}
+                className={`px-2 py-0.5 rounded-md font-mono font-bold transition cursor-pointer ${
+                  eccLevel === lvl
+                    ? 'bg-cyan-500 text-slate-950'
+                    : 'bg-white/10 text-white/75 hover:bg-white/15'
+                }`}
+              >
+                {lvl}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
-      <div className="text-xs text-white/50 font-mono truncate max-w-md">{text || '-'}</div>
+
+      {qrError ? (
+        <div className="px-4 py-3 rounded-xl bg-rose-500/15 border border-rose-400/35 text-rose-200 text-xs max-w-md text-center">
+          {qrError}
+        </div>
+      ) : qrDataUrl ? (
+        <div className="p-3 rounded-2xl bg-white shadow-xl">
+          <img
+            src={qrDataUrl}
+            alt={isJa ? '生成されたQRコード' : 'Generated QR code'}
+            className="w-56 h-56 block"
+          />
+        </div>
+      ) : (
+        <div className="w-56 h-56 rounded-2xl border border-dashed border-white/20 flex items-center justify-center text-xs text-white/50 text-center px-4">
+          {isJa ? '文字またはURLを入力するとQRコードを生成します' : 'Enter text or URL to generate a scannable QR code'}
+        </div>
+      )}
+
+      <div className="flex items-center gap-3">
+        <button
+          type="button"
+          onClick={handleDownloadQr}
+          disabled={!qrDataUrl}
+          className="px-4 py-1.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 disabled:opacity-40 text-slate-950 text-xs font-bold cursor-pointer"
+        >
+          {isJa ? 'PNG保存' : 'Download PNG'}
+        </button>
+      </div>
+
+      {savedNotice && (
+        <div className="text-xs text-emerald-300 font-medium">{savedNotice}</div>
+      )}
+      <div className="text-xs text-white/55 font-mono truncate max-w-md">{text.trim() || '—'}</div>
     </div>
   );
 }

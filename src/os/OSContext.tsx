@@ -1909,14 +1909,56 @@ export function OSProvider({ children }: { children: ReactNode }) {
     }
   }, [calendarTasks]);
 
-  // Persist File System
+  // Persist File System (exclude ephemeral blob: URLs and notify clearly on quota overflow)
+  const lastQuotaWarnRef = useRef<number>(0);
   useEffect(() => {
+    const sanitizeForStorage = (folder: VirtualFolder, compact = false): VirtualFolder => ({
+      ...folder,
+      children: folder.children.map((node) => {
+        if (node.kind === 'folder') {
+          return sanitizeForStorage(node, compact);
+        }
+        const rawContent = typeof node.content === 'string' ? node.content : '';
+        const isEphemeralBlob = rawContent.startsWith('blob:');
+        let safeContent = isEphemeralBlob ? (node.storageUrl || '') : rawContent;
+        if (compact && safeContent.length > 131072 && (node.localAssetId || node.storageUrl)) {
+          safeContent = node.storageUrl || '';
+        }
+        if (safeContent !== rawContent) {
+          return { ...node, content: safeContent };
+        }
+        return node;
+      }),
+    });
+
     try {
-      localStorage.setItem(LS_FS_KEY, JSON.stringify(fileSystem));
+      const sanitized = sanitizeForStorage(fileSystem, false);
+      localStorage.setItem(LS_FS_KEY, JSON.stringify(sanitized));
     } catch {
-      // Ignore quota error
+      try {
+        const compacted = sanitizeForStorage(fileSystem, true);
+        localStorage.setItem(LS_FS_KEY, JSON.stringify(compacted));
+      } catch {
+        const now = Date.now();
+        if (now - lastQuotaWarnRef.current > 12000) {
+          lastQuotaWarnRef.current = now;
+          const title =
+            language === 'ja' ? '保存容量の上限に達しました' : 'Storage Quota Exceeded';
+          const body =
+            language === 'ja'
+              ? 'ブラウザのローカル保存容量が不足しているため、最新のファイル変更を保存できませんでした。不要な大きいファイルを削除してください。'
+              : 'Browser localStorage quota is full. Recent file changes could not be persisted; please delete large unused files.';
+          triggerDynamicIsland(title, body, 'AlertTriangle', 6500);
+          addNotification({
+            title,
+            message: body,
+            app: 'Files',
+            icon: 'AlertTriangle',
+          });
+        }
+      }
     }
-  }, [fileSystem]);
+  }, [fileSystem, language, triggerDynamicIsland, addNotification]);
 
   // Stylish tactile audio feedback using soundService scaled by volume & soundEnabled
   const playSound = useCallback((type: 'open' | 'click' | 'lock' | 'notify') => {

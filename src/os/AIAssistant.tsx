@@ -257,12 +257,13 @@ export function AIAssistant() {
               </div>
 
               {/* Quick Prompt Chips */}
-              <div className="py-2 border-b border-white/5 shrink-0 overflow-x-auto no-scrollbar flex items-center gap-1.5">
+              <div className="py-2 border-b border-white/10 shrink-0 flex flex-wrap items-center gap-1.5">
                 {quickPrompts.map((qp, idx) => (
                   <button
                     key={idx}
+                    type="button"
                     onClick={() => sendMessage(qp.query)}
-                    className="px-2.5 py-1 rounded-xl text-[11px] glass-jelly text-white/85 whitespace-nowrap"
+                    className="px-2.5 py-1 rounded-xl text-[11px] font-medium bg-white/10 hover:bg-white/20 border border-white/15 text-white/95 transition cursor-pointer"
                   >
                     {qp.label}
                   </button>
@@ -317,19 +318,20 @@ export function AIAssistant() {
               </div>
 
               {/* Chat Input Bar */}
-              <form onSubmit={handleChatSubmit} className="pt-2 border-t border-white/10 shrink-0">
-                <div className="flex items-center gap-2 glass-panel rounded-2xl px-3 py-2">
+              <form onSubmit={handleChatSubmit} className="pt-2.5 border-t border-white/15 shrink-0">
+                <div className="flex items-center gap-2 rounded-2xl px-3 py-2 bg-slate-950/65 border border-white/25 focus-within:border-sky-400/80 transition">
                   <input
                     value={chatInput}
                     onChange={(e) => setChatInput(e.target.value)}
                     placeholder={isJa ? '質問やOSの操作を入力...' : 'Ask a question or OS command...'}
-                    className="flex-1 bg-transparent text-xs text-white outline-none placeholder:text-white/40"
+                    className="flex-1 bg-transparent text-xs text-white outline-none placeholder:text-slate-300/80"
                     disabled={isThinking}
                   />
                   <button
                     type="submit"
-                    className="p-2 rounded-xl glass-jelly text-sky-300 disabled:opacity-30 flex items-center justify-center"
+                    className="p-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-white disabled:bg-white/15 disabled:text-white/50 flex items-center justify-center transition cursor-pointer shrink-0"
                     disabled={!chatInput.trim() || isThinking}
+                    aria-label={isJa ? '送信' : 'Send'}
                   >
                     <Icon name="Send" size={13} />
                   </button>

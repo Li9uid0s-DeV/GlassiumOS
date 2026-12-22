@@ -1,9 +1,10 @@
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { backendFetch, resolveBackendUrl } from '../backendConfig';
 import { useOS } from '../OSContext';
 import { useWindowMorphDock } from '../WindowMorphDock';
+import { Icon } from '../Icon';
 
-export type EntertainmentTab = 'movies' | 'anime' | 'youtube' | 'shorts';
+export type EntertainmentTab = 'movies' | 'anime' | 'youtube';
 export type StreamingProvider = 'toustream' | 'mapple-fun' | 'vidlink' | 'streamex' | 'flixhd' | 'mapletv' | 'youtube';
 
 interface MediaItem {
@@ -32,19 +33,9 @@ interface YouTubeVideoItem {
   thumbnailUrl: string;
   views: string;
   viewsEn: string;
-  category: 'music' | 'anime' | 'gaming' | 'lofi' | 'tech';
+  category: 'music' | 'anime' | 'gaming' | 'lofi' | 'tech' | 'search';
   directVideoUrl?: string;
-}
-
-interface YouTubeShortItem {
-  id: string;
-  title: string;
-  creator: string;
-  views: string;
-  viewsEn: string;
-  likes: string;
-  likesEn: string;
-  category: string;
+  source?: string;
 }
 
 const PROVIDER_METADATA: Record<
@@ -133,17 +124,26 @@ function MediaPoster({
 }) {
   const [hasError, setHasError] = useState(false);
 
+  // Reset error state whenever src changes so recycled cards or updated URLs render cleanly
+  useEffect(() => {
+    setHasError(false);
+  }, [src]);
+
   if (hasError || !src) {
     return (
       <div className="w-full h-full bg-gradient-to-br from-slate-900 via-zinc-900 to-indigo-950 flex flex-col items-center justify-center p-3 text-center border border-white/10 select-none relative overflow-hidden">
-        <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(244,63,94,0.15),transparent)]" />
+        <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(244,63,94,0.18),transparent)]" />
         <div className="w-10 h-10 rounded-xl bg-white/10 backdrop-blur-md flex items-center justify-center mb-2 text-rose-400 shadow-md border border-rose-500/20">
-          <span className="material-symbols-rounded text-2xl">movie</span>
+          <Icon name="Film" size={20} fluent={false} />
         </div>
-        <span className="text-xs font-bold text-white line-clamp-2 leading-tight relative z-10">
+        <span className="text-xs font-bold text-white line-clamp-3 leading-snug relative z-10">
           {title}
         </span>
-        {year && <span className="text-[10px] text-white/50 mt-1 relative z-10">{isJa ? `${year}年` : year}</span>}
+        {year ? (
+          <span className="text-[10px] text-white/55 mt-1 relative z-10">
+            {isJa ? `${year}年` : year}
+          </span>
+        ) : null}
       </div>
     );
   }
@@ -171,7 +171,7 @@ const CURATED_MEDIA_CATALOG: MediaItem[] = [
     rating: 9.3,
     genre: ['ファンタジー', '冒険', 'ドラマ'],
     posterUrl: 'https://image.tmdb.org/t/p/w500/dqZENchTd7lp5zht7BdlqM7RBhD.jpg',
-    backdropUrl: 'https://image.tmdb.org/t/p/w1280/9faGSFi5jam6pDWGNd0p8JcJgXQ.jpg',
+    backdropUrl: 'https://image.tmdb.org/t/p/w780/dqZENchTd7lp5zht7BdlqM7RBhD.jpg',
     description: '魔王を倒した勇者一行のその後を描く後日譚ファンタジー。千年以上生きるエルフの魔法使いフリーレンが、人の心を知るための旅に出る。',
     episodesCount: 28,
     tmdbId: 209867,
@@ -220,7 +220,8 @@ const CURATED_MEDIA_CATALOG: MediaItem[] = [
     year: 2023,
     rating: 9.0,
     genre: ['ミステリー', '時代劇', 'ドラマ'],
-    posterUrl: 'https://image.tmdb.org/t/p/w500/e3ojpANrFnmJCyeBNTinBt9BCIN.jpg',
+    posterUrl: 'https://image.tmdb.org/t/p/w500/sJZcy8QsOPuRPiCfoCWVB3r9Ohg.jpg',
+    backdropUrl: 'https://image.tmdb.org/t/p/w1280/gffVOVZ2Y9cmVIZ26Gt9ByMGCYH.jpg',
     description: '大陸の中央に位置する大国・後宮に勤める元薬師の少女・猫猫（マオマオ）が、王宮内で巻き起こる難事件を薬学の知識で解決する。',
     episodesCount: 24,
     tmdbId: 220542,
@@ -235,7 +236,7 @@ const CURATED_MEDIA_CATALOG: MediaItem[] = [
     year: 2024,
     rating: 8.6,
     genre: ['ファンタジー', 'アクション', '冒険'],
-    posterUrl: 'https://image.tmdb.org/t/p/w500/geCRueV3ElhRTr1viJuBDV4j6eb.jpg',
+    posterUrl: 'https://image.tmdb.org/t/p/w500/geCRueV3ElhRTr0xtJuEWJt6dJ1.jpg',
     description: '人類最弱兵器と呼ばれたE級ハンター水篠旬が、死の淵で手に入れた「自分だけが見えるクエスト画面」を通じて最強のS級へと成長していく。',
     episodesCount: 12,
     tmdbId: 127532,
@@ -250,7 +251,7 @@ const CURATED_MEDIA_CATALOG: MediaItem[] = [
     year: 2024,
     rating: 8.7,
     genre: ['サスペンス', 'ドラマ', 'ファンタジー'],
-    posterUrl: 'https://image.tmdb.org/t/p/w500/op3B52xK7i1G1B1Z2kG9pD0T3xS.jpg',
+    posterUrl: 'https://cdn.myanimelist.net/images/anime/1812/134736l.jpg',
     description: '伝説のアイドル・アイの死の真相を追うアクアとルビー。芸能界の光と闇、そして2.5次元舞台編での役者たちの熱き演技バトル。',
     episodesCount: 24,
     tmdbId: 203737,
@@ -265,10 +266,10 @@ const CURATED_MEDIA_CATALOG: MediaItem[] = [
     year: 2024,
     rating: 8.6,
     genre: ['ファンタジー', 'コメディ', '冒険'],
-    posterUrl: 'https://image.tmdb.org/t/p/w500/tN3p7k2uB2eN8Q9L0mG3sF5wR1.jpg',
+    posterUrl: 'https://cdn.myanimelist.net/images/anime/1711/142478l.jpg',
     description: 'レッドドラゴンに食べられた妹を救うため、魔物を狩って自給自足で料理しながら深層を目指す異色グルメファンタジー。',
     episodesCount: 24,
-    tmdbId: 209868,
+    tmdbId: 207784,
     imdbId: 'tt21621494',
     youtubeId: 'c1uY1b-7Vjg',
   },
@@ -328,7 +329,7 @@ const CURATED_MEDIA_CATALOG: MediaItem[] = [
     year: 2024,
     rating: 8.8,
     genre: ['SF', 'アドベンチャー', 'アクション'],
-    posterUrl: 'https://image.tmdb.org/t/p/w500/8b8R8W88QjeTdn9OE8PY05Nxl1X.jpg',
+    posterUrl: 'https://image.tmdb.org/t/p/w500/1pdfLvkbY9ohJlCjQH2CZjjYVvJ.jpg',
     backdropUrl: 'https://image.tmdb.org/t/p/w1280/xOMo8BRK7PfcJv9JCnx7s5hj0PX.jpg',
     description: '宇宙の命運を握る砂の惑星アラキス。ポール・アトレイデスがチャニやフレメンたちと手を組み、一族を滅ぼした宿敵ハルコンネン家への復讐に立ち向かう。',
     tmdbId: 693134,
@@ -344,7 +345,7 @@ const CURATED_MEDIA_CATALOG: MediaItem[] = [
     year: 2023,
     rating: 8.9,
     genre: ['ドラマ', '歴史', 'サスペンス'],
-    posterUrl: 'https://image.tmdb.org/t/p/w500/8Gxv8gSFCU0XGDykEGvF8Z1nOHb.jpg',
+    posterUrl: 'https://image.tmdb.org/t/p/w500/8Gxv8gSFCU0XGDykEGv7zR1n2ua.jpg',
     backdropUrl: 'https://image.tmdb.org/t/p/w1280/fm6KqXpk3M2HVveHwCrBSSBaO0V.jpg',
     description: 'クリストファー・ノーラン監督作品。マンハッタン計画を指揮し原子爆弾を生み出した天才物理学者J・ロバート・オッペンハイマーの光と影。',
     tmdbId: 872585,
@@ -581,80 +582,75 @@ const CURATED_YOUTUBE_VIDEOS: YouTubeVideoItem[] = [
   },
 ];
 
-const CURATED_YOUTUBE_SHORTS: YouTubeShortItem[] = [
-  {
-    id: 'dQw4w9WgXcQ',
-    title: 'Never Gonna Give You Up (4K 60FPS Remastered)',
-    creator: 'Rick Astley Official',
-    views: '15億回',
-    viewsEn: '1.5B',
-    likes: '1,600万',
-    likesEn: '16M',
-    category: 'Legend',
-  },
-  {
-    id: 'fJ9rUzIMcZQ',
-    title: 'Bohemian Rhapsody - Queen (Official 4K Video)',
-    creator: 'Queen Official',
-    views: '17億回',
-    viewsEn: '1.7B',
-    likes: '1,200万',
-    likesEn: '12M',
-    category: 'Rock Masterpiece',
-  },
-  {
-    id: 'kJQP7kiw5Fk',
-    title: 'Despacito - Luis Fonsi ft. Daddy Yankee',
-    creator: 'Luis Fonsi',
-    views: '84億回',
-    viewsEn: '8.4B',
-    likes: '5,300万',
-    likesEn: '53M',
-    category: 'Global Hit',
-  },
-  {
-    id: '9bZkp7q19f0',
-    title: 'GANGNAM STYLE M/V',
-    creator: 'Official PSY',
-    views: '51億回',
-    viewsEn: '5.1B',
-    likes: '2,900万',
-    likesEn: '29M',
-    category: 'K-Pop Milestone',
-  },
-  {
-    id: 'JGwWNGJdvx8',
-    title: 'Shape of You - Ed Sheeran',
-    creator: 'Ed Sheeran',
-    views: '62億回',
-    viewsEn: '6.2B',
-    likes: '3,200万',
-    likesEn: '32M',
-    category: 'Pop Classic',
-  },
-  {
-    id: 'OPf0YbXqDm0',
-    title: 'Mark Ronson - Uptown Funk ft. Bruno Mars',
-    creator: 'Mark Ronson',
-    views: '52億回',
-    viewsEn: '5.2B',
-    likes: '2,200万',
-    likesEn: '22M',
-    category: 'Funk Anthem',
-  },
-];
-
-// Lightweight module-level caches for instant 0ms tab switching & search
+// Lightweight module-level caches for instant tab switching & search
 let cachedPopularMappleMovies: MediaItem[] = [];
 const cachedSearchQueries = new Map<string, MediaItem[]>();
 const cachedTvEpisodeCounts = new Map<number, number>();
 
-function optimizePosterUrl(url?: string): string {
-  if (!url) return '';
-  return url.replace('/t/p/w500/', '/t/p/w342/').replace('/t/p/w1280/', '/t/p/w780/');
+function normalizeMediaImageUrl(url?: string, kind: 'poster' | 'backdrop' = 'poster'): string {
+  if (!url || typeof url !== 'string') return '';
+  const trimmed = url.trim();
+  if (!trimmed) return '';
+  // Guard against previously misattributed Breaking Bad backdrop cached in old localStorage
+  if (trimmed.includes('9faGSFi5jam6pDWGNd0p8JcJgXQ.jpg')) return '';
+  let resolved = trimmed;
+  if (resolved.startsWith('//')) {
+    resolved = `https:${resolved}`;
+  } else if (resolved.startsWith('/')) {
+    // TMDB relative image path (e.g. "/dqZENchTd7lp5zht7BdlqM7RBhD.jpg")
+    const size = kind === 'backdrop' ? 'w780' : 'w342';
+    resolved = `https://image.tmdb.org/t/p/${size}${resolved}`;
+  } else if (/^http:\/\//i.test(resolved)) {
+    resolved = resolved.replace(/^http:\/\//i, 'https://');
+  }
+  return resolved.replace('/t/p/w500/', '/t/p/w342/').replace('/t/p/w1280/', '/t/p/w780/');
 }
 
-const ENT_STATE_KEY = 'glassium_entertainment_saved_state_v3';
+function normalizeMediaItem(item: MediaItem): MediaItem {
+  const curatedMatch = CURATED_MEDIA_CATALOG.find(
+    (c) => c.id === item.id || (item.tmdbId && c.tmdbId === item.tmdbId)
+  );
+  const rawPoster = item.posterUrl || curatedMatch?.posterUrl || '';
+  const rawBackdrop = item.backdropUrl || curatedMatch?.backdropUrl || '';
+  const safeBackdrop =
+    rawBackdrop && !rawBackdrop.includes('9faGSFi5jam6pDWGNd0p8JcJgXQ.jpg')
+      ? rawBackdrop
+      : curatedMatch?.backdropUrl || rawPoster;
+  return {
+    ...item,
+    posterUrl: normalizeMediaImageUrl(rawPoster, 'poster'),
+    backdropUrl: normalizeMediaImageUrl(safeBackdrop, 'backdrop'),
+  };
+}
+
+function hasPlayableSource(media: MediaItem | null): boolean {
+  if (!media) return false;
+  if (media.tmdbId && Number(media.tmdbId) > 0) return true;
+  if (media.imdbId && media.imdbId.trim().length > 0) return true;
+  if (media.youtubeId && media.youtubeId.trim().length > 0) return true;
+  if (
+    media.embedUrl &&
+    (/\.(m4v|mp4|webm)(\?|$)/i.test(media.embedUrl) ||
+      /youtube(?:-nocookie)?\.com\/embed\//i.test(media.embedUrl))
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function formatViewCount(views: number | undefined, isJa: boolean): string {
+  if (!views || !Number.isFinite(views) || views <= 0) return '';
+  if (isJa) {
+    if (views >= 100000000) return `${(views / 100000000).toFixed(1)}億回視聴`;
+    if (views >= 10000) return `${Math.round(views / 10000)}万回視聴`;
+    return `${views.toLocaleString()}回視聴`;
+  }
+  if (views >= 1000000) return `${(views / 1000000).toFixed(1)}M views`;
+  if (views >= 1000) return `${Math.round(views / 1000)}K views`;
+  return `${views.toLocaleString()} views`;
+}
+
+const ENT_STATE_KEY = 'glassium_entertainment_saved_state_v4';
 
 export function EntertainmentApp({ initialTab, payload }: { initialTab?: string; payload?: { videoId?: string; mode?: string } }) {
   const { language, theme } = useOS();
@@ -671,10 +667,13 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
   }, []);
 
   const [activeTab, setActiveTab] = useState<EntertainmentTab>(() => {
-    if (initialTab === 'shorts' || payload?.mode === 'shorts') return 'shorts';
-    if (initialTab === 'youtube' || payload?.mode === 'youtube') return 'youtube';
+    if (initialTab === 'youtube' || initialTab === 'shorts' || payload?.mode === 'youtube' || payload?.mode === 'shorts') {
+      return 'youtube';
+    }
     if (initialTab === 'anime' || payload?.mode === 'anime') return 'anime';
-    return (savedState?.activeTab as EntertainmentTab) || 'movies';
+    const saved = savedState?.activeTab;
+    if (saved === 'movies' || saved === 'anime' || saved === 'youtube') return saved;
+    return 'movies';
   });
 
   const [provider, setProvider] = useState<StreamingProvider>(() => {
@@ -683,16 +682,27 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
     return 'toustream';
   });
   const [searchQuery, setSearchQuery] = useState<string>(savedState?.searchQuery || '');
-  const [selectedGenre, setSelectedGenre] = useState<string>(savedState?.selectedGenre || 'All');
-  const [selectedMedia, setSelectedMedia] = useState<MediaItem | null>(
-    savedState?.selectedMedia || cachedPopularMappleMovies[0] || CURATED_MEDIA_CATALOG[0]
-  );
+  const [selectedGenre, setSelectedGenre] = useState<string>('All');
+  const [selectedMedia, setSelectedMedia] = useState<MediaItem | null>(() => {
+    const candidate = savedState?.selectedMedia || cachedPopularMappleMovies[0] || CURATED_MEDIA_CATALOG[0];
+    return candidate ? normalizeMediaItem(candidate) : null;
+  });
   const [currentEpisode, setCurrentEpisode] = useState<number>(savedState?.currentEpisode || 1);
-  const [isPlayingCinema, setIsPlayingCinema] = useState<boolean>(Boolean(savedState?.isPlayingCinema));
+  // Always restore in standby state (never auto-start playback on reopen/reload)
+  const [isPlayingCinema, setIsPlayingCinema] = useState<boolean>(false);
   const [theaterMode, setTheaterMode] = useState(false);
   const [visibleCardCount, setVisibleCardCount] = useState<number>(24);
 
-  // Persist current Entertainment progress so closing/reopening or reloading keeps exact place
+  // Hero image fallback states
+  const [heroUsePosterFallback, setHeroUsePosterFallback] = useState(false);
+  const [heroImgFailed, setHeroImgFailed] = useState(false);
+
+  // Cinema playback verification / error overlay state (prevents silent black screen on 404)
+  const [playbackStatus, setPlaybackStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
+  const [playbackErrorMsg, setPlaybackErrorMsg] = useState<string | null>(null);
+  const [playbackRetryNonce, setPlaybackRetryNonce] = useState(0);
+
+  // Persist current Entertainment browsing progress (excluding isPlayingCinema and stale selectedGenre)
   useEffect(() => {
     try {
       localStorage.setItem(
@@ -701,25 +711,32 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
           activeTab,
           provider,
           searchQuery,
-          selectedGenre,
           selectedMedia,
           currentEpisode,
-          isPlayingCinema,
         })
       );
     } catch {
       // ignore
     }
-  }, [activeTab, provider, searchQuery, selectedGenre, selectedMedia, currentEpisode, isPlayingCinema]);
+  }, [activeTab, provider, searchQuery, selectedMedia, currentEpisode]);
 
-  // YouTube Custom Search & Playback State
+  // Reset hero image error state whenever selectedMedia changes
+  useEffect(() => {
+    setHeroUsePosterFallback(false);
+    setHeroImgFailed(false);
+  }, [selectedMedia?.id, selectedMedia?.backdropUrl, selectedMedia?.posterUrl]);
+
+  // YouTube Search & URL Playback State (Shorts tab removed; unified on search + URL paste)
   const [customYoutubeUrl, setCustomYoutubeUrl] = useState('');
+  const [youtubeUrlError, setYoutubeUrlError] = useState<string | null>(null);
   const [activeYoutubeId, setActiveYoutubeId] = useState<string>(payload?.videoId || 'W3_n7wE4vY4');
-
-  // YouTube Shorts Vertical Feed State
-  const [activeShortIndex, setActiveShortIndex] = useState(0);
-  const [customShortInput, setCustomShortInput] = useState('');
-  const [shortsList, setShortsList] = useState<YouTubeShortItem[]>(CURATED_YOUTUBE_SHORTS);
+  const [activeYoutubeDirectUrl, setActiveYoutubeDirectUrl] = useState<string | null>(null);
+  const [ytSearchQuery, setYtSearchQuery] = useState('');
+  const [ytSearchResults, setYtSearchResults] = useState<YouTubeVideoItem[]>([]);
+  const [isSearchingYoutube, setIsSearchingYoutube] = useState(false);
+  const [ytSearchError, setYtSearchError] = useState<string | null>(null);
+  const [ytSearchExecuted, setYtSearchExecuted] = useState(false);
+  const ytSearchAbortRef = useRef<AbortController | null>(null);
 
   // Watchlist (persisted in localStorage)
   const [watchlist, setWatchlist] = useState<string[]>(() => {
@@ -753,6 +770,8 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
   const [onlineSearchResults, setOnlineSearchResults] = useState<MediaItem[]>([]);
   const [mappleMovies, setMappleMovies] = useState<MediaItem[]>(cachedPopularMappleMovies);
   const [isSearchingOnline, setIsSearchingOnline] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const [searchRetryNonce, setSearchRetryNonce] = useState(0);
 
   // Fetch movies from mapple.fun API (with in-memory cache)
   const fetchMappleMovies = useCallback(async (q?: string) => {
@@ -766,26 +785,24 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
       if (res.ok) {
         const data = (await res.json()) as { results?: MediaItem[] };
         if (Array.isArray(data.results) && data.results.length > 0) {
+          const normalized = data.results.map(normalizeMediaItem);
           if (!q) {
-            cachedPopularMappleMovies = data.results;
+            cachedPopularMappleMovies = normalized;
           }
-          setMappleMovies(data.results);
-          if (!isPlayingCinema && activeTab === 'movies' && !selectedMedia) {
-            setSelectedMedia(data.results[0]);
-          }
+          setMappleMovies(normalized);
         }
       }
-    } catch (err) {
-      console.error('Failed to fetch mapple movies:', err);
+    } catch {
+      // keep curated catalog on initial load error
     } finally {
       setIsSearchingOnline(false);
     }
-  }, [activeTab, isPlayingCinema, selectedMedia]);
+  }, []);
 
   // Initial fetch for Mapple movies on mount or when tab becomes 'movies'
   useEffect(() => {
     if (activeTab === 'movies' && mappleMovies.length === 0) {
-      fetchMappleMovies();
+      void fetchMappleMovies();
     }
   }, [activeTab, mappleMovies.length, fetchMappleMovies]);
 
@@ -802,55 +819,77 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
   }, []);
 
   useEffect(() => {
-    if (isPlayingCinema || activeTab === 'youtube' || activeTab === 'shorts') {
+    if (isPlayingCinema || activeTab === 'youtube') {
       window.dispatchEvent(
         new CustomEvent('glassium-media-focus', { detail: { source: 'entertainment' } })
       );
     }
   }, [isPlayingCinema, activeTab]);
 
-  // Debounced live Multi-Source search fetch with query cache
+  // Debounced live Multi-Source search fetch with AbortController race protection
+  // Never auto-overwrites hero selection on search; clears stale results on empty/error!
   useEffect(() => {
     const q = searchQuery.trim();
     if (!q) {
       setOnlineSearchResults([]);
+      setSearchError(null);
       setIsSearchingOnline(false);
       return;
     }
 
-    const cached = cachedSearchQueries.get(q.toLowerCase());
-    if (cached) {
+    const cacheKey = q.toLowerCase();
+    const cached = cachedSearchQueries.get(cacheKey);
+    if (cached && searchRetryNonce === 0) {
       setOnlineSearchResults(cached);
-      if (!isPlayingCinema && cached[0]) {
-        setSelectedMedia(cached[0]);
-      }
+      setSearchError(null);
+      setIsSearchingOnline(false);
       return;
     }
 
-    const timer = setTimeout(async () => {
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
       setIsSearchingOnline(true);
+      setSearchError(null);
       try {
-        const res = await backendFetch(`/api/entertainment/search?q=${encodeURIComponent(q)}`);
-        if (res.ok) {
-          const data = (await res.json()) as { results?: MediaItem[] };
-          if (Array.isArray(data.results) && data.results.length > 0) {
-            cachedSearchQueries.set(q.toLowerCase(), data.results);
-            setOnlineSearchResults(data.results);
-            if (!isPlayingCinema) {
-              setSelectedMedia(data.results[0]);
-              setCurrentEpisode(1);
-            }
-          }
+        const res = await backendFetch(`/api/entertainment/search?q=${encodeURIComponent(q)}`, {
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted) return;
+        if (!res.ok) {
+          setOnlineSearchResults([]);
+          setSearchError(
+            isJa
+              ? `検索サーバーからエラー応答がありました (HTTP ${res.status})`
+              : `Search server returned an error (HTTP ${res.status})`
+          );
+          return;
         }
-      } catch {
-        // ignore
+        const data = (await res.json()) as { results?: MediaItem[] };
+        if (controller.signal.aborted) return;
+        const normalized = Array.isArray(data.results) ? data.results.map(normalizeMediaItem) : [];
+        cachedSearchQueries.set(cacheKey, normalized);
+        setOnlineSearchResults(normalized);
+        setSearchError(null);
+      } catch (err: unknown) {
+        if ((err as Error)?.name === 'AbortError' || controller.signal.aborted) return;
+        setOnlineSearchResults([]);
+        setSearchError(
+          isJa
+            ? '検索サーバーに接続できませんでした（通信エラー）。ローカルカタログのみ表示しています。'
+            : 'Could not connect to search server (network error). Showing local catalog matches only.'
+        );
       } finally {
-        setIsSearchingOnline(false);
+        if (!controller.signal.aborted) {
+          setIsSearchingOnline(false);
+        }
       }
-    }, 260);
+    }, 280);
 
-    return () => clearTimeout(timer);
-  }, [searchQuery, isPlayingCinema]);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [searchQuery, searchRetryNonce, isJa]);
 
   // Fetch TV episodes count when selected media changes (cached)
   useEffect(() => {
@@ -863,22 +902,28 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
         );
         return;
       }
-      backendFetch(`/api/entertainment/tv?id=${tmdbId}`)
+      const controller = new AbortController();
+      backendFetch(`/api/entertainment/tv?id=${tmdbId}`, { signal: controller.signal })
         .then((r) => (r.ok ? r.json() : null))
         .then((data) => {
-          if (data?.episodesCount) {
-            cachedTvEpisodeCounts.set(tmdbId, data.episodesCount);
-            setSelectedMedia((prev) => (prev ? { ...prev, episodesCount: data.episodesCount } : prev));
+          if (data?.episodesCount && Number(data.episodesCount) > 0) {
+            cachedTvEpisodeCounts.set(tmdbId, Number(data.episodesCount));
+            setSelectedMedia((prev) =>
+              prev && prev.tmdbId === tmdbId ? { ...prev, episodesCount: Number(data.episodesCount) } : prev
+            );
           }
         })
         .catch(() => {});
+      return () => controller.abort();
     }
-  }, [selectedMedia]);
+  }, [selectedMedia?.id, selectedMedia?.tmdbId, selectedMedia?.type]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Filter media based on tab, genre, and search (properly filtering when searchQuery is active!)
+  // Filter media based on tab, genre, and search
+  // IMPORTANT: Genre filter is disabled while searchQuery is active so search results are never wiped out!
   const filteredCatalog = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    const localMatching = [...CURATED_MEDIA_CATALOG, ...mappleMovies].filter((m) => {
+    const basePool = [...CURATED_MEDIA_CATALOG.map(normalizeMediaItem), ...mappleMovies.map(normalizeMediaItem)];
+    const localMatching = basePool.filter((m) => {
       if (!q) return true;
       return (
         (m.title || '').toLowerCase().includes(q) ||
@@ -888,7 +933,7 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
       );
     });
 
-    let list = q ? [...onlineSearchResults, ...localMatching] : [...CURATED_MEDIA_CATALOG, ...mappleMovies];
+    let list = q ? [...onlineSearchResults, ...localMatching] : basePool;
     const seen = new Set<string>();
     list = list.filter((m) => {
       const key = m.tmdbId ? `tmdb-${m.type}-${m.tmdbId}` : m.id;
@@ -903,10 +948,9 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
       } else if (activeTab === 'anime') {
         list = list.filter((m) => m.type === 'anime');
       }
-    }
-
-    if (selectedGenre !== 'All') {
-      list = list.filter((m) => (m.genre || []).some((g) => g.includes(selectedGenre)));
+      if (selectedGenre !== 'All') {
+        list = list.filter((m) => (m.genre || []).some((g) => g.includes(selectedGenre)));
+      }
     }
 
     return list;
@@ -917,43 +961,132 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
     [filteredCatalog, visibleCardCount]
   );
 
-  // Compute embed URL via our own-origin /api/entertainment/player Cinema Gateway so iframes never fail with X-Frame-Options or Sandbox blocks!
-  const currentEmbedUrl = useMemo(() => {
-    if (!selectedMedia) return '';
+  const selectedMediaPlayable = useMemo(() => hasPlayableSource(selectedMedia), [selectedMedia]);
 
-    // If item has a direct .m4v / .mp4 video file URL and user hasn't picked a specific external provider, route via server video proxy
+  // Compute embed URL cleanly (direct YouTube embed when provider === 'youtube' & youtubeId exists;
+  // otherwise backend /api/entertainment/player or video-proxy). Never emits empty ID params for unplayable items!
+  const currentEmbedInfo = useMemo<{
+    url: string;
+    kind: 'none' | 'direct-youtube' | 'video' | 'backend-player';
+  }>(() => {
+    if (!selectedMedia || !selectedMediaPlayable) {
+      return { url: '', kind: 'none' };
+    }
+
+    // Direct YouTube trailer embed works even without backend /api/entertainment/player
+    if (provider === 'youtube' && selectedMedia.youtubeId) {
+      return {
+        url: `https://www.youtube-nocookie.com/embed/${selectedMedia.youtubeId}?autoplay=1&rel=0&modestbranding=1`,
+        kind: 'direct-youtube',
+      };
+    }
+
     if (
       selectedMedia.embedUrl &&
-      (selectedMedia.embedUrl.includes('.m4v') || selectedMedia.embedUrl.includes('.mp4')) &&
+      /youtube(?:-nocookie)?\.com\/embed\//i.test(selectedMedia.embedUrl) &&
       !selectedMedia.tmdbId &&
       !selectedMedia.imdbId
     ) {
-      if (selectedMedia.embedUrl.includes('/api/entertainment/video-proxy')) {
-        return resolveBackendUrl(selectedMedia.embedUrl);
-      }
-      return resolveBackendUrl(
-        `/api/entertainment/video-proxy?url=${encodeURIComponent(selectedMedia.embedUrl)}`
-      );
+      return { url: selectedMedia.embedUrl, kind: 'direct-youtube' };
     }
 
-    const tmdbId = selectedMedia.tmdbId ? String(selectedMedia.tmdbId) : '';
-    const imdbId = selectedMedia.imdbId || '';
-    const ep = currentEpisode || 1;
-    const ytId = selectedMedia.youtubeId || '';
+    if (
+      selectedMedia.embedUrl &&
+      /\.(m4v|mp4|webm)(\?|$)/i.test(selectedMedia.embedUrl) &&
+      !selectedMedia.tmdbId &&
+      !selectedMedia.imdbId
+    ) {
+      const videoProxyUrl = selectedMedia.embedUrl.includes('/api/entertainment/video-proxy')
+        ? resolveBackendUrl(selectedMedia.embedUrl)
+        : resolveBackendUrl(`/api/entertainment/video-proxy?url=${encodeURIComponent(selectedMedia.embedUrl)}`);
+      return { url: videoProxyUrl, kind: 'video' };
+    }
 
-    const params = new URLSearchParams({
-      tmdbId,
-      imdbId,
-      type: selectedMedia.type,
-      ep: String(ep),
-      title: selectedMedia.title,
-      originalTitle: selectedMedia.originalTitle || selectedMedia.title,
-      provider,
-      ytId,
-    });
+    const params = new URLSearchParams();
+    if (selectedMedia.tmdbId) params.set('tmdbId', String(selectedMedia.tmdbId));
+    if (selectedMedia.imdbId) params.set('imdbId', selectedMedia.imdbId);
+    params.set('type', selectedMedia.type);
+    params.set('ep', String(currentEpisode || 1));
+    params.set('title', selectedMedia.title);
+    params.set('originalTitle', selectedMedia.originalTitle || selectedMedia.title);
+    params.set('provider', provider);
+    if (selectedMedia.youtubeId) params.set('ytId', selectedMedia.youtubeId);
 
-    return resolveBackendUrl(`/api/entertainment/player?${params.toString()}`);
-  }, [selectedMedia, provider, currentEpisode]);
+    return {
+      url: resolveBackendUrl(`/api/entertainment/player?${params.toString()}`),
+      kind: 'backend-player',
+    };
+  }, [selectedMedia, selectedMediaPlayable, provider, currentEpisode]);
+
+  // Preflight check for backend-dependent player/video-proxy endpoints so 404 never produces a silent black screen
+  useEffect(() => {
+    if (!isPlayingCinema) {
+      setPlaybackStatus('idle');
+      setPlaybackErrorMsg(null);
+      return;
+    }
+
+    if (!selectedMedia || !selectedMediaPlayable || currentEmbedInfo.kind === 'none') {
+      setPlaybackStatus('error');
+      setPlaybackErrorMsg(
+        isJa
+          ? 'この作品には再生用ID（TMDB / IMDb / YouTube）が登録されていないため再生できません。'
+          : 'Cannot play: no TMDB, IMDb, or YouTube playback ID is available for this title.'
+      );
+      return;
+    }
+
+    if (currentEmbedInfo.kind === 'direct-youtube') {
+      setPlaybackStatus('ready');
+      setPlaybackErrorMsg(null);
+      return;
+    }
+
+    const controller = new AbortController();
+    setPlaybackStatus('loading');
+    setPlaybackErrorMsg(null);
+
+    (async () => {
+      try {
+        let res = await fetch(currentEmbedInfo.url, {
+          method: 'HEAD',
+          signal: controller.signal,
+        });
+        if (res.status === 405) {
+          res = await fetch(currentEmbedInfo.url, {
+            method: 'GET',
+            signal: controller.signal,
+          });
+        }
+        if (controller.signal.aborted) return;
+        if (!res.ok) {
+          setPlaybackStatus('error');
+          setPlaybackErrorMsg(
+            res.status === 404
+              ? isJa
+                ? '再生できませんでした（バックエンドのプレイヤーAPIが未対応 / 404）。YouTube公式予告編または別のサーバーをお試しください。'
+                : 'Playback failed (backend player endpoint returned 404 / not available). Try the YouTube trailer or switch server.'
+              : isJa
+              ? `再生ストリームの取得に失敗しました (HTTP ${res.status})。サーバー切替または再試行してください。`
+              : `Failed to load playback stream (HTTP ${res.status}). Try switching servers or retrying.`
+          );
+          return;
+        }
+        setPlaybackStatus('ready');
+        setPlaybackErrorMsg(null);
+      } catch (err: unknown) {
+        if ((err as Error)?.name === 'AbortError' || controller.signal.aborted) return;
+        setPlaybackStatus('error');
+        setPlaybackErrorMsg(
+          isJa
+            ? '再生サーバーへ接続できませんでした（通信エラーまたはCORS制限）。再試行するか YouTube 予告編をご利用ください。'
+            : 'Could not reach the playback server (network/CORS error). Retry or watch the YouTube trailer.'
+        );
+      }
+    })();
+
+    return () => controller.abort();
+  }, [isPlayingCinema, selectedMedia, selectedMediaPlayable, currentEmbedInfo, playbackRetryNonce, isJa]);
 
   const parseYoutubeInput = (raw: string): string | null => {
     const trimmed = raw.trim();
@@ -964,47 +1097,132 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
   };
 
   const handlePlayCustomYoutube = () => {
-    const parsed = parseYoutubeInput(customYoutubeUrl);
+    const trimmed = customYoutubeUrl.trim();
+    if (!trimmed) {
+      setYoutubeUrlError(
+        isJa
+          ? 'YouTube の動画 URL または 11 文字の動画 ID を入力してください。'
+          : 'Please enter a YouTube URL or 11-character video ID.'
+      );
+      return;
+    }
+    const parsed = parseYoutubeInput(trimmed);
     if (parsed) {
       setActiveYoutubeId(parsed);
+      setActiveYoutubeDirectUrl(null);
+      setYoutubeUrlError(null);
       setCustomYoutubeUrl('');
+    } else {
+      setYoutubeUrlError(
+        isJa
+          ? 'URL または動画 ID を認識できませんでした（例: https://youtu.be/W3_n7wE4vY4 または 11文字のID）。'
+          : 'Could not parse YouTube URL or Video ID (e.g. https://youtu.be/W3_n7wE4vY4 or 11-char ID).'
+      );
     }
   };
 
-  const handleAddCustomShort = () => {
-    const parsed = parseYoutubeInput(customShortInput);
-    if (parsed) {
-      const newShort: YouTubeShortItem = {
-        id: parsed,
-        title: `YouTube Short #${parsed.slice(0, 5)}`,
-        creator: 'YouTube Creator',
-        views: isJa ? 'ユーザー追加' : 'Custom',
-        viewsEn: 'Custom',
-        likes: '—',
-        likesEn: '—',
-        category: 'Custom',
+  const handleYoutubeSearch = useCallback(async () => {
+    const q = ytSearchQuery.trim();
+    if (!q) {
+      setYtSearchResults([]);
+      setYtSearchError(null);
+      setYtSearchExecuted(false);
+      return;
+    }
+
+    if (ytSearchAbortRef.current) {
+      ytSearchAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    ytSearchAbortRef.current = controller;
+
+    setIsSearchingYoutube(true);
+    setYtSearchError(null);
+    setYtSearchExecuted(true);
+
+    try {
+      const res = await backendFetch(`/api/youtube/search?q=${encodeURIComponent(q)}`, {
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
+      if (!res.ok) {
+        setYtSearchResults([]);
+        setYtSearchError(
+          isJa
+            ? `YouTube検索APIに接続できませんでした (HTTP ${res.status})。下のおすすめ（固定リスト）またはURL貼り付けをご利用ください。`
+            : `YouTube search API unavailable (HTTP ${res.status}). Showing curated fixed list below; URL paste still works.`
+        );
+        return;
+      }
+      const data = (await res.json()) as {
+        items?: Array<{
+          videoId?: string;
+          id?: string;
+          title?: string;
+          author?: string;
+          channelTitle?: string;
+          thumbnail?: string;
+          thumbnailUrl?: string;
+          views?: number;
+          directVideoUrl?: string;
+          previewUrl?: string;
+          source?: string;
+        }>;
       };
-      setShortsList([newShort, ...shortsList]);
-      setActiveShortIndex(0);
-      setCustomShortInput('');
+      if (controller.signal.aborted) return;
+      const items: YouTubeVideoItem[] = (data.items || [])
+        .filter((it) => Boolean(it.videoId || it.id || it.directVideoUrl || it.previewUrl))
+        .map((it, idx) => {
+          const vid = String(it.videoId || it.id || `yt-res-${idx}`);
+          return {
+            id: vid,
+            title: String(it.title || 'YouTube Video'),
+            channelTitle: String(it.author || it.channelTitle || 'YouTube'),
+            thumbnailUrl: normalizeMediaImageUrl(
+              it.thumbnail || it.thumbnailUrl || (vid.length === 11 ? `https://i.ytimg.com/vi/${vid}/hqdefault.jpg` : ''),
+              'backdrop'
+            ),
+            views: formatViewCount(it.views, true),
+            viewsEn: formatViewCount(it.views, false),
+            category: 'search',
+            directVideoUrl: it.directVideoUrl || it.previewUrl || undefined,
+            source: it.source,
+          };
+        });
+
+      setYtSearchResults(items);
+      if (items.length === 0) {
+        setYtSearchError(
+          isJa
+            ? `「${q}」に一致する動画は見つかりませんでした。おすすめ（固定リスト）を表示しています。`
+            : `No videos found for "${q}". Showing curated fixed list below.`
+        );
+      }
+    } catch (err: unknown) {
+      if ((err as Error)?.name === 'AbortError' || controller.signal.aborted) return;
+      setYtSearchResults([]);
+      setYtSearchError(
+        isJa
+          ? 'YouTube検索サーバーへ接続できませんでした（通信エラー）。おすすめ（固定リスト）またはURL貼り付けをご利用ください。'
+          : 'Could not reach YouTube search server. Showing curated fixed list below; URL paste still works.'
+      );
+    } finally {
+      if (!controller.signal.aborted) {
+        setIsSearchingYoutube(false);
+      }
     }
-  };
+  }, [ytSearchQuery, isJa]);
 
-  const nextShort = () => {
-    setActiveShortIndex((prev) => (prev + 1) % shortsList.length);
-  };
-
-  const prevShort = () => {
-    setActiveShortIndex((prev) => (prev - 1 + shortsList.length) % shortsList.length);
-  };
-
-  const activeShort = shortsList[activeShortIndex] ?? shortsList[0];
+  useEffect(() => {
+    return () => {
+      ytSearchAbortRef.current?.abort();
+    };
+  }, []);
 
   const entTabs: Array<{ id: EntertainmentTab; icon: string; label: string }> = [
     { id: 'movies', icon: 'Film', label: isJa ? '映画・ドラマ' : 'Movies & TV' },
     { id: 'anime', icon: 'Sparkles', label: isJa ? 'アニメ' : 'Anime' },
     { id: 'youtube', icon: 'Play', label: 'YouTube' },
-    { id: 'shorts', icon: 'Smartphone', label: 'Shorts' },
   ];
 
   const activeEntMeta = entTabs.find((t) => t.id === activeTab) || entTabs[0];
@@ -1022,11 +1240,11 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
         },
       },
       {
-        id: 'ent-q-shorts',
-        label: 'Shorts',
-        icon: 'Smartphone',
-        active: activeTab === 'shorts',
-        onClick: () => setActiveTab('shorts'),
+        id: 'ent-q-youtube',
+        label: 'YouTube',
+        icon: 'Play',
+        active: activeTab === 'youtube',
+        onClick: () => setActiveTab('youtube'),
       },
     ],
     items: entTabs.map((tab) => ({
@@ -1041,13 +1259,24 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
     })),
   });
 
-  // Auto-morph to Left Frosted Side Dock during cinema playback or Shorts
+  // Auto-morph to Left Frosted Side Dock during cinema playback
   useEffect(() => {
-    if (isPlayingCinema || activeTab === 'shorts') {
+    if (isPlayingCinema) {
       setDockMode('left');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isPlayingCinema, activeTab]);
+  }, [isPlayingCinema]);
+
+  const handleSelectAndPlayCard = (item: MediaItem) => {
+    const normalized = normalizeMediaItem(item);
+    setSelectedMedia(normalized);
+    setCurrentEpisode(1);
+    if (hasPlayableSource(normalized)) {
+      setIsPlayingCinema(true);
+    } else {
+      setIsPlayingCinema(false);
+    }
+  };
 
   return (
     <div
@@ -1055,18 +1284,18 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
         isLight ? 'bg-slate-100 text-slate-900' : 'bg-[#0b0f19] text-white'
       }`}
     >
-      {/* Clean Non-Glass Top Header */}
+      {/* Clean Top Header */}
       <header className="mx-3 mt-2.5 mb-1.5 os-floating-glass-bar rounded-[16px] px-4 py-2 flex items-center justify-between gap-3 shrink-0 z-20">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-rose-600 via-purple-600 to-indigo-600 flex items-center justify-center shadow-lg shadow-rose-900/30 shrink-0">
-            <span className="material-symbols-rounded text-lg text-white">tv</span>
+          <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-rose-600 via-purple-600 to-indigo-600 flex items-center justify-center shadow-lg shadow-rose-900/30 shrink-0 text-white">
+            <Icon name="Film" size={16} fluent={false} />
           </div>
           <div className="min-w-0">
             <h1 className="text-sm font-bold tracking-tight truncate">
               Glassium Entertainment
             </h1>
             <p className="text-[10px] opacity-55 -mt-0.5 truncate">
-              toustream.xyz · mapple.fun · StreameX · FlixHD · YouTube & Shorts
+              {isJa ? '映画・ドラマ · アニメ · YouTube' : 'Movies & TV · Anime · YouTube'}
             </p>
           </div>
         </div>
@@ -1094,7 +1323,7 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
           <button
             type="button"
             onClick={() => setDockMode(dockMode === 'pill' ? 'left' : 'pill')}
-            className="w-8 h-8 rounded-xl os-glass-btn flex items-center justify-center cursor-pointer"
+            className="w-8 h-8 rounded-xl os-glass-btn flex items-center justify-center cursor-pointer overflow-hidden"
             title={
               dockMode === 'left'
                 ? isJa
@@ -1105,20 +1334,18 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
                 : 'Open Left Side Dock'
             }
           >
-            <span className="material-symbols-rounded text-[16px]">
-              {dockMode === 'left' ? 'dock_to_top' : 'dock_to_left'}
-            </span>
+            <Icon name={dockMode === 'left' ? 'Maximize2' : 'LayoutGrid'} size={15} fluent={false} />
           </button>
         </div>
       </header>
 
-        {/* ===================================================================
-            MAIN CONTENT AREA
-           =================================================================== */}
-        <div className={`flex-1 flex flex-col min-h-0 relative overflow-hidden ${dockMode === 'left' ? 'pl-16' : 'pb-16'}`}>
+      {/* ===================================================================
+          MAIN CONTENT AREA
+         =================================================================== */}
+      <div className={`flex-1 flex flex-col min-h-0 relative overflow-hidden ${dockMode === 'left' ? 'pl-16' : ''}`}>
         {/* TAB 1 & 2: MOVIES & ANIME */}
         {(activeTab === 'movies' || activeTab === 'anime') && (
-          <div className="flex-1 flex flex-col min-h-0 overflow-y-auto">
+          <div className={`flex-1 flex flex-col min-h-0 overflow-y-auto ${dockMode === 'pill' ? 'pb-24' : 'pb-8'}`}>
             {/* HERO BANNER / ACTIVE CINEMA PLAYER */}
             {selectedMedia && (
               <div
@@ -1127,23 +1354,88 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
                     ? 'h-[480px] sm:h-[580px] bg-black'
                     : isPlayingCinema
                     ? 'h-[360px] sm:h-[440px] bg-black'
-                    : 'h-[240px] sm:h-[300px]'
+                    : 'min-h-[260px] sm:min-h-[310px]'
                 } overflow-hidden shrink-0 border-b border-white/10`}
               >
                 {isPlayingCinema ? (
                   <div className="relative w-full h-full bg-black">
-                    {/\.(m4v|mp4|webm)(\?|$)/i.test(currentEmbedUrl) ? (
+                    {playbackStatus === 'loading' ? (
+                      <div className="w-full h-full flex flex-col items-center justify-center gap-3 px-6 text-center bg-zinc-950 text-white">
+                        <Icon name="Loader2" size={28} fluent={false} className="animate-spin text-rose-400" />
+                        <p className="text-sm font-semibold">
+                          {isJa ? '再生ストリームを確認中...' : 'Checking playback stream...'}
+                        </p>
+                        <p className="text-xs text-white/55">
+                          {selectedMedia.title} · {isJa ? PROVIDER_METADATA[provider].name : PROVIDER_METADATA[provider].nameEn}
+                        </p>
+                      </div>
+                    ) : playbackStatus === 'error' ? (
+                      <div className="w-full h-full flex flex-col items-center justify-center gap-3.5 px-6 pt-12 pb-6 text-center bg-gradient-to-br from-zinc-950 via-slate-950 to-rose-950/40 text-white">
+                        <div className="w-12 h-12 rounded-2xl bg-rose-500/20 border border-rose-500/40 flex items-center justify-center text-rose-300">
+                          <Icon name="AlertCircle" size={24} fluent={false} />
+                        </div>
+                        <div className="space-y-1 max-w-md">
+                          <h3 className="text-sm sm:text-base font-bold text-white">
+                            {isJa ? '再生できませんでした' : 'Playback Unavailable'}
+                          </h3>
+                          <p className="text-xs text-white/75 leading-relaxed">
+                            {playbackErrorMsg ||
+                              (isJa
+                                ? 'ストリーミングサーバーから映像を取得できませんでした。'
+                                : 'Unable to load stream from playback server.')}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setPlaybackRetryNonce((n) => n + 1)}
+                            className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+                          >
+                            <Icon name="RefreshCw" size={14} fluent={false} />
+                            <span>{isJa ? '再試行' : 'Retry'}</span>
+                          </button>
+                          {selectedMedia.youtubeId && provider !== 'youtube' && (
+                            <button
+                              type="button"
+                              onClick={() => setProvider('youtube')}
+                              className="px-4 py-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/20 text-white text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+                            >
+                              <Icon name="Play" size={14} fluent={false} />
+                              <span>{isJa ? 'YouTube公式予告編で再生' : 'Watch YouTube Trailer'}</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsPlayingCinema(false);
+                              setTheaterMode(false);
+                            }}
+                            className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white/85 text-xs font-semibold transition cursor-pointer"
+                          >
+                            {isJa ? '閉じる' : 'Close'}
+                          </button>
+                        </div>
+                      </div>
+                    ) : currentEmbedInfo.kind === 'video' ? (
                       <video
-                        key={currentEmbedUrl}
-                        src={currentEmbedUrl}
+                        key={`${currentEmbedInfo.url}-${playbackRetryNonce}`}
+                        src={currentEmbedInfo.url}
                         controls
                         autoPlay
+                        onError={() => {
+                          setPlaybackStatus('error');
+                          setPlaybackErrorMsg(
+                            isJa
+                              ? '動画ファイルの再生に失敗しました（非対応形式またはサーバー応答エラー）。'
+                              : 'Video playback failed (unsupported format or stream error).'
+                          );
+                        }}
                         className="w-full h-full object-contain bg-black"
                       />
                     ) : (
                       <iframe
-                        key={`${selectedMedia.id}-${provider}-${currentEpisode}`}
-                        src={currentEmbedUrl}
+                        key={`${selectedMedia.id}-${provider}-${currentEpisode}-${playbackRetryNonce}`}
+                        src={currentEmbedInfo.url}
                         title={selectedMedia.title}
                         className="w-full h-full border-0"
                         allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
@@ -1158,7 +1450,7 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
                             key={provKey}
                             type="button"
                             onClick={() => setProvider(provKey)}
-                            className={`px-2.5 py-1 rounded-full text-[10px] font-bold transition whitespace-nowrap ${
+                            className={`px-2.5 py-1 rounded-full text-[10px] font-bold transition whitespace-nowrap cursor-pointer ${
                               provider === provKey
                                 ? 'bg-rose-600 text-white shadow'
                                 : 'text-white/70 hover:text-white hover:bg-white/15'
@@ -1171,51 +1463,74 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
 
                       <div className="flex items-center gap-1.5 pointer-events-auto ml-auto">
                         <button
+                          type="button"
                           onClick={() => setTheaterMode(!theaterMode)}
-                          className="w-8 h-8 rounded-full bg-black/80 backdrop-blur-md hover:bg-white/20 flex items-center justify-center text-white border border-white/20 transition"
+                          className="w-8 h-8 rounded-full bg-black/80 backdrop-blur-md hover:bg-white/20 flex items-center justify-center text-white border border-white/20 transition cursor-pointer"
                           title={theaterMode ? (isJa ? '通常サイズ' : 'Standard Size') : (isJa ? 'シアターモード' : 'Theater Mode')}
                         >
-                          <span className="material-symbols-rounded text-base">
-                            {theaterMode ? 'close_fullscreen' : 'fit_screen'}
-                          </span>
+                          <Icon name={theaterMode ? 'Minimize2' : 'Maximize2'} size={14} fluent={false} />
                         </button>
                         <button
+                          type="button"
                           onClick={() => {
                             setIsPlayingCinema(false);
                             setTheaterMode(false);
                           }}
-                          className="w-8 h-8 rounded-full bg-black/80 backdrop-blur-md hover:bg-rose-500/80 flex items-center justify-center text-white border border-white/20 transition"
+                          className="w-8 h-8 rounded-full bg-black/80 backdrop-blur-md hover:bg-rose-500/80 flex items-center justify-center text-white border border-white/20 transition cursor-pointer"
                           title={isJa ? '閉じる' : 'Close'}
                         >
-                          <span className="material-symbols-rounded text-base">close</span>
+                          <Icon name="X" size={14} fluent={false} />
                         </button>
                       </div>
                     </div>
                   </div>
                 ) : (
                   <>
-                    <img
-                      src={optimizePosterUrl(selectedMedia.backdropUrl || selectedMedia.posterUrl)}
-                      alt={selectedMedia.title}
-                      decoding="async"
-                      className="absolute inset-0 w-full h-full object-cover opacity-35"
-                    />
+                    {(() => {
+                      const primaryHeroSrc = normalizeMediaImageUrl(selectedMedia.backdropUrl, 'backdrop');
+                      const fallbackHeroSrc = normalizeMediaImageUrl(selectedMedia.posterUrl, 'poster');
+                      const resolvedHeroSrc = heroUsePosterFallback ? fallbackHeroSrc : primaryHeroSrc || fallbackHeroSrc;
+
+                      if (heroImgFailed || !resolvedHeroSrc) {
+                        return (
+                          <div
+                            aria-hidden="true"
+                            className="absolute inset-0 bg-gradient-to-br from-slate-900 via-indigo-950/70 to-rose-950/60"
+                          />
+                        );
+                      }
+                      return (
+                        <img
+                          src={resolvedHeroSrc}
+                          alt={selectedMedia.title}
+                          decoding="async"
+                          onError={() => {
+                            if (!heroUsePosterFallback && fallbackHeroSrc && fallbackHeroSrc !== resolvedHeroSrc) {
+                              setHeroUsePosterFallback(true);
+                            } else {
+                              setHeroImgFailed(true);
+                            }
+                          }}
+                          className="absolute inset-0 w-full h-full object-cover object-top opacity-40"
+                        />
+                      );
+                    })()}
                     <div className="absolute inset-0 bg-gradient-to-t from-[#0b0f19] via-[#0b0f19]/75 to-transparent" />
                     <div className="absolute inset-0 bg-gradient-to-r from-[#0b0f19] via-transparent to-transparent" />
 
                     <div className="relative z-10 h-full max-w-5xl mx-auto px-6 py-6 flex flex-col justify-end">
-                      <div className="flex items-center gap-2 text-xs font-semibold mb-2">
+                      <div className="flex flex-wrap items-center gap-2 text-xs font-semibold mb-2">
                         <span
                           className={`px-2 py-0.5 rounded-full border ${PROVIDER_METADATA[provider].color}`}
                         >
                           {isJa ? PROVIDER_METADATA[provider].name : PROVIDER_METADATA[provider].nameEn}
                         </span>
-                        <span className="text-white/70">· {isJa ? `${selectedMedia.year}年` : selectedMedia.year}</span>
+                        <span className="text-white/75">· {isJa ? `${selectedMedia.year}年` : selectedMedia.year}</span>
                         <span className="flex items-center gap-0.5 text-amber-400 font-bold">
                           ★ {selectedMedia.rating}
                         </span>
                         {selectedMedia.episodesCount && (
-                          <span className="text-white/60">
+                          <span className="text-white/65">
                             · {isJa ? `全${selectedMedia.episodesCount}話` : `${selectedMedia.episodesCount} eps`}
                           </span>
                         )}
@@ -1224,8 +1539,8 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
                       <h2 className="text-2xl sm:text-3xl font-extrabold text-white mb-2 leading-tight">
                         {!isJa && selectedMedia.originalTitle ? selectedMedia.originalTitle : selectedMedia.title}
                       </h2>
-                      {selectedMedia.originalTitle && isJa && (
-                        <p className="text-xs text-white/50 -mt-1 mb-2 font-mono">
+                      {selectedMedia.originalTitle && isJa && selectedMedia.originalTitle !== selectedMedia.title && (
+                        <p className="text-xs text-white/55 -mt-1 mb-2 font-mono">
                           {selectedMedia.originalTitle}
                         </p>
                       )}
@@ -1234,50 +1549,100 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
                         {selectedMedia.description}
                       </p>
 
-                      {/* Episode selector for Series & Anime */}
-                      {Boolean(selectedMedia.episodesCount) && (
-                        <div className="flex items-center gap-1.5 overflow-x-auto py-1 mb-3 max-w-xl">
-                          <span className="text-[11px] text-white/60 font-semibold shrink-0">{isJa ? 'エピソード:' : 'Episodes:'}</span>
-                          {Array.from({ length: Math.min(12, selectedMedia.episodesCount || 1) }, (_, i) => i + 1).map((ep) => (
-                            <button
-                              key={ep}
-                              onClick={() => {
-                                setCurrentEpisode(ep);
-                                setIsPlayingCinema(true);
-                              }}
-                              className={`px-2.5 py-0.5 rounded-md text-[11px] font-bold shrink-0 transition ${
-                                currentEpisode === ep
-                                  ? 'bg-rose-500 text-white shadow-sm'
-                                  : 'bg-white/10 text-white/70 hover:bg-white/20 hover:text-white'
-                              }`}
-                            >
-                              {isJa ? `第${ep}話` : `Ep ${ep}`}
-                            </button>
-                          ))}
+                      {/* Full Episode Selector (supports ALL episodes, not capped at 12!) */}
+                      {Boolean(selectedMedia.episodesCount && selectedMedia.episodesCount > 1) && (
+                        <div className="flex flex-wrap items-center gap-2 py-1 mb-3 max-w-2xl">
+                          <span className="text-[11px] text-white/70 font-semibold shrink-0">
+                            {isJa ? 'エピソード:' : 'Episode:'}
+                          </span>
+                          <select
+                            value={currentEpisode}
+                            onChange={(e) => {
+                              const ep = Number(e.target.value) || 1;
+                              setCurrentEpisode(ep);
+                            }}
+                            aria-label={isJa ? 'エピソード選択' : 'Select episode'}
+                            className="bg-black/60 border border-white/20 rounded-lg px-2.5 py-1 text-xs font-bold text-white outline-none cursor-pointer"
+                          >
+                            {Array.from({ length: selectedMedia.episodesCount || 1 }, (_, i) => i + 1).map((ep) => (
+                              <option key={ep} value={ep} className="bg-zinc-900 text-white">
+                                {isJa ? `第${ep}話` : `Episode ${ep}`}
+                              </option>
+                            ))}
+                          </select>
+                          <div className="flex items-center gap-1 overflow-x-auto max-w-full">
+                            {(() => {
+                              const total = selectedMedia.episodesCount || 1;
+                              const start = Math.max(1, Math.min(currentEpisode - 2, total - 5));
+                              const end = Math.min(total, start + 5);
+                              const nums: number[] = [];
+                              for (let n = start; n <= end; n += 1) nums.push(n);
+                              return nums.map((ep) => (
+                                <button
+                                  key={ep}
+                                  type="button"
+                                  disabled={!selectedMediaPlayable}
+                                  onClick={() => {
+                                    setCurrentEpisode(ep);
+                                    if (selectedMediaPlayable) setIsPlayingCinema(true);
+                                  }}
+                                  className={`px-2.5 py-1 rounded-md text-[11px] font-bold shrink-0 transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                                    currentEpisode === ep
+                                      ? 'bg-rose-500 text-white shadow-sm'
+                                      : 'bg-white/10 text-white/75 hover:bg-white/20 hover:text-white'
+                                  }`}
+                                >
+                                  {isJa ? `第${ep}話` : `Ep ${ep}`}
+                                </button>
+                              ));
+                            })()}
+                          </div>
                         </div>
                       )}
 
-                      <div className="flex items-center gap-3">
+                      <div className="flex flex-wrap items-center gap-3">
                         <button
-                          onClick={() => setIsPlayingCinema(true)}
-                          className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-rose-600 to-purple-600 hover:from-rose-500 hover:to-purple-500 text-white font-bold text-xs sm:text-sm flex items-center gap-2 shadow-lg shadow-rose-900/40 transition active:scale-95"
-                        >
-                          <span className="material-symbols-rounded text-lg">play_arrow</span>
-                          <span>{isJa ? `今すぐ再生 (${PROVIDER_METADATA[provider].name})` : `Play Now (${PROVIDER_METADATA[provider].nameEn})`}</span>
-                        </button>
-                        <button
-                          onClick={(e) => toggleWatchlist(selectedMedia.id, e)}
-                          className={`px-3.5 py-2.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition ${
-                            isWatchlisted(selectedMedia.id)
-                              ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
-                              : 'bg-white/10 hover:bg-white/15 text-white/80 border-white/15'
+                          type="button"
+                          disabled={!selectedMediaPlayable}
+                          onClick={() => {
+                            if (selectedMediaPlayable) setIsPlayingCinema(true);
+                          }}
+                          className={`px-5 py-2.5 rounded-xl font-bold text-xs sm:text-sm flex items-center gap-2 transition ${
+                            selectedMediaPlayable
+                              ? 'bg-gradient-to-r from-rose-600 to-purple-600 hover:from-rose-500 hover:to-purple-500 text-white shadow-lg shadow-rose-900/40 active:scale-95 cursor-pointer'
+                              : 'bg-white/10 text-white/45 border border-white/10 cursor-not-allowed'
                           }`}
                         >
-                          <span className="material-symbols-rounded text-base">
-                            {isWatchlisted(selectedMedia.id) ? 'check' : 'bookmark_add'}
+                          <Icon name="Play" size={16} fluent={false} />
+                          <span>
+                            {selectedMediaPlayable
+                              ? isJa
+                                ? `今すぐ再生 (${PROVIDER_METADATA[provider].name})`
+                                : `Play Now (${PROVIDER_METADATA[provider].nameEn})`
+                              : isJa
+                              ? '再生ID未登録のため再生不可'
+                              : 'No Playback ID Available'}
                           </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => toggleWatchlist(selectedMedia.id, e)}
+                          className={`px-3.5 py-2.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer ${
+                            isWatchlisted(selectedMedia.id)
+                              ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                              : 'bg-white/10 hover:bg-white/15 text-white/85 border-white/15'
+                          }`}
+                        >
+                          <Icon name={isWatchlisted(selectedMedia.id) ? 'Check' : 'Bookmark'} size={15} fluent={false} />
                           <span>{isWatchlisted(selectedMedia.id) ? (isJa ? '保存済み' : 'Saved') : (isJa ? 'マイリスト' : 'Watchlist')}</span>
                         </button>
+                        {!selectedMediaPlayable && (
+                          <span className="text-[11px] text-amber-300/90">
+                            {isJa
+                              ? '※ TMDB / IMDb / YouTube ID が見つからないため再生できません'
+                              : '* Missing TMDB / IMDb / YouTube ID'}
+                          </span>
+                        )}
                       </div>
                     </div>
                   </>
@@ -1289,33 +1654,43 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
             <div className="px-6 py-4 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 border-b border-white/5">
               {/* Search */}
               <div className="relative flex-1 max-w-md">
-                <span className="material-symbols-rounded absolute left-3 top-1/2 -translate-y-1/2 text-white/40 text-lg">
-                  search
+                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-white/45 pointer-events-none flex items-center">
+                  <Icon name="Search" size={15} fluent={false} />
                 </span>
                 <input
                   type="text"
                   value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder={isJa ? '映画・ドラマ・アニメ名で検索 (TMDB / toustream / mapple)...' : 'Search movies, TV shows & anime (TMDB / toustream / mapple)...'}
-                  className="w-full bg-white/5 border border-white/10 rounded-xl pl-9 pr-8 py-2 text-xs text-white placeholder-white/40 focus:outline-none focus:border-rose-500/60 focus:bg-white/10 transition"
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    setSearchRetryNonce(0);
+                  }}
+                  placeholder={isJa ? '映画・ドラマ・アニメ名で検索...' : 'Search movies, TV shows & anime...'}
+                  className="w-full bg-white/5 border border-white/10 rounded-xl pl-9 pr-8 py-2 text-xs text-white placeholder-white/45 focus:outline-none focus:border-rose-500/60 focus:bg-white/10 transition"
                 />
                 {isSearchingOnline && (
-                  <span className="material-symbols-rounded absolute right-3 top-1/2 -translate-y-1/2 text-rose-400 text-sm animate-spin">
-                    progress_activity
+                  <span className="absolute right-3 top-1/2 -translate-y-1/2 text-rose-400 flex items-center">
+                    <Icon name="Loader2" size={14} fluent={false} className="animate-spin" />
                   </span>
                 )}
                 {!isSearchingOnline && searchQuery && (
                   <button
+                    type="button"
                     onClick={() => setSearchQuery('')}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-white/40 hover:text-white transition"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-white/50 hover:text-white transition cursor-pointer"
+                    title={isJa ? '検索をクリア' : 'Clear search'}
                   >
-                    <span className="material-symbols-rounded text-sm">close</span>
+                    <Icon name="X" size={14} fluent={false} />
                   </button>
                 )}
               </div>
 
-              {/* Genre Pills */}
+              {/* Genre Pills (explicitly disabled while searching so search results are never hidden) */}
               <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 scrollbar-none">
+                {searchQuery.trim() && (
+                  <span className="text-[10px] text-amber-300/90 bg-amber-500/15 border border-amber-400/30 rounded-lg px-2 py-1 whitespace-nowrap shrink-0">
+                    {isJa ? '検索中はジャンル絞り込み解除' : 'Genre filter paused during search'}
+                  </span>
+                )}
                 {[
                   { key: 'All', ja: 'すべて', en: 'All' },
                   { key: 'ファンタジー', ja: 'ファンタジー', en: 'Fantasy' },
@@ -1323,99 +1698,165 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
                   { key: 'SF', ja: 'SF', en: 'Sci-Fi' },
                   { key: 'ダークファンタジー', ja: 'ダークファンタジー', en: 'Dark Fantasy' },
                   { key: 'ドラマ', ja: 'ドラマ', en: 'Drama' },
-                ].map(
-                  (genre) => (
+                ].map((genre) => {
+                  const isSearchActive = Boolean(searchQuery.trim());
+                  return (
                     <button
                       key={genre.key}
+                      type="button"
+                      disabled={isSearchActive}
                       onClick={() => setSelectedGenre(genre.key)}
                       className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap transition ${
-                        selectedGenre === genre.key
-                          ? 'bg-white text-black shadow'
-                          : 'bg-white/5 text-white/60 hover:text-white hover:bg-white/10'
+                        isSearchActive
+                          ? 'bg-white/5 text-white/30 cursor-not-allowed'
+                          : selectedGenre === genre.key
+                          ? 'bg-white text-black shadow cursor-pointer'
+                          : 'bg-white/5 text-white/65 hover:text-white hover:bg-white/10 cursor-pointer'
                       }`}
                     >
                       {isJa ? genre.ja : genre.en}
                     </button>
-                  )
-                )}
+                  );
+                })}
               </div>
             </div>
+
+            {/* SEARCH ERROR BANNER */}
+            {searchError && searchQuery.trim() && (
+              <div className="mx-6 mt-4 px-4 py-2.5 rounded-xl bg-amber-500/15 border border-amber-400/35 text-amber-200 text-xs flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Icon name="AlertCircle" size={15} fluent={false} className="shrink-0" />
+                  <span>{searchError}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSearchRetryNonce((n) => n + 1)}
+                  className="px-2.5 py-1 rounded-lg bg-amber-500/25 hover:bg-amber-500/35 text-amber-100 font-bold text-[11px] cursor-pointer"
+                >
+                  {isJa ? '再検索' : 'Retry'}
+                </button>
+              </div>
+            )}
 
             {/* CATALOG CARDS GRID */}
             <div className="p-6">
               <div className="flex items-center justify-between mb-4">
                 <h3 className="text-sm font-bold text-white flex items-center gap-2">
                   <span className="w-1.5 h-4 rounded-full bg-rose-500" />
-                  {activeTab === 'anime' ? (isJa ? '人気アニメ一覧' : 'Popular Anime') : (isJa ? '話題の映画・ドラマ' : 'Trending Movies & Series')}
+                  {searchQuery.trim()
+                    ? isJa
+                      ? `「${searchQuery.trim()}」の検索結果`
+                      : `Search results for "${searchQuery.trim()}"`
+                    : activeTab === 'anime'
+                    ? isJa
+                      ? '人気アニメ一覧'
+                      : 'Popular Anime'
+                    : isJa
+                    ? '話題の映画・ドラマ'
+                    : 'Trending Movies & Series'}
                   <span className="text-xs font-normal text-white/50">
                     ({isJa ? `${filteredCatalog.length}作品` : `${filteredCatalog.length} titles`})
                   </span>
                 </h3>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
-                {displayedCatalog.map((item) => {
-                  const displayTitle = !isJa && item.originalTitle ? item.originalTitle : item.title;
-                  return (
-                  <div
-                    key={item.id}
-                    onClick={() => {
-                      setSelectedMedia(item);
-                      setIsPlayingCinema(true);
-                    }}
-                    className={`group relative rounded-xl overflow-hidden bg-zinc-900 border transition-colors duration-150 cursor-pointer flex flex-col ${
-                      selectedMedia?.id === item.id
-                        ? 'border-rose-500 ring-1 ring-rose-500/60'
-                        : 'border-white/10 hover:border-white/30'
-                    }`}
-                  >
-                    <div className="aspect-[2/3] w-full relative overflow-hidden bg-zinc-800">
-                      <MediaPoster
-                        src={optimizePosterUrl(item.posterUrl)}
-                        alt={displayTitle}
-                        title={displayTitle}
-                        year={item.year}
-                        isJa={isJa}
-                      />
-                      <div className="absolute inset-0 bg-black/55 opacity-0 group-hover:opacity-100 transition-opacity duration-150 flex items-center justify-center">
-                        <div className="w-11 h-11 rounded-full bg-rose-600 text-white flex items-center justify-center shadow-md">
-                          <span className="material-symbols-rounded text-2xl">play_arrow</span>
+              {filteredCatalog.length === 0 && !isSearchingOnline ? (
+                <div className="rounded-2xl border border-white/10 bg-white/[0.03] px-6 py-12 text-center space-y-3">
+                  <div className="w-12 h-12 rounded-2xl bg-white/10 mx-auto flex items-center justify-center text-white/60">
+                    <Icon name="Search" size={22} fluent={false} />
+                  </div>
+                  <p className="text-sm font-bold text-white">
+                    {searchQuery.trim()
+                      ? isJa
+                        ? `「${searchQuery.trim()}」に一致する作品が見つかりませんでした`
+                        : `No titles found matching "${searchQuery.trim()}"`
+                      : isJa
+                      ? '該当する作品がありません'
+                      : 'No matching titles'}
+                  </p>
+                  <p className="text-xs text-white/55">
+                    {isJa
+                      ? '別のキーワード（英語タイトル・別表記など）でお試しください。'
+                      : 'Try another keyword or clear your filter.'}
+                  </p>
+                  {searchQuery.trim() ? (
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery('')}
+                      className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold text-white transition cursor-pointer"
+                    >
+                      {isJa ? '検索をクリア' : 'Clear search'}
+                    </button>
+                  ) : selectedGenre !== 'All' ? (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedGenre('All')}
+                      className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold text-white transition cursor-pointer"
+                    >
+                      {isJa ? 'ジャンルをすべてに戻す' : 'Reset genre filter'}
+                    </button>
+                  ) : null}
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4 items-start">
+                  {displayedCatalog.map((item) => {
+                    const displayTitle = !isJa && item.originalTitle ? item.originalTitle : item.title;
+                    return (
+                      <div
+                        key={item.id}
+                        onClick={() => handleSelectAndPlayCard(item)}
+                        className={`group relative rounded-xl overflow-hidden bg-zinc-900 border transition-colors duration-150 cursor-pointer flex flex-col ${
+                          selectedMedia?.id === item.id
+                            ? 'border-rose-500 ring-1 ring-rose-500/60'
+                            : 'border-white/10 hover:border-white/30'
+                        }`}
+                      >
+                        <div className="aspect-[2/3] w-full shrink-0 relative overflow-hidden bg-zinc-800">
+                          <MediaPoster
+                            src={normalizeMediaImageUrl(item.posterUrl, 'poster')}
+                            alt={displayTitle}
+                            title={displayTitle}
+                            year={item.year}
+                            isJa={isJa}
+                          />
+                          <div className="absolute inset-0 bg-black/55 opacity-0 group-hover:opacity-100 transition-opacity duration-150 flex items-center justify-center">
+                            <div className="w-11 h-11 rounded-full bg-rose-600 text-white flex items-center justify-center shadow-md">
+                              <Icon name="Play" size={20} fluent={false} />
+                            </div>
+                          </div>
+                          <div className="absolute top-2 right-2 bg-black/85 px-1.5 py-0.5 rounded text-[10px] font-bold text-amber-400 flex items-center gap-0.5">
+                            ★ {item.rating}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={(e) => toggleWatchlist(item.id, e)}
+                            className="absolute top-2 left-2 w-7 h-7 rounded-full bg-black/85 flex items-center justify-center text-white/85 hover:text-amber-400 transition-colors cursor-pointer"
+                            title={isWatchlisted(item.id) ? (isJa ? 'マイリストから削除' : 'Remove from watchlist') : (isJa ? 'マイリストに追加' : 'Add to watchlist')}
+                          >
+                            <Icon name={isWatchlisted(item.id) ? 'Check' : 'Bookmark'} size={13} fluent={false} />
+                          </button>
+                        </div>
+
+                        <div className="p-2.5 min-h-[56px] flex flex-col justify-between bg-zinc-900">
+                          <h4 className="text-xs font-bold text-white line-clamp-2 leading-snug group-hover:text-rose-400 transition-colors">
+                            {displayTitle}
+                          </h4>
+                          <p className="text-[10px] text-white/55 truncate mt-1">
+                            {item.year} · {(item.genre || []).slice(0, 2).join(' / ')}
+                          </p>
                         </div>
                       </div>
-                      <div className="absolute top-2 right-2 bg-black/85 px-1.5 py-0.5 rounded text-[10px] font-bold text-amber-400 flex items-center gap-0.5">
-                        ★ {item.rating}
-                      </div>
-                      <button
-                        onClick={(e) => toggleWatchlist(item.id, e)}
-                        className="absolute top-2 left-2 w-7 h-7 rounded-full bg-black/85 flex items-center justify-center text-white/80 hover:text-amber-400 transition-colors"
-                      >
-                        <span className="material-symbols-rounded text-sm">
-                          {isWatchlisted(item.id) ? 'bookmark' : 'bookmark_border'}
-                        </span>
-                      </button>
-                    </div>
-
-                    <div className="p-2.5 flex-1 flex flex-col justify-between">
-                      <div>
-                        <h4 className="text-xs font-bold text-white truncate group-hover:text-rose-400 transition-colors">
-                          {displayTitle}
-                        </h4>
-                        <p className="text-[10px] text-white/50 truncate mt-0.5">
-                          {item.year} · {(item.genre || []).slice(0, 2).join(' / ')}
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-                  );
-                })}
-              </div>
+                    );
+                  })}
+                </div>
+              )}
 
               {filteredCatalog.length > visibleCardCount && (
                 <div className="mt-6 flex justify-center">
                   <button
                     type="button"
                     onClick={() => setVisibleCardCount((c) => c + 18)}
-                    className="px-5 py-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-semibold text-white transition"
+                    className="px-5 py-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-semibold text-white transition cursor-pointer"
                   >
                     {isJa ? `さらに表示 (${filteredCatalog.length - visibleCardCount}作品)` : `Load more (${filteredCatalog.length - visibleCardCount})`}
                   </button>
@@ -1425,166 +1866,186 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
           </div>
         )}
 
-        {/* TAB 3: YOUTUBE PLAYER & TRENDING */}
+        {/* TAB 3: YOUTUBE SEARCH & URL PLAYER (Shorts tab removed and unified here) */}
         {activeTab === 'youtube' && (
-          <div className="flex-1 flex flex-col min-h-0 overflow-y-auto p-4 sm:p-6 max-w-6xl mx-auto w-full">
-            {/* Custom URL Input Bar */}
-            <div className="mb-6 flex flex-col sm:flex-row gap-2">
+          <div className={`flex-1 flex flex-col min-h-0 overflow-y-auto p-4 sm:p-6 max-w-6xl mx-auto w-full ${dockMode === 'pill' ? 'pb-24' : 'pb-8'}`}>
+            {/* Row 1: Real YouTube Search Bar (/api/youtube/search) */}
+            <div className="mb-3 flex flex-col sm:flex-row gap-2">
               <div className="relative flex-1">
-                <span className="material-symbols-rounded absolute left-3 top-1/2 -translate-y-1/2 text-white/40 text-lg">
-                  link
+                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-white/45 pointer-events-none flex items-center">
+                  <Icon name="Search" size={15} fluent={false} />
                 </span>
                 <input
                   type="text"
-                  value={customYoutubeUrl}
-                  onChange={(e) => setCustomYoutubeUrl(e.target.value)}
-                  onKeyDown={(e) => e.key === 'Enter' && handlePlayCustomYoutube()}
-                  placeholder={isJa ? 'YouTube動画URLまたは動画IDを貼り付けて再生...' : 'Paste YouTube URL or Video ID to play...'}
-                  className="w-full bg-white/5 border border-white/10 rounded-xl pl-9 pr-4 py-2.5 text-xs text-white placeholder-white/40 focus:outline-none focus:border-red-500/60 focus:bg-white/10 transition"
+                  value={ytSearchQuery}
+                  onChange={(e) => setYtSearchQuery(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && void handleYoutubeSearch()}
+                  placeholder={isJa ? 'YouTube動画をキーワード検索...' : 'Search YouTube videos by keyword...'}
+                  className="w-full bg-white/5 border border-white/10 rounded-xl pl-9 pr-8 py-2.5 text-xs text-white placeholder-white/45 focus:outline-none focus:border-red-500/60 focus:bg-white/10 transition"
                 />
+                {ytSearchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setYtSearchQuery('');
+                      setYtSearchResults([]);
+                      setYtSearchError(null);
+                      setYtSearchExecuted(false);
+                    }}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-white/50 hover:text-white cursor-pointer"
+                  >
+                    <Icon name="X" size={14} fluent={false} />
+                  </button>
+                )}
               </div>
               <button
-                onClick={handlePlayCustomYoutube}
-                className="px-5 py-2.5 bg-red-600 hover:bg-red-500 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition active:scale-95 shadow"
+                type="button"
+                disabled={isSearchingYoutube}
+                onClick={() => void handleYoutubeSearch()}
+                className="px-5 py-2.5 bg-red-600 hover:bg-red-500 disabled:opacity-60 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition active:scale-95 shadow cursor-pointer shrink-0"
               >
-                <span className="material-symbols-rounded text-base">play_arrow</span>
-                <span>{isJa ? '動画を再生' : 'Play Video'}</span>
+                <Icon name={isSearchingYoutube ? 'Loader2' : 'Search'} size={15} fluent={false} className={isSearchingYoutube ? 'animate-spin' : ''} />
+                <span>{isJa ? '動画を検索' : 'Search'}</span>
               </button>
+            </div>
+
+            {/* Row 2: Direct URL / Video ID Paste Playback Bar (with explicit parse error display) */}
+            <div className="mb-5 space-y-1.5">
+              <div className="flex flex-col sm:flex-row gap-2">
+                <div className="relative flex-1">
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-white/45 pointer-events-none flex items-center">
+                    <Icon name="Globe" size={15} fluent={false} />
+                  </span>
+                  <input
+                    type="text"
+                    value={customYoutubeUrl}
+                    onChange={(e) => {
+                      setCustomYoutubeUrl(e.target.value);
+                      if (youtubeUrlError) setYoutubeUrlError(null);
+                    }}
+                    onKeyDown={(e) => e.key === 'Enter' && handlePlayCustomYoutube()}
+                    placeholder={isJa ? 'YouTube動画URLまたは11文字の動画IDを貼り付けて再生...' : 'Paste YouTube URL or 11-character Video ID to play...'}
+                    className="w-full bg-white/5 border border-white/10 rounded-xl pl-9 pr-4 py-2 text-xs text-white placeholder-white/45 focus:outline-none focus:border-red-500/60 focus:bg-white/10 transition"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={handlePlayCustomYoutube}
+                  className="px-4 py-2 bg-white/10 hover:bg-white/20 border border-white/15 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer shrink-0"
+                >
+                  <Icon name="Play" size={14} fluent={false} />
+                  <span>{isJa ? 'URLで再生' : 'Play URL'}</span>
+                </button>
+              </div>
+              {youtubeUrlError && (
+                <p className="text-[11px] text-rose-300 flex items-center gap-1.5 px-1">
+                  <Icon name="AlertCircle" size={13} fluent={false} className="shrink-0" />
+                  <span>{youtubeUrlError}</span>
+                </p>
+              )}
             </div>
 
             {/* Active Video Player Screen */}
-            <div className="aspect-video w-full rounded-2xl overflow-hidden bg-black border border-white/15 shadow-2xl mb-6 relative">
-              <iframe
-                src={`https://www.youtube-nocookie.com/embed/${activeYoutubeId}?autoplay=1&rel=0&modestbranding=1`}
-                title="YouTube Video Player"
-                className="w-full h-full border-0"
-                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                allowFullScreen
-              />
+            <div className="aspect-video w-full rounded-2xl overflow-hidden bg-black border border-white/15 shadow-2xl mb-6 relative shrink-0">
+              {activeYoutubeDirectUrl ? (
+                <video
+                  key={activeYoutubeDirectUrl}
+                  src={activeYoutubeDirectUrl}
+                  controls
+                  autoPlay
+                  className="w-full h-full object-contain bg-black"
+                />
+              ) : (
+                <iframe
+                  key={activeYoutubeId}
+                  src={`https://www.youtube-nocookie.com/embed/${activeYoutubeId}?autoplay=1&rel=0&modestbranding=1`}
+                  title="YouTube Video Player"
+                  className="w-full h-full border-0"
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                  allowFullScreen
+                />
+              )}
             </div>
 
-            {/* Trending YouTube Videos List */}
-            <div className="mb-4 flex items-center justify-between">
-              <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                <span className="w-1.5 h-4 rounded-full bg-red-500" />
-                {isJa ? 'おすすめ・急上昇 YouTube動画' : 'Recommended & Trending YouTube'}
-              </h3>
-            </div>
+            {/* Search Notice / Fallback Explanation */}
+            {ytSearchError && (
+              <div className="mb-4 px-4 py-2.5 rounded-xl bg-amber-500/15 border border-amber-400/35 text-amber-200 text-xs flex items-center gap-2">
+                <Icon name="Info" size={15} fluent={false} className="shrink-0" />
+                <span>{ytSearchError}</span>
+              </div>
+            )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
-              {CURATED_YOUTUBE_VIDEOS.map((vid) => (
-                <div
-                  key={vid.id}
-                  onClick={() => setActiveYoutubeId(vid.id)}
-                  className={`group rounded-xl overflow-hidden bg-zinc-900 border transition cursor-pointer flex flex-col ${
-                    activeYoutubeId === vid.id
-                      ? 'border-red-500 shadow-md shadow-red-950/40 ring-1 ring-red-500'
-                      : 'border-white/10 hover:border-white/30'
-                  }`}
-                >
-                  <div className="aspect-video relative overflow-hidden bg-zinc-800">
-                    <MediaPoster
-                      src={vid.thumbnailUrl}
-                      alt={vid.title}
-                      title={vid.title}
-                      isJa={isJa}
-                      className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
-                    />
-                    <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition flex items-center justify-center">
-                      <div className="w-10 h-10 rounded-full bg-red-600 text-white flex items-center justify-center shadow">
-                        <span className="material-symbols-rounded text-xl">play_arrow</span>
+            {/* Video List Header (explicitly marks fixed list vs live search results) */}
+            {(() => {
+              const showingLiveSearch = ytSearchExecuted && ytSearchResults.length > 0;
+              const videosToRender = showingLiveSearch ? ytSearchResults : CURATED_YOUTUBE_VIDEOS;
+              return (
+                <>
+                  <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                      <span className="w-1.5 h-4 rounded-full bg-red-500" />
+                      {showingLiveSearch
+                        ? isJa
+                          ? `YouTube検索結果「${ytSearchQuery.trim()}」(${videosToRender.length}件)`
+                          : `YouTube Search Results for "${ytSearchQuery.trim()}" (${videosToRender.length})`
+                        : isJa
+                        ? 'おすすめ（固定リスト）'
+                        : 'Recommended (Curated Fixed List)'}
+                    </h3>
+                    {!showingLiveSearch && (
+                      <span className="text-[10px] font-semibold px-2.5 py-1 rounded-lg bg-white/10 border border-white/15 text-white/70">
+                        {isJa ? '固定キュレーションリスト · 上の検索欄から検索可能' : 'Curated Fixed List · Use search above'}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 items-start">
+                    {videosToRender.map((vid) => (
+                      <div
+                        key={vid.id}
+                        onClick={() => {
+                          if (vid.directVideoUrl) {
+                            setActiveYoutubeDirectUrl(vid.directVideoUrl);
+                          } else {
+                            setActiveYoutubeDirectUrl(null);
+                            setActiveYoutubeId(vid.id);
+                          }
+                        }}
+                        className={`group rounded-xl overflow-hidden bg-zinc-900 border transition cursor-pointer flex flex-col ${
+                          !activeYoutubeDirectUrl && activeYoutubeId === vid.id
+                            ? 'border-red-500 shadow-md shadow-red-950/40 ring-1 ring-red-500'
+                            : 'border-white/10 hover:border-white/30'
+                        }`}
+                      >
+                        <div className="aspect-video w-full shrink-0 relative overflow-hidden bg-zinc-800">
+                          <MediaPoster
+                            src={vid.thumbnailUrl}
+                            alt={vid.title}
+                            title={vid.title}
+                            isJa={isJa}
+                            className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
+                          />
+                          <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition flex items-center justify-center">
+                            <div className="w-10 h-10 rounded-full bg-red-600 text-white flex items-center justify-center shadow">
+                              <Icon name="Play" size={18} fluent={false} />
+                            </div>
+                          </div>
+                        </div>
+                        <div className="p-3">
+                          <h4 className="text-xs font-bold text-white line-clamp-2 group-hover:text-red-400 transition">
+                            {vid.title}
+                          </h4>
+                          <p className="text-[11px] text-white/55 mt-1 truncate">{vid.channelTitle}</p>
+                          {(isJa ? vid.views : vid.viewsEn) && (
+                            <p className="text-[10px] text-white/40 mt-0.5">{isJa ? vid.views : vid.viewsEn}</p>
+                          )}
+                        </div>
                       </div>
-                    </div>
+                    ))}
                   </div>
-                  <div className="p-3">
-                    <h4 className="text-xs font-bold text-white line-clamp-2 group-hover:text-red-400 transition">
-                      {vid.title}
-                    </h4>
-                    <p className="text-[11px] text-white/50 mt-1">{vid.channelTitle}</p>
-                    <p className="text-[10px] text-white/40 mt-0.5">{isJa ? vid.views : vid.viewsEn}</p>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* TAB 4: YOUTUBE SHORTS (VERTICAL FEED) */}
-        {activeTab === 'shorts' && (
-          <div className="flex-1 flex flex-col items-center justify-center p-4 overflow-hidden relative">
-            {/* Quick URL Input for Shorts */}
-            <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 max-w-sm w-full px-4">
-              <input
-                type="text"
-                value={customShortInput}
-                onChange={(e) => setCustomShortInput(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && handleAddCustomShort()}
-                placeholder={isJa ? 'Shorts URL または IDを貼る...' : 'Paste Shorts URL or ID...'}
-                className="flex-1 bg-black/70 backdrop-blur-xl border border-white/20 rounded-full px-3 py-1.5 text-xs text-white placeholder-white/40 focus:outline-none focus:border-pink-500"
-              />
-              <button
-                onClick={handleAddCustomShort}
-                className="w-8 h-8 rounded-full bg-pink-600 hover:bg-pink-500 text-white flex items-center justify-center shrink-0 shadow"
-                title={isJa ? 'Shortsを追加' : 'Add Short'}
-              >
-                <span className="material-symbols-rounded text-base">add</span>
-              </button>
-            </div>
-
-            {/* Vertical Shorts Reel Card (9:16 Aspect Ratio) */}
-            <div className="relative w-full max-w-[340px] h-[520px] rounded-3xl overflow-hidden bg-black border border-white/20 shadow-2xl flex flex-col justify-between">
-              {/* YouTube Shorts Embed Iframe */}
-              <iframe
-                src={`https://www.youtube-nocookie.com/embed/${activeShort.id}?autoplay=1&loop=1&playlist=${activeShort.id}&modestbranding=1&controls=1`}
-                title={activeShort.title}
-                className="w-full h-full border-0 absolute inset-0"
-                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                allowFullScreen
-              />
-
-              {/* Top gradient overlay */}
-              <div className="relative z-10 p-4 bg-gradient-to-b from-black/80 to-transparent pointer-events-none">
-                <div className="flex items-center justify-between text-xs font-bold text-white">
-                  <span className="flex items-center gap-1 text-pink-400">
-                    <span className="material-symbols-rounded text-sm">bolt</span>
-                    YouTube Shorts
-                  </span>
-                  <span className="text-white/50 text-[11px]">
-                    {activeShortIndex + 1} / {shortsList.length}
-                  </span>
-                </div>
-              </div>
-
-              {/* Bottom metadata overlay */}
-              <div className="relative z-10 p-4 bg-gradient-to-t from-black/90 via-black/40 to-transparent pointer-events-none">
-                <h4 className="text-sm font-bold text-white drop-shadow">
-                  {activeShort.title}
-                </h4>
-                <p className="text-xs text-white/70 mt-0.5">@{activeShort.creator}</p>
-                <div className="flex items-center gap-3 text-[11px] text-white/60 mt-1">
-                  <span>{isJa ? `再生: ${activeShort.views}` : `Views: ${activeShort.viewsEn}`}</span>
-                  <span>{isJa ? `高評価: ${activeShort.likes}` : `Likes: ${activeShort.likesEn}`}</span>
-                </div>
-              </div>
-            </div>
-
-            {/* Right-Hand Navigation Controls (Next / Prev) */}
-            <div className="flex sm:flex-col items-center gap-2 mt-4 sm:mt-0 sm:absolute sm:right-1/2 sm:translate-x-52 sm:top-1/2 sm:-translate-y-1/2 z-20">
-              <button
-                onClick={prevShort}
-                className="w-11 h-11 rounded-full bg-white/10 hover:bg-white/25 backdrop-blur-xl border border-white/20 text-white flex items-center justify-center transition active:scale-90"
-                title={isJa ? '前のShorts' : 'Previous Short'}
-              >
-                <span className="material-symbols-rounded text-xl">expand_less</span>
-              </button>
-              <button
-                onClick={nextShort}
-                className="w-11 h-11 rounded-full bg-pink-600 hover:bg-pink-500 text-white flex items-center justify-center transition active:scale-90 shadow-lg shadow-pink-900/40"
-                title={isJa ? '次のShorts' : 'Next Short'}
-              >
-                <span className="material-symbols-rounded text-xl">expand_more</span>
-              </button>
-            </div>
+                </>
+              );
+            })()}
           </div>
         )}
       </div>

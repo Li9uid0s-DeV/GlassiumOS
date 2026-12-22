@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { Icon } from '../Icon';
 import { soundService } from '../soundService';
 import { useOS } from '../OSContext';
@@ -10,15 +10,28 @@ import {
   deleteDoc,
   collection,
   addDoc,
+  getDocs,
   onSnapshot,
   query,
   orderBy,
   limit,
+  startAfter,
   where,
   serverTimestamp,
+  signOut,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  signInWithGoogleSmart,
+  consumeRedirectSignInResult,
+  ensureUserDocument,
+  formatFirebaseAuthError,
   OperationType,
   handleFirestoreError,
+  logFirestoreError,
   onAuthStateChanged,
+  type FirebaseUser,
+  type QueryDocumentSnapshot,
+  type DocumentData,
 } from '../firebaseService';
 
 interface ChatMessage {
@@ -46,14 +59,35 @@ const RTC_CONFIG: RTCConfiguration = {
   ],
 };
 
+const PAGE_SIZE = 50;
+
 export default function GlassiumChatApp() {
-  const { user, openApp, language } = useOS();
+  const { user, setUser, openApp, language } = useOS();
   const isJa = language === 'ja';
   const [authUid, setAuthUid] = useState<string | null>(() => auth.currentUser?.uid || null);
+  const [authEmail, setAuthEmail] = useState<string>(() => auth.currentUser?.email || '');
   const [activeChannel, setActiveChannel] = useState<'general' | 'random' | 'links' | 'voice' | 'video'>('general');
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+
+  // Latest-50 live messages + paginated older history
+  const [latestMessages, setLatestMessages] = useState<ChatMessage[]>([]);
+  const [olderMessages, setOlderMessages] = useState<ChatMessage[]>([]);
+  const [oldestDoc, setOldestDoc] = useState<QueryDocumentSnapshot<DocumentData> | null>(null);
+  const [hasMoreOlder, setHasMoreOlder] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+
   const [inputText, setInputText] = useState('');
+  const [isSending, setIsSending] = useState(false);
+  const [sendError, setSendError] = useState('');
   const [chatError, setChatError] = useState('');
+
+  // Dedicated In-App Login UI state
+  const [loginLoading, setLoginLoading] = useState(false);
+  const [loginError, setLoginError] = useState<{ code: string; message: string } | null>(null);
+  const [loginNotice, setLoginNotice] = useState('');
+  const [showEmailForm, setShowEmailForm] = useState(false);
+  const [emailMode, setEmailMode] = useState<'signin' | 'signup'>('signin');
+  const [loginEmail, setLoginEmail] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
 
   // Voice / Video & WebRTC state
   const [isVoiceConnected, setIsVoiceConnected] = useState(false);
@@ -74,58 +108,273 @@ export default function GlassiumChatApp() {
   const peersRef = useRef<Record<string, RTCPeerConnection>>({});
   const handledSignalIdsRef = useRef<Set<string>>(new Set());
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const lastLatestIdRef = useRef<string | null>(null);
+
+  const hydrateSignedInUser = async (fbUser: FirebaseUser) => {
+    setAuthUid(fbUser.uid);
+    setAuthEmail(fbUser.email || '');
+    setLoginError(null);
+    try {
+      const ensured = await ensureUserDocument(fbUser, {
+        name: user?.name,
+        avatar: user?.avatar,
+        email: fbUser.email || user?.email,
+      });
+      const profile = ensured.data?.profile as
+        | { name?: string; avatar?: string; email?: string; createdAt?: number }
+        | undefined;
+      if (profile?.name) {
+        setUser({
+          name: profile.name,
+          avatar: profile.avatar || user?.avatar || 'avatar-1',
+          email: profile.email || fbUser.email || user?.email,
+          pin: user?.pin,
+          password: user?.password,
+          createdAt: profile.createdAt || user?.createdAt || Date.now(),
+        });
+      }
+    } catch (err) {
+      logFirestoreError(err, OperationType.WRITE, `users/${fbUser.uid}`);
+    }
+  };
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (fbUser) => {
       setAuthUid(fbUser?.uid || null);
+      setAuthEmail(fbUser?.email || '');
+      if (fbUser) {
+        setLoginError(null);
+        setLoginNotice('');
+      }
     });
     return () => unsub();
   }, []);
 
+  // Catch result/error if returning from signInWithRedirect
+  useEffect(() => {
+    let active = true;
+    void consumeRedirectSignInResult().then((res) => {
+      if (!active) return;
+      if (res.error) {
+        setLoginError(formatFirebaseAuthError(res.error, isJa));
+      } else if (res.user) {
+        void hydrateSignedInUser(res.user);
+      }
+    });
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isJa]);
+
+  const handleGoogleLogin = async (preferRedirect = false) => {
+    if (loginLoading) return;
+    soundService.playClick();
+    setLoginLoading(true);
+    setLoginError(null);
+    setLoginNotice(
+      preferRedirect
+        ? isJa
+          ? 'Google ログインページへリダイレクトしています...'
+          : 'Redirecting to Google Sign-In...'
+        : ''
+    );
+    try {
+      const res = await signInWithGoogleSmart({ preferRedirect });
+      if (res.redirected) {
+        setLoginNotice(
+          isJa
+            ? 'ポップアップが利用できないため、リダイレクト認証へ切り替えました...'
+            : 'Popup unavailable — switching to redirect sign-in...'
+        );
+        return;
+      }
+      if (res.user) {
+        await hydrateSignedInUser(res.user);
+      }
+    } catch (err) {
+      setLoginNotice('');
+      setLoginError(formatFirebaseAuthError(err, isJa));
+    } finally {
+      setLoginLoading(false);
+    }
+  };
+
+  const handleEmailLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (loginLoading) return;
+    const trimmedEmail = loginEmail.trim();
+    if (!trimmedEmail || !loginPassword) {
+      setLoginError({
+        code: 'auth/missing-fields',
+        message: isJa
+          ? 'メールアドレスとパスワードを入力してください。'
+          : 'Please enter both email address and password.',
+      });
+      return;
+    }
+    if (loginPassword.length < 6) {
+      setLoginError({
+        code: 'auth/weak-password',
+        message: isJa
+          ? 'パスワードは6文字以上で入力してください。'
+          : 'Password must be at least 6 characters.',
+      });
+      return;
+    }
+    soundService.playClick();
+    setLoginLoading(true);
+    setLoginError(null);
+    setLoginNotice('');
+    try {
+      const cred =
+        emailMode === 'signup'
+          ? await createUserWithEmailAndPassword(auth, trimmedEmail, loginPassword)
+          : await signInWithEmailAndPassword(auth, trimmedEmail, loginPassword);
+      if (cred.user) {
+        await hydrateSignedInUser(cred.user);
+      }
+    } catch (err) {
+      const formatted = formatFirebaseAuthError(err, isJa);
+      if (formatted.code === 'auth/email-already-in-use') {
+        setEmailMode('signin');
+      }
+      setLoginError(formatted);
+    } finally {
+      setLoginLoading(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    soundService.playClick();
+    if (isVoiceConnected) {
+      await disconnectVoice();
+    }
+    try {
+      await signOut(auth);
+      setLatestMessages([]);
+      setOlderMessages([]);
+      setOldestDoc(null);
+      setHasMoreOlder(false);
+    } catch (err) {
+      console.warn('Sign out failed:', err);
+    }
+  };
+
   const isTextChannel = activeChannel === 'general' || activeChannel === 'random' || activeChannel === 'links';
   const voiceRoomId = activeChannel === 'video' ? 'video-lounge' : 'general-voice';
 
-  // Firestore Text Chat Sync (when authenticated)
+  // Merge paginated older messages + live latest 50 messages in chronological ascending order
+  const messages = useMemo(() => {
+    const byId = new Map<string, ChatMessage>();
+    for (const m of olderMessages) byId.set(m.id, m);
+    for (const m of latestMessages) byId.set(m.id, m);
+    return Array.from(byId.values()).sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
+  }, [olderMessages, latestMessages]);
+
+  // Firestore Text Chat Sync (desc + limit(50) -> reversed to ascending chronological order)
   useEffect(() => {
+    setOlderMessages([]);
+    setOldestDoc(null);
+    setHasMoreOlder(false);
+    setSendError('');
+    lastLatestIdRef.current = null;
+
     if (!isTextChannel) return;
     if (!authUid) {
-      setMessages([]);
+      setLatestMessages([]);
       return;
     }
 
     const path = `channels/${activeChannel}/messages`;
-    const q = query(collection(db, 'channels', activeChannel, 'messages'), orderBy('timestamp', 'asc'), limit(50));
+    const q = query(
+      collection(db, 'channels', activeChannel, 'messages'),
+      orderBy('timestamp', 'desc'),
+      limit(PAGE_SIZE)
+    );
     const unsubscribe = onSnapshot(
       q,
       (snapshot) => {
         setChatError('');
-        const msgs: ChatMessage[] = [];
-        snapshot.forEach((d) => {
-          msgs.push({ id: d.id, ...d.data() } as ChatMessage);
+        const descMsgs: ChatMessage[] = [];
+        snapshot.docs.forEach((d) => {
+          descMsgs.push({ id: d.id, ...d.data() } as ChatMessage);
         });
-        setMessages(msgs);
-        setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 80);
+        const ascMsgs = descMsgs.reverse();
+        setLatestMessages(ascMsgs);
+
+        // Update pagination cursor only before user loads older pages
+        setOldestDoc((prev) => prev ?? (snapshot.docs.length > 0 ? snapshot.docs[snapshot.docs.length - 1] : null));
+        if (snapshot.docs.length >= PAGE_SIZE) {
+          setHasMoreOlder((prev) => prev || true);
+        }
+
+        const newestId = ascMsgs.length > 0 ? ascMsgs[ascMsgs.length - 1].id : null;
+        if (newestId && newestId !== lastLatestIdRef.current) {
+          lastLatestIdRef.current = newestId;
+          setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 60);
+        }
       },
       (err) => {
-        console.warn('Firestore chat sync warning:', err);
-        setChatError(isJa ? 'リアルタイム同期の接続を確認してください' : 'Check real-time sync connection');
+        logFirestoreError(err, OperationType.LIST, path);
+        setChatError(
+          isJa
+            ? 'メッセージのリアルタイム同期に失敗しました。権限またはネットワークを確認してください。'
+            : 'Failed to sync messages in real time. Check permissions or network connection.'
+        );
       }
     );
     return () => unsubscribe();
-    void path;
   }, [activeChannel, authUid, isJa, isTextChannel]);
 
-  const handleSendMessage = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!inputText.trim() || !auth.currentUser || !isTextChannel) return;
+  const handleLoadOlderMessages = async () => {
+    if (!authUid || !isTextChannel || !oldestDoc || loadingOlder) return;
+    setLoadingOlder(true);
+    const path = `channels/${activeChannel}/messages`;
+    try {
+      const olderQuery = query(
+        collection(db, 'channels', activeChannel, 'messages'),
+        orderBy('timestamp', 'desc'),
+        startAfter(oldestDoc),
+        limit(PAGE_SIZE)
+      );
+      const snap = await getDocs(olderQuery);
+      if (snap.empty) {
+        setHasMoreOlder(false);
+        return;
+      }
+      const batch: ChatMessage[] = [];
+      snap.docs.forEach((d) => {
+        batch.push({ id: d.id, ...d.data() } as ChatMessage);
+      });
+      setOlderMessages((prev) => [...batch.reverse(), ...prev]);
+      setOldestDoc(snap.docs[snap.docs.length - 1]);
+      setHasMoreOlder(snap.docs.length >= PAGE_SIZE);
+    } catch (err) {
+      logFirestoreError(err, OperationType.LIST, path);
+      setChatError(
+        isJa ? '過去のメッセージの読み込みに失敗しました。' : 'Failed to load older messages.'
+      );
+    } finally {
+      setLoadingOlder(false);
+    }
+  };
+
+  const sendMessageNow = async () => {
+    if (!inputText.trim() || !auth.currentUser || !isTextChannel || isSending) return;
     const text = inputText.trim().slice(0, 2000);
-    setInputText('');
+    setIsSending(true);
+    setSendError('');
     soundService.playClick();
+
+    const rawAvatar = user?.avatar || auth.currentUser.photoURL || 'avatar-1';
+    const safeAvatar =
+      rawAvatar.startsWith('data:') || rawAvatar.length > 200 ? 'avatar-1' : rawAvatar;
 
     const newMsg = {
       uid: auth.currentUser.uid,
-      user: (user?.name || auth.currentUser.displayName || 'Glassium User').slice(0, 80),
-      avatar: (user?.avatar || 'avatar-1').slice(0, 80),
+      user: (user?.name || auth.currentUser.displayName || auth.currentUser.email?.split('@')[0] || 'Glassium User').slice(0, 80),
+      avatar: safeAvatar,
       text,
       timestamp: Date.now(),
     };
@@ -136,9 +385,25 @@ export default function GlassiumChatApp() {
         ...newMsg,
         serverTime: serverTimestamp(),
       });
+      // Clear input ONLY after Firestore write succeeds
+      setInputText('');
+      setSendError('');
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, path);
+      const info = logFirestoreError(err, OperationType.CREATE, path);
+      const detail = info.error || '';
+      setSendError(
+        isJa
+          ? `メッセージの送信に失敗しました。入力内容は保持されています。${detail ? `（${detail.slice(0, 120)}）` : ''}`
+          : `Failed to send message. Your text was preserved.${detail ? ` (${detail.slice(0, 120)})` : ''}`
+      );
+    } finally {
+      setIsSending(false);
     }
+  };
+
+  const handleSendMessage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await sendMessageNow();
   };
 
   // Cleanup WebRTC connections
@@ -503,66 +768,231 @@ export default function GlassiumChatApp() {
         </div>
 
         {/* User Profile Footer */}
-        <div className="p-3 border-t border-white/10 bg-black/30 flex items-center justify-between">
-          <div className="flex items-center gap-2.5 truncate">
-            <div className="w-8 h-8 rounded-full bg-gradient-to-tr from-cyan-500 to-purple-500 flex items-center justify-center font-bold text-xs shadow">
-              {user?.name?.[0] || 'U'}
+        <div className="p-3 border-t border-white/10 bg-black/30 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-full bg-gradient-to-tr from-cyan-500 to-purple-500 flex items-center justify-center font-bold text-xs shadow shrink-0">
+              {user?.name?.[0] || authEmail?.[0]?.toUpperCase() || 'U'}
             </div>
-            <div className="truncate">
-              <div className="text-xs font-bold truncate">{user?.name || (isJa ? 'ゲスト' : 'Guest User')}</div>
-              <div className={`text-[10px] font-mono ${authUid ? 'text-emerald-400' : 'text-amber-300'}`}>
+            <div className="min-w-0">
+              <div className="text-xs font-bold truncate">
+                {user?.name || authEmail.split('@')[0] || (isJa ? 'ローカルゲスト' : 'Local Guest')}
+              </div>
+              <div className={`text-[10px] font-mono truncate ${authUid ? 'text-emerald-400' : 'text-amber-300'}`}>
                 {authUid
                   ? isJa
-                    ? '認証済み'
-                    : 'Authenticated'
+                    ? 'クラウド認証済み'
+                    : 'Cloud Signed In'
                   : isJa
-                    ? 'ゲストモード（閲覧専用）'
-                    : 'Guest Mode (Read-Only)'}
+                    ? '未ログイン（チャット利用不可）'
+                    : 'Signed Out (Chat Locked)'}
               </div>
             </div>
           </div>
+          {authUid && (
+            <button
+              type="button"
+              onClick={() => void handleSignOut()}
+              title={isJa ? 'ログアウト' : 'Sign Out'}
+              className="p-1.5 rounded-lg text-white/55 hover:text-rose-300 hover:bg-white/10 transition cursor-pointer shrink-0"
+            >
+              <Icon name="LogOut" size={14} fluent={false} />
+            </button>
+          )}
         </div>
       </div>
 
       {/* Main Content */}
       <div className="flex-1 flex flex-col min-w-0 bg-slate-900/40">
         {!authUid ? (
-          <div className="flex-1 flex flex-col items-center justify-center p-8 text-center space-y-4">
-            <div className="w-16 h-16 rounded-3xl bg-amber-500/15 border border-amber-400/30 flex items-center justify-center text-amber-300">
-              <Icon name="Lock" size={28} />
+          <div className="flex-1 overflow-y-auto flex flex-col items-center justify-center p-6 sm:p-8">
+            <div className="w-full max-w-md rounded-3xl bg-slate-950/75 border border-white/15 backdrop-blur-2xl p-6 sm:p-7 shadow-2xl space-y-5">
+              <div className="flex items-center gap-3.5">
+                <div className="w-12 h-12 rounded-2xl bg-cyan-500/15 border border-cyan-400/30 flex items-center justify-center text-cyan-300 shrink-0">
+                  <Icon name="MessageSquare" size={22} fluent={false} />
+                </div>
+                <div className="min-w-0">
+                  <h2 className="text-base font-bold text-white">
+                    {isJa ? 'Glassium Chat にログイン' : 'Sign in to Glassium Chat'}
+                  </h2>
+                  <p className="text-xs text-white/60">
+                    {isJa
+                      ? 'ログイン完了後、このウィンドウのまま即座にチャットへ戻ります'
+                      : 'Sign in right here to return immediately to your channels'}
+                  </p>
+                </div>
+              </div>
+
+              {/* Explicit Notice: Local profile cannot use Chat (no wizard infinite loop) */}
+              <div className="rounded-2xl bg-amber-500/10 border border-amber-400/25 px-3.5 py-2.5 text-[11px] text-amber-200/90 leading-relaxed flex items-start gap-2.5">
+                <Icon name="AlertTriangle" size={14} fluent={false} className="text-amber-300 shrink-0 mt-0.5" />
+                <span>
+                  {isJa
+                    ? 'ローカルプロフィール（オフライン作成）のままではクラウドチャット・通話機能は利用できません。Google アカウント等でログインしてください。'
+                    : 'Local-only profiles cannot access real-time cloud chat or voice rooms. Please sign in with Google or an email account below.'}
+                </span>
+              </div>
+
+              {loginNotice && (
+                <div className="rounded-2xl bg-cyan-500/15 border border-cyan-400/30 px-3.5 py-2.5 text-xs text-cyan-200 flex items-center gap-2">
+                  <Icon name="Loader2" size={14} fluent={false} className="animate-spin shrink-0" />
+                  <span>{loginNotice}</span>
+                </div>
+              )}
+
+              {loginError && (
+                <div className="rounded-2xl bg-rose-500/15 border border-rose-400/35 px-3.5 py-3 text-xs text-rose-200 space-y-1.5 select-text">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold flex items-center gap-1.5 text-rose-300">
+                      <Icon name="AlertCircle" size={14} fluent={false} />
+                      {isJa ? '認証エラー' : 'Authentication Error'}
+                    </span>
+                    <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-black/40 text-rose-200/80">
+                      {loginError.code}
+                    </span>
+                  </div>
+                  <p className="leading-relaxed">{loginError.message}</p>
+                </div>
+              )}
+
+              {/* Primary Google Login */}
+              <div className="space-y-2.5">
+                <button
+                  type="button"
+                  onClick={() => void handleGoogleLogin(false)}
+                  disabled={loginLoading}
+                  className="w-full py-3 px-4 rounded-2xl bg-cyan-400 hover:bg-cyan-300 disabled:opacity-50 text-slate-950 font-black text-xs shadow-lg transition flex items-center justify-center gap-2.5 cursor-pointer"
+                >
+                  <Icon name="Globe" size={16} fluent={false} />
+                  <span>
+                    {loginLoading
+                      ? isJa
+                        ? 'Google でログイン中...'
+                        : 'Signing in with Google...'
+                      : isJa
+                        ? 'Google アカウントでログイン'
+                        : 'Sign in with Google'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void handleGoogleLogin(true)}
+                  disabled={loginLoading}
+                  className="w-full py-2 px-3 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-[11px] text-white/75 hover:text-white transition cursor-pointer disabled:opacity-40"
+                >
+                  {isJa
+                    ? 'ポップアップが開かない場合はリダイレクト方式でログイン'
+                    : 'Popup blocked? Sign in via Redirect instead'}
+                </button>
+              </div>
+
+              {/* Optional Email Sign-In / Sign-Up */}
+              <div className="pt-2 border-t border-white/10">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowEmailForm((prev) => !prev);
+                    setLoginError(null);
+                  }}
+                  className="w-full flex items-center justify-between text-xs text-white/65 hover:text-white transition cursor-pointer py-1"
+                >
+                  <span>{isJa ? 'メールアドレスでログイン / 新規登録' : 'Sign in or Sign up with Email'}</span>
+                  <Icon name={showEmailForm ? 'ChevronUp' : 'ChevronDown'} size={14} fluent={false} />
+                </button>
+
+                {showEmailForm && (
+                  <form onSubmit={handleEmailLogin} className="mt-3 space-y-3">
+                    <div className="flex gap-1.5 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => setEmailMode('signin')}
+                        className={`flex-1 py-1.5 rounded-xl border transition cursor-pointer ${
+                          emailMode === 'signin'
+                            ? 'bg-cyan-500/20 border-cyan-400/50 text-cyan-200 font-bold'
+                            : 'bg-white/[0.03] border-white/10 text-white/60 hover:text-white'
+                        }`}
+                      >
+                        {isJa ? 'ログイン' : 'Sign In'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEmailMode('signup')}
+                        className={`flex-1 py-1.5 rounded-xl border transition cursor-pointer ${
+                          emailMode === 'signup'
+                            ? 'bg-cyan-500/20 border-cyan-400/50 text-cyan-200 font-bold'
+                            : 'bg-white/[0.03] border-white/10 text-white/60 hover:text-white'
+                        }`}
+                      >
+                        {isJa ? '新規作成' : 'Create Account'}
+                      </button>
+                    </div>
+                    <input
+                      type="email"
+                      value={loginEmail}
+                      onChange={(e) => setLoginEmail(e.target.value)}
+                      placeholder="you@example.com"
+                      autoComplete="email"
+                      className="w-full rounded-xl bg-white/[0.07] border border-white/15 px-3.5 py-2.5 text-xs text-white placeholder:text-white/35 outline-none focus:border-cyan-400"
+                    />
+                    <input
+                      type="password"
+                      value={loginPassword}
+                      onChange={(e) => setLoginPassword(e.target.value)}
+                      placeholder={isJa ? 'パスワード（6文字以上）' : 'Password (6+ chars)'}
+                      autoComplete={emailMode === 'signup' ? 'new-password' : 'current-password'}
+                      className="w-full rounded-xl bg-white/[0.07] border border-white/15 px-3.5 py-2.5 text-xs text-white placeholder:text-white/35 outline-none focus:border-cyan-400"
+                    />
+                    <button
+                      type="submit"
+                      disabled={loginLoading}
+                      className="w-full py-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white font-bold text-xs transition cursor-pointer disabled:opacity-40"
+                    >
+                      {emailMode === 'signup'
+                        ? isJa
+                          ? 'メールで新規登録して参加'
+                          : 'Create Account & Enter Chat'
+                        : isJa
+                          ? 'メールでログイン'
+                          : 'Sign In with Email'}
+                    </button>
+                  </form>
+                )}
+              </div>
             </div>
-            <div className="space-y-1 max-w-md">
-              <h2 className="text-base font-bold text-white">
-                {isJa ? 'クラウドログインが必要です' : 'Cloud Login Required'}
-              </h2>
-              <p className="text-xs text-white/65 leading-relaxed">
-                {isJa
-                  ? 'Glassium Chat のリアルタイムメッセージおよび WebRTC ボイス・ビデオ通話ルームは、Google またはメールアドレスでログインしたアカウント専用機能です。'
-                  : 'Real-time messages and WebRTC voice/video rooms require signing in with a Google or email account.'}
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => window.dispatchEvent(new CustomEvent('open-glassium-setup'))}
-              className="px-5 py-2.5 rounded-2xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-black text-xs shadow-lg transition cursor-pointer"
-            >
-              {isJa ? 'ログイン画面を開く' : 'Open Sign In'}
-            </button>
           </div>
         ) : isTextChannel ? (
           <>
             <div className="h-14 px-6 flex items-center justify-between border-b border-white/10 bg-black/20 backdrop-blur-xl shrink-0">
-              <div className="flex items-center gap-2 font-bold text-sm">
-                <Icon name="Hash" size={18} className="text-cyan-400" />
+              <div className="flex items-center gap-2 font-bold text-sm min-w-0">
+                <Icon name="Hash" size={18} className="text-cyan-400 shrink-0" />
                 <span>{activeChannel}</span>
-                <span className="text-xs text-white/40 font-normal">
-                  | {isJa ? 'Firestore リアルタイム同期' : 'Firestore Real-Time Sync'}
+                <span className="text-xs text-white/40 font-normal truncate">
+                  | {isJa ? '最新50件リアルタイム同期' : 'Latest 50 Real-Time Sync'}
                 </span>
               </div>
-              {chatError && <span className="text-[11px] text-amber-300">{chatError}</span>}
+              {chatError && <span className="text-[11px] text-amber-300 truncate ml-2">{chatError}</span>}
             </div>
 
             <div className="flex-1 overflow-y-auto p-6 space-y-4">
+              {hasMoreOlder && (
+                <div className="flex justify-center pb-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleLoadOlderMessages()}
+                    disabled={loadingOlder}
+                    className="px-4 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-[11px] text-cyan-200 font-semibold transition cursor-pointer disabled:opacity-40"
+                  >
+                    {loadingOlder
+                      ? isJa
+                        ? '過去のメッセージを読み込み中...'
+                        : 'Loading older messages...'
+                      : isJa
+                        ? '過去のメッセージをさらに読み込む'
+                        : 'Load older messages'}
+                  </button>
+                </div>
+              )}
+
               {messages.length === 0 ? (
                 <div className="text-center py-16 text-white/40 text-xs">
                   {isJa
@@ -575,14 +1005,14 @@ export default function GlassiumChatApp() {
                     <div className="w-9 h-9 rounded-2xl bg-cyan-500/25 flex items-center justify-center text-cyan-300 font-bold shrink-0 shadow">
                       {m.user?.[0] || 'U'}
                     </div>
-                    <div>
+                    <div className="min-w-0">
                       <div className="flex items-center gap-2 mb-1">
                         <span className="text-xs font-bold text-white">{m.user}</span>
                         <span className="text-[10px] text-white/40 font-mono">
                           {new Date(m.timestamp || Date.now()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                         </span>
                       </div>
-                      <div className="text-xs text-white/90 bg-white/[0.04] p-3 rounded-2xl border border-white/10 leading-relaxed max-w-xl select-text">
+                      <div className="text-xs text-white/90 bg-white/[0.04] p-3 rounded-2xl border border-white/10 leading-relaxed max-w-xl select-text break-words">
                         {renderMessageContent(m.text)}
                       </div>
                     </div>
@@ -592,21 +1022,49 @@ export default function GlassiumChatApp() {
               <div ref={messagesEndRef} />
             </div>
 
-            <form onSubmit={handleSendMessage} className="p-4 border-t border-white/10 bg-black/30 shrink-0">
+            <form onSubmit={handleSendMessage} className="p-4 border-t border-white/10 bg-black/30 shrink-0 space-y-2.5">
+              {sendError && (
+                <div className="flex items-center justify-between gap-2 rounded-xl bg-rose-500/15 border border-rose-400/35 px-3 py-2 text-[11px] text-rose-200">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Icon name="AlertCircle" size={14} fluent={false} className="text-rose-300 shrink-0" />
+                    <span className="truncate">{sendError}</span>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => void sendMessageNow()}
+                      disabled={isSending || !inputText.trim()}
+                      className="px-2.5 py-1 rounded-lg bg-rose-500 hover:bg-rose-400 text-white font-bold transition cursor-pointer disabled:opacity-40"
+                    >
+                      {isJa ? '再送信' : 'Retry'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSendError('')}
+                      className="p-1 rounded-lg text-rose-200/70 hover:text-white cursor-pointer"
+                      aria-label={isJa ? '閉じる' : 'Dismiss'}
+                    >
+                      <Icon name="X" size={12} fluent={false} />
+                    </button>
+                  </div>
+                </div>
+              )}
+
               <div className="flex items-center gap-3 bg-white/10 rounded-2xl px-4 py-3 border border-white/15 focus-within:border-cyan-400">
                 <input
                   type="text"
                   value={inputText}
                   onChange={(e) => setInputText(e.target.value)}
                   placeholder={isJa ? `#${activeChannel} へメッセージを送信...` : `Message #${activeChannel}...`}
-                  className="flex-1 bg-transparent text-xs text-white outline-none placeholder:text-white/40"
+                  disabled={isSending}
+                  className="flex-1 bg-transparent text-xs text-white outline-none placeholder:text-white/40 disabled:opacity-60"
                 />
                 <button
                   type="submit"
-                  disabled={!inputText.trim()}
+                  disabled={!inputText.trim() || isSending}
                   className="p-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 disabled:opacity-30 text-slate-950 transition flex items-center justify-center cursor-pointer"
                 >
-                  <Icon name="Send" size={15} />
+                  <Icon name={isSending ? 'Loader2' : 'Send'} size={15} fluent={false} className={isSending ? 'animate-spin' : ''} />
                 </button>
               </div>
             </form>

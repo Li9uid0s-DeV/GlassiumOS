@@ -817,7 +817,7 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
                 : `${label} (Drag to reorder · Right-click to edit)`
               : label
           }
-          className={`group relative flex items-center justify-center rounded-xl transition-all duration-150 cursor-pointer h-10 w-10 ${
+          className={`group relative flex items-center justify-center rounded-xl transition-all duration-150 cursor-pointer h-11 w-11 ${
             anyVisible
               ? isLight
                 ? 'bg-slate-900/12'
@@ -827,7 +827,7 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
               : 'hover:bg-white/10'
           }`}
         >
-          <Icon name={iconName} size={26} />
+          <Icon name={iconName} size={28} />
 
           {/* Active / Running Indicator Bar adapted to 4-Edge Orientation */}
           {isRunning && (
@@ -1406,10 +1406,10 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
           } ${
             isVertical
               ? `flex-col py-2.5 px-1.5 gap-2 ${
-                  effectiveFloating ? 'rounded-[22px] w-[60px] max-h-[calc(100vh-24px)]' : 'w-[60px] h-full'
+                  effectiveFloating ? 'rounded-[22px] w-[64px] max-h-[calc(100vh-24px)]' : 'w-[64px] h-full'
                 }`
               : `flex-row px-3 py-1.5 gap-2 ${
-                  effectiveFloating ? 'rounded-[22px] h-[56px] max-w-[calc(100vw-24px)]' : 'h-[52px] w-full'
+                  effectiveFloating ? 'rounded-[22px] h-[62px] max-w-[calc(100vw-24px)]' : 'h-[58px] w-full'
                 }`
           } ${isLight ? 'text-slate-900' : 'text-white'}`}
         >
@@ -1475,7 +1475,7 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
                 onStartClick(e);
               }}
               title={isJa ? 'GlassiumOS 6 スタート' : 'GlassiumOS 6 Start'}
-              className={`h-10 w-10 rounded-xl flex items-center justify-center transition-all duration-150 cursor-pointer ${
+              className={`h-11 w-11 rounded-xl flex items-center justify-center transition-all duration-150 cursor-pointer ${
                 startOpen
                   ? isLight
                     ? 'bg-slate-900/12 scale-95'
@@ -1485,7 +1485,7 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
                   : 'hover:bg-white/12'
               }`}
             >
-              <AppLogo size={22} glow={startOpen} />
+              <AppLogo size={24} glow={startOpen} />
             </button>
 
             {showSearch && (
@@ -1702,10 +1702,10 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
                 onToggleCalendar();
               }}
               title={isJa ? '時計・カレンダー' : 'Clock & Calendar'}
-              className={`rounded-xl transition cursor-pointer tabular-nums font-mono ${
+              className={`shrink-0 rounded-xl transition cursor-pointer tabular-nums font-mono ${
                 isVertical
-                  ? 'w-10 py-1.5 flex flex-col items-center leading-tight text-[11px] font-bold'
-                  : 'h-9 px-2.5 flex flex-col items-end justify-center leading-tight'
+                  ? 'w-11 py-1.5 flex flex-col items-center leading-tight text-[11px] font-bold'
+                  : 'h-10 px-3 flex flex-col items-end justify-center leading-tight'
               } ${
                 calendarOpen
                   ? isLight
@@ -1719,12 +1719,12 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
               {isVertical ? (
                 <>
                   <span>{hoursStr || timeStr}</span>
-                  <span className="opacity-75">{minsStr || ''}</span>
+                  <span className="opacity-80">{minsStr || ''}</span>
                 </>
               ) : (
                 <>
-                  <span className="text-[11px] font-semibold">{timeStr}</span>
-                  <span className="text-[9px] opacity-65 hidden sm:inline">{dateStr}</span>
+                  <span className="text-[12px] font-bold whitespace-nowrap">{timeStr}</span>
+                  <span className="text-[10.5px] opacity-85 whitespace-nowrap">{dateStr}</span>
                 </>
               )}
             </button>

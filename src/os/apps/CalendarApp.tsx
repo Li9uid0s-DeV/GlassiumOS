@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { useOS } from '../OSContext';
 import { Icon } from '../Icon';
 import { KanbanView, HabitView, WhiteboardView } from './ExtraAppsSuite';
+import { backendFetch } from '../backendConfig';
 
 type CalTab = 'agenda' | 'kanban' | 'habit' | 'whiteboard';
 
@@ -378,7 +379,7 @@ export function CalendarApp({ initialTab }: { initialTab?: string }) {
 
       // 1. Try server-side /api/weather proxy/cache first
       try {
-        const apiRes = await fetch(
+        const apiRes = await backendFetch(
           `/api/weather?lat=${encodeURIComponent(safeLat)}&lon=${encodeURIComponent(safeLon)}&name=${encodeURIComponent(safeCity)}`,
           { signal: AbortSignal.timeout(5000) }
         );

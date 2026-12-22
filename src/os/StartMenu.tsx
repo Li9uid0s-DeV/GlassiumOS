@@ -479,7 +479,7 @@ export function StartMenu({ open, onClose, startPos }: Props) {
             }}
             className="liquid-glass-menu z-[5200] select-none overflow-hidden"
           >
-            <div className="flex flex-col sm:flex-row max-h-[min(560px,calc(100vh-88px))]">
+            <div className="flex flex-col sm:flex-row max-h-[min(590px,calc(100vh-100px))]">
               {/* ================= LEFT COLUMN: SEARCH + APPS + FILES + FOOTER ================= */}
               <div className="flex-[1.22] min-w-0 flex flex-col p-4 gap-3.5">
                 {/* Unified Search Bar (Apps + Files + Browser Web Search) */}
@@ -517,8 +517,9 @@ export function StartMenu({ open, onClose, startPos }: Props) {
                   )}
                 </div>
 
-                {/* Main Scrollable Content Area */}
-                <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar space-y-3.5 pr-0.5 max-h-[380px]">
+                {/* Main Scrollable Content Area (visible glass scrollbar so scrollability is clear) */}
+                <div className="relative flex-1 min-h-0 flex flex-col">
+                <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar space-y-3.5 pr-1.5 pb-4 max-h-[410px]">
                   {trimmedQuery ? (
                     /* ---- UNIFIED SEARCH RESULTS ---- */
                     <div className="space-y-3">
@@ -668,11 +669,12 @@ export function StartMenu({ open, onClose, startPos }: Props) {
                             <button
                               key={app.uid}
                               type="button"
+                              title={app.label}
                               onClick={() => launchAppEntry(app)}
-                              className={`flex flex-col items-center justify-center gap-1.5 py-2.5 px-1.5 rounded-2xl transition cursor-pointer ${cardTileBg}`}
+                              className={`flex flex-col items-center justify-start gap-1.5 py-2.5 px-1 rounded-2xl transition cursor-pointer ${cardTileBg}`}
                             >
                               <Icon name={app.icon} size={28} />
-                              <span className="text-[11px] font-semibold truncate w-full text-center">
+                              <span className="text-[10.5px] leading-tight font-semibold line-clamp-2 [word-break:keep-all] [overflow-wrap:anywhere] w-full text-center">
                                 {app.label}
                               </span>
                             </button>
@@ -682,8 +684,13 @@ export function StartMenu({ open, onClose, startPos }: Props) {
 
                       {matchedFiles.length > 0 && (
                         <div className={`pt-3 border-t space-y-1.5 ${subtleDivider}`}>
-                          <div className={`text-[11px] font-semibold px-1 ${labelMuted}`}>
-                            {isJa ? 'ファイル候補' : 'Files'}
+                          <div className="flex items-center justify-between px-1">
+                            <span className={`text-[11px] font-semibold ${labelMuted}`}>
+                              {isJa ? `ファイル候補 (${matchedFiles.length})` : `Files (${matchedFiles.length})`}
+                            </span>
+                            <span className={`text-[10px] ${subTextMuted}`}>
+                              {isJa ? 'スクロール可' : 'Scrollable'}
+                            </span>
                           </div>
                           <div className="grid grid-cols-1 gap-1">
                             {matchedFiles.map((file) => (
@@ -712,6 +719,13 @@ export function StartMenu({ open, onClose, startPos }: Props) {
                       )}
                     </>
                   )}
+                </div>
+                <div
+                  aria-hidden="true"
+                  className={`pointer-events-none absolute inset-x-0 bottom-0 h-5 bg-gradient-to-t ${
+                    isLight ? 'from-white/70 to-transparent' : 'from-slate-950/65 to-transparent'
+                  }`}
+                />
                 </div>
 
                 {/* Minimal Flat Footer */}
@@ -797,7 +811,7 @@ export function StartMenu({ open, onClose, startPos }: Props) {
                 </div>
 
                 {/* Chat Messages Feed */}
-                <div className="flex-1 min-h-[210px] max-h-[380px] overflow-y-auto no-scrollbar space-y-2 pr-0.5">
+                <div className="flex-1 min-h-[210px] max-h-[400px] overflow-y-auto custom-scrollbar space-y-2 pr-1">
                   {messages.length === 0 ? (
                     <div className="h-full flex flex-col justify-center items-center text-center gap-3 py-4 px-2">
                       <div
@@ -875,13 +889,13 @@ export function StartMenu({ open, onClose, startPos }: Props) {
                       }
                     }}
                     placeholder={isJa ? 'AI にメッセージ...' : 'Message AI...'}
-                    className={`flex-1 h-9 px-3 rounded-xl border text-xs font-medium outline-none min-w-0 ${inputBg}`}
+                    className={`flex-1 h-9 px-3 rounded-xl border text-xs font-medium outline-none min-w-0 focus:border-sky-400/70 ${inputBg}`}
                   />
                   <button
                     type="button"
                     disabled={chatLoading || !chatInput.trim()}
                     onClick={() => void sendToAIChat(chatInput)}
-                    className="liquid-glass-menu-btn h-9 px-3 text-xs disabled:opacity-40 whitespace-nowrap"
+                    className="h-9 px-3.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-white font-semibold text-xs disabled:opacity-50 whitespace-nowrap transition cursor-pointer shadow-sm"
                   >
                     {isJa ? '送信' : 'Send'}
                   </button>

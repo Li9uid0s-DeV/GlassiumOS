@@ -415,7 +415,7 @@ export function DynamicWorldWallpaper({
     const syncWeather = async () => {
       try {
         const res = await fetchMultiSourceWeatherConsensus(locInfo.query);
-        if (!active || !res) return;
+        if (!active || !res || res.totalSourcesQueried === 0) return;
         const cond = res.consensusCondition;
         if (
           cond === 'Cloudy' ||
@@ -426,8 +426,10 @@ export function DynamicWorldWallpaper({
         ) {
           setLiveWeatherCondition(cond);
         }
-        setLiveTempC(res.consensusTemp);
-        if (config.autoSyncLiveWeather) {
+        if (Number.isFinite(res.consensusTemp)) {
+          setLiveTempC(res.consensusTemp);
+        }
+        if (config.autoSyncLiveWeather && Number.isFinite(res.windSpeed)) {
           const windMs = Math.max(1.5, Math.min(28, Math.round((res.windSpeed / 3.6) * 10) / 10));
           setConfig((prev) => {
             if (!prev.autoSyncLiveWeather) return prev;

@@ -35,9 +35,11 @@ export interface LyricLine {
   text: string;
   words?: LyricWord[];
   isInterlude?: boolean;
+  isUnsynced?: boolean;
 }
 
 export type AudioQualityTier = 'DOLBY ATMOS' | 'ULTRA HD' | 'HD' | 'SD';
+export type TrackIdSource = 'tidal' | 'netease' | 'itunes' | 'piped' | 'invidious' | 'local' | 'unknown';
 
 export interface MonochromeTrack {
   id: string;
@@ -51,14 +53,17 @@ export interface MonochromeTrack {
   isFullLengthStream?: boolean;
   isPreview?: boolean;
   monoTrackId?: string | number;
+  idSource?: TrackIdSource;
+  officialVerified?: boolean;
   sourceUrl?: string;
-  duration: number; // full track duration in seconds (e.g. 180-300s, never 30s)
+  duration: number; // full track duration in seconds (0 when unknown; never fabricate 215s)
   format: string;
   bitrate: string;
   qualityTier?: AudioQualityTier;
   genre: string;
   year: number;
   lyrics: LyricLine[];
+  lyricsUnsynced?: boolean;
   // Optional synth parameters (for backwards compatibility)
   synthParams?: {
     tempo: number;
@@ -529,15 +534,18 @@ export async function ensureServiceWorkerReady(): Promise<boolean> {
     }
 
     const claimed = await new Promise<boolean>((resolve) => {
-      const timer = window.setTimeout(() => resolve(Boolean(navigator.serviceWorker.controller)), 1800);
       const onChange = () => {
         window.clearTimeout(timer);
         navigator.serviceWorker.removeEventListener('controllerchange', onChange);
-        resolve(true);
+        resolve(Boolean(navigator.serviceWorker.controller));
       };
+      const timer = window.setTimeout(() => {
+        navigator.serviceWorker.removeEventListener('controllerchange', onChange);
+        resolve(Boolean(navigator.serviceWorker.controller));
+      }, 1800);
       navigator.serviceWorker.addEventListener('controllerchange', onChange);
     });
-    return claimed || Boolean(reg.active);
+    return claimed && Boolean(navigator.serviceWorker.controller);
   } catch {
     return false;
   }
@@ -554,6 +562,7 @@ export function configureServiceWorkerWisp(
     type: 'CONFIGURE_WISP_SW',
     wispServer,
     bareServer,
+    backendServer: getBackendBaseUrl(),
     engine,
     relayNode,
   };
@@ -2393,10 +2402,57 @@ export function saveMusicSettings(next: Partial<MusicSettingsConfig>): MusicSett
   return merged;
 }
 
+export function detectTrackIdSource(track: {
+  id?: string;
+  monoTrackId?: string | number;
+  idSource?: TrackIdSource;
+  audioUrl?: string;
+  sourceUrl?: string;
+}): TrackIdSource {
+  if (track.idSource) return track.idSource;
+  const raw = String(track.id || track.monoTrackId || '').trim().toLowerCase();
+  const url = String(track.audioUrl || track.sourceUrl || '').trim().toLowerCase();
+  if (/^(?:data:audio\/|blob:)/.test(url) || raw.startsWith('local-')) return 'local';
+  if (raw.startsWith('mono-gd-') || raw.startsWith('mono-live-gd-') || url.includes('gdstudio.xyz')) {
+    return 'netease';
+  }
+  if (raw.startsWith('mono-itunes-') || raw.startsWith('itunes-') || url.includes('mzstatic.com') || url.includes('itunes.apple.com')) {
+    return 'itunes';
+  }
+  if (raw.startsWith('mono-live-tf-') || raw.startsWith('tidal-') || raw.startsWith('mono-tidal-')) {
+    return 'tidal';
+  }
+  if (raw.startsWith('piped-')) return 'piped';
+  if (raw.startsWith('invidious-')) return 'invidious';
+  return 'unknown';
+}
+
+export function extractTidalTrackId(track: {
+  id?: string;
+  monoTrackId?: string | number;
+  idSource?: TrackIdSource;
+  audioUrl?: string;
+  sourceUrl?: string;
+}): string {
+  const source = detectTrackIdSource(track);
+  // Never pass NetEase, iTunes, Piped, Invidious, or Local IDs as a Tidal track ID!
+  if (source !== 'tidal') return '';
+  const raw = String(track.monoTrackId || track.id || '').trim();
+  const cleaned = raw
+    .replace(/^mono-live-tf-/, '')
+    .replace(/^mono-tidal-/, '')
+    .replace(/^tidal-/, '')
+    .trim();
+  return /^\d+$/.test(cleaned) ? cleaned : '';
+}
+
 export function buildOfficialPlayUrl(
   track: {
     id?: string;
     monoTrackId?: string | number;
+    idSource?: TrackIdSource;
+    audioUrl?: string;
+    sourceUrl?: string;
     title: string;
     artist: string;
     duration?: number;
@@ -2404,23 +2460,13 @@ export function buildOfficialPlayUrl(
   settings?: MusicSettingsConfig
 ): string {
   const cfg = settings || getMusicSettings();
-  const raw = String(track.monoTrackId || track.id || '').trim();
-  const isNonNumeric = /^(?:mono-itunes-|itunes-|album-|single-|artist-|genui-)/i.test(raw);
-  const cleanId = isNonNumeric
-    ? ''
-    : raw
-        .replace(/^mono-live-gd-/, '')
-        .replace(/^mono-gd-/, '')
-        .replace(/^mono-live-tf-/, '')
-        .replace(/^mono-live-/, '')
-        .trim();
-  const numericId = /^\d+$/.test(cleanId) ? cleanId : '';
+  const tidalId = extractTidalTrackId(track);
   const brVal =
     cfg.streamingQuality === 'lossless'
       ? 999
       : Number(cfg.streamingQuality) || 320;
   const params = new URLSearchParams();
-  if (numericId) params.set('id', numericId);
+  if (tidalId) params.set('id', tidalId);
   params.set('title', track.title);
   params.set('artist', track.artist);
   params.set('br', String(brVal));
@@ -2457,8 +2503,14 @@ const CLIENT_TIDAL_FALLBACK_NODES = [
 ];
 
 let clientTidalClusterCache: { nodes: string[]; expiresAt: number } | null = null;
-const CLIENT_UNOFFICIAL_REGEX =
-  /\b(?:cover|covered\s+by|karaoke|off[\s-]*vocal|instrumental|inst\.|nightcore|sped[\s-]*up|slowed|reverb|8d\s+audio|remix|bootleg|tribute|piano\s+cover|guitar\s+cover|music\s+box|8-?bit|tv\s*size|short\s*ver)\b|歌ってみた|カバー|カラオケ|オフボーカル|伴奏|弾いてみた|オルゴール/i;
+export const CLIENT_UNOFFICIAL_REGEX =
+  /\b(?:cover|covered\s+by|cover\s+by|karaoke|off[\s-]*vocal|instrumental|inst\.|nightcore|sped[\s-]*up|slowed|reverb|8d\s+audio|remix|bootleg|tribute|piano\s+cover|guitar\s+cover|acoustic\s+cover|music\s+box|8-?bit|chiptune|tv\s*size|short\s*ver|live\s+at|live\s+ver|live\s+in|lo-?fi\s+ver|arranged\s+by)\b|歌ってみた|カバー|歌い手|演奏してみた|弾いてみた|叩いてみた|踊ってみた|カラオケ|オフボーカル|伴奏|オルゴール|ライブ|翻唱|翻唱版|トリビュート/i;
+
+export function isUnofficialTrackCandidate(candidateText: string, userQuery?: string): boolean {
+  if (!candidateText) return false;
+  if (userQuery && CLIENT_UNOFFICIAL_REGEX.test(userQuery)) return false;
+  return CLIENT_UNOFFICIAL_REGEX.test(candidateText);
+}
 
 export async function getClientTidalNodes(customProxies: string[] = []): Promise<string[]> {
   const now = Date.now();
@@ -2490,14 +2542,46 @@ export async function getClientTidalNodes(customProxies: string[] = []): Promise
   return Array.from(new Set([...cleanCustom, ...publicNodes]));
 }
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function extractStreamUrlFromTidalTrackJson(tJson: any): string | null {
+  const nodesToCheck = Array.isArray(tJson) ? tJson : [tJson?.data, tJson].filter(Boolean);
+  for (const node of nodesToCheck) {
+    const direct = node?.OriginalTrackUrl || node?.streamUrl || node?.audioUrl || node?.url;
+    if (typeof direct === 'string' && /^https:\/\//i.test(direct)) {
+      return direct;
+    }
+    if (typeof node?.manifest === 'string' && node.manifest.length > 16) {
+      try {
+        const decoded = atob(node.manifest).trim();
+        if (decoded.startsWith('{')) {
+          const parsed = JSON.parse(decoded) as { urls?: string[] };
+          const url = parsed.urls?.find((u) => /^https:\/\//i.test(u));
+          if (url) return url;
+        } else if (decoded.includes('<BaseURL>')) {
+          const m = decoded.match(/<BaseURL>([^<]+)<\/BaseURL>/i);
+          if (m?.[1] && /^https:\/\//i.test(m[1])) {
+            return m[1].replace(/&amp;/g, '&');
+          }
+        }
+      } catch {
+        // ignore manifest decode errors
+      }
+    }
+  }
+  return null;
+}
+
 export async function resolveClientTidalProxyStream(
   title: string,
   artist: string,
-  settings?: MusicSettingsConfig
+  settings?: MusicSettingsConfig,
+  opts?: { tidalId?: string; expectedDuration?: number }
 ): Promise<{
   audioUrl: string;
   providerNode: string;
   qualityLabel: string;
+  officialVerified: boolean;
+  resolvedDuration?: number;
 } | null> {
   if (typeof window === 'undefined') return null;
   const cfg = settings || getMusicSettings();
@@ -2505,27 +2589,52 @@ export async function resolveClientTidalProxyStream(
 
   const cleanTitle = title.trim();
   const cleanArtist = artist.trim();
-  if (!cleanTitle) return null;
+  const confirmedTidalId = opts?.tidalId && /^\d+$/.test(opts.tidalId) ? opts.tidalId : '';
+  const expectedDuration = opts?.expectedDuration && opts.expectedDuration > 40 ? opts.expectedDuration : 0;
+  if (!cleanTitle && !confirmedTidalId) return null;
 
   const nodes = (await getClientTidalNodes(cfg.customTidalProxies)).slice(0, 5);
   const qualityParam = cfg.streamingQuality === 'lossless' ? 'LOSSLESS' : 'HIGH';
   const qualityLabel =
     cfg.streamingQuality === 'lossless'
-      ? 'FLAC Lossless · Official'
-      : '320 kbps HIGH · Official';
+      ? 'FLAC Lossless'
+      : '320 kbps HIGH';
 
   const norm = (s: string) =>
     s
       .toLowerCase()
-      .replace(/\([^)]*\)|\[[^\]]*\]/g, ' ')
+      .replace(/\([^)]*\)|\[[^\]]*\]|【[^】]*】|「[^」]*」/g, ' ')
       .replace(/[^a-z0-9\u3040-\u30ff\u4e00-\u9faf]+/g, '')
       .trim();
 
   const reqTitleNorm = norm(cleanTitle);
-  const reqArtistNorm = norm(cleanArtist);
+  const reqArtistNorm = norm(cleanArtist.split(/[,、/&×]/)[0] || cleanArtist);
 
   for (const base of nodes) {
     try {
+      // 1. Direct confirmed Tidal track ID fetch first (zero re-search drift!)
+      if (confirmedTidalId) {
+        const directRes = await fetch(
+          `${base}/track/?id=${encodeURIComponent(confirmedTidalId)}&quality=${qualityParam}`,
+          { signal: AbortSignal.timeout(2600) }
+        );
+        if (directRes.ok) {
+          const tJson = await directRes.json();
+          const url = extractStreamUrlFromTidalTrackJson(tJson);
+          if (url) {
+            return {
+              audioUrl: url,
+              providerNode: new URL(base).hostname,
+              qualityLabel,
+              officialVerified: true,
+            };
+          }
+        }
+      }
+
+      if (!cleanTitle) continue;
+
+      // 2. Fallback search with STRICT title + non-empty artist + ±4s duration proximity
       const sRes = await fetch(
         `${base}/search/?s=${encodeURIComponent(`${cleanTitle} ${cleanArtist}`.trim())}`,
         { signal: AbortSignal.timeout(2600) }
@@ -2544,10 +2653,13 @@ export async function resolveClientTidalProxyStream(
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       let bestItem: any = null;
-      for (const raw of items.slice(0, 8)) {
+      let bestScore = -Infinity;
+
+      for (const raw of items.slice(0, 12)) {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const it = (raw as any)?.item || raw;
         const cTitle = String(it?.title || it?.name || '').trim();
+        const cVersion = String(it?.version || '').trim();
         const cArtist =
           typeof it?.artist === 'string'
             ? it.artist
@@ -2555,23 +2667,57 @@ export async function resolveClientTidalProxyStream(
               (Array.isArray(it?.artists)
                 ? it.artists.map((a: { name?: string }) => a?.name || '').join(', ')
                 : '');
+        const cDur = Number(it?.duration || 0);
         if (!it?.id || !cTitle) continue;
         if (
           cfg.strictOfficialOnly &&
-          !CLIENT_UNOFFICIAL_REGEX.test(cleanTitle) &&
-          CLIENT_UNOFFICIAL_REGEX.test(`${cTitle} ${it?.version || ''} ${cArtist}`)
+          isUnofficialTrackCandidate(`${cTitle} ${cVersion} ${cArtist}`, cleanTitle)
         ) {
           continue;
         }
+        // Reject live/remix/instrumental versions unless explicitly requested in title
+        if (cVersion && isUnofficialTrackCandidate(cVersion, cleanTitle)) continue;
+
         const tNorm = norm(cTitle);
         const aNorm = norm(cArtist);
-        const titleOk =
-          !reqTitleNorm || tNorm.includes(reqTitleNorm) || reqTitleNorm.includes(tNorm);
-        const artistOk =
-          !reqArtistNorm || !aNorm || aNorm.includes(reqArtistNorm) || reqArtistNorm.includes(aNorm);
-        if (titleOk && artistOk) {
+        if (!tNorm) continue;
+
+        // Strict title matching: exact match or near-complete overlap (prevent short substring false hits)
+        const exactTitle = tNorm === reqTitleNorm;
+        const lengthRatio =
+          Math.min(tNorm.length, reqTitleNorm.length) / Math.max(1, Math.max(tNorm.length, reqTitleNorm.length));
+        const tightTitleMatch =
+          exactTitle ||
+          (lengthRatio >= 0.72 && (tNorm.includes(reqTitleNorm) || reqTitleNorm.includes(tNorm)));
+        if (!tightTitleMatch) continue;
+
+        // Strict artist matching: candidate artist MUST be present and match when requested artist is known
+        if (reqArtistNorm) {
+          if (!aNorm) continue;
+          const artistMatches =
+            aNorm === reqArtistNorm ||
+            aNorm.includes(reqArtistNorm) ||
+            reqArtistNorm.includes(aNorm);
+          if (!artistMatches) continue;
+        }
+
+        // Duration proximity check (±4s strong boost; reject >12s mismatch when real expected duration is known)
+        let durScore = 0;
+        if (expectedDuration > 40 && cDur > 30) {
+          const diff = Math.abs(cDur - expectedDuration);
+          if (diff > 12) continue;
+          durScore = diff <= 4 ? 120 : 60 - diff * 4;
+        }
+
+        const score =
+          (exactTitle ? 100 : 50) +
+          (aNorm === reqArtistNorm ? 80 : 40) +
+          durScore -
+          (cVersion ? 20 : 0);
+
+        if (score > bestScore) {
+          bestScore = score;
           bestItem = it;
-          break;
         }
       }
 
@@ -2582,45 +2728,16 @@ export async function resolveClientTidalProxyStream(
         { signal: AbortSignal.timeout(3000) }
       );
       if (!tRes.ok) continue;
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const tJson = (await tRes.json()) as any;
-      const nodesToCheck = Array.isArray(tJson) ? tJson : [tJson?.data, tJson].filter(Boolean);
-      for (const node of nodesToCheck) {
-        const direct = node?.OriginalTrackUrl || node?.streamUrl || node?.audioUrl || node?.url;
-        if (typeof direct === 'string' && /^https:\/\//i.test(direct)) {
-          return {
-            audioUrl: direct,
-            providerNode: new URL(base).hostname,
-            qualityLabel,
-          };
-        }
-        if (typeof node?.manifest === 'string' && node.manifest.length > 16) {
-          try {
-            const decoded = atob(node.manifest).trim();
-            if (decoded.startsWith('{')) {
-              const parsed = JSON.parse(decoded) as { urls?: string[] };
-              const url = parsed.urls?.find((u) => /^https:\/\//i.test(u));
-              if (url) {
-                return {
-                  audioUrl: url,
-                  providerNode: new URL(base).hostname,
-                  qualityLabel,
-                };
-              }
-            } else if (decoded.includes('<BaseURL>')) {
-              const m = decoded.match(/<BaseURL>([^<]+)<\/BaseURL>/i);
-              if (m?.[1] && /^https:\/\//i.test(m[1])) {
-                return {
-                  audioUrl: m[1].replace(/&amp;/g, '&'),
-                  providerNode: new URL(base).hostname,
-                  qualityLabel,
-                };
-              }
-            }
-          } catch {
-            // ignore manifest decode errors
-          }
-        }
+      const tJson = await tRes.json();
+      const url = extractStreamUrlFromTidalTrackJson(tJson);
+      if (url) {
+        return {
+          audioUrl: url,
+          providerNode: new URL(base).hostname,
+          qualityLabel,
+          officialVerified: true,
+          resolvedDuration: Number(bestItem.duration) > 30 ? Math.round(Number(bestItem.duration)) : undefined,
+        };
       }
     } catch {
       // try next node
@@ -2709,16 +2826,36 @@ export function buildTrackDownloadUrl(
   return `/api/music/download?${params.toString()}`;
 }
 
+export function hasTimedLrcTimestamps(text: string): boolean {
+  return /\[\d{1,3}:\d{2}(?:\.\d{1,3})?\]/.test(text || '');
+}
+
+export function isUnsyncedLyricLines(lines?: LyricLine[] | null): boolean {
+  if (!Array.isArray(lines) || lines.length === 0) return false;
+  return lines.every((l) => Boolean(l.isUnsynced));
+}
+
 export function parseLrcLyrics(lrcText: string, fallbackDuration = 180): LyricLine[] {
   if (!lrcText || !lrcText.trim()) return [];
   const lines = lrcText.split(/\r?\n/);
   const parsed: { time: number; text: string; rawWithoutLineTag: string }[] = [];
   const timeRegex = /\[(\d{1,3}):(\d{2})(?:\.(\d{1,3}))?\]/g;
+  const offsetTagRegex = /^\s*\[offset\s*:\s*([+-]?\d+)\s*\]\s*$/i;
   const wordTagStripRegex = /<\d{1,3}:\d{2}(?:\.\d{1,3})?>/g;
   const metadataCreditRegex =
     /^(?:作词|作曲|编曲|制作人|プロデューサー|作詞|編曲|Lyricist|Composer|Arranger|混音|录音|吉他|贝斯|鼓|Vocal|Mastering|Mixing)\s*[:：]/i;
 
+  // Support standard LRC [offset:+/-ms] tag: positive offset moves lyrics earlier (-offsetMs / 1000)
+  let offsetSec = 0;
   for (const rawLine of lines) {
+    const offMatch = rawLine.match(offsetTagRegex);
+    if (offMatch) {
+      const ms = parseInt(offMatch[1], 10);
+      if (Number.isFinite(ms)) {
+        offsetSec = -ms / 1000;
+      }
+      continue;
+    }
     const matches = Array.from(rawLine.matchAll(timeRegex));
     const withoutLineTag = rawLine.replace(timeRegex, '').trim();
     const cleanText = withoutLineTag.replace(wordTagStripRegex, '').trim();
@@ -2727,8 +2864,9 @@ export function parseLrcLyrics(lrcText: string, fallbackDuration = 180): LyricLi
         const mins = parseInt(m[1], 10);
         const secs = parseInt(m[2], 10);
         const ms = m[3] ? parseInt(m[3].padEnd(3, '0').slice(0, 3), 10) : 0;
+        const shifted = Math.max(0, mins * 60 + secs + ms / 1000 + offsetSec);
         parsed.push({
-          time: Math.round((mins * 60 + secs + ms / 1000) * 100) / 100,
+          time: Math.round(shifted * 100) / 100,
           text: cleanText,
           rawWithoutLineTag: withoutLineTag,
         });
@@ -2746,22 +2884,22 @@ export function parseLrcLyrics(lrcText: string, fallbackDuration = 180): LyricLi
         endTime: endT,
         text: item.text,
         words: buildTimedWordsForLine(item.text, item.time, endT, item.rawWithoutLineTag),
+        isUnsynced: false,
       };
     });
     return enrichLyricsWithWordTiming(baseLines, fallbackDuration);
   }
 
-  // Plain lyrics fallback: distribute timestamps evenly across track duration
+  // Plain lyrics (no timestamps): mark explicitly as unsynced instead of faking karaoke timing!
   const plainLines = lines
-    .map((l) => l.trim())
+    .map((l) => l.replace(/^\s*\[[a-z]+:[^\]]*\]\s*$/i, '').trim())
     .filter((l) => l.length > 0 && !metadataCreditRegex.test(l));
   if (plainLines.length === 0) return [];
-  const step = Math.max(3, (fallbackDuration - 8) / plainLines.length);
-  const fallbackBase: LyricLine[] = plainLines.map((text, idx) => ({
-    time: Math.round(idx * step * 100) / 100,
+  return plainLines.map((text, idx) => ({
+    time: idx,
     text,
+    isUnsynced: true,
   }));
-  return enrichLyricsWithWordTiming(fallbackBase, fallbackDuration);
 }
 
 // Parse TTML (Timed Text Markup Language) or JSON Lyrics into LyricLine[] with Word-Level Timestamps
@@ -2890,24 +3028,42 @@ function isStrictTrackMatchForLyrics(
   return tokens.some((tok) => cArtist.includes(tok));
 }
 
-const LRCLIB_MEM_CACHE = new Map<string, { lyrics: LyricLine[]; duration?: number; ts: number }>();
-const LRCLIB_STORAGE_KEY = 'glassium_lrclib_cache_v1';
+const LRCLIB_CACHE_VERSION = 2;
+const LRCLIB_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+const LRCLIB_MEM_CACHE = new Map<string, { lyrics: LyricLine[]; duration?: number; ts: number; v: number }>();
+const LRCLIB_STORAGE_KEY = 'glassium_lrclib_cache_v2';
 
-function buildLrclibCacheKey(title: string, artist: string): string {
-  return `${normalizeLyricMatchToken(title)}::${normalizeLyricMatchToken(artist.split(/[,、/]/)[0] || artist)}`;
+function buildLrclibCacheKey(title: string, artist: string, durationSec?: number): string {
+  const durBucket = durationSec && durationSec > 30 ? Math.round(durationSec / 5) * 5 : 0;
+  return `v${LRCLIB_CACHE_VERSION}::${normalizeLyricMatchToken(title)}::${normalizeLyricMatchToken(
+    artist.split(/[,、/]/)[0] || artist
+  )}::${durBucket}`;
 }
 
 function readLrclibPersistentCache(key: string): { lyrics: LyricLine[]; duration?: number } | null {
+  const now = Date.now();
   const mem = LRCLIB_MEM_CACHE.get(key);
-  if (mem) return { lyrics: mem.lyrics, duration: mem.duration };
+  if (mem && mem.v === LRCLIB_CACHE_VERSION && now - mem.ts < LRCLIB_CACHE_TTL_MS && !isUnsyncedLyricLines(mem.lyrics)) {
+    return { lyrics: mem.lyrics, duration: mem.duration };
+  }
   if (typeof window === 'undefined') return null;
   try {
     const raw = localStorage.getItem(LRCLIB_STORAGE_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as Record<string, { lyrics: LyricLine[]; duration?: number; ts: number }>;
+    const parsed = JSON.parse(raw) as Record<
+      string,
+      { lyrics: LyricLine[]; duration?: number; ts: number; v?: number }
+    >;
     const hit = parsed?.[key];
-    if (hit && Array.isArray(hit.lyrics) && hit.lyrics.length >= 2) {
-      LRCLIB_MEM_CACHE.set(key, hit);
+    if (
+      hit &&
+      hit.v === LRCLIB_CACHE_VERSION &&
+      now - (hit.ts || 0) < LRCLIB_CACHE_TTL_MS &&
+      Array.isArray(hit.lyrics) &&
+      hit.lyrics.length >= 2 &&
+      !isUnsyncedLyricLines(hit.lyrics)
+    ) {
+      LRCLIB_MEM_CACHE.set(key, { ...hit, v: LRCLIB_CACHE_VERSION });
       return { lyrics: hit.lyrics, duration: hit.duration };
     }
   } catch {
@@ -2917,15 +3073,23 @@ function readLrclibPersistentCache(key: string): { lyrics: LyricLine[]; duration
 }
 
 function writeLrclibPersistentCache(key: string, lyrics: LyricLine[], duration?: number): void {
-  if (!key || lyrics.length < 2) return;
-  const entry = { lyrics, duration, ts: Date.now() };
+  // Never store unsynced / plain lyrics in the synchronized lyrics cache!
+  if (!key || lyrics.length < 2 || isUnsyncedLyricLines(lyrics)) return;
+  const entry = { lyrics, duration, ts: Date.now(), v: LRCLIB_CACHE_VERSION };
   LRCLIB_MEM_CACHE.set(key, entry);
   if (typeof window === 'undefined') return;
   try {
     const raw = localStorage.getItem(LRCLIB_STORAGE_KEY);
-    const parsed: Record<string, { lyrics: LyricLine[]; duration?: number; ts: number }> = raw
+    const parsed: Record<string, { lyrics: LyricLine[]; duration?: number; ts: number; v: number }> = raw
       ? JSON.parse(raw)
       : {};
+    // Purge expired entries while writing
+    const now = Date.now();
+    for (const k of Object.keys(parsed)) {
+      if (!parsed[k] || parsed[k].v !== LRCLIB_CACHE_VERSION || now - (parsed[k].ts || 0) > LRCLIB_CACHE_TTL_MS) {
+        delete parsed[k];
+      }
+    }
     parsed[key] = entry;
     const keys = Object.keys(parsed);
     if (keys.length > 40) {
@@ -2943,13 +3107,13 @@ function writeLrclibPersistentCache(key: string, lyrics: LyricLine[], duration?:
 export async function fetchLrclibDurationHint(title: string, artist: string): Promise<number | null> {
   const cleanTitle = cleanTrackQueryString(title) || title;
   const cleanArtist = cleanTrackQueryString(artist.split(/[,、/]/)[0] || artist) || artist;
-  const cacheKey = buildLrclibCacheKey(cleanTitle, cleanArtist);
+  const cacheKey = buildLrclibCacheKey(cleanTitle, cleanArtist, 0);
   const cached = readLrclibPersistentCache(cacheKey);
   if (cached?.duration && cached.duration > 40) return Math.round(cached.duration);
 
   try {
     const getUrl = `https://lrclib.net/api/get?artist_name=${encodeURIComponent(cleanArtist)}&track_name=${encodeURIComponent(cleanTitle)}`;
-    const res = await fetch(getUrl, { signal: AbortSignal.timeout(2600) });
+    const res = await fetch(getUrl, { signal: AbortSignal.timeout(2200) });
     if (res.ok) {
       const item = (await res.json()) as LrclibSearchItem;
       if (item?.duration && item.duration > 40) {
@@ -2966,6 +3130,7 @@ export function formatLyricsToLrc(lines: LyricLine[]): string {
   return lines
     .filter((l) => l && typeof l.text === 'string' && l.text.trim().length > 0)
     .map((line) => {
+      if (line.isUnsynced) return line.text.trim();
       const sec = Math.max(0, Number(line.time) || 0);
       const mm = String(Math.floor(sec / 60)).padStart(2, '0');
       const ss = String(Math.floor(sec % 60)).padStart(2, '0');
@@ -2978,49 +3143,45 @@ export function formatLyricsToLrc(lines: LyricLine[]): string {
 export async function fetchSynchronizedLyricsFromLrclib(
   title: string,
   artist: string,
-  durationSec = 180,
+  durationSec = 0,
   monoTrackId?: string | number
 ): Promise<LyricLine[]> {
   const cleanTitle = cleanTrackQueryString(title) || title;
   const cleanArtist = cleanTrackQueryString(artist.split(/[,、/]/)[0] || artist) || artist;
-  const cacheKey = buildLrclibCacheKey(cleanTitle, cleanArtist);
+  const validDuration = durationSec > 30 ? Math.round(durationSec) : 0;
+  const cacheKey = buildLrclibCacheKey(cleanTitle, cleanArtist, validDuration);
 
-  // 0. Check local LRCLIB cache first for instant zero-latency lyrics
+  // 0. Check versioned TTL cache (synchronized lyrics only)
   const cached = readLrclibPersistentCache(cacheKey);
   if (cached && cached.lyrics.length >= 3) {
     return cached.lyrics;
   }
 
-  const cleanId = monoTrackId
-    ? String(monoTrackId)
-        .replace(/^mono-live-gd-/, '')
-        .replace(/^mono-gd-/, '')
-        .replace(/^mono-live-tf-/, '')
-        .replace(/^mono-live-/, '')
-        .replace(/^mono-itunes-/, '')
-        .trim()
-    : '';
-  const numericId = /^\d+$/.test(cleanId) ? cleanId : '';
+  let fallbackPlainLyrics: LyricLine[] | null = null;
 
-  // 1. Direct LRCLIB exact /api/get?artist_name=...&track_name=... (fastest & most accurate synced match)
+  // 1. Direct LRCLIB exact /api/get?artist_name=...&track_name=... (&duration=... when known)
+  // Keep exact LRCLIB endpoint URL format intact!
   try {
-    const exactUrl = `https://lrclib.net/api/get?artist_name=${encodeURIComponent(cleanArtist)}&track_name=${encodeURIComponent(cleanTitle)}`;
+    const exactUrl =
+      `https://lrclib.net/api/get?artist_name=${encodeURIComponent(cleanArtist)}&track_name=${encodeURIComponent(cleanTitle)}` +
+      (validDuration > 30 ? `&duration=${validDuration}` : '');
     const exactRes = await fetch(exactUrl, { signal: AbortSignal.timeout(4000) });
     if (exactRes.ok) {
       const item = (await exactRes.json()) as LrclibSearchItem;
-      const effDur = item?.duration && item.duration > 30 ? item.duration : durationSec;
-      if (item?.syncedLyrics && item.syncedLyrics.trim().length > 20) {
-        const parsedExact = parseLrcLyrics(item.syncedLyrics, effDur);
-        if (parsedExact.length >= 3) {
-          writeLrclibPersistentCache(cacheKey, parsedExact, effDur);
+      const itemDur = item?.duration && item.duration > 30 ? item.duration : validDuration || 180;
+      const durationClose =
+        !validDuration || !item?.duration || Math.abs(item.duration - validDuration) <= 15;
+      if (durationClose && item?.syncedLyrics && item.syncedLyrics.trim().length > 20 && hasTimedLrcTimestamps(item.syncedLyrics)) {
+        const parsedExact = parseLrcLyrics(item.syncedLyrics, itemDur);
+        if (parsedExact.length >= 3 && !isUnsyncedLyricLines(parsedExact)) {
+          writeLrclibPersistentCache(cacheKey, parsedExact, itemDur);
           return parsedExact;
         }
       }
       if (item?.plainLyrics && item.plainLyrics.trim().length > 20) {
-        const parsedPlain = parseLrcLyrics(item.plainLyrics, effDur);
+        const parsedPlain = parseLrcLyrics(item.plainLyrics, itemDur);
         if (parsedPlain.length >= 3) {
-          writeLrclibPersistentCache(cacheKey, parsedPlain, effDur);
-          return parsedPlain;
+          fallbackPlainLyrics = parsedPlain;
         }
       }
     }
@@ -3028,19 +3189,25 @@ export async function fetchSynchronizedLyricsFromLrclib(
     // fall through
   }
 
-  // 2. Try local server /api/music/lyrics endpoint (strictly verifies title + artist on server)
+  // 2. Try local server /api/music/lyrics endpoint (do not pass NetEase/iTunes IDs blindly)
+  const tidalId = extractTidalTrackId({ monoTrackId });
   try {
     const srvRes = await backendFetch(
-      `/api/music/lyrics?id=${encodeURIComponent(numericId)}&title=${encodeURIComponent(title)}&artist=${encodeURIComponent(artist)}`,
+      `/api/music/lyrics?id=${encodeURIComponent(tidalId)}&title=${encodeURIComponent(title)}&artist=${encodeURIComponent(artist)}${
+        validDuration > 30 ? `&duration=${validDuration}` : ''
+      }`,
       { signal: AbortSignal.timeout(5000) }
     );
     if (srvRes.ok) {
       const srvData = (await srvRes.json()) as { lyric?: string };
       if (srvData?.lyric && srvData.lyric.trim().length > 0) {
-        const parsedSrv = parseLrcLyrics(srvData.lyric, durationSec);
+        const parsedSrv = parseLrcLyrics(srvData.lyric, validDuration || 180);
         if (parsedSrv.length >= 3) {
-          writeLrclibPersistentCache(cacheKey, parsedSrv, durationSec);
-          return parsedSrv;
+          if (!isUnsyncedLyricLines(parsedSrv)) {
+            writeLrclibPersistentCache(cacheKey, parsedSrv, validDuration || undefined);
+            return parsedSrv;
+          }
+          if (!fallbackPlainLyrics) fallbackPlainLyrics = parsedSrv;
         }
       }
     }
@@ -3048,7 +3215,7 @@ export async function fetchSynchronizedLyricsFromLrclib(
     // fall through
   }
 
-  // 3. Try LRCLIB /api/search with STRICT title + artist validation
+  // 3. Try LRCLIB /api/search with STRICT title + artist + duration validation
   const qFull = `${cleanTitle} ${cleanArtist}`.trim();
   const searchUrl1 = `https://lrclib.net/api/search?track_name=${encodeURIComponent(cleanTitle)}&artist_name=${encodeURIComponent(cleanArtist)}`;
   const searchUrl2 = `https://lrclib.net/api/search?q=${encodeURIComponent(qFull)}`;
@@ -3073,7 +3240,9 @@ export async function fetchSynchronizedLyricsFromLrclib(
   );
 
   if (verifiedItems.length > 0) {
-    const withSynced = verifiedItems.filter((it) => it.syncedLyrics && it.syncedLyrics.trim().length > 20);
+    const withSynced = verifiedItems.filter(
+      (it) => it.syncedLyrics && it.syncedLyrics.trim().length > 20 && hasTimedLrcTimestamps(it.syncedLyrics)
+    );
     if (withSynced.length > 0) {
       withSynced.sort((a, b) => {
         const exactTitleA =
@@ -3081,44 +3250,52 @@ export async function fetchSynchronizedLyricsFromLrclib(
         const exactTitleB =
           normalizeLyricMatchToken(b.trackName || '') === normalizeLyricMatchToken(cleanTitle) ? 0 : 1;
         if (exactTitleA !== exactTitleB) return exactTitleA - exactTitleB;
-        const diffA = Math.abs((a.duration || durationSec) - durationSec);
-        const diffB = Math.abs((b.duration || durationSec) - durationSec);
-        return diffA - diffB;
+        if (validDuration > 30) {
+          const diffA = Math.abs((a.duration || validDuration) - validDuration);
+          const diffB = Math.abs((b.duration || validDuration) - validDuration);
+          return diffA - diffB;
+        }
+        return 0;
       });
-      const bestDur = withSynced[0].duration || durationSec;
-      const bestSynced = parseLrcLyrics(withSynced[0].syncedLyrics!, bestDur);
-      if (bestSynced.length >= 3) {
-        writeLrclibPersistentCache(cacheKey, bestSynced, bestDur);
-        return bestSynced;
+      const best = withSynced[0];
+      const durOk = !validDuration || !best.duration || Math.abs(best.duration - validDuration) <= 18;
+      if (durOk) {
+        const bestDur = best.duration || validDuration || 180;
+        const bestSynced = parseLrcLyrics(best.syncedLyrics!, bestDur);
+        if (bestSynced.length >= 3 && !isUnsyncedLyricLines(bestSynced)) {
+          writeLrclibPersistentCache(cacheKey, bestSynced, bestDur);
+          return bestSynced;
+        }
       }
     }
 
-    const withPlain = verifiedItems.find((it) => it.plainLyrics && it.plainLyrics.trim().length > 20);
-    if (withPlain?.plainLyrics) {
-      const bestDur = withPlain.duration || durationSec;
-      const plain = parseLrcLyrics(withPlain.plainLyrics, bestDur);
-      if (plain.length >= 3) {
-        writeLrclibPersistentCache(cacheKey, plain, bestDur);
-        return plain;
+    if (!fallbackPlainLyrics) {
+      const withPlain = verifiedItems.find((it) => it.plainLyrics && it.plainLyrics.trim().length > 20);
+      if (withPlain?.plainLyrics) {
+        const bestDur = withPlain.duration || validDuration || 180;
+        const plain = parseLrcLyrics(withPlain.plainLyrics, bestDur);
+        if (plain.length >= 3) {
+          // Return as unsynced without caching in synced cache!
+          fallbackPlainLyrics = plain;
+        }
       }
     }
   }
 
-  // 4. Check if track is in MONOCHROME_CATALOG with rich built-in lyrics
+  // 4. Return unsynced plain lyrics if available (distinctly tagged, never cached as synced)
+  if (fallbackPlainLyrics && fallbackPlainLyrics.length >= 3) {
+    return fallbackPlainLyrics;
+  }
+
+  // 5. Check if track is in MONOCHROME_CATALOG with rich built-in lyrics
   const catalogHit = MONOCHROME_CATALOG.find((c) =>
     isStrictTrackMatchForLyrics(cleanTitle, cleanArtist, c.title, c.artist)
   );
   if (catalogHit && catalogHit.lyrics && catalogHit.lyrics.length >= 4) {
-    return enrichLyricsWithWordTiming(catalogHit.lyrics, durationSec);
+    return enrichLyricsWithWordTiming(catalogHit.lyrics, validDuration || 180);
   }
 
-  return enrichLyricsWithWordTiming(
-    [
-      { time: 0, text: `♪ ${title} — ${artist}` },
-      { time: 6, text: 'Instrumental / Lyrics Unavailable' },
-    ],
-    durationSec
-  );
+  return [];
 }
 
 // Monochrome Live API (monochrome.st / api.monochrome.tf) + Regional Failover Nodes
@@ -3165,7 +3342,8 @@ export async function resolveFullLengthAudioStream(
   title: string,
   artist: string,
   monoTrackId?: string | number,
-  duration?: number
+  duration?: number,
+  idSource?: TrackIdSource
 ): Promise<{
   audioUrl: string;
   proxyAudioUrl?: string;
@@ -3181,18 +3359,10 @@ export async function resolveFullLengthAudioStream(
     settings.streamingQuality === 'lossless'
       ? 999
       : Number(settings.streamingQuality) || 320;
-  const cleanId = monoTrackId
-    ? String(monoTrackId)
-        .replace(/^mono-live-gd-/, '')
-        .replace(/^mono-gd-/, '')
-        .replace(/^mono-live-tf-/, '')
-        .replace(/^mono-live-/, '')
-        .replace(/^mono-itunes-/, '')
-        .trim()
-    : '';
+  const tidalId = extractTidalTrackId({ monoTrackId, idSource });
 
   const params = new URLSearchParams();
-  if (/^\d+$/.test(cleanId)) params.set('id', cleanId);
+  if (tidalId) params.set('id', tidalId);
   params.set('title', title);
   params.set('artist', artist);
   params.set('br', String(brVal));
@@ -3225,21 +3395,21 @@ export async function resolveFullLengthAudioStream(
             infoData.audioUrl.includes('mzstatic.com') ||
             infoData.audioUrl.includes('itunes.apple.com')
         );
-        if (settings.strictOfficialOnly && isPreview) {
+        if (settings.strictOfficialOnly && (isPreview || infoData.officialVerified === false)) {
           return null;
         }
         return {
           audioUrl: infoData.audioUrl,
           proxyAudioUrl: infoData.proxyAudioUrl,
-          format: infoData.format || 'Tidal Proxy Official Stream',
+          format: infoData.format || 'Audio Stream',
           bitrate:
             infoData.bitrate ||
             (settings.streamingQuality === 'lossless'
-              ? 'FLAC Lossless · Official'
-              : `${brVal} kbps HIGH · Official`),
+              ? 'FLAC Lossless'
+              : `${brVal} kbps HIGH`),
           provider: infoData.provider,
           providerNode: infoData.providerNode,
-          officialVerified: infoData.officialVerified !== false,
+          officialVerified: infoData.officialVerified === true,
           isPreview,
         };
       }
@@ -3268,6 +3438,8 @@ export async function searchMonochromeLiveTracks(query: string): Promise<Monochr
         tracks?: Array<{
           id: string;
           monoTrackId?: string;
+          idSource?: TrackIdSource;
+          officialVerified?: boolean;
           title: string;
           artist: string;
           album: string;
@@ -3285,15 +3457,26 @@ export async function searchMonochromeLiveTracks(query: string): Promise<Monochr
         const seenIds = new Set<string>();
         const uniqueTracks = srvData.tracks.filter((t) => {
           if (!t || !t.id || seenIds.has(t.id)) return false;
+          if (settings.strictOfficialOnly && isUnofficialTrackCandidate(`${t.title} ${t.artist} ${t.album}`, cleanQ)) {
+            return false;
+          }
           seenIds.add(t.id);
           return true;
         });
         return uniqueTracks.map((item, idx) => {
           const palette = GRADIENT_PALETTES[idx % GRADIENT_PALETTES.length];
           const isPreview = Boolean(item.isPreview);
+          const idSource = detectTrackIdSource(item);
+          const rawDur = Number(item.duration);
+          const knownDur = Number.isFinite(rawDur) && rawDur > 0 && rawDur !== 215 ? Math.round(rawDur) : 0;
+          const formatStr = item.format || (isPreview ? 'AAC Preview' : 'Audio Stream');
+          const bitrateStr = item.bitrate || (isPreview ? '256 kbps AAC Preview' : '320 kbps');
+          const derived = deriveTrackQualityTier({ format: formatStr, bitrate: bitrateStr, isPreview });
           return {
             id: item.id,
             monoTrackId: item.monoTrackId,
+            idSource,
+            officialVerified: item.officialVerified === true || idSource === 'tidal',
             title: item.title,
             artist: item.artist,
             album: item.album,
@@ -3304,15 +3487,13 @@ export async function searchMonochromeLiveTracks(query: string): Promise<Monochr
             isFullLengthStream: !isPreview,
             isPreview,
             sourceUrl: item.audioUrl,
-            duration: Math.max(30, Number(item.duration) || 215),
-            format: item.format || (isPreview ? 'iTunes 256kbps AAC Preview' : 'api.monochrome.tf 320kbps Full Stream'),
-            bitrate: item.bitrate || (isPreview ? '256 kbps AAC Preview (30s)' : '320 kbps Full Track'),
-            genre: item.genre || 'J-Pop / Lossless',
+            duration: knownDur,
+            format: formatStr,
+            bitrate: bitrateStr,
+            qualityTier: derived.tier,
+            genre: item.genre || 'Music',
             year: Number(item.year) || 2025,
-            lyrics: [
-              { time: 0, text: `${item.title} — ${item.artist}` },
-              { time: 3, text: '同期歌詞を読み込み中...' },
-            ],
+            lyrics: [],
           };
         });
       }
@@ -3346,14 +3527,7 @@ export async function searchMonochromeLiveTracks(query: string): Promise<Monochr
         : String(item.artist || cleanQ);
       const albumStr = String(item.album || 'Single / Album');
 
-      // Filter out unofficial covers and '歌ってみた' unless query specifically searches for them
-      const isUnofficialCover =
-        /歌ってみた|歌い手|弾いてみた|叩いてみた|踊ってみた|covered by|cover by|acoustic cover|piano cover|guitar cover|remix|bootleg|fan cover|翻唱|翻唱版/i.test(
-          `${item.name} ${artistStr} ${albumStr}`
-        ) ||
-        (/\bcover\b/i.test(`${item.name} ${albumStr}`) && !/\boriginal\b/i.test(item.name));
-
-      if (isUnofficialCover && !/歌ってみた|cover/i.test(cleanQ)) {
+      if (settings.strictOfficialOnly && isUnofficialTrackCandidate(`${item.name} ${artistStr} ${albumStr}`, cleanQ)) {
         return;
       }
 
@@ -3367,34 +3541,38 @@ export async function searchMonochromeLiveTracks(query: string): Promise<Monochr
       const hiResArt = matchedItunes?.artworkUrl100
         ? matchedItunes.artworkUrl100.replace('100x100bb', '600x600bb')
         : undefined;
+      // Never fabricate 215s when real duration is unavailable!
       const fullDuration =
         matchedItunes?.trackTimeMillis && matchedItunes.trackTimeMillis > 40000
           ? Math.round(matchedItunes.trackTimeMillis / 1000)
-          : 215;
+          : 0;
 
       results.push({
         id: `mono-gd-${trackId}`,
         monoTrackId: trackId,
+        idSource: 'netease',
+        officialVerified: false,
         title: item.name,
         artist: artistStr,
-        album: String(item.album || 'Single / Album'),
+        album: albumStr,
         coverGradient: palette.grad,
         coverAccent: palette.accent,
         artworkUrl: hiResArt,
-        audioUrl: `/api/music/play?id=${encodeURIComponent(trackId)}&title=${encodeURIComponent(item.name)}&artist=${encodeURIComponent(artistStr)}`,
+        // Do NOT pass NetEase ID as Tidal `id=` param!
+        audioUrl: `/api/music/play?title=${encodeURIComponent(item.name)}&artist=${encodeURIComponent(artistStr)}${
+          fullDuration > 40 ? `&duration=${fullDuration}` : ''
+        }`,
         isFullLengthStream: true,
         sourceUrl: `https://music-api.gdstudio.xyz/api.php?types=url&source=netease&id=${encodeURIComponent(trackId)}&br=320`,
         duration: fullDuration,
-        format: 'api.monochrome.tf 320kbps Full Stream',
-        bitrate: '320 kbps Full Track',
-        genre: matchedItunes?.primaryGenreName || 'J-Pop / Lossless',
+        format: '320kbps Stream',
+        bitrate: '320 kbps',
+        qualityTier: 'HD',
+        genre: matchedItunes?.primaryGenreName || 'Music',
         year: matchedItunes?.releaseDate
           ? new Date(matchedItunes.releaseDate).getFullYear() || 2025
           : 2025,
-        lyrics: [
-          { time: 0, text: `${item.name} — ${artistStr}` },
-          { time: 3, text: '同期歌詞を読み込み中...' },
-        ],
+        lyrics: [],
       });
     });
   }
@@ -3446,9 +3624,6 @@ export interface ArtistDetailData {
   singles: MusicAlbumCard[];
 }
 
-const STRICT_UNOFFICIAL_SEARCH_RX =
-  /\b(cover|live|remix|nightcore|slowed|reverb|instrumental|off\s*vocal|sped\s*up|karaoke|8d\s*audio)\b|歌ってみた|ライブ|カラオケ|オフボーカル|弾いてみた|叩いてみた|翻唱/i;
-
 export function deriveTrackQualityTier(track?: {
   format?: string;
   bitrate?: string;
@@ -3456,31 +3631,28 @@ export function deriveTrackQualityTier(track?: {
   qualityTier?: AudioQualityTier;
 } | null): { tier: AudioQualityTier; specLabel: string; shortBadge: string } {
   if (!track) {
-    return { tier: 'HD', specLabel: '16-bit / 44.1kHz FLAC', shortBadge: 'HD' };
-  }
-  if (track.qualityTier === 'DOLBY ATMOS') {
-    return { tier: 'DOLBY ATMOS', specLabel: 'Dolby Atmos · Spatial E-AC-3 / 24-bit', shortBadge: 'ATMOS' };
+    return { tier: 'SD', specLabel: 'Standard Audio', shortBadge: 'SD' };
   }
   const combined = `${track.format || ''} ${track.bitrate || ''}`.toLowerCase();
-  if (/atmos|dolby|ec-3|spatial/i.test(combined)) {
-    return { tier: 'DOLBY ATMOS', specLabel: 'Dolby Atmos · 24-bit / 48kHz Spatial', shortBadge: 'ATMOS' };
+  if (track.qualityTier === 'DOLBY ATMOS' || /atmos|dolby|ec-3/i.test(combined)) {
+    return { tier: 'DOLBY ATMOS', specLabel: 'Dolby Atmos · Spatial E-AC-3', shortBadge: 'ATMOS' };
   }
   if (
     track.qualityTier === 'ULTRA HD' ||
-    /hi-res|hires|ultra\s*hd|24-?bit|96\s*khz|192\s*khz|master|mqa/i.test(combined)
+    /hi-res|hires|ultra\s*hd|24-?bit|96\s*khz|192\s*khz|mqa/i.test(combined)
   ) {
-    return { tier: 'ULTRA HD', specLabel: '24-bit / 96kHz FLAC', shortBadge: 'ULTRA HD' };
+    return { tier: 'ULTRA HD', specLabel: '24-bit Hi-Res FLAC', shortBadge: 'ULTRA HD' };
   }
   if (
     track.qualityTier === 'HD' ||
-    /flac|lossless|alac|wav|320\s*kbps|256\s*kbps\s*opus|tidal/i.test(combined)
+    /flac|lossless|alac|wav|320\s*kbps|256\s*kbps\s*opus|high|tidal/i.test(combined)
   ) {
-    return { tier: 'HD', specLabel: '16-bit / 44.1kHz FLAC Lossless', shortBadge: 'HD' };
+    return { tier: 'HD', specLabel: track.bitrate || 'Lossless / High Quality', shortBadge: 'HD' };
   }
-  if (track.isPreview || /128\s*kbps|preview|aac/i.test(combined)) {
-    return { tier: 'SD', specLabel: '256 kbps AAC / Standard', shortBadge: 'SD' };
+  if (track.isPreview || /128\s*kbps|preview|aac|opus/i.test(combined)) {
+    return { tier: 'SD', specLabel: track.bitrate || 'Standard Audio', shortBadge: 'SD' };
   }
-  return { tier: 'ULTRA HD', specLabel: '24-bit / 96kHz FLAC', shortBadge: 'ULTRA HD' };
+  return { tier: 'SD', specLabel: track.bitrate || 'Standard Audio', shortBadge: 'SD' };
 }
 
 function classifyReleaseType(title: string, trackCount?: number): 'Album' | 'Single' | 'EP' {
@@ -3497,7 +3669,7 @@ export async function searchMusicHierarchical(query: string): Promise<Hierarchic
   const cleanQ = query.trim();
   if (!cleanQ) return { artists: [], albums: [], tracks: [] };
 
-  const allowUnofficial = STRICT_UNOFFICIAL_SEARCH_RX.test(cleanQ);
+  const settings = getMusicSettings();
 
   interface ItunesAlbumRes {
     collectionId?: number;
@@ -3539,25 +3711,22 @@ export async function searchMusicHierarchical(query: string): Promise<Hierarchic
       .catch(() => ({ results: [] })),
   ]);
 
-  // Filter unofficial covers/remixes/karaoke/nightcore unless explicitly requested
+  // Filter unofficial covers/remixes/karaoke/nightcore unless explicitly requested; never fabricate quality tiers!
   const tracks = rawTracks
     .filter((t) => {
-      if (allowUnofficial) return true;
-      return !STRICT_UNOFFICIAL_SEARCH_RX.test(`${t.title} ${t.album} ${t.artist}`);
+      if (!settings.strictOfficialOnly) return true;
+      return !isUnofficialTrackCandidate(`${t.title} ${t.album} ${t.artist}`, cleanQ);
     })
-    .map((t, idx) => {
+    .map((t) => {
       const derived = deriveTrackQualityTier(t);
-      const tier: AudioQualityTier =
-        t.qualityTier ||
-        (derived.tier === 'SD' ? 'SD' : idx % 5 === 0 ? 'DOLBY ATMOS' : idx % 2 === 0 ? 'ULTRA HD' : 'HD');
-      return { ...t, qualityTier: tier };
+      return { ...t, qualityTier: derived.tier };
     });
 
   // Build deduplicated Albums / Singles & EPs list
   const albumMap = new Map<string, MusicAlbumCard>();
   for (const item of itunesAlbums.results || []) {
     if (!item.collectionName || !item.artistName) continue;
-    if (!allowUnofficial && STRICT_UNOFFICIAL_SEARCH_RX.test(item.collectionName)) continue;
+    if (settings.strictOfficialOnly && isUnofficialTrackCandidate(item.collectionName, cleanQ)) continue;
     const key = `${item.collectionName.toLowerCase()}::${item.artistName.toLowerCase()}`;
     if (albumMap.has(key)) continue;
     const art = item.artworkUrl100 ? item.artworkUrl100.replace('100x100bb', '600x600bb') : undefined;
@@ -3655,6 +3824,7 @@ export async function searchMusicHierarchical(query: string): Promise<Hierarchic
 
 export async function fetchArtistDetail(artistName: string): Promise<ArtistDetailData> {
   const cleanName = artistName.trim() || 'YOASOBI';
+  const settings = getMusicSettings();
   try {
     const res = await backendFetch(`/api/music/artist?name=${encodeURIComponent(cleanName)}`, {
       signal: AbortSignal.timeout(7500),
@@ -3664,9 +3834,20 @@ export async function fetchArtistDetail(artistName: string): Promise<ArtistDetai
       const data = (await res.json()) as any;
       const mapTrack = (item: Record<string, unknown>, idx: number): MonochromeTrack => {
         const palette = GRADIENT_PALETTES[idx % GRADIENT_PALETTES.length];
+        const rawDur = Number(item.duration);
+        const knownDur = Number.isFinite(rawDur) && rawDur > 0 && rawDur !== 215 ? Math.round(rawDur) : 0;
+        const fmt = typeof item.format === 'string' && item.format ? item.format : 'Audio Stream';
+        const br = typeof item.bitrate === 'string' && item.bitrate ? item.bitrate : '320 kbps';
+        const idSource = detectTrackIdSource({
+          id: String(item.id || ''),
+          monoTrackId: item.monoTrackId ? String(item.monoTrackId) : undefined,
+          audioUrl: typeof item.audioUrl === 'string' ? item.audioUrl : undefined,
+        });
         return {
           id: String(item.id || `art-tr-${idx}`),
           monoTrackId: item.monoTrackId ? String(item.monoTrackId) : undefined,
+          idSource,
+          officialVerified: item.officialVerified === true || idSource === 'tidal',
           title: String(item.title || 'Untitled'),
           artist: String(item.artist || cleanName),
           album: String(item.album || 'Single'),
@@ -3675,10 +3856,10 @@ export async function fetchArtistDetail(artistName: string): Promise<ArtistDetai
           artworkUrl: typeof item.artworkUrl === 'string' ? item.artworkUrl : undefined,
           audioUrl: typeof item.audioUrl === 'string' ? item.audioUrl : undefined,
           isFullLengthStream: true,
-          duration: Math.max(30, Number(item.duration) || 215),
-          format: String(item.format || 'FLAC Lossless · Official'),
-          bitrate: String(item.bitrate || '24-bit / 96kHz FLAC'),
-          qualityTier: idx % 4 === 0 ? 'DOLBY ATMOS' : idx % 2 === 0 ? 'ULTRA HD' : 'HD',
+          duration: knownDur,
+          format: fmt,
+          bitrate: br,
+          qualityTier: deriveTrackQualityTier({ format: fmt, bitrate: br }).tier,
           genre: String(item.genre || data.genre || 'Music'),
           year: Number(item.year) || 2024,
           lyrics: [],
@@ -3704,16 +3885,21 @@ export async function fetchArtistDetail(artistName: string): Promise<ArtistDetai
             : fallbackType,
         trackCount: typeof item.trackCount === 'number' ? item.trackCount : undefined,
         genre: typeof item.genre === 'string' ? item.genre : undefined,
-        qualityTier: fallbackType === 'Album' ? 'ULTRA HD' : 'HD',
+        qualityTier: 'HD',
       });
 
-      const topTracks = Array.isArray(data.topTracks) ? data.topTracks.map(mapTrack) : [];
-      const albums = Array.isArray(data.albums)
+      const rawTopTracks: MonochromeTrack[] = Array.isArray(data.topTracks) ? data.topTracks.map(mapTrack) : [];
+      const topTracks = settings.strictOfficialOnly
+        ? rawTopTracks.filter((t) => !isUnofficialTrackCandidate(`${t.title} ${t.album} ${t.artist}`, cleanName))
+        : rawTopTracks;
+      const albums = (Array.isArray(data.albums)
         ? data.albums.map((a: Record<string, unknown>, i: number) => mapAlbum(a, i, 'Album'))
-        : [];
-      const singles = Array.isArray(data.singles)
+        : []
+      ).filter((a: MusicAlbumCard) => !settings.strictOfficialOnly || !isUnofficialTrackCandidate(a.title, cleanName));
+      const singles = (Array.isArray(data.singles)
         ? data.singles.map((s: Record<string, unknown>, i: number) => mapAlbum(s, i, 'Single'))
-        : [];
+        : []
+      ).filter((s: MusicAlbumCard) => !settings.strictOfficialOnly || !isUnofficialTrackCandidate(s.title, cleanName));
 
       if (topTracks.length > 0 || albums.length > 0) {
         return {
@@ -3722,7 +3908,7 @@ export async function fetchArtistDetail(artistName: string): Promise<ArtistDetai
           avatarUrl: typeof data.avatarUrl === 'string' ? data.avatarUrl : topTracks[0]?.artworkUrl,
           bannerUrl: typeof data.bannerUrl === 'string' ? data.bannerUrl : albums[0]?.artworkUrl || topTracks[0]?.artworkUrl,
           genre: String(data.genre || 'Music'),
-          monthlyListeners: String(data.monthlyListeners || 'Verified Artist'),
+          monthlyListeners: String(data.monthlyListeners || 'Artist'),
           bio: String(data.bio || ''),
           topTracks,
           albums,
@@ -3741,7 +3927,7 @@ export async function fetchArtistDetail(artistName: string): Promise<ArtistDetai
     avatarUrl: fallback.artists[0]?.artworkUrl || firstTrack?.artworkUrl,
     bannerUrl: fallback.albums[0]?.artworkUrl || firstTrack?.artworkUrl,
     genre: firstTrack?.genre || 'Music',
-    monthlyListeners: 'Official Artist',
+    monthlyListeners: 'Artist',
     bio: `${cleanName}`,
     topTracks: fallback.tracks.slice(0, 10),
     albums: fallback.albums.filter((a) => a.releaseType === 'Album'),
@@ -3750,6 +3936,7 @@ export async function fetchArtistDetail(artistName: string): Promise<ArtistDetai
 }
 
 export async function fetchAlbumDetail(album: MusicAlbumCard): Promise<MonochromeTrack[]> {
+  const settings = getMusicSettings();
   try {
     const params = new URLSearchParams();
     if (album.collectionId) params.set('collectionId', album.collectionId);
@@ -3761,28 +3948,45 @@ export async function fetchAlbumDetail(album: MusicAlbumCard): Promise<Monochrom
     if (res.ok) {
       const data = (await res.json()) as { tracks?: Array<Record<string, unknown>> };
       if (Array.isArray(data.tracks) && data.tracks.length > 0) {
-        return data.tracks.map((item, idx) => {
-          const palette = GRADIENT_PALETTES[idx % GRADIENT_PALETTES.length];
-          return {
-            id: String(item.id || `alb-tr-${idx}`),
-            monoTrackId: item.monoTrackId ? String(item.monoTrackId) : undefined,
-            title: String(item.title || `Track ${idx + 1}`),
-            artist: String(item.artist || album.artist),
-            album: String(item.album || album.title),
-            coverGradient: palette.grad,
-            coverAccent: palette.accent,
-            artworkUrl: typeof item.artworkUrl === 'string' ? item.artworkUrl : album.artworkUrl,
-            audioUrl: typeof item.audioUrl === 'string' ? item.audioUrl : undefined,
-            isFullLengthStream: true,
-            duration: Math.max(30, Number(item.duration) || 215),
-            format: String(item.format || 'FLAC Lossless · Official'),
-            bitrate: String(item.bitrate || '24-bit / 96kHz FLAC'),
-            qualityTier: album.qualityTier || 'ULTRA HD',
-            genre: String(item.genre || album.genre || 'Music'),
-            year: Number(item.year) || album.year || 2024,
-            lyrics: [],
-          };
-        });
+        return data.tracks
+          .map((item, idx) => {
+            const palette = GRADIENT_PALETTES[idx % GRADIENT_PALETTES.length];
+            const rawDur = Number(item.duration);
+            const knownDur = Number.isFinite(rawDur) && rawDur > 0 && rawDur !== 215 ? Math.round(rawDur) : 0;
+            const fmt = typeof item.format === 'string' && item.format ? item.format : 'Audio Stream';
+            const br = typeof item.bitrate === 'string' && item.bitrate ? item.bitrate : '320 kbps';
+            const idSource = detectTrackIdSource({
+              id: String(item.id || ''),
+              monoTrackId: item.monoTrackId ? String(item.monoTrackId) : undefined,
+              audioUrl: typeof item.audioUrl === 'string' ? item.audioUrl : undefined,
+            });
+            return {
+              id: String(item.id || `alb-tr-${idx}`),
+              monoTrackId: item.monoTrackId ? String(item.monoTrackId) : undefined,
+              idSource,
+              officialVerified: item.officialVerified === true || idSource === 'tidal',
+              title: String(item.title || `Track ${idx + 1}`),
+              artist: String(item.artist || album.artist),
+              album: String(item.album || album.title),
+              coverGradient: palette.grad,
+              coverAccent: palette.accent,
+              artworkUrl: typeof item.artworkUrl === 'string' ? item.artworkUrl : album.artworkUrl,
+              audioUrl: typeof item.audioUrl === 'string' ? item.audioUrl : undefined,
+              isFullLengthStream: true,
+              duration: knownDur,
+              format: fmt,
+              bitrate: br,
+              qualityTier: deriveTrackQualityTier({ format: fmt, bitrate: br }).tier,
+              genre: String(item.genre || album.genre || 'Music'),
+              year: Number(item.year) || album.year || 2024,
+              lyrics: [],
+            };
+          })
+          .filter(
+            (t) =>
+              !settings.strictOfficialOnly ||
+              !isUnofficialTrackCandidate(`${t.title} ${t.artist}`, album.title)
+          );
       }
     }
   } catch {

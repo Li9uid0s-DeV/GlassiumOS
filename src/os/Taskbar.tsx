@@ -378,7 +378,10 @@ export function Taskbar(_props?: TaskbarProps) {
   };
 
   const timeStr = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  const dateStr = now.toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
+  const jpWeekdays = ['日', '月', '火', '水', '木', '金', '土'];
+  const dateStr = isJa
+    ? `${now.getMonth() + 1}/${now.getDate()}(${jpWeekdays[now.getDay()]})`
+    : now.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 
   const [betaCfg, setBetaCfg] = useState<Glassium6BetaConfig>(() => loadGlassium6BetaConfig());
 
@@ -556,7 +559,7 @@ export function Taskbar(_props?: TaskbarProps) {
             </div>
             <div className="text-right leading-tight">
               <div className="text-xs font-semibold text-white/95 tabular-nums font-mono">{timeStr}</div>
-              <div className="text-[9px] text-white/50">{dateStr}</div>
+              <div className="text-[10.5px] text-white/75 whitespace-nowrap">{dateStr}</div>
             </div>
           </div>
         </div>
@@ -626,7 +629,7 @@ export function Taskbar(_props?: TaskbarProps) {
             </div>
             <div className="px-2 hover:bg-white/10 h-full flex flex-col justify-center text-right leading-tight cursor-pointer" onClick={() => setCalendarFlyoutOpen(!calendarFlyoutOpen)}>
               <div className="text-[11px] font-mono">{timeStr}</div>
-              <div className="text-[9px] text-white/60">{dateStr}</div>
+              <div className="text-[10.5px] text-white/80 whitespace-nowrap">{dateStr}</div>
             </div>
           </div>
         </div>
@@ -1292,9 +1295,9 @@ export function Taskbar(_props?: TaskbarProps) {
                   className={soundEnabled && volume > 0 ? 'os-accent-text' : 'opacity-40'}
                 />
               </div>
-              <div className="text-right leading-tight hidden sm:block">
-                <div className="text-[11px] font-medium tabular-nums font-mono">{timeStr}</div>
-                <div className="text-[9px] opacity-55">{dateStr}</div>
+              <div className="text-right leading-tight hidden sm:block shrink-0">
+                <div className="text-[11.5px] font-semibold tabular-nums font-mono whitespace-nowrap">{timeStr}</div>
+                <div className="text-[10.5px] opacity-80 whitespace-nowrap">{dateStr}</div>
               </div>
             </button>
           </div>
@@ -1374,14 +1377,14 @@ export function Taskbar(_props?: TaskbarProps) {
               }`}
             >
               {/* Top Header */}
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 shrink-0">
                   <Icon name="Sliders" size={14} className="text-cyan-400 shrink-0" />
-                  <span className="text-xs font-bold tracking-wide truncate">
+                  <span className="text-xs font-bold tracking-wide whitespace-nowrap">
                     {isJa ? 'クイックコントロール' : 'Quick Controls'}
                   </span>
                 </div>
-                <div className="flex items-center gap-1.5 shrink-0">
+                <div className="flex items-center gap-1.5 shrink-0 ml-auto">
                   <button
                     type="button"
                     onClick={() => {
@@ -1392,7 +1395,7 @@ export function Taskbar(_props?: TaskbarProps) {
                         icon: res.ok ? 'Shield' : 'AlertCircle',
                       });
                     }}
-                    className={`px-2 py-1 rounded-xl text-[11px] font-bold flex items-center gap-1 transition cursor-pointer whitespace-nowrap ${
+                    className={`px-2 py-1 rounded-xl text-[10.5px] font-bold flex items-center gap-1 transition cursor-pointer whitespace-nowrap ${
                       isLight
                         ? 'bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-700'
                         : 'bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-400/30 text-indigo-200'
@@ -1408,7 +1411,7 @@ export function Taskbar(_props?: TaskbarProps) {
                       setTrayOpen(false);
                       lockSystem();
                     }}
-                    className={`px-2.5 py-1 rounded-xl text-[11px] font-bold flex items-center gap-1 transition cursor-pointer whitespace-nowrap ${
+                    className={`px-2 py-1 rounded-xl text-[10.5px] font-bold flex items-center gap-1 transition cursor-pointer whitespace-nowrap ${
                       isLight
                         ? 'bg-slate-900/5 hover:bg-slate-900/10 text-slate-700'
                         : 'bg-white/10 hover:bg-white/20 text-white/85'
@@ -1691,6 +1694,13 @@ export function Taskbar(_props?: TaskbarProps) {
                       globalAudio.setVolume(val / 100);
                       if (val > 0 && !soundEnabled) setSoundEnabled(true);
                     }}
+                    style={{
+                      background: `linear-gradient(to right, var(--os-accent) 0%, var(--os-accent) ${
+                        soundEnabled ? volume : 0
+                      }%, ${isLight ? 'rgba(15,23,42,0.18)' : 'rgba(255,255,255,0.22)'} ${
+                        soundEnabled ? volume : 0
+                      }%, ${isLight ? 'rgba(15,23,42,0.18)' : 'rgba(255,255,255,0.22)'} 100%)`,
+                    }}
                     className="glass-slider w-full"
                   />
                 </div>
@@ -1701,7 +1711,7 @@ export function Taskbar(_props?: TaskbarProps) {
                       <Icon name="Sun" size={13} className="text-amber-400" />
                       <span>{isJa ? '画面の明るさ' : 'Display Brightness'}</span>
                     </span>
-                    <span className="font-mono text-[11px] font-bold opacity-75">
+                    <span className="font-mono text-[11px] font-bold opacity-85">
                       {brightness}%
                     </span>
                   </div>
@@ -1711,6 +1721,13 @@ export function Taskbar(_props?: TaskbarProps) {
                     max={100}
                     value={brightness}
                     onChange={(e) => setBrightness(Number(e.target.value))}
+                    style={{
+                      background: `linear-gradient(to right, #f59e0b 0%, #f59e0b ${Math.round(
+                        ((brightness - 30) / 70) * 100
+                      )}%, ${isLight ? 'rgba(15,23,42,0.18)' : 'rgba(255,255,255,0.22)'} ${Math.round(
+                        ((brightness - 30) / 70) * 100
+                      )}%, ${isLight ? 'rgba(15,23,42,0.18)' : 'rgba(255,255,255,0.22)'} 100%)`,
+                    }}
                     className="glass-slider w-full"
                   />
                 </div>
@@ -1777,14 +1794,14 @@ export function Taskbar(_props?: TaskbarProps) {
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 16, scale: 0.95 }}
               transition={{ type: 'spring', damping: 25, stiffness: 300 }}
-              className={`liquid-glass-menu fixed z-[5300] w-80 p-4 select-none flex flex-col gap-3 ${
+              className={`liquid-glass-menu fixed z-[5300] w-80 max-w-[calc(100vw-24px)] max-h-[calc(100vh-112px)] overflow-y-auto p-4 select-none flex flex-col gap-3 ${
                 activeBarEdge === 'left'
-                  ? 'left-[80px] bottom-4'
+                  ? 'left-[84px] bottom-4'
                   : activeBarEdge === 'right'
-                  ? 'right-[80px] bottom-4'
+                  ? 'right-[84px] bottom-4'
                   : activeBarEdge === 'top'
-                  ? 'right-3 top-[76px]'
-                  : 'right-3 bottom-[76px]'
+                  ? 'right-3 top-[88px]'
+                  : 'right-3 bottom-[88px]'
               } ${
                 isLight ? 'text-slate-900' : 'text-white'
               }`}
@@ -1795,8 +1812,11 @@ export function Taskbar(_props?: TaskbarProps) {
                   <span>{now.toLocaleDateString(isJa ? 'ja-JP' : 'en-US', { month: 'long', year: 'numeric' })}</span>
                 </div>
                 <button
+                  type="button"
                   onClick={() => setCalendarFlyoutOpen(false)}
-                  className="p-1 rounded-full hover:bg-white/10 text-white/60 hover:text-white"
+                  className={`p-1 rounded-full transition cursor-pointer ${
+                    isLight ? 'hover:bg-slate-900/10 text-slate-600' : 'hover:bg-white/10 text-white/70 hover:text-white'
+                  }`}
                 >
                   <Icon name="X" size={14} />
                 </button>
@@ -1805,31 +1825,66 @@ export function Taskbar(_props?: TaskbarProps) {
               {/* Mini Month Grid */}
               <div className="grid grid-cols-7 gap-1 text-center text-xs">
                 {(isJa ? ['日', '月', '火', '水', '木', '金', '土'] : ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa']).map((d, i) => (
-                  <div key={d} className={`font-semibold py-1 ${i === 0 ? 'text-rose-400' : i === 6 ? 'text-sky-400' : 'text-white/65'}`}>
+                  <div
+                    key={d}
+                    className={`font-semibold py-1 ${
+                      i === 0
+                        ? 'text-rose-400'
+                        : i === 6
+                        ? 'text-sky-400'
+                        : isLight
+                        ? 'text-slate-600'
+                        : 'text-white/65'
+                    }`}
+                  >
                     {d}
                   </div>
                 ))}
-                {Array.from({ length: 31 }, (_, i) => {
-                  const day = i + 1;
-                  const isToday = day === now.getDate();
+                {(() => {
+                  const firstDay = new Date(now.getFullYear(), now.getMonth(), 1).getDay();
+                  const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
                   return (
-                    <div
-                      key={day}
-                      className={`h-7 rounded-xl flex items-center justify-center text-xs font-medium transition ${
-                        isToday
-                          ? 'bg-cyan-500 text-black font-bold shadow-md'
-                          : 'hover:bg-white/10 text-white/90'
-                      }`}
-                    >
-                      {day}
-                    </div>
+                    <>
+                      {Array.from({ length: firstDay }, (_, i) => (
+                        <div key={`pad-${i}`} className="h-7" />
+                      ))}
+                      {Array.from({ length: daysInMonth }, (_, i) => {
+                        const day = i + 1;
+                        const isToday = day === now.getDate();
+                        return (
+                          <div
+                            key={day}
+                            className={`h-7 rounded-xl flex items-center justify-center text-xs font-medium transition ${
+                              isToday
+                                ? 'bg-cyan-500 text-black font-bold shadow-md'
+                                : isLight
+                                ? 'hover:bg-slate-900/10 text-slate-800'
+                                : 'hover:bg-white/10 text-white/90'
+                            }`}
+                          >
+                            {day}
+                          </div>
+                        );
+                      })}
+                    </>
                   );
-                })}
+                })()}
               </div>
 
-              <div className="pt-2 border-t border-white/10 flex items-center justify-between text-[11px] text-white/70">
-                <span className="font-mono">{timeStr}</span>
-                <span className="text-cyan-300 font-medium">{isJa ? '予定 2件' : '2 Events'}</span>
+              <div
+                className={`pt-2 border-t flex items-center justify-between text-[11px] ${
+                  isLight ? 'border-slate-900/10 text-slate-600' : 'border-white/10 text-white/75'
+                }`}
+              >
+                <span className="font-mono">
+                  {now.toLocaleDateString(isJa ? 'ja-JP' : 'en-US', {
+                    year: 'numeric',
+                    month: 'short',
+                    day: 'numeric',
+                  })}{' '}
+                  {timeStr}
+                </span>
+                <span className="text-cyan-400 font-semibold">{isJa ? '今日' : 'Today'}</span>
               </div>
             </motion.div>
           </>

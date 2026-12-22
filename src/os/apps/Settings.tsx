@@ -23,13 +23,20 @@ import {
 } from '../DynamicWorldWallpaper';
 import { WALLPAPERS, getWallpaperLabel } from '../wallpapers';
 import { Icon } from '../Icon';
+import { AvatarRenderer, DEFAULT_VECTOR_AVATARS } from '../avatarIcons';
 import { useWindowMorphDock } from '../WindowMorphDock';
 import {
   requestAIChat,
   AIProviderConfig,
   AIProviderMode,
+  AITierId,
+  AI_TIER_METADATA,
+  DEFAULT_TIER_ORDER,
+  DEFAULT_ENABLED_TIERS,
+  OPENROUTER_FREE_MODEL_PRESETS,
   loadAIProviderConfig,
   saveAIProviderConfig,
+  resetAISessionHealth,
 } from '../aiClient';
 import {
   CLOAK_PRESETS,
@@ -43,12 +50,28 @@ import {
   DEFAULT_BACKEND_URL,
   getBackendBaseUrl,
   setBackendBaseUrl,
+  normalizeBackendBaseUrl,
+  isValidBackendUrl,
+  isObsoleteBackendUrl,
+  isCustomBackendUrlEnabled,
+  setCustomBackendUrlEnabled,
   wakeupBackendOnStartup,
   getBackendConnectionState,
   diagnoseBackendUrl,
   BackendDiagnosticResult,
   BackendConnectionState,
 } from '../backendConfig';
+import {
+  configureServiceWorkerWisp,
+  getDefaultBareUrl,
+  getDefaultWispUrl,
+} from '../proxyService';
+import {
+  hashSecurityPin,
+  verifySecurityPin,
+  getStoredSecurityPinRecord,
+  saveHashedSecurityPinToStorage,
+} from '../pinSecurity';
 import {
   DEFAULT_BING_WALLPAPERS,
   BingWallpaperItem,
@@ -755,6 +778,40 @@ interface OSUpdateRelease {
 
 const OS_UPDATE_HISTORY: OSUpdateRelease[] = [
   {
+    version: '6 FIX 2',
+    tagColor: 'bg-cyan-500/30 border-cyan-300/60 text-cyan-100',
+    titleJa: 'GlassiumOS 6 FIX 2 — 9段AIチェーン・セキュリティ強化・音楽/Cast・GlassBlox刷新 ＆ 全面安定化',
+    titleEn: 'GlassiumOS 6 FIX 2 — 9-Tier AI Chain, Security Hardening, Music/Cast, GlassBlox & Full Stabilization',
+    summaryJa:
+      '全10段階のフロントエンド全面改修と本番ビルド最適化を統合した大型安定化・機能アップデートです。セキュリティ境界の厳格化、音楽公式音源照合＆OS常駐Cast、エンタメ・チャット・GitHub実プッシュ、GlassBlox 公式 Web Play ランチャー化、標準アプリ群＆モバイル操作性修正、バックエンドURL/SW検証統一、9段AIフォールバックチェーンを実装しました。',
+    summaryEn:
+      'Comprehensive stabilization and feature release delivering hardened sandboxes and PIN hashing, exact official music matching & OS-resident Cast, Entertainment/Chat/GitHub API fixes, a zero-cookie GlassBlox Web Play launcher, core app & mobile UX fixes, unified backend/SW validation, a 9-tier AI fallback chain, and faster production builds.',
+    changesJa: [
+      'セキュリティ最優先改修：内蔵HTMLゲーム・AIプレビューのサンドボックス分離（allow-same-origin除外）、ブラウザ postMessage の送信元オリジン厳密検証、PIN のソルト付き SHA-256 ハッシュ自動移行、バックエンドURL保存前の到達性チェックを実装',
+      '音楽・歌詞・OS常駐Cast：検索確定ID＋実尺照合（±4秒）＆カバー除外を全画面適用、同期/非同期歌詞の明確分離とシーク/プログレスバー跳び解消、Cast の OS 常駐化・音楽自動起動・重複排除・ack 確認後停止に対応',
+      'エンタメ刷新：検索中のジャンル絞り込み切離し、ダミー Shorts 廃止と YouTube 検索/URL再生統一、ポスター・ヒーロー表示修正、バックエンド未対応時の原因表示＆再試行UIを実装',
+      'チャット ＆ GlassiumStudio：チャット専用ログイン画面（リダイレクト移行・新規プロフィール補完・最新50件取得・送信失敗時入力保持）と、GlassiumStudio の GitHub Contents API 実送信・自動保存・ダウンロードを実装',
+      'アイコン・和文表示・ウィンドウ/モバイル操作性：未登録アイコン名の生テキスト漏れ修復、和文タイポグラフィ・ラベル視認性向上、ウィンドウ移動クランプとトップバー/ドック除外の最大化セーフエリア計算で電卓やドックの見切れを解消',
+      'GlassBlox 公式 Web Play ランチャー化：危険な生 Cookie 入力・平文保存・空 WASM 画面を完全撤去し、起動時の既存セッション自動削除と公式ゲーム検索→公式ページ誘導へ刷新',
+      '標準アプリ一括修正：実 QR コード生成（qrcode 導入）、ブラウザ世代管理・タブ履歴分離、ファイル管理のモバイル移動＆容量超過通知、GameHub 事前疎通/SW確認、天気ジオコーディング/24h統一、電卓背面入力遮断、お絵かき座標補正＆自動保存を実装',
+      'バックエンド接続＆SW統一：ホスト名ベースの旧URL判定＋バージョン付き自動リセット、カスタムURL明示トグル、Service Worker 側の旧ホスト・非HTTPS拒否と IndexedDB 永続化を実装',
+      '9段AIフォールバックチェーン ＆ GenUI分離：BYOK/OpenRouter → バックエンド Gemini → g4f / LLM7 / Pollinations / Kilo・OVH → OpenRouter共有枠 → Puter.js → Chrome Gemini Nano → WebLLM の自動切替（順序/ON-OFF・手動モデル選択・8秒タイムアウト・SSEストリーミング・Think Level制御・日次Usage集計）、GenUI 失敗時自動フォールバック、隔離 HTML/SVG ライブプレビューを実装',
+      '本番デプロイ・ビルド最適化：NODE_ENV=production 強制適用、lucide-react 個別アイコン直読、不要添付ファイルの dist 除外と本番サーバーの vite 動的読み込み化によりビルド時間と出力サイズを大幅削減',
+    ],
+    changesEn: [
+      'Security Hardening: Sandboxed HTML games & AI previews without allow-same-origin, strict browser postMessage origin checks, salted SHA-256 PIN migration, and backend URL reachability verification before saving',
+      'Music, Lyrics & OS-Resident Cast: Exact track ID + duration (±4s) official matching with cover filtering, synced/unsynced lyric separation, seek/progress bar fixes, and OS-resident Cast with auto-launch, deduplication, and ack-confirmed handoff',
+      'Entertainment Overhaul: Decoupled genre filter during search, removed dummy Shorts in favor of unified YouTube search/URL playback, fixed poster/hero display, and added playback error diagnostics with retry',
+      'Chat & GlassiumStudio: Dedicated Chat login with redirect auth fallback, auto profile creation, latest-50 message fetch, draft preservation on error, plus real GitHub Contents API push, auto-save, and download in GlassiumStudio',
+      'Icons, Typography & Window/Mobile UX: Fixed missing icon text leaks, improved Japanese font stack & label contrast, clamped window dragging, and excluded top bar/dock from maximized work area',
+      'GlassBlox Official Web Play Launcher: Removed raw cookie inputs and plaintext storage with automatic legacy session cleanup, transitioning to safe official game search and Web Play launch',
+      'Standard Apps Bundle Fix: Real scannable QR codes (qrcode), Browser generation/history isolation, mobile File move & storage quota alerts, GameHub reachability/SW checks, 24h Weather geocoding, Calculator background input guard, and Paint coordinate scaling + auto-save',
+      'Unified Backend & Service Worker Validation: Scheme-independent obsolete host migration, explicit custom URL toggle, and strict HTTPS/WSS validation with IndexedDB persistence in sw-proxy.js',
+      '9-Tier AI Fallback Chain & GenUI Separation: Configurable 9-tier provider fallback with 8s timeout, SSE streaming, manual model selector, Think Level gating, daily Usage stats, GenUI auto-fallback to chat, and sandboxed HTML/SVG preview',
+      'Production Build & Deployment Optimization: Enforced NODE_ENV=production, direct lucide-react icon imports, excluded non-runtime attachments from dist, and lazy-loaded Vite in dev-only server mode',
+    ],
+  },
+  {
     version: '6 FIX 1',
     tagColor: 'bg-cyan-500/25 border-cyan-400/50 text-cyan-200',
     titleJa: 'GlassiumOS 6 FIX 1 — Game Hub 刷新・GlassiumOS Note・GlassiumOS Files ＆ 双方向付箋連携',
@@ -1326,7 +1383,7 @@ export function SettingsApp() {
   const [systemSubView, setSystemSubView] = useState<SystemSubView>('main');
   const [personalSubView, setPersonalSubView] = useState<PersonalizationSubView>('main');
   const [accountsSubView, setAccountsSubView] = useState<AccountsSubView>('main');
-  const [expandedReleaseVersion, setExpandedReleaseVersion] = useState<string>('6 FIX 1');
+  const [expandedReleaseVersion, setExpandedReleaseVersion] = useState<string>('6 FIX 2');
   const [checkingOta, setCheckingOta] = useState(false);
   const [applyingOta, setApplyingOta] = useState(false);
   const [stealthCfg, setStealthCfg] = useState<StealthCloakConfig>(() => loadStealthCloakConfig());
@@ -1532,6 +1589,10 @@ export function SettingsApp() {
   const [aiAutoExecute, setAiAutoExecute] = useState(true);
   const [aiTestStatus, setAiTestStatus] = useState<'idle' | 'testing' | 'success' | 'error'>('idle');
   const [aiTestMessage, setAiTestMessage] = useState('');
+  const [activeBackendUrl, setActiveBackendUrl] = useState<string>(() => getBackendBaseUrl());
+  const [customBackendEnabled, setCustomBackendEnabled] = useState<boolean>(() =>
+    isCustomBackendUrlEnabled()
+  );
   const [koyebUrlInput, setKoyebUrlInput] = useState<string>(() => getBackendBaseUrl());
   const [koyebDiagnostic, setKoyebDiagnostic] = useState<BackendDiagnosticResult | null>(
     () => getBackendConnectionState().lastDiagnostic || null
@@ -1609,26 +1670,16 @@ export function SettingsApp() {
   const [profileRole, setProfileRole] = useState<'Administrator' | 'Developer' | 'Guest'>('Administrator');
   const [selectedAvatarIcon, setSelectedAvatarIcon] = useState(user?.avatar || 'User');
   const [customAvatarUrl, setCustomAvatarUrl] = useState<string | null>(null);
-  const [securityPin, setSecurityPin] = useState(() => {
-    try {
-      return user?.pin || localStorage.getItem('glassium_security_pin') || '';
-    } catch {
-      return user?.pin || '';
-    }
-  });
+  // Never pre-fill the input with stored plaintext/hash; input accepts a new PIN to set/update
+  const [securityPin, setSecurityPin] = useState('');
+  const [pinVersion, setPinVersion] = useState(0);
   const [showEraseModal, setShowEraseModal] = useState(false);
   const [erasePinInput, setErasePinInput] = useState('');
   const [erasePinError, setErasePinError] = useState('');
   const [accountSaved, setAccountSaved] = useState(false);
 
-  const getConfiguredPin = (): string => {
-    try {
-      return (user?.pin || localStorage.getItem('glassium_security_pin') || '').trim();
-    } catch {
-      return (user?.pin || '').trim();
-    }
-  };
-  const configuredPin = getConfiguredPin();
+  const getConfiguredPinRecord = (): string => getStoredSecurityPinRecord(user?.pin);
+  const configuredPin = Boolean(getConfiguredPinRecord() || pinVersion < 0);
 
   // App search
   const [appSearch, setAppSearch] = useState('');
@@ -1761,43 +1812,136 @@ export function SettingsApp() {
     }
   };
 
+  useEffect(() => {
+    const onBackendUrlChanged = () => {
+      const nextUrl = getBackendBaseUrl();
+      setActiveBackendUrl(nextUrl);
+      setCustomBackendEnabled(isCustomBackendUrlEnabled());
+    };
+    window.addEventListener('glassium-backend-url-changed', onBackendUrlChanged);
+    return () => {
+      window.removeEventListener('glassium-backend-url-changed', onBackendUrlChanged);
+    };
+  }, []);
+
+  const syncSwWithActiveBackend = () => {
+    try {
+      configureServiceWorkerWisp(getDefaultWispUrl(), 'scramjet', 'auto', getDefaultBareUrl());
+    } catch {
+      // ignore SW sync errors on unsupported environments
+    }
+  };
+
+  const handleToggleCustomBackend = (nextEnabled: boolean) => {
+    if (!nextEnabled) {
+      setCustomBackendUrlEnabled(false);
+      setCustomBackendEnabled(false);
+      setActiveBackendUrl(DEFAULT_BACKEND_URL);
+      setKoyebUrlInput(DEFAULT_BACKEND_URL);
+      setKoyebTestStatus('idle');
+      setKoyebDiagnostic(null);
+      setKoyebTestMessage(
+        isJa
+          ? `標準サーバー (${DEFAULT_BACKEND_URL}) を使用します`
+          : `Using default server (${DEFAULT_BACKEND_URL})`
+      );
+      syncSwWithActiveBackend();
+      playSound('click');
+    } else {
+      setCustomBackendEnabled(true);
+      playSound('click');
+    }
+  };
+
   const handleSaveAndTestKoyebUrl = async () => {
-    setBackendBaseUrl(koyebUrlInput);
-    const normalized = getBackendBaseUrl();
-    setKoyebUrlInput(normalized);
+    const rawCandidate = koyebUrlInput.trim();
+    if (!rawCandidate) {
+      setKoyebTestStatus('error');
+      setKoyebDiagnostic(null);
+      setKoyebTestMessage(
+        isJa
+          ? '接続先URLを入力してください。'
+          : 'Please enter a backend server URL.'
+      );
+      playSound('notify');
+      return;
+    }
+
+    if (isObsoleteBackendUrl(rawCandidate)) {
+      setBackendBaseUrl(DEFAULT_BACKEND_URL, { enableCustom: false });
+      setActiveBackendUrl(DEFAULT_BACKEND_URL);
+      setCustomBackendEnabled(false);
+      setKoyebUrlInput(DEFAULT_BACKEND_URL);
+      setKoyebTestStatus('error');
+      setKoyebDiagnostic(null);
+      setKoyebTestMessage(
+        isJa
+          ? `廃止された旧バックエンド (${rawCandidate}) は使用できません。標準サーバー (${DEFAULT_BACKEND_URL}) に戻しました。`
+          : `Obsolete backend host (${rawCandidate}) is no longer supported. Reverted to default server (${DEFAULT_BACKEND_URL}).`
+      );
+      syncSwWithActiveBackend();
+      playSound('notify');
+      return;
+    }
+
+    if (!isValidBackendUrl(rawCandidate)) {
+      setKoyebTestStatus('error');
+      setKoyebDiagnostic(null);
+      setKoyebTestMessage(
+        isJa
+          ? '無効なURL形式のため保存されませんでした（https:// またはローカルURLを入力してください）。現在の接続先を維持します。'
+          : 'Invalid URL format — not saved (enter an https:// or local URL). Existing connection kept.'
+      );
+      playSound('notify');
+      return;
+    }
+
+    const candidate = normalizeBackendBaseUrl(rawCandidate);
     setKoyebTestStatus('testing');
     setKoyebDiagnostic(null);
     setKoyebTestMessage(
       isJa
-        ? `サーバー (${normalized}/health) へ接続診断中...（スリープ中の場合は最大25秒かかります）`
-        : `Diagnosing backend (${normalized}/health)...`
+        ? `サーバー (${candidate}/health) へ接続テスト中...（テスト成功時のみ保存します）`
+        : `Testing backend (${candidate}/health)... (will save only if reachable)`
     );
     playSound('click');
 
-    const diag = await diagnoseBackendUrl(normalized);
+    // Security & reliability: test reachability BEFORE saving so unreachable URLs never lock out the OS
+    const diag = await diagnoseBackendUrl(candidate);
     setKoyebDiagnostic(diag);
     if (diag.ok) {
+      const isCustomTarget = candidate !== DEFAULT_BACKEND_URL;
+      setBackendBaseUrl(candidate, { enableCustom: isCustomTarget });
+      setActiveBackendUrl(getBackendBaseUrl());
+      setCustomBackendEnabled(isCustomBackendUrlEnabled());
+      setKoyebUrlInput(candidate);
       setKoyebTestStatus('success');
       setKoyebTestMessage(isJa ? `${diag.titleJa} — ${diag.detailJa}` : `${diag.titleEn} — ${diag.detailEn}`);
+      syncSwWithActiveBackend();
       addNotification({
         title: isJa ? 'バックエンドサーバー接続完了' : 'Backend Server Connected',
-        message: isJa ? diag.titleJa : diag.titleEn,
+        message: isJa ? `${diag.titleJa}（接続先を保存しました）` : `${diag.titleEn} (URL saved)`,
       });
     } else {
       setKoyebTestStatus('error');
-      setKoyebTestMessage(isJa ? `${diag.titleJa} — ${diag.detailJa}` : `${diag.titleEn} — ${diag.detailEn}`);
+      setKoyebTestMessage(
+        isJa
+          ? `接続テスト失敗のため保存されませんでした（既存の接続先を維持します）: ${diag.titleJa} — ${diag.detailJa}`
+          : `Connection test failed — URL was not saved (existing URL kept): ${diag.titleEn} — ${diag.detailEn}`
+      );
+      playSound('notify');
     }
   };
 
   const handleSaveAccount = (e: React.FormEvent) => {
     e.preventDefault();
-    const activePin = getConfiguredPin();
+    const activePinRecord = getConfiguredPinRecord();
     setUser({
       name: profileName.trim() || 'Administrator',
       email: user?.email,
       avatar: customAvatarUrl || selectedAvatarIcon,
       password: profilePassword.trim() || undefined,
-      pin: activePin || undefined,
+      pin: activePinRecord || undefined,
       createdAt: user?.createdAt || Date.now(),
     });
     playSound('notify');
@@ -1809,7 +1953,7 @@ export function SettingsApp() {
     setTimeout(() => setAccountSaved(false), 3000);
   };
 
-  const handleSaveSecurityPin = (nextPinRaw?: string) => {
+  const handleSaveSecurityPin = async (nextPinRaw?: string) => {
     const cleanPin = (nextPinRaw !== undefined ? nextPinRaw : securityPin).trim();
     if (cleanPin && (cleanPin.length < 4 || !/^\d{4,8}$/.test(cleanPin))) {
       addNotification({
@@ -1818,28 +1962,26 @@ export function SettingsApp() {
       });
       return;
     }
-    try {
-      if (cleanPin) localStorage.setItem('glassium_security_pin', cleanPin);
-      else localStorage.removeItem('glassium_security_pin');
-    } catch {
-      // ignore
-    }
-    setSecurityPin(cleanPin);
+
+    const hashedPin = cleanPin ? await hashSecurityPin(cleanPin) : '';
+    saveHashedSecurityPinToStorage(hashedPin || null);
+    setSecurityPin('');
+    setPinVersion((v) => v + 1);
     setUser({
       name: profileName.trim() || user?.name || 'Administrator',
       email: user?.email,
       avatar: customAvatarUrl || selectedAvatarIcon || user?.avatar || 'User',
       password: profilePassword.trim() || undefined,
-      pin: cleanPin || undefined,
+      pin: hashedPin || undefined,
       createdAt: user?.createdAt || Date.now(),
     });
     playSound('notify');
     addNotification({
       title: isJa ? 'セキュリティ' : 'Security',
-      message: cleanPin
+      message: hashedPin
         ? isJa
-          ? 'セキュリティPINコードを適用しました。'
-          : 'Security PIN updated.'
+          ? 'セキュリティPINをハッシュ化して保存しました。'
+          : 'Security PIN hashed and updated.'
         : isJa
         ? 'セキュリティPINコードを解除しました。'
         : 'Security PIN removed.',
@@ -1853,13 +1995,17 @@ export function SettingsApp() {
     setShowEraseModal(true);
   };
 
-  const executeEraseAllData = () => {
-    const activePin = getConfiguredPin();
-    if (activePin) {
-      if (erasePinInput.trim() !== activePin) {
+  const executeEraseAllData = async () => {
+    const activePinRecord = getConfiguredPinRecord();
+    if (activePinRecord) {
+      const result = await verifySecurityPin(erasePinInput.trim(), activePinRecord);
+      if (!result.matched) {
         setErasePinError(isJa ? 'PINコードが一致しません。' : 'Incorrect PIN.');
         playSound('notify');
         return;
+      }
+      if (result.migratedHash) {
+        saveHashedSecurityPinToStorage(result.migratedHash);
       }
     }
     playSound('notify');
@@ -2952,8 +3098,15 @@ export function SettingsApp() {
                   <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-sky-500/25 to-indigo-500/15 border border-white/20 text-[var(--os-accent)] flex items-center justify-center font-bold overflow-hidden shrink-0 shadow-inner">
                     {customAvatarUrl ? (
                       <img src={customAvatarUrl} alt="Avatar" className="w-full h-full object-cover" />
+                    ) : selectedAvatarIcon &&
+                      (selectedAvatarIcon.startsWith('avatar-') ||
+                        selectedAvatarIcon.startsWith('http://') ||
+                        selectedAvatarIcon.startsWith('https://') ||
+                        selectedAvatarIcon.startsWith('data:image/') ||
+                        selectedAvatarIcon.startsWith('/')) ? (
+                      <AvatarRenderer avatar={selectedAvatarIcon} size={40} className="rounded-2xl" />
                     ) : (
-                      <Icon name={selectedAvatarIcon || 'User'} size={19} />
+                      <Icon name={selectedAvatarIcon || 'User'} size={19} fluent={false} />
                     )}
                   </div>
                   <div className="min-w-0">
@@ -3042,14 +3195,14 @@ export function SettingsApp() {
               <span className="opacity-70 font-bold">GlassiumOS 6</span>
               <button
                 type="button"
-                onClick={() => window.dispatchEvent(new CustomEvent('open-glassium-u5-notes'))}
+                onClick={() => window.dispatchEvent(new CustomEvent('open-glassium-v6-notes'))}
                 className={`px-2 py-0.5 rounded-lg text-[10px] font-bold transition-colors cursor-pointer ${
                   isLight
                     ? 'bg-sky-500/15 hover:bg-sky-500/25 text-sky-800'
                     : 'bg-cyan-500/20 hover:bg-cyan-500/35 text-cyan-200'
                 }`}
               >
-                OS 6
+                6 FIX 2
               </button>
             </div>
           </motion.div>
@@ -3170,7 +3323,7 @@ export function SettingsApp() {
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2.5 border-white/10">
                       <div className="flex items-center gap-2">
                         <span className="px-2 py-0.5 rounded bg-cyan-500/20 border border-cyan-400/40 text-cyan-300 text-[10px] font-mono font-bold">
-                          u5
+                          6 FIX 2
                         </span>
                         <span className="text-xs font-bold">
                           {isJa ? 'これまでのアップデート履歴' : 'System Update History'}
@@ -3302,13 +3455,76 @@ export function SettingsApp() {
                       </div>
                     </div>
 
+                    {/* Always-visible active backend target status */}
+                    <div
+                      className={`p-3 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-xs ${
+                        activeBackendUrl !== DEFAULT_BACKEND_URL
+                          ? isLight
+                            ? 'bg-amber-50 border-amber-300 text-amber-900'
+                            : 'bg-amber-500/12 border-amber-400/35 text-amber-100'
+                          : isLight
+                          ? 'bg-slate-50 border-slate-200 text-slate-800'
+                          : 'bg-black/30 border-white/10 text-white/90'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="text-[10px] opacity-65 font-semibold">
+                          {isJa ? '現在の接続先バックエンド' : 'Current Active Backend'}
+                        </div>
+                        <div className="font-mono text-[11.5px] break-all mt-0.5">
+                          {activeBackendUrl}
+                        </div>
+                      </div>
+                      <span
+                        className={`px-2 py-0.5 rounded-md text-[10.5px] font-bold shrink-0 ${
+                          activeBackendUrl !== DEFAULT_BACKEND_URL
+                            ? isLight
+                              ? 'bg-amber-200 text-amber-950'
+                              : 'bg-amber-400/25 text-amber-200 border border-amber-300/40'
+                            : isLight
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/30'
+                        }`}
+                      >
+                        {activeBackendUrl !== DEFAULT_BACKEND_URL
+                          ? isJa
+                            ? 'カスタムURL使用中'
+                            : 'Custom URL Active'
+                          : isJa
+                          ? '標準サーバー'
+                          : 'Default Server'}
+                      </span>
+                    </div>
+
+                    {/* Explicit opt-in toggle for custom backend URL */}
+                    <div className="flex items-center justify-between gap-3 pt-0.5">
+                      <label className="flex items-center gap-2.5 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={customBackendEnabled}
+                          onChange={(e) => handleToggleCustomBackend(e.target.checked)}
+                          className="w-4 h-4 accent-[var(--os-accent)] cursor-pointer"
+                        />
+                        <span className="text-xs font-semibold">
+                          {isJa ? 'カスタムURLを使用する' : 'Use Custom Backend URL'}
+                        </span>
+                      </label>
+                      {!customBackendEnabled && (
+                        <span className="text-[10.5px] opacity-55">
+                          {isJa ? '通常はOFFのまま標準サーバーを利用します' : 'Keep OFF to use the default server'}
+                        </span>
+                      )}
+                    </div>
+
                     <div className="flex flex-col sm:flex-row gap-2 pt-1">
                       <input
-                        type="url"
+                        type="text"
+                        inputMode="url"
                         value={koyebUrlInput}
+                        disabled={!customBackendEnabled}
                         onChange={(e) => setKoyebUrlInput(e.target.value)}
                         placeholder={DEFAULT_BACKEND_URL}
-                        className={`flex-1 min-w-0 px-3.5 py-2 rounded-xl text-xs font-mono border outline-none transition ${
+                        className={`flex-1 min-w-0 px-3.5 py-2 rounded-xl text-xs font-mono border outline-none transition disabled:opacity-50 disabled:cursor-not-allowed ${
                           isLight
                             ? 'bg-white border-slate-300 text-slate-900 focus:border-sky-500'
                             : 'bg-black/40 border-white/15 text-white focus:border-cyan-400'
@@ -3317,8 +3533,8 @@ export function SettingsApp() {
                       <button
                         type="button"
                         onClick={handleSaveAndTestKoyebUrl}
-                        disabled={koyebTestStatus === 'testing'}
-                        className="px-4 py-2 rounded-xl bg-[var(--os-accent)] text-black text-xs font-bold shadow hover:brightness-110 disabled:opacity-60 shrink-0 whitespace-nowrap cursor-pointer"
+                        disabled={!customBackendEnabled || koyebTestStatus === 'testing'}
+                        className="px-4 py-2 rounded-xl bg-[var(--os-accent)] text-black text-xs font-bold shadow hover:brightness-110 disabled:opacity-50 disabled:cursor-not-allowed shrink-0 whitespace-nowrap cursor-pointer"
                       >
                         {koyebTestStatus === 'testing'
                           ? isJa
@@ -3331,7 +3547,9 @@ export function SettingsApp() {
                       <button
                         type="button"
                         onClick={() => {
-                          setBackendBaseUrl(DEFAULT_BACKEND_URL);
+                          setBackendBaseUrl(DEFAULT_BACKEND_URL, { enableCustom: false });
+                          setActiveBackendUrl(DEFAULT_BACKEND_URL);
+                          setCustomBackendEnabled(false);
                           setKoyebUrlInput(DEFAULT_BACKEND_URL);
                           setKoyebTestStatus('idle');
                           setKoyebDiagnostic(null);
@@ -3340,6 +3558,7 @@ export function SettingsApp() {
                               ? `標準サーバー (${DEFAULT_BACKEND_URL}) に設定しました`
                               : `Reset to default server (${DEFAULT_BACKEND_URL})`
                           );
+                          syncSwWithActiveBackend();
                         }}
                         className={`px-3 py-2 rounded-xl text-xs font-semibold shrink-0 whitespace-nowrap cursor-pointer ${
                           isLight ? 'bg-slate-200 text-slate-700 hover:bg-slate-300/80' : 'bg-white/10 text-white/80 hover:bg-white/15'
@@ -3351,7 +3570,7 @@ export function SettingsApp() {
 
                     {koyebTestMessage && (
                       <div
-                        className={`p-3 rounded-xl text-[11px] font-medium space-y-1.5 border ${
+                        className={`p-3 rounded-xl text-[11px] font-medium space-y-2 border ${
                           koyebTestStatus === 'success'
                             ? isLight
                               ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
@@ -3373,34 +3592,55 @@ export function SettingsApp() {
                                 : koyebDiagnostic.titleEn
                               : koyebTestMessage}
                           </span>
-                          {koyebDiagnostic && (
-                            <span
-                              className={`px-2 py-0.5 rounded font-mono text-[10px] whitespace-nowrap ${
-                                isLight ? 'bg-black/5 text-slate-800' : 'bg-black/30'
-                              }`}
-                            >
-                              {koyebDiagnostic.ok
-                                ? `${isJa ? 'オンライン' : 'ONLINE'} · ${koyebDiagnostic.latencyMs}ms`
-                                : koyebDiagnostic.errorType === 'cold_start'
-                                ? isJa
-                                  ? 'スリープ起動中 / タイムアウト'
-                                  : 'SLEEP / TIMEOUT'
-                                : koyebDiagnostic.errorType === 'cors'
-                                ? isJa
-                                  ? 'CORS エラー'
-                                  : 'CORS ERROR'
-                                : koyebDiagnostic.errorType === 'not_found'
-                                ? isJa
-                                  ? '404 未検出'
-                                  : '404 NOT FOUND'
-                                : koyebDiagnostic.errorType.toUpperCase()}
-                            </span>
-                          )}
+                          <div className="flex items-center gap-1.5">
+                            {koyebDiagnostic && koyebDiagnostic.ok && (
+                              <span
+                                className={`px-2 py-0.5 rounded font-mono text-[10px] whitespace-nowrap ${
+                                  isLight ? 'bg-black/5 text-slate-800' : 'bg-black/30'
+                                }`}
+                              >
+                                {`${isJa ? 'オンライン' : 'ONLINE'} · ${koyebDiagnostic.latencyMs}ms`}
+                              </span>
+                            )}
+                            {koyebTestStatus === 'error' && (
+                              <button
+                                type="button"
+                                onClick={handleSaveAndTestKoyebUrl}
+                                className={`px-2.5 py-1 rounded-lg text-[10.5px] font-bold transition cursor-pointer flex items-center gap-1 ${
+                                  isLight
+                                    ? 'bg-rose-600 text-white hover:bg-rose-500'
+                                    : 'bg-rose-500/30 hover:bg-rose-500/45 border border-rose-400/40 text-rose-100'
+                                }`}
+                              >
+                                <Icon name="RefreshCw" size={11} fluent={false} />
+                                <span>{isJa ? '再試行' : 'Retry'}</span>
+                              </button>
+                            )}
+                          </div>
                         </div>
                         {koyebDiagnostic && (
-                          <div className="opacity-85 leading-relaxed">
+                          <div className="opacity-90 leading-relaxed">
                             {isJa ? koyebDiagnostic.detailJa : koyebDiagnostic.detailEn}
                           </div>
+                        )}
+                        {koyebDiagnostic && !koyebDiagnostic.ok && (
+                          <details className="pt-1 border-t border-current/15 text-[10.5px]">
+                            <summary className="cursor-pointer opacity-75 hover:opacity-100 select-none">
+                              {isJa ? '技術的な詳細を表示' : 'Show technical details'}
+                            </summary>
+                            <div
+                              className={`mt-1.5 p-2 rounded-lg font-mono text-[10px] break-all space-y-0.5 ${
+                                isLight ? 'bg-black/5 text-slate-700' : 'bg-black/35 text-white/80'
+                              }`}
+                            >
+                              <div>
+                                {isJa ? '種別' : 'Type'}: {koyebDiagnostic.errorType}
+                                {koyebDiagnostic.statusCode ? ` (HTTP ${koyebDiagnostic.statusCode})` : ''}
+                              </div>
+                              <div>URL: {koyebDiagnostic.healthUrl || koyebDiagnostic.url}</div>
+                              {koyebDiagnostic.technicalDetail && <div>{koyebDiagnostic.technicalDetail}</div>}
+                            </div>
+                          </details>
                         )}
                       </div>
                     )}
@@ -5489,49 +5729,69 @@ export function SettingsApp() {
                     </div>
                   </div>
 
-                  {/* GlassiumOS 6.0 Hybrid AI Engine: BYOK (OpenRouter / Groq / Gemini) + Puter.js Free Fallback */}
+                  {/* GlassiumOS 6.0 9-Tier AI Fallback Chain + BYOK + OpenRouter Dual-Mode Settings */}
                   <div className={`${cardSurfaceClass} p-4 space-y-4 border border-cyan-400/25`}>
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <div className="text-[13px] font-bold tracking-tight">
-                          {isJa ? 'Hybrid AI エンジン（BYOK ＋ Puter.js 無料フォールバック）' : 'Hybrid AI Engine (BYOK + Puter.js Free Fallback)'}
-                        </div>
-                        <div className="text-[11px] opacity-60 mt-0.5">
                           {isJa
-                            ? 'OpenRouter / Groq / Gemini の個人キーをローカル保存して高速推論し、未設定時はサーバーまたは Puter.js へ自動切替します'
-                            : 'Store personal OpenRouter, Groq, or Gemini keys locally and fall back automatically to Backend or free Puter.js AI'}
+                            ? 'Hybrid AI エンジン（9段フォールバックチェーン ＋ BYOK / OpenRouter 両対応）'
+                            : 'Hybrid AI Engine (9-Tier Fallback Chain + BYOK / OpenRouter)'}
+                        </div>
+                        <div className="text-[11px] opacity-65 mt-0.5">
+                          {isJa
+                            ? 'APIキー未設定でも複数の無料経路を自動試行します。各経路の有効/無効と優先順位をここで変更できます'
+                            : 'Automatically cascades across free & personal routes even without API keys. Toggle and reorder tiers below.'}
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          saveAIProviderConfig(aiProviderCfg);
-                          setAiConfigSaved(true);
-                          window.setTimeout(() => setAiConfigSaved(false), 2000);
-                        }}
-                        className="px-3.5 py-1.5 rounded-xl bg-[var(--os-accent)] text-black text-xs font-bold shadow hover:brightness-110 cursor-pointer"
-                      >
-                        {aiConfigSaved
-                          ? isJa
-                            ? '保存済み'
-                            : 'Saved'
-                          : isJa
-                          ? '設定を保存'
-                          : 'Save Config'}
-                      </button>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            resetAISessionHealth();
+                            addNotification({
+                              title: isJa ? 'AI ヘルスキャッシュ' : 'AI Health Cache',
+                              message: isJa ? 'スキップ状態をリセットしました。' : 'Reset session health cache.',
+                            });
+                          }}
+                          className={`px-2.5 py-1.5 rounded-xl text-[11px] font-semibold cursor-pointer ${
+                            isLight ? 'bg-slate-200 text-slate-800' : 'bg-white/10 hover:bg-white/15'
+                          }`}
+                        >
+                          {isJa ? '診断リセット' : 'Reset Health'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            saveAIProviderConfig(aiProviderCfg);
+                            setAiConfigSaved(true);
+                            window.setTimeout(() => setAiConfigSaved(false), 2000);
+                          }}
+                          className="px-3.5 py-1.5 rounded-xl bg-[var(--os-accent)] text-black text-xs font-bold shadow hover:brightness-110 cursor-pointer"
+                        >
+                          {aiConfigSaved
+                            ? isJa
+                              ? '保存済み'
+                              : 'Saved'
+                            : isJa
+                            ? '設定を保存'
+                            : 'Save Config'}
+                        </button>
+                      </div>
                     </div>
 
+                    {/* Active Mode Shortcut */}
                     <div className="space-y-1.5">
                       <div className="text-[11px] font-bold opacity-70">
-                        {isJa ? '優先プロバイダー' : 'Active Provider'}
+                        {isJa ? '既定の動作モード' : 'Default Mode'}
                       </div>
                       <div className="flex flex-wrap gap-1.5">
                         {(
                           [
-                            { id: 'auto', ja: '自動カスケード', en: 'Auto Cascade' },
+                            { id: 'auto', ja: '自動フォールバック（推奨）', en: 'Auto Fallback (Recommended)' },
+                            { id: 'openrouter', ja: 'OpenRouter (BYOK)', en: 'OpenRouter (BYOK)' },
                             { id: 'gemini', ja: 'Gemini (BYOK)', en: 'Gemini (BYOK)' },
                             { id: 'groq', ja: 'Groq (BYOK)', en: 'Groq (BYOK)' },
-                            { id: 'openrouter', ja: 'OpenRouter (BYOK)', en: 'OpenRouter (BYOK)' },
                             { id: 'puter', ja: 'Puter.js 無料AI', en: 'Puter.js Free AI' },
                             { id: 'backend', ja: 'OS バックエンド', en: 'OS Backend' },
                           ] as Array<{ id: AIProviderMode; ja: string; en: string }>
@@ -5556,58 +5816,251 @@ export function SettingsApp() {
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
-                      <div className="space-y-1">
-                        <label className="text-[10px] font-semibold opacity-65">Gemini API Key</label>
-                        <input
-                          type="password"
-                          value={aiProviderCfg.geminiKey}
-                          onChange={(e) => setAiProviderCfg({ ...aiProviderCfg, geminiKey: e.target.value })}
-                          placeholder="AIza..."
-                          className="w-full os-glass-input rounded-xl px-2.5 py-1.5 text-xs font-mono outline-none"
-                        />
+                    {/* BYOK Keys + Models */}
+                    <div className="space-y-2.5 pt-2 border-t border-white/10">
+                      <div className="text-[11px] font-bold opacity-75">
+                        {isJa ? 'マイAPIキー（BYOK — 段0）' : 'Personal API Keys (BYOK — Tier 0)'}
                       </div>
-                      <div className="space-y-1">
-                        <label className="text-[10px] font-semibold opacity-65">Groq API Key</label>
-                        <input
-                          type="password"
-                          value={aiProviderCfg.groqKey}
-                          onChange={(e) => setAiProviderCfg({ ...aiProviderCfg, groqKey: e.target.value })}
-                          placeholder="gsk_..."
-                          className="w-full os-glass-input rounded-xl px-2.5 py-1.5 text-xs font-mono outline-none"
-                        />
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+                        <div className="space-y-1">
+                          <label className="text-[10px] font-semibold opacity-65">Gemini API Key</label>
+                          <input
+                            type="password"
+                            value={aiProviderCfg.geminiKey}
+                            onChange={(e) => setAiProviderCfg({ ...aiProviderCfg, geminiKey: e.target.value })}
+                            placeholder="AIza..."
+                            className="w-full os-glass-input rounded-xl px-2.5 py-1.5 text-xs font-mono outline-none"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[10px] font-semibold opacity-65">Groq API Key</label>
+                          <input
+                            type="password"
+                            value={aiProviderCfg.groqKey}
+                            onChange={(e) => setAiProviderCfg({ ...aiProviderCfg, groqKey: e.target.value })}
+                            placeholder="gsk_..."
+                            className="w-full os-glass-input rounded-xl px-2.5 py-1.5 text-xs font-mono outline-none"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[10px] font-semibold opacity-65">OpenRouter API Key (BYOK)</label>
+                          <input
+                            type="password"
+                            value={aiProviderCfg.openrouterKey}
+                            onChange={(e) => setAiProviderCfg({ ...aiProviderCfg, openrouterKey: e.target.value })}
+                            placeholder="sk-or-..."
+                            className="w-full os-glass-input rounded-xl px-2.5 py-1.5 text-xs font-mono outline-none"
+                          />
+                        </div>
                       </div>
-                      <div className="space-y-1">
-                        <label className="text-[10px] font-semibold opacity-65">OpenRouter API Key</label>
-                        <input
-                          type="password"
-                          value={aiProviderCfg.openrouterKey}
-                          onChange={(e) => setAiProviderCfg({ ...aiProviderCfg, openrouterKey: e.target.value })}
-                          placeholder="sk-or-..."
-                          className="w-full os-glass-input rounded-xl px-2.5 py-1.5 text-xs font-mono outline-none"
-                        />
+
+                      {/* Plaintext localStorage Warning for BYOK */}
+                      <div
+                        className={`p-2.5 rounded-xl text-[10.5px] leading-relaxed border ${
+                          isLight
+                            ? 'bg-amber-50 border-amber-300 text-amber-950'
+                            : 'bg-amber-500/10 border-amber-400/25 text-amber-200'
+                        }`}
+                      >
+                        {isJa
+                          ? '※ BYOK キー（旧 gemini_api_key / glassium_ai_key から自動移行されたキーを含む）は現在ブラウザの localStorage に平文保存されます。共有PC・学校端末等ではキーを入力しないでください。'
+                          : 'Note: BYOK keys (including migrated legacy keys) are currently stored in plaintext in browser localStorage. Do not enter personal keys on shared devices.'}
+                      </div>
+
+                      {/* OpenRouter :free Configurable Model ID (for both BYOK and Backend Shared route) */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                        <div className="space-y-1">
+                          <label className="text-[10px] font-semibold opacity-70">
+                            {isJa ? 'OpenRouter モデルID（BYOK用）' : 'OpenRouter Model ID (BYOK)'}
+                          </label>
+                          <input
+                            type="text"
+                            value={aiProviderCfg.openrouterModel}
+                            onChange={(e) => setAiProviderCfg({ ...aiProviderCfg, openrouterModel: e.target.value })}
+                            placeholder="openrouter/free"
+                            className="w-full os-glass-input rounded-xl px-2.5 py-1.5 text-xs font-mono outline-none"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[10px] font-semibold opacity-70">
+                            {isJa ? 'OpenRouter :free モデルID（バックエンド共有用）' : 'OpenRouter :free Model ID (Backend Shared)'}
+                          </label>
+                          <input
+                            type="text"
+                            value={aiProviderCfg.openrouterBackendModel}
+                            onChange={(e) =>
+                              setAiProviderCfg({ ...aiProviderCfg, openrouterBackendModel: e.target.value })
+                            }
+                            placeholder="openrouter/free"
+                            className="w-full os-glass-input rounded-xl px-2.5 py-1.5 text-xs font-mono outline-none"
+                          />
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {OPENROUTER_FREE_MODEL_PRESETS.map((preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() => {
+                              const next = {
+                                ...aiProviderCfg,
+                                openrouterModel: preset,
+                                openrouterBackendModel: preset,
+                              };
+                              setAiProviderCfg(next);
+                              saveAIProviderConfig(next);
+                            }}
+                            className="px-2 py-0.5 rounded-lg text-[10px] font-mono bg-white/10 hover:bg-white/20 cursor-pointer"
+                          >
+                            {preset}
+                          </button>
+                        ))}
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between pt-1 border-t border-white/10">
-                      <div>
-                        <div className="text-xs font-bold">
-                          {isJa ? 'Puter.js 無料クライアントAI フォールバック' : 'Puter.js Free Client AI Fallback'}
+                    {/* 9-Tier Reorderable & Toggleable Fallback Chain */}
+                    <div className="space-y-2 pt-2 border-t border-white/10">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="text-[11px] font-bold opacity-80">
+                          {isJa ? 'フォールバックチェーンの優先順位と有効/無効' : 'Fallback Chain Priority & Toggles'}
                         </div>
-                        <div className="text-[10px] opacity-60">
-                          {isJa
-                            ? 'APIキー未設定・サーバー応答不可時に Puter.js へ自動フォールバックします'
-                            : 'Automatically falls back to Puter.js when no key is set or backend is unavailable'}
-                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next: AIProviderConfig = {
+                              ...aiProviderCfg,
+                              tierOrder: [...DEFAULT_TIER_ORDER],
+                              enabledTiers: { ...DEFAULT_ENABLED_TIERS },
+                              enablePuterFallback: true,
+                            };
+                            setAiProviderCfg(next);
+                            saveAIProviderConfig(next);
+                          }}
+                          className="text-[10.5px] underline opacity-75 hover:opacity-100 cursor-pointer"
+                        >
+                          {isJa ? '既定順に戻す' : 'Reset Default Order'}
+                        </button>
                       </div>
-                      <ToggleSwitch
-                        checked={aiProviderCfg.enablePuterFallback}
-                        onChange={(val) => {
-                          const next = { ...aiProviderCfg, enablePuterFallback: val };
-                          setAiProviderCfg(next);
-                          saveAIProviderConfig(next);
-                        }}
-                      />
+
+                      <div className="space-y-1.5">
+                        {aiProviderCfg.tierOrder.map((tierId: AITierId, idx: number) => {
+                          const meta = AI_TIER_METADATA[tierId];
+                          const enabled = aiProviderCfg.enabledTiers[tierId] !== false;
+                          const moveTier = (dir: -1 | 1) => {
+                            const targetIdx = idx + dir;
+                            if (targetIdx < 0 || targetIdx >= aiProviderCfg.tierOrder.length) return;
+                            const nextOrder = [...aiProviderCfg.tierOrder];
+                            const tmp = nextOrder[idx];
+                            nextOrder[idx] = nextOrder[targetIdx];
+                            nextOrder[targetIdx] = tmp;
+                            const next = { ...aiProviderCfg, tierOrder: nextOrder };
+                            setAiProviderCfg(next);
+                            saveAIProviderConfig(next);
+                          };
+                          return (
+                            <div
+                              key={tierId}
+                              className={`p-2.5 rounded-xl border flex items-start justify-between gap-2.5 ${
+                                enabled
+                                  ? isLight
+                                    ? 'bg-white/80 border-slate-200'
+                                    : 'bg-black/25 border-white/10'
+                                  : 'opacity-50 border-white/5 bg-black/15'
+                              }`}
+                            >
+                              <div className="flex items-start gap-2 min-w-0">
+                                <span className="text-[10px] font-mono opacity-60 mt-0.5 w-4 shrink-0">
+                                  {idx + 1}.
+                                </span>
+                                <div className="min-w-0">
+                                  <div className="text-xs font-bold flex flex-wrap items-center gap-1.5">
+                                    <span>{isJa ? meta.nameJa : meta.nameEn}</span>
+                                    <span className="text-[9.5px] font-mono px-1.5 py-0.5 rounded bg-white/10 opacity-75">
+                                      {meta.directFromBrowser
+                                        ? isJa
+                                          ? 'フロント直接'
+                                          : 'Direct'
+                                        : isJa
+                                        ? 'バックエンド経由'
+                                        : 'Backend'}
+                                    </span>
+                                  </div>
+                                  <div className="text-[10.5px] opacity-65 mt-0.5 leading-relaxed">
+                                    {isJa ? meta.noteJa : meta.noteEn}
+                                  </div>
+                                  {meta.privacyNoteJa && (
+                                    <div className="text-[10px] text-amber-400/90 mt-0.5 leading-relaxed">
+                                      {isJa ? meta.privacyNoteJa : meta.privacyNoteEn}
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  disabled={idx === 0}
+                                  onClick={() => moveTier(-1)}
+                                  className="p-1 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-30 cursor-pointer"
+                                  title={isJa ? '優先度を上げる' : 'Move Up'}
+                                >
+                                  <Icon name="ChevronUp" size={12} fluent={false} />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={idx === aiProviderCfg.tierOrder.length - 1}
+                                  onClick={() => moveTier(1)}
+                                  className="p-1 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-30 cursor-pointer"
+                                  title={isJa ? '優先度を下げる' : 'Move Down'}
+                                >
+                                  <Icon name="ChevronDown" size={12} fluent={false} />
+                                </button>
+                                <ToggleSwitch
+                                  checked={enabled}
+                                  onChange={(val) => {
+                                    const next: AIProviderConfig = {
+                                      ...aiProviderCfg,
+                                      enabledTiers: { ...aiProviderCfg.enabledTiers, [tierId]: val },
+                                      enablePuterFallback:
+                                        tierId === 'puter' ? val : aiProviderCfg.enablePuterFallback,
+                                    };
+                                    setAiProviderCfg(next);
+                                    saveAIProviderConfig(next);
+                                  }}
+                                />
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Third-Party Privacy & Quota Disclaimer */}
+                    <div
+                      className={`p-3 rounded-xl text-[10.5px] leading-relaxed border space-y-1 ${
+                        isLight
+                          ? 'bg-rose-50 border-rose-200 text-rose-950'
+                          : 'bg-rose-500/10 border-rose-400/25 text-rose-100'
+                      }`}
+                    >
+                      <div className="font-bold">
+                        {isJa ? '機密情報・プライバシーと共有枠に関する注意' : 'Privacy & Shared Quota Notice'}
+                      </div>
+                      <div>
+                        {isJa
+                          ? '• 無料経路（g4f / LLM7 / Pollinations / Kilo / OVH / OpenRouter :free）へ送る内容は第三者サーバーを経由します。個人情報や機密情報は送信しないでください。'
+                          : '• Free routes (g4f, LLM7, Pollinations, Kilo, OVH, OpenRouter :free) transmit prompts through third-party servers. Do not send personal or confidential data.'}
+                      </div>
+                      <div>
+                        {isJa
+                          ? '• Kilo の無料ルートはプロンプトがログされる可能性があり、OpenRouter の :free モデルはプロバイダ側で学習に利用される場合があります。g4f は規約グレーかつ不安定です。'
+                          : '• Kilo free routes may log prompts, OpenRouter :free models may train on inputs, and g4f sits in a ToS gray area and breaks frequently.'}
+                      </div>
+                      <div>
+                        {isJa
+                          ? '• バックエンド経由の OpenRouter（環境変数 OPENROUTER_API_KEY）は全ユーザーで無料枠（約20回/分・1,000回/日）を共有します。フロントには開発者キーを一切埋め込んでいません。'
+                          : '• Backend OpenRouter (env OPENROUTER_API_KEY) shares its free quota (~20 RPM / 1,000/day) across all users. No developer key is ever embedded in the frontend.'}
+                      </div>
                     </div>
                   </div>
 
@@ -7392,6 +7845,32 @@ export function SettingsApp() {
                       <label className="block text-xs font-bold mb-2">
                         {isJa ? 'アバターアイコン選択' : 'Select Avatar Icon'}
                       </label>
+                      <div className="grid grid-cols-4 sm:grid-cols-8 gap-2 mb-2.5">
+                        {DEFAULT_VECTOR_AVATARS.map((vec) => {
+                          const selected = selectedAvatarIcon === vec.id && !customAvatarUrl;
+                          return (
+                            <button
+                              key={vec.id}
+                              type="button"
+                              onClick={() => {
+                                playSound('click');
+                                setSelectedAvatarIcon(vec.id);
+                                setCustomAvatarUrl(null);
+                              }}
+                              className={`p-2 rounded-xl flex flex-col items-center justify-center transition cursor-pointer ${
+                                selected
+                                  ? 'ring-2 ring-[var(--os-accent)] bg-[var(--os-accent)]/15'
+                                  : isLight
+                                  ? 'bg-slate-200/60 hover:bg-slate-200'
+                                  : 'bg-white/5 hover:bg-white/10'
+                              }`}
+                              title={isJa ? vec.sub : vec.subEn}
+                            >
+                              <AvatarRenderer avatar={vec.id} size={28} />
+                            </button>
+                          );
+                        })}
+                      </div>
                       <div className="grid grid-cols-4 sm:grid-cols-8 gap-2">
                         {PRESET_AVATARS.map((av) => {
                           const selected = selectedAvatarIcon === av.icon && !customAvatarUrl;
@@ -7404,7 +7883,7 @@ export function SettingsApp() {
                                 setSelectedAvatarIcon(av.icon);
                                 setCustomAvatarUrl(null);
                               }}
-                              className={`p-2.5 flex flex-col items-center gap-1 transition ${
+                              className={`p-2.5 rounded-xl flex flex-col items-center gap-1 transition cursor-pointer ${
                                 selected
                                   ? 'border-b-2 border-[var(--os-accent)] bg-[var(--os-accent)]/15 text-[var(--os-accent)] font-bold'
                                   : isLight
@@ -7413,7 +7892,7 @@ export function SettingsApp() {
                               }`}
                               title={av.name}
                             >
-                              <Icon name={av.icon} size={20} />
+                              <Icon name={av.icon} size={20} fluent={false} />
                             </button>
                           );
                         })}
@@ -7533,7 +8012,15 @@ export function SettingsApp() {
                         maxLength={8}
                         value={securityPin}
                         onChange={(e) => setSecurityPin(e.target.value.replace(/[^\d]/g, ''))}
-                        placeholder={isJa ? '未設定（例: 1234）' : 'Not set (e.g. 1234)'}
+                        placeholder={
+                          configuredPin
+                            ? isJa
+                              ? '設定済み（変更する場合のみ4〜8桁を入力）'
+                              : 'Configured (enter 4–8 digits to change)'
+                            : isJa
+                            ? '未設定（例: 1234）'
+                            : 'Not set (e.g. 1234)'
+                        }
                         className={`w-full p-2.5 text-xs font-mono rounded-xl border outline-none ${
                           isLight ? 'bg-white border-slate-300 text-slate-900' : 'bg-black/40 border-white/15 text-white'
                         }`}
@@ -7541,8 +8028,8 @@ export function SettingsApp() {
                       <div className="text-[11px] opacity-55 mt-1">
                         {configuredPin
                           ? isJa
-                            ? '現在PINが設定されています（ロック解除およびデータ消去時に確認されます）'
-                            : 'PIN is currently active for unlock and data erasure.'
+                            ? '現在PINがハッシュ化して保護されています（ロック解除およびデータ消去時に確認されます）'
+                            : 'PIN is active and stored as a salted hash for unlock and data erasure.'
                           : isJa
                           ? 'PINを設定すると、ロック解除やデータ消去時にPIN認証が求められます'
                           : 'Set a PIN to protect unlock and data erasure.'}
@@ -7552,7 +8039,7 @@ export function SettingsApp() {
                     <div className="pt-2 flex flex-wrap items-center gap-2">
                       <button
                         type="button"
-                        onClick={() => handleSaveSecurityPin()}
+                        onClick={() => void handleSaveSecurityPin()}
                         className="px-4 py-2 rounded-xl bg-[var(--os-accent)] text-black text-xs font-bold shadow cursor-pointer"
                       >
                         {isJa ? 'PINを更新' : 'Update PIN'}
@@ -7560,7 +8047,7 @@ export function SettingsApp() {
                       {configuredPin && (
                         <button
                           type="button"
-                          onClick={() => handleSaveSecurityPin('')}
+                          onClick={() => void handleSaveSecurityPin('')}
                           className={`px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer ${
                             isLight ? 'bg-slate-200 hover:bg-slate-300 text-slate-800' : 'bg-white/10 hover:bg-white/15 text-white'
                           }`}
@@ -7599,7 +8086,7 @@ export function SettingsApp() {
                   <form
                     onSubmit={(e) => {
                       e.preventDefault();
-                      executeEraseAllData();
+                      void executeEraseAllData();
                     }}
                     className={`w-full max-w-md rounded-2xl border p-5 space-y-4 shadow-2xl ${
                       isLight ? 'bg-white border-slate-200 text-slate-900' : 'bg-slate-900 border-white/15 text-white'

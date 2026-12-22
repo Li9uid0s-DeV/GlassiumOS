@@ -29,6 +29,11 @@ import {
   setMusicVolume,
   MusicPlayerState,
 } from './musicBridge';
+import {
+  getStoredSecurityPinRecord,
+  saveHashedSecurityPinToStorage,
+  verifySecurityPin,
+} from './pinSecurity';
 
 export { CLOCK_FONT_OPTIONS };
 export type { ClockFontId };
@@ -73,6 +78,7 @@ export interface LockScreenProps {
   onUnlock: () => void;
   expectedPassword?: string;
   expectedPin?: string;
+  onMigratePinHash?: (hashedPin: string) => void;
   userName?: string;
   userEmail?: string;
   userAvatar?: string;
@@ -84,6 +90,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({
   onUnlock,
   expectedPassword,
   expectedPin,
+  onMigratePinHash,
   userName = 'Glassium User',
   userEmail,
   userAvatar,
@@ -338,7 +345,8 @@ export const LockScreen: React.FC<LockScreenProps> = ({
     }
   };
 
-  const hasLockCredential = Boolean(expectedPassword || expectedPin);
+  const activePinRecord = getStoredSecurityPinRecord(expectedPin);
+  const hasLockCredential = Boolean(expectedPassword || activePinRecord);
 
   // Triggered when the user slides up or clicks unlock
   const triggerSlideUpAction = () => {
@@ -354,16 +362,26 @@ export const LockScreen: React.FC<LockScreenProps> = ({
     }
   };
 
-  const handlePasswordSubmit = (e: React.FormEvent) => {
+  const handlePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const matchesPassword = Boolean(expectedPassword && pinInput === expectedPassword);
-    const matchesPin = Boolean(expectedPin && pinInput === expectedPin);
+    let matchesPin = false;
+    if (activePinRecord) {
+      const pinResult = await verifySecurityPin(pinInput, activePinRecord);
+      matchesPin = pinResult.matched;
+      if (pinResult.matched && pinResult.migratedHash) {
+        // Transparently migrate legacy plaintext PIN to salted SHA-256 hash on first successful unlock
+        saveHashedSecurityPinToStorage(pinResult.migratedHash);
+        onMigratePinHash?.(pinResult.migratedHash);
+      }
+    }
     if (hasLockCredential && !matchesPassword && !matchesPin) {
       setPassError(true);
       soundService.playNotify();
       return;
     }
     setPassError(false);
+    setPinInput('');
     soundService.playOpen();
     onUnlock();
   };

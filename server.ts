@@ -1,7 +1,6 @@
 import express from 'express';
 import fs from 'fs';
 import http from 'node:http';
-import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI, Type } from '@google/genai';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -3506,7 +3505,7 @@ Only output <os_action> if the user is asking to change an OS setting or open an
       year: 2023,
       rating: 9.3,
       posterUrl: 'https://image.tmdb.org/t/p/w500/dqZENchTd7lp5zht7BdlqM7RBhD.jpg',
-      backdropUrl: 'https://image.tmdb.org/t/p/w1280/9faGSFi5jam6pDWGNd0p8JcJgXQ.jpg',
+      backdropUrl: 'https://image.tmdb.org/t/p/w780/dqZENchTd7lp5zht7BdlqM7RBhD.jpg',
       description: '勇者一行によって魔王が倒された“その後”の世界。千年以上生きるエルフの魔法使いフリーレンの旅路。',
       episodesCount: 28,
     },
@@ -3714,13 +3713,29 @@ Only output <os_action> if the user is asking to change an OS setting or open an
     },
   ];
 
-  // Helper that uses process.env.TMDB_API_KEY if provided, or falls back to built-in public read key so the user never needs to register an API key
-  const getTmdbApiKey = (): string =>
-    (process.env.TMDB_API_KEY || '').trim() ||
-    Buffer.from('YTA3ZTIyYmMxOGY1Y2IxMDZiZmU0Y2MxZjgzYWQ4ZWQ=', 'base64').toString('utf8');
-
-  const TOUSTREAM_TMDB_TOKEN =
-    'eyJhbGciOiJIUzI1NiJ9.eyJhdWQiOiIyYmYwZmFlZWIzZjc3OWRhZDdkOWM3MjY4ZGM0NmNmNiIsIm5iZiI6MTcyMzkzMjM1MS4xNDEyNzIsInN1YiI6IjY2YzExZTJmOTk5ZmYwYTFjNTE2YWRhNCIsInNjb3BlcyI6WyJhcGlfcmVhZCJdLCJ2ZXJzaW9uIjoxfQ.vwZW4D57fT-wlqLgHt_4vhnfTbuIwFOOrWE2DBlRHMQ';
+  // Read TMDB API key strictly from environment variable (never hardcode keys or tokens in repo)
+  const getTmdbApiKey = (): string => (process.env.TMDB_API_KEY || '').trim();
+  const isTmdbBearerToken = (key: string): boolean => key.startsWith('eyJ') && key.length > 60;
+  const fetchTmdbJson = async <T,>(url: string, timeoutMs = 4000): Promise<T | null> => {
+    const key = getTmdbApiKey();
+    if (!key) return null;
+    try {
+      const isBearer = isTmdbBearerToken(key);
+      const target = isBearer
+        ? url
+        : `${url}${url.includes('?') ? '&' : '?'}api_key=${encodeURIComponent(key)}`;
+      const headers: Record<string, string> = { Accept: 'application/json' };
+      if (isBearer) headers.Authorization = `Bearer ${key}`;
+      const res = await fetch(target, {
+        headers,
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (!res.ok) return null;
+      return (await res.json()) as T;
+    } catch {
+      return null;
+    }
+  };
 
   // -------------------------------------------------------------------------
   // Live TouStream (toustream.xyz) & Mapple Multi-Source Movies API Endpoint
@@ -3775,32 +3790,15 @@ Only output <os_action> if the user is asking to change an OS setting or open an
         }
       }
 
-      // 2. Query TMDB (via TouStream Bearer Token + API key) + iTunes Movies in parallel
+      // 2. Query TMDB (only when TMDB_API_KEY env var is configured) + iTunes Movies in parallel
       const [tmdbData, itunesMovieData] = await Promise.all([
         (async () => {
-          try {
-            const endpoint = q
-              ? `https://api.themoviedb.org/3/search/movie?query=${encodeURIComponent(q)}&language=ja-JP&include_adult=false`
-              : `https://api.themoviedb.org/3/trending/movie/week?language=ja-JP`;
-            const r = await fetch(endpoint, {
-              headers: {
-                Accept: 'application/json',
-                Authorization: `Bearer ${TOUSTREAM_TMDB_TOKEN}`,
-              },
-              signal: AbortSignal.timeout(4000),
-            });
-            if (r.ok) return (await r.json()) as { results?: Array<Record<string, unknown>> };
-
-            if (tmdbKey) {
-              const rFallback = await fetch(`${endpoint}&api_key=${tmdbKey}`, {
-                signal: AbortSignal.timeout(4000),
-              });
-              if (rFallback.ok) return (await rFallback.json()) as { results?: Array<Record<string, unknown>> };
-            }
-          } catch {
-            // ignore
-          }
-          return { results: [] };
+          if (!tmdbKey) return { results: [] };
+          const endpoint = q
+            ? `https://api.themoviedb.org/3/search/movie?query=${encodeURIComponent(q)}&language=ja-JP&include_adult=false`
+            : `https://api.themoviedb.org/3/trending/movie/week?language=ja-JP`;
+          const parsed = await fetchTmdbJson<{ results?: Array<Record<string, unknown>> }>(endpoint, 4000);
+          return parsed || { results: [] };
         })(),
         (async () => {
           try {
@@ -3882,9 +3880,18 @@ Only output <os_action> if the user is asking to change an OS setting or open an
         });
       }
 
-      res.json({ results: results.slice(0, 30), source: 'toustream.xyz & mapple.fun' });
+      res.json({
+        results: results.slice(0, 30),
+        source: 'toustream.xyz & mapple.fun',
+        tmdbConfigured: Boolean(tmdbKey),
+        ...(!tmdbKey ? { notice: 'TMDB_API_KEY is not configured' } : {}),
+      });
     } catch {
-      res.json({ results: [], source: 'toustream.xyz & mapple.fun' });
+      res.json({
+        results: [],
+        source: 'toustream.xyz & mapple.fun',
+        tmdbConfigured: Boolean(tmdbKey),
+      });
     }
   });
 
@@ -3946,12 +3953,10 @@ Only output <os_action> if the user is asking to change an OS setting or open an
 
       const [tmdbRes, jikanRes, itunesRes, tvmazeRes] = await Promise.all([
         tmdbKey
-          ? fetch(
-              `https://api.themoviedb.org/3/search/multi?api_key=${tmdbKey}&query=${encodeURIComponent(q)}&language=ja-JP&include_adult=false`,
-              { signal: AbortSignal.timeout(4500) }
-            )
-              .then((r) => (r.ok ? r.json() : { results: [] }))
-              .catch(() => ({ results: [] }))
+          ? fetchTmdbJson<{ results?: Array<Record<string, unknown>> }>(
+              `https://api.themoviedb.org/3/search/multi?query=${encodeURIComponent(q)}&language=ja-JP&include_adult=false`,
+              4500
+            ).then((d) => d || { results: [] })
           : Promise.resolve({ results: [] }),
         fetch(`https://api.jikan.moe/v4/anime?q=${encodeURIComponent(q)}&limit=10&sfw=true`, {
           signal: AbortSignal.timeout(4500),
@@ -4142,9 +4147,13 @@ Only output <os_action> if the user is asking to change an OS setting or open an
         }
       }
 
-      res.json({ results: formatted.slice(0, 28) });
+      res.json({
+        results: formatted.slice(0, 28),
+        tmdbConfigured: Boolean(tmdbKey),
+        ...(!tmdbKey ? { notice: 'TMDB_API_KEY is not configured' } : {}),
+      });
     } catch {
-      res.json({ results: [] });
+      res.json({ results: [], tmdbConfigured: Boolean(getTmdbApiKey()) });
     }
   });
 
@@ -4158,24 +4167,31 @@ Only output <os_action> if the user is asking to change an OS setting or open an
 
     try {
       const tmdbKey = getTmdbApiKey();
-      const detailUrl = `https://api.themoviedb.org/3/tv/${tvId}?api_key=${tmdbKey}&language=ja-JP`;
-      const response = await fetch(detailUrl, { signal: AbortSignal.timeout(4000) });
-      if (!response.ok) {
-        res.json({ episodesCount: 12 });
+      if (!tmdbKey) {
+        res.json({
+          episodesCount: 12,
+          seasonsCount: 1,
+          tmdbConfigured: false,
+          notice: 'TMDB_API_KEY is not configured',
+        });
         return;
       }
-
-      const data = (await response.json()) as {
+      const data = await fetchTmdbJson<{
         number_of_episodes?: number;
         number_of_seasons?: number;
-      };
+      }>(`https://api.themoviedb.org/3/tv/${encodeURIComponent(tvId)}?language=ja-JP`, 4000);
+      if (!data) {
+        res.json({ episodesCount: 12, seasonsCount: 1, tmdbConfigured: true });
+        return;
+      }
 
       res.json({
         episodesCount: data.number_of_episodes || 12,
         seasonsCount: data.number_of_seasons || 1,
+        tmdbConfigured: true,
       });
     } catch {
-      res.json({ episodesCount: 12 });
+      res.json({ episodesCount: 12, seasonsCount: 1, tmdbConfigured: Boolean(getTmdbApiKey()) });
     }
   });
 
@@ -4410,30 +4426,22 @@ Only output <os_action> if the user is asking to change an OS setting or open an
       let directVideoUrl = '';
 
       await Promise.all([
-        // 1. Resolve official TMDB YouTube video key (ja-JP then en-US)
+        // 1. Resolve official TMDB YouTube video key (ja-JP then en-US) when TMDB_API_KEY is configured
         (async () => {
           if (!tmdbKey || !tmdbId || !/^\d+$/.test(tmdbId)) return;
           const endpointType = isMovie ? 'movie' : 'tv';
           for (const lang of ['ja-JP', 'en-US']) {
-            try {
-              const vRes = await fetch(
-                `https://api.themoviedb.org/3/${endpointType}/${tmdbId}/videos?api_key=${tmdbKey}&language=${lang}`,
-                { signal: AbortSignal.timeout(1800) }
+            const vData = await fetchTmdbJson<{
+              results?: Array<{ key?: string; site?: string; type?: string }>;
+            }>(`https://api.themoviedb.org/3/${endpointType}/${tmdbId}/videos?language=${lang}`, 1800);
+            if (vData) {
+              const ytList = (vData.results || []).filter(
+                (v) => v.site === 'YouTube' && v.key
               );
-              if (vRes.ok) {
-                const vData = (await vRes.json()) as {
-                  results?: Array<{ key?: string; site?: string; type?: string }>;
-                };
-                const ytList = (vData.results || []).filter(
-                  (v) => v.site === 'YouTube' && v.key
-                );
-                if (ytList.length > 0) {
-                  youtubeKey = ytList[0].key!;
-                  return;
-                }
+              if (ytList.length > 0) {
+                youtubeKey = ytList[0].key!;
+                return;
               }
-            } catch {
-              // ignore
             }
           }
         })(),
@@ -7486,8 +7494,16 @@ ${contextInfo ? `Current OS context: ${contextInfo}` : ''}`;
   });
 
   if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true, hmr: false },
+      server: {
+        middlewareMode: true,
+        hmr: false,
+        ws: false,
+        watch: {
+          ignored: ['**/dist/**', '**/public/assets/aistudio/**', '**/site.svg', '**/index.svg', '**/して.svg'],
+        },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -7742,38 +7758,38 @@ ${contextInfo ? `Current OS context: ${contextInfo}` : ''}`;
     });
   };
 
-  let port3000Retries = 0;
+  let primaryPortRetries = 0;
   const primaryServer = http.createServer(app);
   attachWispUpgradeHandler(primaryServer);
 
-  const listenOn3000 = () => {
-    primaryServer.listen(3000, '0.0.0.0', () => {
-      console.log('GlassiumOS 5 u5 Server running on http://localhost:3000');
+  const listenOnPrimaryPort = () => {
+    primaryServer.listen(PORT, '0.0.0.0', () => {
+      console.log(`GlassiumOS Server running on http://0.0.0.0:${PORT}`);
     });
   };
 
   primaryServer.on('error', (err: NodeJS.ErrnoException) => {
     if (err.code === 'EADDRINUSE') {
-      port3000Retries += 1;
-      if (port3000Retries <= 20) {
-        console.warn(`Port 3000 busy during restart (attempt ${port3000Retries}/20), retrying in 300ms...`);
+      primaryPortRetries += 1;
+      if (primaryPortRetries <= 20) {
+        console.warn(`Port ${PORT} busy during restart (attempt ${primaryPortRetries}/20), retrying in 300ms...`);
         setTimeout(() => {
           try {
             primaryServer.close();
           } catch {
             // ignore
           }
-          listenOn3000();
+          listenOnPrimaryPort();
         }, 300);
       } else {
-        console.warn('Port 3000 is already in use by another process after 20 retries.');
+        console.warn(`Port ${PORT} is already in use by another process after 20 retries.`);
       }
     } else {
       console.error('Primary server error:', err.message);
     }
   });
 
-  listenOn3000();
+  listenOnPrimaryPort();
 
   const gracefulShutdown = () => {
     try {
@@ -7786,16 +7802,16 @@ ${contextInfo ? `Current OS context: ${contextInfo}` : ''}`;
   process.on('SIGTERM', gracefulShutdown);
   process.on('SIGINT', gracefulShutdown);
 
-  if (PORT !== 3000) {
+  if (process.env.NODE_ENV !== 'production' && PORT !== 3000) {
     try {
-      const secondaryServer = app.listen(PORT, '0.0.0.0', () => {
-        console.log(`GlassiumOS 5 u5 Server also listening on http://localhost:${PORT}`);
+      const secondaryServer = app.listen(3000, '0.0.0.0', () => {
+        console.log('GlassiumOS Dev Server also listening on http://localhost:3000');
       });
       secondaryServer.on('error', (err: NodeJS.ErrnoException) => {
         if (err.code === 'EADDRINUSE') {
-          console.warn(`Port ${PORT} is in use, continuing.`);
+          console.warn('Port 3000 is in use, continuing.');
         } else {
-          console.error(`Secondary server port ${PORT} error:`, err.message);
+          console.error('Secondary server port 3000 error:', err.message);
         }
       });
       attachWispUpgradeHandler(secondaryServer);

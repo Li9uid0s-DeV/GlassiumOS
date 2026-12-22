@@ -1,24 +1,24 @@
 {
-  "version": "6.0.0",
-  "build": 600,
-  "codename": "GlassiumOS 6",
-  "releasedAt": "2026-09-01",
+  "version": "6.2.0",
+  "build": 620,
+  "codename": "GlassiumOS 6 FIX 2",
+  "releasedAt": "2026-12-22",
   "releaseNotes": {
     "ja": [
-      "GlassiumOS 6 メジャーアップデート — 3Dネオンブルー起動演出（Three.js）を新搭載",
-      "次世代UI「Glasispect UI 2: Glass（光学レンズ・プリズム光沢・Glass Lens）」および「Glasispect UI 2: Material（質感テクスチャ・上下左右配置・スマート自動非表示）」を追加",
-      "初代UIモデルを「Glasispect UI」へ名称統一し、全アプリ共通のCSS変数ベース・フロストガラスデザインシステムへ刷新",
-      "漆黒OOBE（初回セットアップ）刷新 — 象徴ビジュアルカード、ライブミニチュアプレビュー、決定時の溶け込み変身演出を搭載",
-      "Switch 2風の段階的デスクトップ起動演出と、端末OS・タッチパネル自動検出によるワンクリックモード切替通知を実装",
-      "Glassium Groove に次世代リリック物理エンジン「Glassium Physilyrics™」およびブラウザ・ファイル管理のフローティングUI刷新を搭載"
+      "9段AIフォールバックチェーン（BYOK/OpenRouter・Gemini・g4f・LLM7・Pollinations・Kilo/OVH・Puter・Gemini Nano・WebLLM）とGenUI自動フォールバック・隔離HTML/SVGプレビューを実装",
+      "セキュリティ基盤を強化（iframeサンドボックス分離、postMessage送信元厳密検証、ソルト付きSHA-256 PIN自動移行、バックエンドURL保存前疎通テスト）",
+      "GlassBlox から生Cookie入力・平文保存を完全撤去し、公式ゲーム検索から安全に公式 Web Play へ案内するランチャーへ刷新",
+      "音楽の公式音源ID/実尺照合・同期歌詞分離・OS常駐Cast（自動起動＆ack確認後停止）と、エンタメ検索・YouTube再生・エラー診断UIを修正",
+      "チャット専用ログイン・GlassiumStudio の GitHub 実プッシュ・実QRコード生成・ブラウザ/ファイル/GameHub/天気/電卓/お絵かきの不具合とモバイル操作性を一括修正",
+      "バックエンドURL自動リセット＆Service Worker厳格検証に加え、本番ビルドの軽量化・高速化とコンテナ起動安定化を完了"
     ],
     "en": [
-      "GlassiumOS 6 Major Update — New Three.js 3D logo & neon-blue '6' boot sequence",
-      "Added Glasispect UI 2: Glass (fluid optical refraction, prism edges, Alt Glass Lens) and Glasispect UI 2: Material (tactile textures, 4-edge placement, Smart Overlap Auto-Hide)",
-      "Unified first-generation model name to 'Glasispect UI' with an OS-wide CSS-variable frosted glass design system",
-      "Rebuilt pitch-black OOBE with iconic textured UI cards, live miniature preview, and full-screen dissolve morph transition",
-      "Added Switch 2-style staged desktop startup choreography and automatic device OS / touchscreen detection notification",
-      "Introduced Glassium Physilyrics™ engine in Music along with unified floating frosted-glass app toolbars, Stealth Launch, and hybrid BYOK AI"
+      "Added a configurable 9-tier AI fallback chain (BYOK/OpenRouter, Gemini, g4f, LLM7, Pollinations, Kilo/OVH, Puter, Chrome Gemini Nano, WebLLM) with GenUI auto-fallback and sandboxed HTML/SVG live preview",
+      "Hardened OS security with strict iframe sandboxing, browser postMessage origin validation, salted SHA-256 PIN hashing, and pre-save backend reachability checks",
+      "Rebuilt GlassBlox as a zero-cookie Official Web Play launcher with automatic cleanup of legacy saved sessions",
+      "Improved Music official track matching, synced/unsynced lyric separation, OS-resident Cast with ack handoff, and Entertainment search & playback diagnostics",
+      "Fixed Chat login, real GitHub Contents API push in GlassiumStudio, scannable QR generation, Browser/Files/GameHub/Weather/Calculator/Paint issues, and window/mobile UX",
+      "Unified backend URL migration with strict Service Worker validation and optimized production build speed and output size"
     ]
   }
 }

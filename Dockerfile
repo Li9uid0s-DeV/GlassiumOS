@@ -1,4 +1,4 @@
-FROM node:20-slim
+FROM node:22-slim
 
 WORKDIR /app
 
@@ -12,6 +12,6 @@ ENV NODE_ENV=production
 ENV PORT=3000
 
 EXPOSE 3000
-EXPOSE 8000
+EXPOSE 8080
 
 CMD ["npm", "start"]

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Icon } from '../Icon';
 import { useOS } from '../OSContext';
 import { requestAIChat } from '../aiClient';
@@ -275,7 +275,9 @@ export function Calculator({ initialTab }: { initialTab?: string }) {
       return [];
     }
   });
-  const [showRightPanel, setShowRightPanel] = useState(true);
+  const [showRightPanel, setShowRightPanel] = useState(
+    () => typeof window !== 'undefined' && window.innerWidth >= 900
+  );
   const [waitingForOperand, setWaitingForOperand] = useState(false);
 
   useEffect(() => {
@@ -660,11 +662,34 @@ ${
     setWaitingForOperand(true);
   };
 
+  const isCalculatorTopmost = useMemo(() => {
+    const visible = windows.filter((w) => !w.minimized);
+    if (visible.length === 0) return false;
+    const topWin = visible.reduce((best, w) => (w.zIndex >= best.zIndex ? w : best), visible[0]);
+    return (
+      topWin.appId === 'calculator' ||
+      topWin.appId === 'unitconverter' ||
+      topWin.appId === 'bmi' ||
+      topWin.appId === 'expense'
+    );
+  }, [windows]);
+
+  const isCalculatorTopmostRef = useRef<boolean>(isCalculatorTopmost);
+  useEffect(() => {
+    isCalculatorTopmostRef.current = isCalculatorTopmost;
+  }, [isCalculatorTopmost]);
+
+  const isEditableTarget = (target: EventTarget | null): boolean => {
+    const el = target as HTMLElement | null;
+    if (!el) return false;
+    const tag = el.tagName;
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(el.isContentEditable);
+  };
+
   const handleKeyDown = useCallback(
     (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement)?.tagName === 'INPUT' || (e.target as HTMLElement)?.tagName === 'TEXTAREA') {
-        return;
-      }
+      if (!isCalculatorTopmostRef.current) return;
+      if (isEditableTarget(e.target)) return;
       if (mode !== 'standard' && mode !== 'scientific') return;
       if (e.key >= '0' && e.key <= '9') inputDigit(e.key);
       else if (e.key === '.') inputDecimal();
@@ -679,12 +704,11 @@ ${
     [display, equation, waitingForOperand, mode]
   );
 
-  // Global paste listener for SpectClip when Calculator is focused
+  // Global paste listener for SpectClip only when Calculator is the active topmost window
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
-      if ((e.target as HTMLElement)?.tagName === 'INPUT' || (e.target as HTMLElement)?.tagName === 'TEXTAREA') {
-        return;
-      }
+      if (!isCalculatorTopmostRef.current) return;
+      if (isEditableTarget(e.target)) return;
       const pasted = e.clipboardData?.getData('text');
       if (pasted) {
         applySpectClip(pasted);
@@ -702,7 +726,7 @@ ${
 
   const TABS: { id: CalcMode; label: string }[] = [
     { id: 'standard', label: isJa ? '標準＋タグ' : 'Standard & Tags' },
-    { id: 'ai-simulator', label: isJa ? 'AI数式シミュ' : 'AI Formula Sim' },
+    { id: 'ai-simulator', label: isJa ? 'AI数式テスト' : 'AI Formula Sim' },
     { id: 'scientific', label: isJa ? '関数電卓' : 'Scientific' },
     { id: 'unitconverter', label: isJa ? '単位変換' : 'Unit Converter' },
     { id: 'bmi', label: 'BMI' },
@@ -739,16 +763,16 @@ ${
       )}
 
       {/* Top Navigation & Liquid Glass Mini Widget Bar */}
-      <div className="relative z-10 flex items-center justify-between border-b border-white/10 px-3 text-xs shrink-0 overflow-x-auto bg-black/30">
-        <div className="flex items-center gap-3">
+      <div className="relative z-10 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-white/10 px-3 py-1 text-xs shrink-0 bg-black/30">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 min-w-0">
           {TABS.map((t) => (
             <button
               key={t.id}
               onClick={() => setMode(t.id)}
-              className={`py-2.5 border-b-2 transition whitespace-nowrap text-[11px] ${
+              className={`py-1.5 border-b-2 transition whitespace-nowrap text-[11px] cursor-pointer ${
                 mode === t.id
                   ? 'border-cyan-400 text-cyan-300 font-bold'
-                  : 'border-transparent text-white/55 hover:text-white'
+                  : 'border-transparent text-white/60 hover:text-white'
               }`}
             >
               {t.label}
@@ -756,40 +780,45 @@ ${
           ))}
         </div>
 
-        <div className="flex items-center gap-1.5 pl-2 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0 ml-auto">
           {memory !== 0 && <span className="text-[10px] font-mono text-cyan-300">M={memory}</span>}
           <button
             type="button"
             onClick={() => toggleMiniWidgetDock('left')}
-            className={`px-2 py-1 text-[10px] font-mono transition ${
+            className={`px-2 py-1 rounded text-[10px] font-sans transition whitespace-nowrap cursor-pointer ${
               miniWidgetMode && dockSide === 'left'
                 ? 'bg-cyan-400 text-black font-bold'
                 : 'bg-white/10 hover:bg-white/20 text-cyan-200'
             }`}
-            title={isJa ? '画面左端にミニウィジェットとして吸着' : 'Dock mini widget to left edge'}
+            title={isJa ? '画面左端にミニウィジェットとして固定' : 'Dock mini widget to left edge'}
           >
-            {isJa ? '◀端吸着' : '◀ Dock'}
+            {isJa ? '◀ 左に固定' : '◀ Dock'}
           </button>
           <button
             type="button"
             onClick={() => toggleMiniWidgetDock('right')}
-            className={`px-2 py-1 text-[10px] font-mono transition ${
+            className={`px-2 py-1 rounded text-[10px] font-sans transition whitespace-nowrap cursor-pointer ${
               miniWidgetMode && dockSide === 'right'
                 ? 'bg-cyan-400 text-black font-bold'
                 : 'bg-white/10 hover:bg-white/20 text-cyan-200'
             }`}
-            title={isJa ? '画面右端にミニウィジェットとして吸着' : 'Dock mini widget to right edge'}
+            title={isJa ? '画面右端にミニウィジェットとして固定' : 'Dock mini widget to right edge'}
           >
-            {isJa ? '端吸着▶' : 'Dock ▶'}
+            {isJa ? '右に固定 ▶' : 'Dock ▶'}
           </button>
           {!miniWidgetMode && (mode === 'standard' || mode === 'scientific') && (
             <button
               type="button"
-              onClick={() => setShowRightPanel(!showRightPanel)}
-              className={`p-1.5 transition ${showRightPanel ? 'text-cyan-300' : 'text-white/50 hover:text-white'}`}
-              title={isJa ? 'スマート・タグ保存＆履歴パネル表示切替' : 'Toggle Smart Tags & History panel'}
+              onClick={() => setShowRightPanel((v) => !v)}
+              className={`px-2 py-1 rounded text-[10px] font-semibold flex items-center gap-1 transition whitespace-nowrap cursor-pointer ${
+                showRightPanel
+                  ? 'bg-cyan-500/25 text-cyan-200 border border-cyan-400/40'
+                  : 'bg-white/10 text-white/75 hover:bg-white/20 hover:text-white'
+              }`}
+              title={isJa ? 'スマート・タグ＆履歴パネルを開閉' : 'Toggle Smart Tags & History panel'}
             >
-              <Icon name="Layers" size={14} />
+              <Icon name="History" size={12} fluent={false} />
+              <span>{isJa ? '履歴' : 'History'}</span>
             </button>
           )}
         </div>
@@ -798,17 +827,19 @@ ${
       {/* SpectClip Smart Clipboard Bar (Always accessible on Standard / Scientific / Mini Widget) */}
       {(mode === 'standard' || mode === 'scientific') && (
         <div className="relative z-10 flex items-center gap-2 px-3 py-1.5 bg-white/[0.03] border-b border-white/10 text-[11px] shrink-0">
-          <span className="text-cyan-400 font-mono font-bold shrink-0">SpectClip:</span>
+          <span className="text-cyan-400 font-semibold shrink-0 whitespace-nowrap">
+            {isJa ? '自動計算:' : 'SpectClip:'}
+          </span>
           <input
             type="text"
             value={spectClipInput}
             onChange={(e) => applySpectClip(e.target.value)}
             placeholder={
               isJa
-                ? '例:「1,500円×3個」「1200 + 450円」をペーストで自動計算...'
-                : 'Paste text like "$1,500 x 3" or "1200 + 450" to auto-calculate...'
+                ? '例: 1,500円×3 を貼り付けて計算'
+                : 'Paste e.g. "$1,500 x 3" to calculate'
             }
-            className="flex-1 bg-transparent text-white placeholder-white/35 outline-none text-[11px] min-w-0"
+            className="flex-1 bg-transparent text-white placeholder-white/45 outline-none text-[11px] min-w-0"
           />
           <button
             type="button"
@@ -1148,16 +1179,24 @@ ${
             </div>
           </div>
 
-          {/* Right Panel: Smart Tag Variable Stock & History (Shown when not in compact mini widget) */}
+          {/* Right Panel: Smart Tag Variable Stock & History (Width-capped on desktop, drawer overlay on narrow screens) */}
           {!miniWidgetMode && showRightPanel && (
-            <div className="w-60 shrink-0 border-l border-white/10 bg-black/35 flex flex-col justify-between p-3 text-xs overflow-y-auto">
+            <div className="max-md:absolute max-md:inset-y-0 max-md:right-0 max-md:z-20 max-md:w-[min(250px,82%)] max-md:bg-slate-950/95 max-md:backdrop-blur-xl max-md:shadow-2xl md:w-[min(220px,38%)] shrink-0 border-l border-white/15 bg-black/45 flex flex-col justify-between p-3 text-xs overflow-y-auto custom-scrollbar">
               <div className="space-y-4">
                 {/* Save Current Result with Smart Tag */}
                 <div className="space-y-2">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <span className="font-bold text-cyan-300">
                       {isJa ? 'スマート・タグ保存' : 'Smart Variable Tags'}
                     </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowRightPanel(false)}
+                      className="p-1 rounded-lg bg-white/10 hover:bg-white/20 text-white/80 hover:text-white transition cursor-pointer"
+                      title={isJa ? 'パネルを閉じる' : 'Close panel'}
+                    >
+                      <Icon name="X" size={12} fluent={false} />
+                    </button>
                   </div>
                   <p className="text-[10px] text-white/50 leading-relaxed">
                     {isJa

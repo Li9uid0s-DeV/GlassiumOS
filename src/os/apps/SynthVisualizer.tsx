@@ -16,6 +16,7 @@ import {
   fetchArtistDetail,
   fetchAlbumDetail,
   fetchSynchronizedLyricsFromLrclib,
+  isUnsyncedLyricLines,
   deriveTrackQualityTier,
   parseLrcLyrics,
   formatLyricsToLrc,
@@ -25,6 +26,7 @@ import {
   type MusicSettingsConfig,
 } from '../proxyService';
 import { resolveBackendUrl } from '../backendConfig';
+import { setMusicAppMounted } from '../musicBridge';
 import {
   glassiumConnect,
   type GlassiumConnectSnapshot,
@@ -134,10 +136,34 @@ function safeSaveJson(key: string, value: unknown): void {
 }
 
 function formatDuration(sec: number): string {
+  if (!Number.isFinite(sec) || sec <= 0) return '--:--';
+  const s = Math.floor(sec);
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${m}:${String(r).padStart(2, '0')}`;
+}
+
+function formatElapsed(sec: number): string {
   const s = Math.max(0, Math.floor(Number.isFinite(sec) ? sec : 0));
   const m = Math.floor(s / 60);
   const r = s % 60;
   return `${m}:${String(r).padStart(2, '0')}`;
+}
+
+function isAlbumDuplicateOfTitle(title: string, album?: string): boolean {
+  if (!album) return true;
+  const trimmed = album.trim();
+  if (!trimmed || trimmed === 'Single / Album') return true;
+  const normalize = (s: string) =>
+    s
+      .toLowerCase()
+      .replace(/\s*[-–—]\s*(?:single|ep)\s*$/i, '')
+      .replace(/\s*\((?:single|ep)\)\s*$/i, '')
+      .replace(/[^a-z0-9\u3040-\u30ff\u4e00-\u9faf]+/g, '')
+      .trim();
+  const nTitle = normalize(title);
+  const nAlbum = normalize(trimmed);
+  return Boolean(nTitle && nAlbum && nTitle === nAlbum);
 }
 
 function formatTotalMinutes(tracks: MonochromeTrack[], isJa: boolean): string {
@@ -327,6 +353,19 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
   useEffect(() => safeSaveJson(STORAGE_KEYS.downloaded, downloadedEntries), [downloadedEntries]);
   useEffect(() => safeSaveJson(STORAGE_KEYS.autoHideSidebar, autoHideSidebarOnSearch), [autoHideSidebarOnSearch]);
 
+  // Track mounted state for OS-level fallback command handling + consume any handoff queued while closed
+  useEffect(() => {
+    setMusicAppMounted(true);
+    const pending = glassiumConnect.consumePendingTransfer();
+    if (pending) {
+      if (Array.isArray(pending.priorityQueue)) setPriorityQueue(pending.priorityQueue);
+      if (Array.isArray(pending.upNextQueue)) setUpNextQueue(pending.upNextQueue);
+    }
+    return () => {
+      setMusicAppMounted(false);
+    };
+  }, []);
+
   // Subscribe to GlobalAudioManager
   useEffect(() => {
     return globalAudio.subscribe((st) => {
@@ -456,16 +495,23 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
       return;
     }
 
-    if (tr.lyrics && tr.lyrics.length >= 4) {
+    if (tr.lyrics && tr.lyrics.length >= 4 && !isUnsyncedLyricLines(tr.lyrics)) {
       setActiveLyrics(tr.lyrics);
       setIsLoadingLyrics(false);
       return;
     }
 
+    const bestDur =
+      audioState.track?.id === tr.id && audioState.duration > 38
+        ? Math.round(audioState.duration)
+        : tr.duration > 38
+        ? Math.round(tr.duration)
+        : 0;
+
     let mounted = true;
     setIsLoadingLyrics(true);
     setActiveLyrics([]);
-    fetchSynchronizedLyricsFromLrclib(tr.title, tr.artist, tr.duration || 180, tr.monoTrackId)
+    fetchSynchronizedLyricsFromLrclib(tr.title, tr.artist, bestDur, tr.monoTrackId)
       .then((lines) => {
         if (!mounted) return;
         setActiveLyrics(lines);
@@ -479,7 +525,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
     return () => {
       mounted = false;
     };
-  }, [activeDisplayTrack?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [activeDisplayTrack?.id, audioState.duration > 38 ? Math.round(audioState.duration / 5) : 0]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Push local playback state to Glassium Connect peers (throttled cleanly)
   const lastConnectPublishRef = useRef<number>(0);
@@ -683,6 +729,19 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
     globalAudio.seek(seconds);
   }, []);
 
+  const handleSeekRatio = useCallback((ratio: number) => {
+    const clamped = Math.max(0, Math.min(1, ratio));
+    const remoteTarget = connectSnapRef.current.remoteTargetDeviceId;
+    if (remoteTarget) {
+      const remDur = connectSnapRef.current.remoteTargetDevice?.duration || 0;
+      if (remDur > 0) {
+        glassiumConnect.sendRemoteCommand(remoteTarget, { action: 'seek', value: clamped * remDur });
+      }
+      return;
+    }
+    globalAudio.seekByRatio(clamped);
+  }, []);
+
   const handleVolumeChange = useCallback((vol: number) => {
     const remoteTarget = connectSnapRef.current.remoteTargetDeviceId;
     if (remoteTarget) {
@@ -733,6 +792,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
       if (typeof payload.volume === 'number') globalAudio.setVolume(payload.volume);
       if (payload.track) {
         recordHistory(payload.track);
+        glassiumConnect.sendTransferAck(payload.fromDeviceId, payload.msgId, true);
         void globalAudio.playTrack(payload.track, payload.currentTime || 0).then(() => {
           if (!payload.isPlaying) {
             globalAudio.pause();
@@ -743,6 +803,8 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
             ? `${payload.fromDeviceName || '別端末'} から「${payload.track.title}」を引き継ぎました`
             : `Playback transferred from ${payload.fromDeviceName || 'device'}: ${payload.track.title}`
         );
+      } else {
+        glassiumConnect.sendTransferAck(payload.fromDeviceId, payload.msgId, true);
       }
     });
 
@@ -811,27 +873,42 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
     );
   };
 
-  // Glassium Connect Handoff Handlers
+  // Glassium Connect Handoff Handlers (pause local audio ONLY after receiver confirms ack)
   const handleTransferToDevice = (targetDeviceId: string) => {
     const st = globalAudio.getState();
-    glassiumConnect.transferPlayback(targetDeviceId, {
-      track: st.track,
-      currentTime: globalAudio.getCurrentTime(),
-      isPlaying: st.isPlaying,
-      priorityQueue,
-      upNextQueue,
-      volume: st.volume,
-    });
-    // Pause local playback and switch into Remote Controller Mode
-    globalAudio.pause();
     const targetName =
       connectSnapshot.devices.find((d) => d.deviceId === targetDeviceId)?.deviceName || 'Device';
     showToast(
       isJa
-        ? `「${targetName}」へ再生を引き継ぎました（リモコンモード）`
-        : `Transferred playback to "${targetName}" (Remote Mode)`
+        ? `「${targetName}」へ再生引き継ぎを要求中...`
+        : `Requesting playback transfer to "${targetName}"...`
     );
     closeAllPopovers();
+    void glassiumConnect
+      .transferPlayback(targetDeviceId, {
+        track: st.track,
+        currentTime: globalAudio.getCurrentTime(),
+        isPlaying: st.isPlaying,
+        priorityQueue,
+        upNextQueue,
+        volume: st.volume,
+      })
+      .then((res) => {
+        if (res.acknowledged) {
+          globalAudio.pause();
+          showToast(
+            isJa
+              ? `「${targetName}」へ再生を引き継ぎました（リモコンモード）`
+              : `Transferred playback to "${targetName}" (Remote Mode)`
+          );
+        } else {
+          showToast(
+            isJa
+              ? `「${targetName}」から応答がありませんでした。この端末で再生を継続します。`
+              : `No response from "${targetName}". Continuing playback on this device.`
+          );
+        }
+      });
   };
 
   const handleReclaimLocal = () => {
@@ -1226,7 +1303,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
             >
               {track.artist}
             </button>
-            {track.album && track.album !== 'Single / Album' && (
+            {!isAlbumDuplicateOfTitle(track.title, track.album) && (
               <>
                 <span className="opacity-40">·</span>
                 <span className="truncate opacity-75">{track.album}</span>
@@ -1289,6 +1366,8 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
   };
 
   // Player Bar Display Values (Local or Remote Controller Mode)
+  const [barScrubRatio, setBarScrubRatio] = useState<number | null>(null);
+  const barSeekRef = useRef<HTMLDivElement | null>(null);
   const isRemoteMode = Boolean(connectSnapshot.remoteTargetDevice);
   const barPlaying = isRemoteMode
     ? Boolean(connectSnapshot.remoteTargetDevice?.isPlaying)
@@ -1297,9 +1376,24 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
     ? connectSnapshot.remoteTargetDevice?.currentTime || 0
     : audioState.currentTime;
   const barDuration = isRemoteMode
-    ? connectSnapshot.remoteTargetDevice?.duration || activeDisplayTrack?.duration || 0
-    : audioState.duration || activeDisplayTrack?.duration || 0;
-  const barProgressPct = barDuration > 0 ? Math.min(100, Math.max(0, (barCurrentTime / barDuration) * 100)) : 0;
+    ? (connectSnapshot.remoteTargetDevice?.duration && connectSnapshot.remoteTargetDevice.duration > 0
+        ? connectSnapshot.remoteTargetDevice.duration
+        : activeDisplayTrack?.duration && activeDisplayTrack.duration > 0
+        ? activeDisplayTrack.duration
+        : 0)
+    : audioState.duration > 0
+    ? audioState.duration
+    : activeDisplayTrack?.duration && activeDisplayTrack.duration > 0
+    ? activeDisplayTrack.duration
+    : 0;
+  const displayedBarTime =
+    barScrubRatio !== null && barDuration > 0 ? barScrubRatio * barDuration : barCurrentTime;
+  const barProgressPct =
+    barScrubRatio !== null
+      ? barScrubRatio * 100
+      : barDuration > 0
+      ? Math.min(100, Math.max(0, (barCurrentTime / barDuration) * 100))
+      : 0;
   const activeTrackQuality = deriveTrackQualityTier(activeDisplayTrack);
 
   const navItems: Array<{ id: MainPage; icon: IconName; labelJa: string; labelEn: string }> = [
@@ -2845,26 +2939,59 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                 </button>
               </div>
 
-              {/* Elapsed / Seek Bar / Remaining */}
+              {/* Elapsed / Interactive Drag Seek Bar / Remaining */}
               <div className="w-full flex items-center gap-2.5">
-                <span className="text-[10px] font-mono tabular-nums opacity-55 w-9 text-right shrink-0">
-                  {formatDuration(barCurrentTime)}
+                <span className="text-[10px] font-mono tabular-nums opacity-60 w-9 text-right shrink-0">
+                  {formatElapsed(displayedBarTime)}
                 </span>
                 <div
-                  onClick={(e) => {
+                  ref={barSeekRef}
+                  role="slider"
+                  aria-label={isJa ? '再生位置シークバー' : 'Playback seek bar'}
+                  aria-valuemin={0}
+                  aria-valuemax={Math.max(0, Math.round(barDuration))}
+                  aria-valuenow={Math.round(displayedBarTime)}
+                  onPointerDown={(e) => {
+                    if (barDuration <= 0) return;
                     const rect = e.currentTarget.getBoundingClientRect();
                     const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
-                    handleSeek(ratio * barDuration);
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    setBarScrubRatio(ratio);
                   }}
-                  className="flex-1 h-1.5 rounded-full bg-white/15 overflow-hidden cursor-pointer group"
+                  onPointerMove={(e) => {
+                    if (barScrubRatio === null) return;
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+                    setBarScrubRatio(ratio);
+                  }}
+                  onPointerUp={(e) => {
+                    if (barScrubRatio === null) return;
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+                    setBarScrubRatio(null);
+                    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                      e.currentTarget.releasePointerCapture(e.pointerId);
+                    }
+                    handleSeekRatio(ratio);
+                  }}
+                  onPointerCancel={() => setBarScrubRatio(null)}
+                  className="flex-1 py-2 cursor-pointer group touch-none"
                 >
-                  <div
-                    className="h-full rounded-full transition-[width] duration-150"
-                    style={{ width: `${barProgressPct}%`, backgroundColor: accentHex }}
-                  />
+                  <div className="relative h-2 rounded-full bg-white/15">
+                    <div
+                      className="h-full rounded-full transition-[width] duration-75"
+                      style={{ width: `${barProgressPct}%`, backgroundColor: accentHex }}
+                    />
+                    <div
+                      className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-white shadow-md ring-2 ring-black/20 opacity-85 group-hover:opacity-100 group-hover:scale-110 transition-transform"
+                      style={{ left: `${barProgressPct}%` }}
+                    />
+                  </div>
                 </div>
-                <span className="text-[10px] font-mono tabular-nums opacity-55 w-10 shrink-0">
-                  -{formatDuration(Math.max(0, barDuration - barCurrentTime))}
+                <span className="text-[10px] font-mono tabular-nums opacity-60 w-10 shrink-0">
+                  {barDuration > 0
+                    ? `-${formatElapsed(Math.max(0, barDuration - displayedBarTime))}`
+                    : '--:--'}
                 </span>
               </div>
             </div>

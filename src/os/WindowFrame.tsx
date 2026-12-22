@@ -216,34 +216,35 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
     const vh = window.innerHeight;
     const isTopBarMode = shellMode === 'mac' || shellMode === 'ubuntu';
     const topOffset = isTopBarMode ? 32 : 0;
-    const bottomOffset = shellMode === 'mac' ? 76 : 48;
-    const usableH = vh - topOffset - bottomOffset;
-    const usableW = vw;
+    const leftOffset = shellMode === 'ubuntu' ? 68 : 0;
+    const bottomOffset = shellMode === 'ubuntu' ? 0 : 82;
+    const usableH = Math.max(220, vh - topOffset - bottomOffset);
+    const usableW = Math.max(320, vw - leftOffset);
 
     switch (zone) {
       case 'left':
-        return { x: 0, y: topOffset, width: Math.floor(usableW / 2), height: usableH };
+        return { x: leftOffset, y: topOffset, width: Math.floor(usableW / 2), height: usableH };
       case 'right':
-        return { x: Math.floor(usableW / 2), y: topOffset, width: Math.ceil(usableW / 2), height: usableH };
+        return { x: leftOffset + Math.floor(usableW / 2), y: topOffset, width: Math.ceil(usableW / 2), height: usableH };
       case 'top-left':
-        return { x: 0, y: topOffset, width: Math.floor(usableW / 2), height: Math.floor(usableH / 2) };
+        return { x: leftOffset, y: topOffset, width: Math.floor(usableW / 2), height: Math.floor(usableH / 2) };
       case 'top-right':
-        return { x: Math.floor(usableW / 2), y: topOffset, width: Math.ceil(usableW / 2), height: Math.floor(usableH / 2) };
+        return { x: leftOffset + Math.floor(usableW / 2), y: topOffset, width: Math.ceil(usableW / 2), height: Math.floor(usableH / 2) };
       case 'bottom-left':
-        return { x: 0, y: topOffset + Math.floor(usableH / 2), width: Math.floor(usableW / 2), height: Math.ceil(usableH / 2) };
+        return { x: leftOffset, y: topOffset + Math.floor(usableH / 2), width: Math.floor(usableW / 2), height: Math.ceil(usableH / 2) };
       case 'bottom-right':
         return {
-          x: Math.floor(usableW / 2),
+          x: leftOffset + Math.floor(usableW / 2),
           y: topOffset + Math.floor(usableH / 2),
           width: Math.ceil(usableW / 2),
           height: Math.ceil(usableH / 2),
         };
       case 'three-left':
-        return { x: 0, y: topOffset, width: Math.floor(usableW / 3), height: usableH };
+        return { x: leftOffset, y: topOffset, width: Math.floor(usableW / 3), height: usableH };
       case 'three-center':
-        return { x: Math.floor(usableW / 3), y: topOffset, width: Math.floor(usableW / 3), height: usableH };
+        return { x: leftOffset + Math.floor(usableW / 3), y: topOffset, width: Math.floor(usableW / 3), height: usableH };
       case 'three-right':
-        return { x: Math.floor((usableW / 3) * 2), y: topOffset, width: Math.ceil(usableW / 3), height: usableH };
+        return { x: leftOffset + Math.floor((usableW / 3) * 2), y: topOffset, width: Math.ceil(usableW / 3), height: usableH };
       default:
         return null;
     }
@@ -303,9 +304,27 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
           setSnapPreview(detectedZone);
         }
 
-        const maxY = window.innerHeight - 56;
+        // Clamp drag so the title bar and window control buttons (close/max/min) always remain visible and reachable
+        const dockClearance = shellMode === 'ubuntu' ? 12 : 82;
         const minY = shellMode === 'mac' || shellMode === 'ubuntu' ? 32 : 0;
-        const nextX = Math.max(-dragStart.current.winW + 120, Math.min(vw - 120, dragStart.current.winX + dx));
+        const maxY = Math.max(minY, vh - dockClearance - 44);
+        const w = dragStart.current.winW;
+        let minX: number;
+        let maxX: number;
+        if (shellMode === 'mac') {
+          // macOS traffic lights are on the left side of the titlebar
+          minX = 0;
+          maxX = Math.max(0, vw - 160);
+        } else if (w <= vw) {
+          // Right-aligned caption buttons (~148px): keep them 100% inside right viewport edge and visible on left
+          minX = Math.min(0, -w + 180);
+          maxX = Math.max(0, vw - w);
+        } else {
+          // Window wider than viewport (e.g. narrow mobile): allow panning between left and right edges
+          minX = vw - w;
+          maxX = 0;
+        }
+        const nextX = Math.max(minX, Math.min(maxX, dragStart.current.winX + dx));
         const nextY = Math.max(minY, Math.min(maxY, dragStart.current.winY + dy));
 
         liveRectRef.current.x = nextX;
@@ -444,18 +463,16 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
 
   const getMaximizedBounds = () => {
     if (isMobileClient) {
-      return { left: 0, top: 0, width: '100vw', height: 'calc(100vh - 44px)' };
+      return { left: 0, top: 0, width: '100vw', height: 'calc(100dvh - 82px)' };
     }
     if (shellMode === 'mac') {
-      return { left: 0, top: 32, width: '100vw', height: 'calc(100vh - 108px)' };
+      return { left: 0, top: 32, width: '100vw', height: 'calc(100vh - 114px)' };
     }
     if (shellMode === 'ubuntu') {
       return { left: 68, top: 32, width: 'calc(100vw - 68px)', height: 'calc(100vh - 32px)' };
     }
-    if (shellMode === 'windows' || shellMode === 'windows11' || shellMode === 'windows10') {
-      return { left: 0, top: 0, width: '100vw', height: 'calc(100vh - 48px)' };
-    }
-    return { left: 0, top: 0, width: '100vw', height: 'calc(100vh - 56px)' };
+    // Reserve full floating dock + margin height (82px) so bottom app controls (e.g. Calculator = key) are never hidden behind the dock
+    return { left: 0, top: 0, width: '100vw', height: 'calc(100vh - 82px)' };
   };
 
   const style: React.CSSProperties = (win.maximized || isMobileClient)

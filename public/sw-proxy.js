@@ -1,9 +1,16 @@
 // =========================================================================
 // GlassiumOS 5 — Unified Ultraviolet (/uv/service/) & Scramjet (/scramjet/service/)
 // + BareMux / Wisp v1 / Bare v3 Service Worker Proxy Engine
+// Canonical Service Worker source: public/sw-proxy.js (root duplicate removed)
 // Supports both root (/) and subdirectory deployments (/GlassiumOS/)
 // =========================================================================
-const SW_VERSION = 'glassium-wisp-uv-scramjet-v6.0';
+const SW_VERSION = 'glassium-wisp-uv-scramjet-v6.1';
+const DEFAULT_BACKEND_SERVER = 'https://backend-fnys.onrender.com';
+const DEFAULT_WISP_SERVER = 'wss://backend-fnys.onrender.com/wisp/';
+const DEFAULT_BARE_SERVER = 'https://backend-fnys.onrender.com/bare/';
+const OBSOLETE_BACKEND_HOSTS = ['glassiumos-backend-2.onrender.com'];
+const SW_CONFIG_DB_NAME = '$glassium_sw_config';
+const SW_CONFIG_STORE_NAME = 'config';
 
 function getSwBasePath() {
   try {
@@ -25,13 +32,159 @@ function getSwBasePath() {
 
 const BASE_PATH = getSwBasePath();
 
+function isObsoleteHost(hostname) {
+  const h = String(hostname || '').trim().toLowerCase();
+  if (!h) return true;
+  return OBSOLETE_BACKEND_HOSTS.some((oldHost) => h === oldHost || h.endsWith('.' + oldHost));
+}
+
+function isLocalDevHost(hostname) {
+  const h = String(hostname || '').trim().toLowerCase();
+  return (
+    h === 'localhost' ||
+    h === '127.0.0.1' ||
+    h.startsWith('192.168.') ||
+    h.startsWith('10.')
+  );
+}
+
+function validateSwHttpsUrl(rawUrl) {
+  if (typeof rawUrl !== 'string') return { ok: false, reason: 'invalid_type', obsolete: false };
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return { ok: false, reason: 'empty', obsolete: false };
+  try {
+    const parsed = new URL(trimmed);
+    if (isObsoleteHost(parsed.hostname)) {
+      return { ok: false, reason: 'obsolete_host', obsolete: true };
+    }
+    if (parsed.protocol === 'https:') {
+      return { ok: true, url: parsed.href, obsolete: false };
+    }
+    if (parsed.protocol === 'http:' && isLocalDevHost(parsed.hostname)) {
+      return { ok: true, url: parsed.href, obsolete: false };
+    }
+    return { ok: false, reason: 'https_required', obsolete: false };
+  } catch {
+    const bareHost = trimmed.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').split(/[/?#:]/)[0] || '';
+    return {
+      ok: false,
+      reason: isObsoleteHost(bareHost) ? 'obsolete_host' : 'invalid_url',
+      obsolete: isObsoleteHost(bareHost),
+    };
+  }
+}
+
+function validateSwWispUrl(rawUrl) {
+  if (typeof rawUrl !== 'string') return { ok: false, reason: 'invalid_type', obsolete: false };
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return { ok: false, reason: 'empty', obsolete: false };
+  try {
+    const parsed = new URL(trimmed);
+    if (isObsoleteHost(parsed.hostname)) {
+      return { ok: false, reason: 'obsolete_host', obsolete: true };
+    }
+    if (parsed.protocol === 'wss:') {
+      return { ok: true, url: parsed.href, obsolete: false };
+    }
+    if (parsed.protocol === 'https:') {
+      parsed.protocol = 'wss:';
+      return { ok: true, url: parsed.href, obsolete: false };
+    }
+    if ((parsed.protocol === 'ws:' || parsed.protocol === 'http:') && isLocalDevHost(parsed.hostname)) {
+      parsed.protocol = 'ws:';
+      return { ok: true, url: parsed.href, obsolete: false };
+    }
+    return { ok: false, reason: 'wss_or_https_required', obsolete: false };
+  } catch {
+    const bareHost = trimmed.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').split(/[/?#:]/)[0] || '';
+    return {
+      ok: false,
+      reason: isObsoleteHost(bareHost) ? 'obsolete_host' : 'invalid_url',
+      obsolete: isObsoleteHost(bareHost),
+    };
+  }
+}
+
 let activeConfig = {
-  wispServer: 'wss://backend-fnys.onrender.com/wisp/',
-  bareServer: 'https://backend-fnys.onrender.com/bare/',
-  backendServer: 'https://backend-fnys.onrender.com',
+  wispServer: DEFAULT_WISP_SERVER,
+  bareServer: DEFAULT_BARE_SERVER,
+  backendServer: DEFAULT_BACKEND_SERVER,
   engine: 'scramjet', // 'scramjet' | 'ultraviolet'
   relayNode: 'auto',
 };
+
+function saveSwConfigToIDB(cfg) {
+  return new Promise((resolve) => {
+    try {
+      const req = indexedDB.open(SW_CONFIG_DB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(SW_CONFIG_STORE_NAME)) {
+          db.createObjectStore(SW_CONFIG_STORE_NAME);
+        }
+      };
+      req.onsuccess = () => {
+        try {
+          const db = req.result;
+          const tx = db.transaction(SW_CONFIG_STORE_NAME, 'readwrite');
+          tx.objectStore(SW_CONFIG_STORE_NAME).put(cfg, 'activeConfig');
+          tx.oncomplete = () => resolve(true);
+          tx.onerror = () => resolve(false);
+        } catch {
+          resolve(false);
+        }
+      };
+      req.onerror = () => resolve(false);
+    } catch {
+      resolve(false);
+    }
+  });
+}
+
+function loadSwConfigFromIDB() {
+  return new Promise((resolve) => {
+    try {
+      const req = indexedDB.open(SW_CONFIG_DB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(SW_CONFIG_STORE_NAME)) {
+          db.createObjectStore(SW_CONFIG_STORE_NAME);
+        }
+      };
+      req.onsuccess = () => {
+        try {
+          const db = req.result;
+          const tx = db.transaction(SW_CONFIG_STORE_NAME, 'readonly');
+          const getReq = tx.objectStore(SW_CONFIG_STORE_NAME).get('activeConfig');
+          getReq.onsuccess = () => {
+            const stored = getReq.result;
+            if (stored && typeof stored === 'object') {
+              const wispCheck = validateSwWispUrl(stored.wispServer);
+              const bareCheck = validateSwHttpsUrl(stored.bareServer);
+              const backendCheck = validateSwHttpsUrl(stored.backendServer);
+              activeConfig = {
+                wispServer: wispCheck.ok ? wispCheck.url : DEFAULT_WISP_SERVER,
+                bareServer: bareCheck.ok ? bareCheck.url : DEFAULT_BARE_SERVER,
+                backendServer: backendCheck.ok ? backendCheck.url.replace(/\/+$/, '') : DEFAULT_BACKEND_SERVER,
+                engine: stored.engine === 'ultraviolet' ? 'ultraviolet' : 'scramjet',
+                relayNode: typeof stored.relayNode === 'string' ? stored.relayNode : 'auto',
+              };
+            }
+            resolve(activeConfig);
+          };
+          getReq.onerror = () => resolve(activeConfig);
+        } catch {
+          resolve(activeConfig);
+        }
+      };
+      req.onerror = () => resolve(activeConfig);
+    } catch {
+      resolve(activeConfig);
+    }
+  });
+}
+
+const swConfigReadyPromise = loadSwConfigFromIDB();
 
 // =========================================================================
 // 1. Load Official Ultraviolet (UVServiceWorker) & Scramjet (ScramjetServiceWorker)
@@ -614,10 +767,14 @@ async function fetchUpstreamViaBareAndRelays(targetUrlStr, request) {
   const method = request ? request.method || 'GET' : 'GET';
   const acceptHeader = (request && request.headers && request.headers.get('accept')) || '*/*';
 
+  await swConfigReadyPromise;
+
   // Transport 1: Direct TOMPHTTP Bare v3 Server (https://backend-fnys.onrender.com/bare/v3/)
   try {
     const targetUrlObj = new URL(cleanTarget);
-    const bareEndpoint = (activeConfig.bareServer || 'https://backend-fnys.onrender.com/bare/').replace(/\/+$/, '') + '/v3/';
+    const bareCheck = validateSwHttpsUrl(activeConfig.bareServer);
+    const safeBareBase = bareCheck.ok ? bareCheck.url : DEFAULT_BARE_SERVER;
+    const bareEndpoint = safeBareBase.replace(/\/+$/, '') + '/v3/';
     const bareHeaders = {
       Accept: acceptHeader,
       Host: targetUrlObj.host,
@@ -748,24 +905,60 @@ self.addEventListener('message', (event) => {
   }
 
   if (data.type === 'CONFIGURE_WISP_SW') {
+    const rejected = [];
+
     if (typeof data.wispServer === 'string' && data.wispServer.trim()) {
-      activeConfig.wispServer = data.wispServer.trim();
+      const check = validateSwWispUrl(data.wispServer);
+      if (check.ok) {
+        activeConfig.wispServer = check.url;
+      } else {
+        rejected.push({ field: 'wispServer', reason: check.reason });
+        if (check.obsolete) {
+          activeConfig.wispServer = DEFAULT_WISP_SERVER;
+        }
+      }
     }
+
     if (typeof data.bareServer === 'string' && data.bareServer.trim()) {
-      activeConfig.bareServer = data.bareServer.trim();
+      const check = validateSwHttpsUrl(data.bareServer);
+      if (check.ok) {
+        activeConfig.bareServer = check.url;
+      } else {
+        rejected.push({ field: 'bareServer', reason: check.reason });
+        if (check.obsolete) {
+          activeConfig.bareServer = DEFAULT_BARE_SERVER;
+        }
+      }
     }
+
+    if (typeof data.backendServer === 'string' && data.backendServer.trim()) {
+      const check = validateSwHttpsUrl(data.backendServer);
+      if (check.ok) {
+        activeConfig.backendServer = check.url.replace(/\/+$/, '');
+      } else {
+        rejected.push({ field: 'backendServer', reason: check.reason });
+        if (check.obsolete) {
+          activeConfig.backendServer = DEFAULT_BACKEND_SERVER;
+        }
+      }
+    }
+
     if (data.engine === 'ultraviolet' || data.engine === 'scramjet') {
       activeConfig.engine = data.engine;
     }
     if (typeof data.relayNode === 'string') {
       activeConfig.relayNode = data.relayNode;
     }
+
+    saveSwConfigToIDB(activeConfig).catch(() => {});
+
     if (event.source && typeof event.source.postMessage === 'function') {
       event.source.postMessage({
         type: 'WISP_SW_CONFIGURED',
         version: SW_VERSION,
         basePath: BASE_PATH,
         config: activeConfig,
+        rejected,
       });
     }
   }

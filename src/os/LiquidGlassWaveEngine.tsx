@@ -878,8 +878,10 @@ export const LiquidGlassWaveOverlay: React.FC = () => {
           activeBurn = null;
           cutoutUniforms.uActive.value = 0.0;
           emissiveUniforms.uActive.value = 0.0;
+          container.style.zIndex = '99997';
         } else {
           burnActiveNow = true;
+          container.style.zIndex = '99999';
           const easedP = evaluateHeavyBurnProgress(rawP);
           // Start slightly negative so the departing old-UI covers 100% of frame 1 before burning open
           const currentRadius = -0.10 + easedP * (activeBurn.maxRadius + 0.10);
@@ -1131,7 +1133,7 @@ export const LiquidGlassWaveOverlay: React.FC = () => {
     <div
       ref={mountRef}
       aria-hidden="true"
-      className="pointer-events-none fixed inset-0 z-[99999] h-full w-full"
+      className="pointer-events-none fixed inset-0 z-[99997] h-full w-full"
     />
   );
 };

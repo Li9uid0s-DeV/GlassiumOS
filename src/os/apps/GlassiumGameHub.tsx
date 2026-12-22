@@ -21,10 +21,14 @@ import {
   getMergedGameCatalog,
 } from './gameHubCatalog';
 import {
+  configureServiceWorkerWisp,
   ensureServiceWorkerReady,
   fetchHtmlViaProxyCascade,
+  getDefaultBareUrl,
+  getDefaultWispUrl,
   getServiceWorkerProxyUrl,
 } from '../proxyService';
+import { backendFetch } from '../backendConfig';
 import { gameAudioEngine, GameAudioState } from './gameAudioEngine';
 import { GameHubAudioPanel } from './GameHubAudioPanel';
 import { GameHubOverlay } from './GameHubOverlay';
@@ -60,6 +64,60 @@ const liquidSurface: React.CSSProperties = {
   boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.14), 0 18px 42px rgba(0,0,0,0.45)',
 };
 
+function GameCoverImage({
+  src,
+  title,
+  category,
+  icon,
+  className = '',
+}: {
+  src?: string;
+  title: string;
+  category?: string;
+  icon?: string;
+  className?: string;
+}) {
+  const [failed, setFailed] = useState(!src);
+
+  useEffect(() => {
+    setFailed(!src);
+  }, [src]);
+
+  if (!src || failed) {
+    return (
+      <div
+        className={`flex flex-col items-center justify-center gap-1.5 bg-gradient-to-br from-slate-800 via-indigo-950/90 to-slate-900 text-slate-100 select-none p-3 text-center ${className}`}
+      >
+        <div className="w-10 h-10 rounded-xl bg-white/10 border border-white/15 flex items-center justify-center text-sky-300">
+          {icon ? (
+            <span className="material-symbols-rounded text-[20px]">{icon}</span>
+          ) : (
+            <Icon name="Gamepad2" size={20} fluent={false} />
+          )}
+        </div>
+        <span className="text-xs font-bold text-white/90 line-clamp-1 max-w-full px-1">
+          {title}
+        </span>
+        {category && (
+          <span className="text-[10px] font-medium text-sky-300/80 uppercase tracking-wider">
+            {category}
+          </span>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <img
+      src={src}
+      alt={title}
+      referrerPolicy="no-referrer"
+      onError={() => setFailed(true)}
+      className={className}
+    />
+  );
+}
+
 export function GlassiumGameHub({
   activeNativeMode,
   onLaunchNativeMode,
@@ -86,10 +144,21 @@ export function GlassiumGameHub({
   const [proxyResolvedUrl, setProxyResolvedUrl] = useState<string | null>(null);
   const [proxySrcDoc, setProxySrcDoc] = useState<string | null>(null);
   const [proxyLoading, setProxyLoading] = useState(false);
+  const [probingMirror, setProbingMirror] = useState(false);
+  const [verifiedExternalUrl, setVerifiedExternalUrl] = useState<string | null>(null);
+  const [launchError, setLaunchError] = useState<string | null>(null);
   const [frameLoaded, setFrameLoaded] = useState(false);
   const [showSlowMirrorHint, setShowSlowMirrorHint] = useState(false);
   const [unityProgress, setUnityProgress] = useState(100);
   const [isUnityLoading, setIsUnityLoading] = useState(false);
+  const launchGenRef = useRef(0);
+  const probeAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      probeAbortRef.current?.abort();
+    };
+  }, []);
 
   // Overlay, Audio Panel, Standalone Chat
   const [overlayOpen, setOverlayOpen] = useState(false);
@@ -170,20 +239,70 @@ export function GlassiumGameHub({
 
   const activeExternalUrl = activeMirrorList[mirrorIdx] || playingGame?.url || '';
 
-  // Activate GlassiumOS Proxy Fallback (SW Proxy first, HTML Cascade srcDoc second)
+  // Pre-flight mirror reachability & status probe before putting an external URL into an iframe
+  const probeMirrorUrl = useCallback(async (url: string, signal: AbortSignal): Promise<boolean> => {
+    try {
+      const timeoutSignal = AbortSignal.timeout(5500);
+      const combinedSignal =
+        typeof AbortSignal.any === 'function' ? AbortSignal.any([signal, timeoutSignal]) : signal;
+      const res = await backendFetch(`/api/proxy?url=${encodeURIComponent(url)}&raw=1`, {
+        method: 'GET',
+        signal: combinedSignal,
+      });
+      if (!res.ok || res.status >= 400) {
+        return false;
+      }
+      const xFrame = (res.headers.get('x-frame-options') || '').toLowerCase();
+      if (xFrame.includes('deny') || xFrame.includes('sameorigin')) {
+        return false;
+      }
+      const ct = (res.headers.get('content-type') || '').toLowerCase();
+      if (ct.includes('text/html')) {
+        const snippet = (await res.text()).slice(0, 1200).toLowerCase();
+        if (
+          snippet.includes('<title>404') ||
+          snippet.includes('page not found') ||
+          snippet.includes('site not found') ||
+          snippet.includes('there isn\'t a github pages site here')
+        ) {
+          return false;
+        }
+      }
+      return true;
+    } catch {
+      if (signal.aborted) return false;
+      // If backend proxy probe itself failed due to network/CORS, fall back to a lightweight direct reachability check
+      try {
+        await fetch(url, { mode: 'no-cors', signal: AbortSignal.timeout(4000) });
+        return true;
+      } catch {
+        return false;
+      }
+    }
+  }, []);
+
+  // Activate GlassiumOS Proxy Fallback (configure SW Wisp first -> SW Proxy -> HTML Cascade srcDoc)
   const activateOsProxyFallback = useCallback(
-    async (targetUrl: string, gameTitle: string) => {
+    async (targetUrl: string, gameTitle: string, gen?: number) => {
       if (!targetUrl || targetUrl.startsWith('native://') || targetUrl.startsWith('local://')) return;
+      const expectedGen = gen ?? launchGenRef.current;
       setUseOsProxy(true);
+      setProbingMirror(false);
+      setVerifiedExternalUrl(null);
+      setLaunchError(null);
       setProxyLoading(true);
       setProxySrcDoc(null);
       setProxyResolvedUrl(null);
       setFrameLoaded(false);
       try {
+        // Send Wisp / Bare server configuration to Service Worker before verifying readiness
+        configureServiceWorkerWisp(getDefaultWispUrl(), 'scramjet', 'auto', getDefaultBareUrl());
         const swReady = await ensureServiceWorkerReady();
+        if (expectedGen !== launchGenRef.current) return;
         if (swReady) {
           setProxyResolvedUrl(getServiceWorkerProxyUrl(targetUrl, 'scramjet'));
           setProxyLoading(false);
+          setIframeKey((k) => k + 1);
           triggerDynamicIsland(
             isJa ? 'OSプロキシ経由で読み込み中' : 'Loading via OS Proxy',
             gameTitle,
@@ -192,39 +311,96 @@ export function GlassiumGameHub({
           return;
         }
       } catch {
-        // Fall through to HTML relay cascade
+        if (expectedGen !== launchGenRef.current) return;
       }
       try {
         const res = await fetchHtmlViaProxyCascade(targetUrl, 'auto');
+        if (expectedGen !== launchGenRef.current) return;
+        if (!res.html || res.html.trim().length < 40) {
+          throw new Error('Empty proxy response');
+        }
         const baseHref = res.finalUrl || targetUrl;
         const injected = res.html.includes('<base ')
           ? res.html
           : res.html.replace(/<head([^>]*)>/i, `<head$1><base href="${baseHref}">`);
         setProxySrcDoc(injected);
+        setIframeKey((k) => k + 1);
         triggerDynamicIsland(
           isJa ? 'リレープロキシへ切替完了' : 'Relay Proxy Active',
           gameTitle,
           'Globe'
         );
       } catch {
-        setProxyResolvedUrl(targetUrl);
+        if (expectedGen !== launchGenRef.current) return;
+        setLaunchError(
+          isJa
+            ? 'すべてのミラーおよび OS プロキシからの読み込みに失敗しました。回線状況を確認するか、別のミラー・新しいタブで開くをお試しください。'
+            : 'Failed to load this game across all mirrors and OS Proxy. Check your connection or try opening it in a new tab.'
+        );
       } finally {
-        setProxyLoading(false);
+        if (expectedGen === launchGenRef.current) {
+          setProxyLoading(false);
+        }
       }
     },
     [isJa, triggerDynamicIsland]
+  );
+
+  // Probe mirrors sequentially starting from startIdx before mounting an external iframe
+  const probeAndMountMirror = useCallback(
+    async (game: GameHubItem, mirrors: string[], startIdx: number, gen: number) => {
+      probeAbortRef.current?.abort();
+      const controller = new AbortController();
+      probeAbortRef.current = controller;
+
+      setProbingMirror(true);
+      setLaunchError(null);
+      setVerifiedExternalUrl(null);
+      setUseOsProxy(false);
+      setProxyResolvedUrl(null);
+      setProxySrcDoc(null);
+      setFrameLoaded(false);
+      setShowSlowMirrorHint(false);
+
+      for (let idx = startIdx; idx < mirrors.length; idx++) {
+        if (gen !== launchGenRef.current || controller.signal.aborted) return;
+        setMirrorIdx(idx);
+        const candidateUrl = mirrors[idx];
+        const reachable = await probeMirrorUrl(candidateUrl, controller.signal);
+        if (gen !== launchGenRef.current || controller.signal.aborted) return;
+
+        if (reachable) {
+          setProbingMirror(false);
+          setVerifiedExternalUrl(candidateUrl);
+          setIframeKey((k) => k + 1);
+          if (idx > startIdx) {
+            triggerDynamicIsland(
+              isJa ? `ミラー ${idx + 1} へ自動切替` : `Auto-switched to Mirror ${idx + 1}`,
+              game.title,
+              'RefreshCw'
+            );
+          }
+          return;
+        }
+      }
+
+      if (gen !== launchGenRef.current || controller.signal.aborted) return;
+      setProbingMirror(false);
+      // All direct mirrors failed pre-flight probe -> automatically fall back to OS Proxy
+      void activateOsProxyFallback(mirrors[0] || game.url, game.title, gen);
+    },
+    [activateOsProxyFallback, isJa, probeMirrorUrl, triggerDynamicIsland]
   );
 
   // Advance to next mirror or OS Proxy automatically / manually
   const switchToNextMirrorOrProxy = useCallback(
     (isAuto = false) => {
       if (!playingGame || activeMirrorList.length === 0) return;
+      const gen = ++launchGenRef.current;
+      probeAbortRef.current?.abort();
+
       if (!useOsProxy && mirrorIdx + 1 < activeMirrorList.length) {
         const nextIdx = mirrorIdx + 1;
-        setMirrorIdx(nextIdx);
-        setFrameLoaded(false);
-        setShowSlowMirrorHint(false);
-        setIframeKey((k) => k + 1);
         if (isAuto) {
           triggerDynamicIsland(
             isJa ? `ミラー ${nextIdx + 1} へ自動切替` : `Auto-switched to Mirror ${nextIdx + 1}`,
@@ -232,43 +408,65 @@ export function GlassiumGameHub({
             'RefreshCw'
           );
         }
+        void probeAndMountMirror(playingGame, activeMirrorList, nextIdx, gen);
       } else if (!useOsProxy) {
-        void activateOsProxyFallback(activeMirrorList[0], playingGame.title);
+        void activateOsProxyFallback(activeMirrorList[0], playingGame.title, gen);
+      } else if (isAuto) {
+        // Proxy mode itself timed out or failed -> surface explicit error instead of silent blank screen
+        setProxyLoading(false);
+        setLaunchError(
+          isJa
+            ? 'OSプロキシ経由での読み込みがタイムアウトしました。再試行するか、新しいタブで開いてください。'
+            : 'Loading via OS Proxy timed out. Please retry or open the game in a new tab.'
+        );
       } else {
-        // Cycle back to Mirror 1 direct playback
-        setUseOsProxy(false);
-        setProxyResolvedUrl(null);
-        setProxySrcDoc(null);
-        setMirrorIdx(0);
-        setFrameLoaded(false);
-        setShowSlowMirrorHint(false);
-        setIframeKey((k) => k + 1);
+        // Manual retry starting again from Mirror 1
+        void probeAndMountMirror(playingGame, activeMirrorList, 0, gen);
       }
     },
-    [activateOsProxyFallback, activeMirrorList, isJa, mirrorIdx, playingGame, triggerDynamicIsland, useOsProxy]
+    [activateOsProxyFallback, activeMirrorList, isJa, mirrorIdx, playingGame, probeAndMountMirror, triggerDynamicIsland, useOsProxy]
   );
 
-  // Watchdog: show hint after 4.5s and auto-failover if direct mirror fails to load within 11s
+  // Watchdog: active for BOTH direct mirrors and OS Proxy mode so dead loads never hang silently
   useEffect(() => {
-    if (screen !== 'play' || !playingGame || playingGame.nativeMode || playingGame.htmlContent || frameLoaded) {
+    if (
+      screen !== 'play' ||
+      !playingGame ||
+      playingGame.nativeMode ||
+      playingGame.htmlContent ||
+      frameLoaded ||
+      probingMirror ||
+      launchError
+    ) {
       setShowSlowMirrorHint(false);
       return;
     }
     const hintTimer = window.setTimeout(() => setShowSlowMirrorHint(true), 4500);
     const failoverTimer = window.setTimeout(() => {
-      if (!useOsProxy) {
-        switchToNextMirrorOrProxy(true);
-      }
+      switchToNextMirrorOrProxy(true);
     }, 11500);
     return () => {
       window.clearTimeout(hintTimer);
       window.clearTimeout(failoverTimer);
     };
-  }, [screen, playingGame, frameLoaded, mirrorIdx, useOsProxy, iframeKey, switchToNextMirrorOrProxy]);
+  }, [
+    screen,
+    playingGame,
+    frameLoaded,
+    probingMirror,
+    launchError,
+    mirrorIdx,
+    useOsProxy,
+    iframeKey,
+    switchToNextMirrorOrProxy,
+  ]);
 
-  // Launch game handler (with Unity WebGL blur loader + Multi-mirror reset + Firestore cloud save restore)
+  // Launch game handler (with Unity WebGL blur loader + Pre-flight mirror probe + Firestore cloud save restore)
   const launchGame = useCallback(
     async (game: GameHubItem) => {
+      const gen = ++launchGenRef.current;
+      probeAbortRef.current?.abort();
+
       setSelectedDetailGame(null);
       setPlayingGame(game);
       setScreen('play');
@@ -280,6 +478,9 @@ export function GlassiumGameHub({
       setProxyResolvedUrl(null);
       setProxySrcDoc(null);
       setProxyLoading(false);
+      setProbingMirror(false);
+      setVerifiedExternalUrl(null);
+      setLaunchError(null);
       setFrameLoaded(Boolean(game.nativeMode || game.htmlContent));
       setShowSlowMirrorHint(false);
       setIframeKey((k) => k + 1);
@@ -308,6 +509,13 @@ export function GlassiumGameHub({
         setUnityProgress(100);
       }
 
+      // For external iframe games, pre-flight probe mirrors before mounting iframe
+      if (!game.nativeMode && !game.htmlContent) {
+        const mirrors =
+          game.mirrorUrls && game.mirrorUrls.length > 0 ? game.mirrorUrls : [game.url];
+        void probeAndMountMirror(game, mirrors, 0, gen);
+      }
+
       void recordGameHistory(game.id, game.title, 0, true).then(() => setHistoryMap(getLocalGameHistory()));
       const restored = await restoreGameCloudSave(game.id);
       if (restored) {
@@ -318,7 +526,7 @@ export function GlassiumGameHub({
         );
       }
     },
-    [isJa, onLaunchNativeMode, triggerDynamicIsland]
+    [isJa, onLaunchNativeMode, probeAndMountMirror, triggerDynamicIsland]
   );
 
   // Auto-launch if payload passed a specific gameId
@@ -639,15 +847,16 @@ export function GlassiumGameHub({
                       className="w-full rounded-2xl p-2.5 flex items-center gap-3 text-left transition-transform duration-200 hover:-translate-y-0.5 cursor-pointer group"
                       style={liquidSurface}
                     >
-                      <img
+                      <GameCoverImage
                         src={g.coverImage}
-                        alt={g.title}
-                        referrerPolicy="no-referrer"
+                        title={isJa ? g.titleJa || g.title : g.title}
+                        category={g.category}
+                        icon={g.icon}
                         className="w-16 h-11 rounded-xl object-cover shrink-0"
                       />
                       <div className="min-w-0 flex-1">
-                        <div className="text-xs font-semibold truncate">{isJa ? g.titleJa || g.title : g.title}</div>
-                        <div className="text-[11px] text-white/50 truncate">
+                        <div className="text-xs font-semibold text-white truncate">{isJa ? g.titleJa || g.title : g.title}</div>
+                        <div className="text-[11px] text-slate-300 truncate">
                           {g.category} · {g.engineType} · {getRatingLabel(g.id)}
                         </div>
                       </div>
@@ -663,22 +872,20 @@ export function GlassiumGameHub({
               </div>
             </div>
 
-            <div className="pt-4 text-[11px] text-white/40 flex items-center justify-between">
+            <div className="pt-4 text-[11px] text-white/50 flex items-center justify-between">
               <span>{authUid ? (isJa ? 'Firebase クラウド同期有効' : 'Firebase Cloud Sync Active') : isJa ? 'ゲストモード（ローカル保存）' : 'Guest Mode (Local Storage)'}</span>
               <span className="font-mono">Shift+Tab · Overlay</span>
             </div>
           </div>
 
-          {/* Right 3-Column Infinite Marquee with mask-image fade into top/bottom/left */}
+          {/* Right 3-Column Infinite Marquee with top/bottom fade only (no left-column edge clipping) */}
           <div
-            className="hidden lg:grid lg:col-span-7 grid-cols-3 gap-4 pr-6 py-2 h-full overflow-hidden"
+            className="hidden lg:grid lg:col-span-7 grid-cols-3 gap-4 px-3 pr-6 py-2 h-full overflow-hidden"
             style={{
               WebkitMaskImage:
-                'linear-gradient(to right, transparent 0%, black 18%, black 100%), linear-gradient(to bottom, transparent 0%, black 14%, black 86%, transparent 100%)',
-              WebkitMaskComposite: 'source-in',
+                'linear-gradient(to bottom, transparent 0%, black 10%, black 90%, transparent 100%)',
               maskImage:
-                'linear-gradient(to right, transparent 0%, black 18%, black 100%), linear-gradient(to bottom, transparent 0%, black 14%, black 86%, transparent 100%)',
-              maskComposite: 'intersect',
+                'linear-gradient(to bottom, transparent 0%, black 10%, black 90%, transparent 100%)',
             }}
           >
             {marqueeCols.map((colItems, colIdx) => {
@@ -692,22 +899,25 @@ export function GlassiumGameHub({
                         key={`${item.id}-${idx}`}
                         type="button"
                         onClick={() => void launchGame(item)}
-                        className="group relative w-full aspect-[16/10] rounded-2xl overflow-hidden text-left shrink-0 cursor-pointer transition-all duration-300 hover:scale-[1.03]"
+                        className="group relative w-full aspect-[16/10] rounded-2xl overflow-hidden text-left shrink-0 cursor-pointer transition-all duration-300 hover:scale-[1.02] border border-white/10 bg-slate-900"
                         style={{
                           boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.18), 0 14px 32px rgba(0,0,0,0.55)',
                         }}
                       >
-                        <img
+                        <GameCoverImage
                           src={item.coverImage}
-                          alt={item.title}
-                          referrerPolicy="no-referrer"
-                          className="w-full h-full object-cover grayscale opacity-75 group-hover:grayscale-0 group-hover:opacity-100 transition-all duration-300"
+                          title={isJa ? item.titleJa || item.title : item.title}
+                          category={item.category}
+                          icon={item.icon}
+                          className="w-full h-full object-cover opacity-90 group-hover:opacity-100 transition-all duration-300"
                         />
-                        <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/20 to-transparent" />
+                        <div className="absolute inset-0 bg-gradient-to-t from-slate-950/95 via-slate-950/35 to-transparent" />
                         <div className="absolute bottom-2.5 left-3 right-3 flex items-end justify-between gap-2">
                           <div className="min-w-0">
-                            <div className="text-xs font-semibold text-white truncate">{item.title}</div>
-                            <div className="text-[10px] text-white/60">
+                            <div className="text-xs font-bold text-white line-clamp-1 drop-shadow">
+                              {isJa ? item.titleJa || item.title : item.title}
+                            </div>
+                            <div className="text-[10px] text-slate-200/90">
                               {item.category} · {getRatingLabel(item.id)}
                             </div>
                           </div>
@@ -806,10 +1016,37 @@ export function GlassiumGameHub({
             </div>
           </div>
 
-          <div className="flex-1 flex min-h-0 overflow-hidden">
-            {/* Left Fixed Category Sidebar */}
+          <div className="flex-1 flex flex-col md:flex-row min-h-0 overflow-hidden">
+            {/* Mobile Horizontal Category Strip */}
+            <div className="md:hidden shrink-0 px-3 py-2 flex items-center gap-1.5 overflow-x-auto border-b border-white/10 bg-slate-950/75">
+              {SIDEBAR_ITEMS.map((tab) => {
+                const active = sidebarFilter === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setSidebarFilter(tab.id)}
+                    className="px-2.5 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap flex items-center gap-1.5 shrink-0 cursor-pointer"
+                    style={
+                      active
+                        ? {
+                            background: `rgba(${resolvedAccentRgb}, 0.25)`,
+                            color: '#ffffff',
+                            boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.2)',
+                          }
+                        : { background: 'rgba(255,255,255,0.05)', color: 'rgba(255,255,255,0.75)' }
+                    }
+                  >
+                    <Icon name={tab.icon} size={13} />
+                    <span>{isJa ? tab.labelJa : tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Desktop Left Fixed Category Sidebar */}
             <aside
-              className="w-48 sm:w-52 shrink-0 p-3 overflow-y-auto space-y-1"
+              className="hidden md:block w-48 sm:w-52 shrink-0 p-3 overflow-y-auto space-y-1"
               style={{
                 background: 'rgba(8, 12, 22, 0.65)',
                 backdropFilter: 'blur(24px)',
@@ -839,7 +1076,7 @@ export function GlassiumGameHub({
                             color: '#ffffff',
                             boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.2)',
                           }
-                        : { color: 'rgba(255,255,255,0.65)' }
+                        : { color: 'rgba(255,255,255,0.75)' }
                     }
                   >
                     <span className="flex items-center gap-2.5 truncate">
@@ -850,18 +1087,18 @@ export function GlassiumGameHub({
                       />
                       <span className="truncate">{isJa ? tab.labelJa : tab.label}</span>
                     </span>
-                    <span className="text-[10px] font-mono tabular-nums text-white/40">{count}</span>
+                    <span className="text-[10px] font-mono tabular-nums text-white/55">{count}</span>
                   </button>
                 );
               })}
             </aside>
 
-            {/* Main Game Cards Grid with Hover Expansion */}
-            <main className="flex-1 overflow-y-auto p-5 sm:p-6">
+            {/* Main Game Cards Grid with Responsive Padding & High-Contrast Titles */}
+            <main className="flex-1 min-w-0 overflow-y-auto p-4 sm:p-6">
               {filteredGames.length === 0 ? (
-                <div className="h-full flex flex-col items-center justify-center text-center text-white/50 gap-3 py-16">
-                  <Icon name="Gamepad2" size={34} className="opacity-45" />
-                  <div className="text-sm font-medium text-white/75">
+                <div className="h-full flex flex-col items-center justify-center text-center text-white/60 gap-3 py-16">
+                  <Icon name="Gamepad2" size={34} className="opacity-55" />
+                  <div className="text-sm font-medium text-white/85">
                     {sidebarFilter === 'Favorite'
                       ? isJa ? 'お気に入り登録されたゲームはまだありません' : 'No favorite games yet'
                       : isJa ? '条件に一致するゲームが見つかりません' : 'No matching games found'}
@@ -880,9 +1117,10 @@ export function GlassiumGameHub({
                   </button>
                 </div>
               ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-5 pb-12">
+                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4 sm:gap-5 pb-12">
                   {filteredGames.map((game) => {
                     const isFav = favorites.includes(game.id);
+                    const displayTitle = isJa ? game.titleJa || game.title : game.title;
                     return (
                       <div
                         key={game.id}
@@ -890,29 +1128,30 @@ export function GlassiumGameHub({
                           setSelectedDetailGame(game);
                           setActiveShotIdx(0);
                         }}
-                        className="group relative rounded-2xl overflow-hidden cursor-pointer transition-all duration-300 hover:-translate-y-1.5"
+                        className="group relative rounded-2xl overflow-hidden cursor-pointer transition-all duration-300 hover:-translate-y-1 border border-white/12"
                         style={{
-                          background: 'linear-gradient(160deg, rgba(18,24,42,0.78), rgba(9,13,25,0.88))',
+                          background: 'linear-gradient(160deg, rgba(20,27,46,0.92), rgba(10,14,26,0.96))',
                           backdropFilter: 'blur(24px) saturate(175%)',
                           boxShadow:
-                            'inset 0 1px 0 rgba(255,255,255,0.14), 0 14px 32px rgba(0,0,0,0.45)',
+                            'inset 0 1px 0 rgba(255,255,255,0.16), 0 14px 32px rgba(0,0,0,0.45)',
                         }}
                       >
-                        {/* Top 16:10 Cover */}
-                        <div className="relative aspect-[16/10] w-full overflow-hidden">
-                          <img
+                        {/* Top 16:10 Cover with graceful placeholder */}
+                        <div className="relative aspect-[16/10] w-full overflow-hidden bg-slate-900">
+                          <GameCoverImage
                             src={game.coverImage}
-                            alt={game.title}
-                            referrerPolicy="no-referrer"
+                            title={displayTitle}
+                            category={game.category}
+                            icon={game.icon}
                             className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
                           />
-                          <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/15 to-transparent" />
+                          <div className="absolute inset-0 bg-gradient-to-t from-slate-950/85 via-slate-950/20 to-transparent" />
 
                           {/* Bottom-Left Rating Score */}
                           <div
                             className="absolute bottom-2.5 left-2.5 px-2.5 py-1 rounded-lg text-[11px] font-mono tabular-nums font-semibold text-amber-300"
                             style={{
-                              background: 'rgba(8, 12, 22, 0.72)',
+                              background: 'rgba(8, 12, 22, 0.8)',
                               backdropFilter: 'blur(12px)',
                               boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.16)',
                             }}
@@ -926,7 +1165,7 @@ export function GlassiumGameHub({
                             onClick={(e) => void handleToggleFav(game.id, e)}
                             className="absolute top-2.5 right-2.5 w-8 h-8 rounded-xl flex items-center justify-center transition cursor-pointer"
                             style={{
-                              background: 'rgba(8, 12, 22, 0.65)',
+                              background: 'rgba(8, 12, 22, 0.72)',
                               backdropFilter: 'blur(12px)',
                               boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.16)',
                             }}
@@ -935,55 +1174,51 @@ export function GlassiumGameHub({
                             <Icon
                               name="Heart"
                               size={15}
-                              className={isFav ? 'text-rose-400 fill-rose-400' : 'text-white/75 hover:text-white'}
+                              className={isFav ? 'text-rose-400 fill-rose-400' : 'text-white/80 hover:text-white'}
                             />
                           </button>
                         </div>
 
-                        {/* Bottom Row: Square Icon + Title + Category/Engine */}
+                        {/* Bottom Row: Square Icon + High-Contrast Title + Category/Engine */}
                         <div className="p-3.5">
-                          <div className="flex items-center gap-3">
+                          <div className="flex items-start gap-3">
                             <div
-                              className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
+                              className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 mt-0.5"
                               style={{
-                                background: `rgba(${resolvedAccentRgb}, 0.16)`,
-                                boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.16)',
+                                background: `rgba(${resolvedAccentRgb}, 0.2)`,
+                                boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.18)',
                                 color: resolvedAccentHex,
                               }}
                             >
                               <span className="material-symbols-rounded text-[18px]">{game.icon}</span>
                             </div>
                             <div className="min-w-0 flex-1">
-                              <h3 className="text-sm font-semibold text-white truncate">
-                                {isJa ? game.titleJa || game.title : game.title}
+                              <h3 className="text-sm font-bold text-white leading-snug line-clamp-2">
+                                {displayTitle}
                               </h3>
-                              <div className="text-[11px] text-white/55 truncate">
+                              <div className="text-[11px] text-slate-300 mt-0.5 truncate">
                                 {game.category} · {game.source} · {game.engineType}
                               </div>
                             </div>
                           </div>
 
-                          {/* Hover-Expanded Clamped Description + Instant Play Button */}
-                          <div className="grid grid-rows-[0fr] group-hover:grid-rows-[1fr] transition-all duration-300 ease-out">
-                            <div className="overflow-hidden">
-                              <div className="pt-3 mt-3 border-t border-white/[0.08] space-y-2.5">
-                                <p className="text-xs text-white/70 leading-relaxed line-clamp-2">
-                                  {isJa ? game.shortDescriptionJa : game.shortDescription}
-                                </p>
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    void launchGame(game);
-                                  }}
-                                  className="w-full py-2 rounded-xl text-xs font-bold text-black flex items-center justify-center gap-1.5 transition hover:brightness-110 cursor-pointer"
-                                  style={{ background: resolvedAccentHex }}
-                                >
-                                  <Icon name="Play" size={13} />
-                                  <span>{isJa ? '今すぐプレイ' : 'Play Now'}</span>
-                                </button>
-                              </div>
-                            </div>
+                          {/* Description + Instant Play Button */}
+                          <div className="pt-2.5 mt-2.5 border-t border-white/10 space-y-2">
+                            <p className="text-xs text-slate-300 leading-relaxed line-clamp-2">
+                              {isJa ? game.shortDescriptionJa : game.shortDescription}
+                            </p>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void launchGame(game);
+                              }}
+                              className="w-full py-2 rounded-xl text-xs font-bold text-slate-950 flex items-center justify-center gap-1.5 transition hover:brightness-110 cursor-pointer"
+                              style={{ background: resolvedAccentHex }}
+                            >
+                              <Icon name="Play" size={13} />
+                              <span>{isJa ? '今すぐプレイ' : 'Play Now'}</span>
+                            </button>
                           </div>
                         </div>
                       </div>
@@ -1174,26 +1409,108 @@ export function GlassiumGameHub({
           {activeNativeMode ? (
             <div className="w-full h-full">{renderNativeViewport()}</div>
           ) : playingGame.htmlContent ? (
+            /* Security: srcDoc runs on the parent origin if allow-same-origin is granted, which would expose
+               parent DOM and localStorage (PIN hashes / BYOK keys). Keep srcDoc opaque with minimal permissions. */
             <iframe
               key={`${playingGame.id}-${iframeKey}`}
               srcDoc={playingGame.htmlContent}
               title={playingGame.title}
               className="w-full h-full border-0"
-              sandbox="allow-scripts allow-pointer-lock allow-same-origin"
+              sandbox="allow-scripts allow-pointer-lock"
             />
+          ) : launchError ? (
+            <div className="w-full h-full flex items-center justify-center p-6 bg-slate-950">
+              <div
+                className="w-full max-w-md rounded-3xl p-6 text-center space-y-4 border border-rose-400/25"
+                style={liquidSurface}
+              >
+                <div className="w-12 h-12 mx-auto rounded-2xl bg-rose-500/20 border border-rose-400/35 flex items-center justify-center text-rose-300">
+                  <Icon name="AlertTriangle" size={24} fluent={false} />
+                </div>
+                <div className="space-y-1.5">
+                  <h3 className="text-base font-bold text-white">
+                    {isJa ? 'ゲームを読み込めませんでした' : 'Could Not Load Game'}
+                  </h3>
+                  <p className="text-xs text-slate-300 leading-relaxed">{launchError}</p>
+                </div>
+                <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => void launchGame(playingGame)}
+                    className="px-4 py-2 rounded-xl text-xs font-bold text-slate-950 cursor-pointer hover:brightness-110"
+                    style={{ background: resolvedAccentHex }}
+                  >
+                    {isJa ? '再試行' : 'Retry'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void activateOsProxyFallback(activeMirrorList[0] || playingGame.url, playingGame.title)}
+                    className="px-3.5 py-2 rounded-xl text-xs font-semibold bg-white/10 hover:bg-white/15 text-white cursor-pointer"
+                  >
+                    {isJa ? 'OSプロキシ再試行' : 'Retry OS Proxy'}
+                  </button>
+                  {activeExternalUrl && (
+                    <a
+                      href={activeExternalUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-3.5 py-2 rounded-xl text-xs font-semibold bg-white/10 hover:bg-white/15 text-sky-300"
+                    >
+                      {isJa ? '新しいタブで開く' : 'Open in New Tab'}
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      probeAbortRef.current?.abort();
+                      setScreen('catalog');
+                      setPlayingGame(null);
+                    }}
+                    className="px-3.5 py-2 rounded-xl text-xs font-semibold bg-white/[0.06] hover:bg-white/12 text-slate-300 cursor-pointer"
+                  >
+                    {isJa ? 'カタログへ戻る' : 'Back to Catalog'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : probingMirror || (useOsProxy && proxyLoading) ? (
+            <div className="w-full h-full flex items-center justify-center p-6 bg-slate-950">
+              <div
+                className="w-full max-w-sm rounded-3xl p-6 text-center space-y-3 border border-white/10"
+                style={liquidSurface}
+              >
+                <div className="w-8 h-8 mx-auto rounded-full border-2 border-sky-400 border-t-transparent animate-spin" />
+                <div className="text-sm font-bold text-white">
+                  {probingMirror
+                    ? isJa
+                      ? `ミラー ${mirrorIdx + 1}/${Math.max(1, activeMirrorList.length)} の接続を確認中...`
+                      : `Checking Mirror ${mirrorIdx + 1}/${Math.max(1, activeMirrorList.length)}...`
+                    : isJa
+                    ? 'OSプロキシ経由で取得しています...'
+                    : 'Connecting via OS Proxy...'}
+                </div>
+                <p className="text-xs text-slate-400">
+                  {isJa
+                    ? '応答しないミラーは自動的に次へ切り替えます'
+                    : 'Unreachable mirrors automatically fail over to the next route'}
+                </p>
+              </div>
+            </div>
           ) : useOsProxy && proxySrcDoc ? (
+            /* Security: Proxied HTML rendered via srcDoc must never receive allow-same-origin;
+               allow only scripts, pointer lock, forms, and popups required by embedded games. */
             <iframe
               key={`${playingGame.id}-proxy-doc-${iframeKey}`}
               srcDoc={proxySrcDoc}
               title={playingGame.title}
               onLoad={() => setFrameLoaded(true)}
               className="w-full h-full border-0"
-              sandbox="allow-scripts allow-pointer-lock allow-same-origin allow-forms allow-popups"
+              sandbox="allow-scripts allow-pointer-lock allow-forms allow-popups"
             />
-          ) : (
+          ) : (useOsProxy && proxyResolvedUrl) || verifiedExternalUrl ? (
             <iframe
               key={`${playingGame.id}-${mirrorIdx}-${useOsProxy ? 'proxy' : 'direct'}-${iframeKey}`}
-              src={useOsProxy && proxyResolvedUrl ? proxyResolvedUrl : activeExternalUrl}
+              src={useOsProxy && proxyResolvedUrl ? proxyResolvedUrl : verifiedExternalUrl || activeExternalUrl}
               title={playingGame.title}
               onLoad={() => {
                 setFrameLoaded(true);
@@ -1204,17 +1521,17 @@ export function GlassiumGameHub({
               className="w-full h-full border-0"
               sandbox="allow-scripts allow-pointer-lock allow-same-origin allow-forms allow-popups allow-modals"
             />
-          )}
+          ) : null}
 
           {/* External Game Connecting / Mirror Failover Overlay Hint */}
-          {!activeNativeMode && !playingGame.htmlContent && (proxyLoading || showSlowMirrorHint) && !frameLoaded && !isUnityLoading && (
+          {!activeNativeMode && !playingGame.htmlContent && !launchError && !probingMirror && (proxyLoading || showSlowMirrorHint) && !frameLoaded && !isUnityLoading && (
             <div className="pointer-events-none absolute inset-x-0 bottom-5 z-30 flex justify-center px-4">
               <div
                 className="pointer-events-auto flex items-center gap-3 rounded-2xl px-4 py-2.5 text-xs text-white"
                 style={liquidSurface}
               >
                 <span className="h-2 w-2 rounded-full animate-pulse" style={{ background: resolvedAccentHex }} />
-                <span className="text-white/80">
+                <span className="text-white/85">
                   {proxyLoading
                     ? isJa ? 'OSプロキシ経由で取得しています...' : 'Fetching via OS Proxy...'
                     : useOsProxy
@@ -1230,7 +1547,7 @@ export function GlassiumGameHub({
                   style={{ background: resolvedAccentHex }}
                 >
                   {useOsProxy
-                    ? isJa ? '直接再生へ戻す' : 'Try Direct'
+                    ? isJa ? 'ミラー1から再試行' : 'Retry Mirror 1'
                     : mirrorIdx + 1 < activeMirrorList.length
                       ? isJa ? '次のミラーへ' : 'Next Mirror'
                       : isJa ? 'OSプロキシで開く' : 'Use OS Proxy'}

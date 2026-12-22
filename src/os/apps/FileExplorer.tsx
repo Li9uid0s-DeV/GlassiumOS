@@ -397,12 +397,78 @@ export function FileExplorerApp({ payload }: Props) {
   // Hover tooltip for compact sidebar
   const [compactTooltip, setCompactTooltip] = useState<{ label: string; y: number } | null>(null);
 
-  // Drag & drop states (tabs + folders + drop zone + OS file drop)
+  // Drag & drop states (tabs + folders + main viewport + drop zone + OS file drop)
   const [draggedNodeInfo, setDraggedNodeInfo] = useState<{ node: VirtualNode; sourcePath: string[] } | null>(null);
   const [dragOverTabId, setDragOverTabId] = useState<string | null>(null);
   const [dragOverSidebarKey, setDragOverSidebarKey] = useState<string | null>(null);
+  const [dragOverFolderId, setDragOverFolderId] = useState<string | null>(null);
+  const [dragOverMainArea, setDragOverMainArea] = useState<boolean>(false);
   const [dropZoneItems, setDropZoneItems] = useState<DropZoneItem[]>([]);
   const [dropZoneOpen, setDropZoneOpen] = useState(false);
+
+  // Mobile-friendly "Move to Folder" modal & touch long-press menu refs
+  const [moveModalEntries, setMoveModalEntries] = useState<Array<{ node: VirtualNode; sourcePath: string[] }> | null>(null);
+  const longPressTimerRef = useRef<number | null>(null);
+  const longPressOriginRef = useRef<{ x: number; y: number } | null>(null);
+
+  const clearLongPress = useCallback(() => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    longPressOriginRef.current = null;
+  }, []);
+
+  useEffect(() => {
+    return () => clearLongPress();
+  }, [clearLongPress]);
+
+  const startLongPressMenu = useCallback(
+    (e: React.PointerEvent, node: VirtualNode, folderPath: string[]) => {
+      if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return;
+      clearLongPress();
+      const x = e.clientX;
+      const y = e.clientY;
+      longPressOriginRef.current = { x, y };
+      longPressTimerRef.current = window.setTimeout(() => {
+        setSelectedIds([node.id]);
+        setPrimarySelectedId(node.id);
+        setContextMenu({ x, y, node, folderPath });
+        longPressTimerRef.current = null;
+      }, 480);
+    },
+    [clearLongPress]
+  );
+
+  const moveLongPressCheck = useCallback(
+    (e: React.PointerEvent) => {
+      if (!longPressOriginRef.current) return;
+      const dx = Math.abs(e.clientX - longPressOriginRef.current.x);
+      const dy = Math.abs(e.clientY - longPressOriginRef.current.y);
+      if (dx > 12 || dy > 12) {
+        clearLongPress();
+      }
+    },
+    [clearLongPress]
+  );
+
+  // Collect all valid destination folders across the VFS for the "Move to Folder" modal
+  const allFolderDestinations = useMemo(() => {
+    const list: Array<{ path: string[]; label: string; depth: number }> = [
+      { path: [...ROOT_PATH], label: 'This PC', depth: 0 },
+    ];
+    const walk = (folder: VirtualFolder, parentPath: string[], depth: number) => {
+      for (const child of folder.children) {
+        if (child.kind === 'folder' && child.name !== 'Recycle Bin') {
+          const nextPath = [...parentPath, child.name];
+          list.push({ path: nextPath, label: child.name, depth });
+          walk(child, nextPath, depth + 1);
+        }
+      }
+    };
+    walk(fileSystem, [...ROOT_PATH], 1);
+    return list;
+  }, [fileSystem]);
 
   // Smart Tag Binder
   const [activeTagBinder, setActiveTagBinder] = useState<string | null>(null);
@@ -541,6 +607,13 @@ export function FileExplorerApp({ payload }: Props) {
         return;
       }
       if (cleanSource.join('/') === cleanTarget.join('/')) return;
+      if (node.kind === 'folder') {
+        const selfPath = [...cleanSource, node.name].join('/');
+        const targetJoined = cleanTarget.join('/');
+        if (targetJoined === selfPath || targetJoined.startsWith(`${selfPath}/`)) {
+          return;
+        }
+      }
 
       setFileSystem((prev) => {
         const next: VirtualFolder = JSON.parse(JSON.stringify(prev));
@@ -716,8 +789,11 @@ export function FileExplorerApp({ payload }: Props) {
     async (fileList: FileList | null) => {
       if (!fileList || fileList.length === 0 || isRecycleBin) return;
       const targetFolderPath = path.slice(1);
+      const files = Array.from(fileList);
+      let succeededCount = 0;
+      const failedNames: string[] = [];
 
-      for (const f of Array.from(fileList)) {
+      for (const f of files) {
         const ext = getFileExtension(f.name);
         let type: VirtualFile['type'] = 'text';
         if (f.type.startsWith('image/') || ['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg'].includes(ext)) {
@@ -735,84 +811,90 @@ export function FileExplorerApp({ payload }: Props) {
         }
 
         const newId = sanitizeDocId(`upload_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`);
-        let content = '';
-        if (type === 'text' || type === 'html') {
-          content = await f.text();
-        } else {
-          content = URL.createObjectURL(f);
+
+        try {
+          // Avoid persisting ephemeral blob: URLs; text/html keeps text content, binary files rely on storageUrl / IndexedDB localAssetId
+          const content = type === 'text' || type === 'html' ? await f.text() : '';
+          const res = await uploadHybridAsset('files', newId, f.name, f);
+
+          const persistedContent =
+            type === 'text' || type === 'html'
+              ? content
+              : res.storageUrl && !res.storageUrl.startsWith('blob:')
+              ? res.storageUrl
+              : '';
+
+          const uploadedNode: VirtualFile = {
+            id: newId,
+            name: f.name,
+            kind: 'file',
+            type,
+            content: persistedContent,
+            localAssetId: res.localAssetId,
+            storageUrl: res.storageUrl,
+            createdAt: Date.now(),
+            tags: [isJa ? 'アップロード' : 'Uploaded'],
+            description: `${f.name} (${formatBytes(f.size)})`,
+            sizeBytes: f.size,
+            syncStatus: res.syncStatus,
+          };
+
+          setFileSystem((prev) => {
+            const next: VirtualFolder = JSON.parse(JSON.stringify(prev));
+            let dst: VirtualFolder = next;
+            for (const seg of targetFolderPath) {
+              const found = dst.children.find((c) => c.kind === 'folder' && c.name === seg) as
+                | VirtualFolder
+                | undefined;
+              if (found) dst = found;
+            }
+            dst.children.unshift(uploadedNode);
+            return next;
+          });
+
+          syncFileMetaToCloud({
+            id: newId,
+            name: f.name,
+            folderPath: targetFolderPath.join('/') || 'This PC',
+            fileType: type,
+            sizeBytes: f.size,
+            tags: uploadedNode.tags,
+            storageUrl: res.storageUrl,
+            localAssetId: res.localAssetId,
+            syncStatus: res.syncStatus,
+            updatedAt: Date.now(),
+          }).catch(() => {});
+
+          succeededCount += 1;
+        } catch (err) {
+          failedNames.push(f.name);
+          console.error('[FileExplorer] Upload failed for', f.name, err);
         }
-
-        const initialNode: VirtualFile = {
-          id: newId,
-          name: f.name,
-          kind: 'file',
-          type,
-          content,
-          createdAt: Date.now(),
-          tags: [isJa ? 'アップロード' : 'Uploaded'],
-          description: `${f.name} (${formatBytes(f.size)})`,
-          sizeBytes: f.size,
-          syncStatus: 'syncing',
-        };
-
-        setFileSystem((prev) => {
-          const next: VirtualFolder = JSON.parse(JSON.stringify(prev));
-          let dst: VirtualFolder = next;
-          for (const seg of targetFolderPath) {
-            const found = dst.children.find((c) => c.kind === 'folder' && c.name === seg) as
-              | VirtualFolder
-              | undefined;
-            if (found) dst = found;
-          }
-          dst.children.unshift(initialNode);
-          return next;
-        });
-
-        // Perform hybrid cloud / IndexedDB upload
-        uploadHybridAsset('files', newId, f.name, f)
-          .then((res) => {
-            setFileSystem((prev) => {
-              const patchTree = (folder: VirtualFolder): VirtualFolder => ({
-                ...folder,
-                children: folder.children.map((c) => {
-                  if (c.kind === 'file' && c.id === newId) {
-                    return {
-                      ...c,
-                      localAssetId: res.localAssetId,
-                      storageUrl: res.storageUrl,
-                      content: type === 'text' || type === 'html' ? c.content : res.storageUrl || res.objectUrl,
-                      syncStatus: res.syncStatus,
-                    };
-                  }
-                  if (c.kind === 'folder') return patchTree(c);
-                  return c;
-                }),
-              });
-              return patchTree(prev);
-            });
-
-            syncFileMetaToCloud({
-              id: newId,
-              name: f.name,
-              folderPath: targetFolderPath.join('/') || 'This PC',
-              fileType: type,
-              sizeBytes: f.size,
-              tags: initialNode.tags,
-              storageUrl: res.storageUrl,
-              localAssetId: res.localAssetId,
-              syncStatus: res.syncStatus,
-              updatedAt: Date.now(),
-            }).catch(() => {});
-          })
-          .catch(() => {});
       }
 
-      playSound('notify');
-      triggerDynamicIsland(
-        isJa ? `${fileList.length}件のファイルを追加` : `Uploaded ${fileList.length} file(s)`,
-        isJa ? 'Firebase / IndexedDB へ保存中' : 'Syncing via Firebase / IndexedDB',
-        'Upload'
-      );
+      if (failedNames.length > 0 && succeededCount === 0) {
+        triggerDynamicIsland(
+          isJa ? 'アップロードに失敗しました' : 'File Upload Failed',
+          failedNames.slice(0, 2).join(', '),
+          'AlertTriangle'
+        );
+      } else if (failedNames.length > 0) {
+        playSound('notify');
+        triggerDynamicIsland(
+          isJa
+            ? `${succeededCount}件成功 / ${failedNames.length}件失敗`
+            : `${succeededCount} uploaded, ${failedNames.length} failed`,
+          failedNames[0],
+          'AlertTriangle'
+        );
+      } else if (succeededCount > 0) {
+        playSound('notify');
+        triggerDynamicIsland(
+          isJa ? `${succeededCount}件のファイルを追加` : `Uploaded ${succeededCount} file(s)`,
+          isJa ? '保存が完了しました' : 'Saved successfully',
+          'Upload'
+        );
+      }
     },
     [isRecycleBin, path, setFileSystem, playSound, triggerDynamicIsland, isJa]
   );
@@ -2093,6 +2175,21 @@ export function FileExplorerApp({ payload }: Props) {
                 <>
                   <button
                     type="button"
+                    onClick={() =>
+                      setMoveModalEntries(
+                        selectedEntries.map((entry) => ({
+                          node: entry.node,
+                          sourcePath: entry.folderPath,
+                        }))
+                      )
+                    }
+                    className="px-2.5 py-1 rounded-xl bg-sky-500/25 hover:bg-sky-500/40 text-sky-100 flex items-center gap-1 transition cursor-pointer"
+                  >
+                    <Icon name="Folder" size={12} fluent={false} />
+                    <span>{isJa ? '移動...' : 'Move...'}</span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setBatchRenameOpen(true)}
                     className="px-2.5 py-1 rounded-xl bg-white/12 hover:bg-white/22 flex items-center gap-1 transition cursor-pointer"
                   >
@@ -2134,7 +2231,36 @@ export function FileExplorerApp({ payload }: Props) {
         {/* ================================================================= */}
         <div
           style={surfaceGlassStyle}
-          className="flex-1 min-h-0 rounded-[26px] flex overflow-hidden relative"
+          className={`flex-1 min-h-0 rounded-[26px] flex overflow-hidden relative transition ${
+            dragOverMainArea ? 'ring-2 ring-sky-400/70' : ''
+          }`}
+          onDragOver={(e) => {
+            if (!isRecycleBin && (draggedNodeInfo || e.dataTransfer?.types?.includes('Files'))) {
+              e.preventDefault();
+              e.dataTransfer.dropEffect = draggedNodeInfo ? 'move' : 'copy';
+              if (!dragOverMainArea) setDragOverMainArea(true);
+            }
+          }}
+          onDragLeave={(e) => {
+            if (e.currentTarget === e.target) {
+              setDragOverMainArea(false);
+            }
+          }}
+          onDrop={(e) => {
+            setDragOverMainArea(false);
+            setDragOverFolderId(null);
+            if (isRecycleBin) return;
+            if (draggedNodeInfo) {
+              e.preventDefault();
+              e.stopPropagation();
+              moveNodeBetweenFolders(draggedNodeInfo.node, draggedNodeInfo.sourcePath, path);
+              setDraggedNodeInfo(null);
+            } else if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
+              e.preventDefault();
+              e.stopPropagation();
+              void handleLocalFilesUpload(e.dataTransfer.files);
+            }
+          }}
           onClick={() => {
             setSelectedIds([]);
             setContextMenu(null);
@@ -2210,16 +2336,49 @@ export function FileExplorerApp({ payload }: Props) {
                 <div className="space-y-0.5">
                   {displayedEntries.map(({ node, folderPath }) => {
                     const isSelected = selectedIds.includes(node.id);
+                    const isFolderDropTarget = node.kind === 'folder' && dragOverFolderId === node.id;
                     return (
                       <div
                         key={`${folderPath.join('/')}-${node.id}`}
                         draggable={!isRecycleBin}
-                        onDragStart={() => setDraggedNodeInfo({ node, sourcePath: folderPath })}
+                        onDragStart={(e) => {
+                          e.dataTransfer.setData('text/plain', node.id);
+                          e.dataTransfer.effectAllowed = 'move';
+                          setDraggedNodeInfo({ node, sourcePath: folderPath });
+                        }}
                         onDragEnd={() => {
                           setDraggedNodeInfo(null);
                           setDragOverTabId(null);
                           setDragOverSidebarKey(null);
+                          setDragOverFolderId(null);
+                          setDragOverMainArea(false);
                         }}
+                        onDragOver={(e) => {
+                          if (!isRecycleBin && node.kind === 'folder' && draggedNodeInfo && draggedNodeInfo.node.id !== node.id) {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            e.dataTransfer.dropEffect = 'move';
+                            if (dragOverFolderId !== node.id) setDragOverFolderId(node.id);
+                          }
+                        }}
+                        onDragLeave={(e) => {
+                          e.stopPropagation();
+                          if (dragOverFolderId === node.id) setDragOverFolderId(null);
+                        }}
+                        onDrop={(e) => {
+                          if (!isRecycleBin && node.kind === 'folder' && draggedNodeInfo && draggedNodeInfo.node.id !== node.id) {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            moveNodeBetweenFolders(draggedNodeInfo.node, draggedNodeInfo.sourcePath, [...folderPath, node.name]);
+                            setDraggedNodeInfo(null);
+                            setDragOverFolderId(null);
+                            setDragOverMainArea(false);
+                          }
+                        }}
+                        onPointerDown={(e) => startLongPressMenu(e, node, folderPath)}
+                        onPointerMove={moveLongPressCheck}
+                        onPointerUp={clearLongPress}
+                        onPointerCancel={clearLongPress}
                         onClick={(e) => handleSelectNode(e, node)}
                         onDoubleClick={(e) => {
                           e.stopPropagation();
@@ -2234,7 +2393,11 @@ export function FileExplorerApp({ payload }: Props) {
                         }}
                         style={isSelected ? activeAccentPill : undefined}
                         className={`flex items-center px-2.5 py-2 rounded-xl text-xs transition cursor-pointer ${
-                          isSelected ? '' : 'hover:bg-white/[0.06] text-white/85'
+                          isFolderDropTarget
+                            ? 'ring-2 ring-sky-400 bg-sky-500/20 text-white'
+                            : isSelected
+                            ? ''
+                            : 'hover:bg-white/[0.06] text-white/85'
                         }`}
                       >
                         <div
@@ -2312,17 +2475,50 @@ export function FileExplorerApp({ payload }: Props) {
               >
                 {displayedEntries.map(({ node, folderPath }) => {
                   const isSelected = selectedIds.includes(node.id);
+                  const isFolderDropTarget = node.kind === 'folder' && dragOverFolderId === node.id;
                   const thumbH = Math.max(66, Math.round(gridIconSize * 0.62));
                   return (
                     <div
                       key={`${folderPath.join('/')}-${node.id}`}
                       draggable={!isRecycleBin}
-                      onDragStart={() => setDraggedNodeInfo({ node, sourcePath: folderPath })}
+                      onDragStart={(e) => {
+                        e.dataTransfer.setData('text/plain', node.id);
+                        e.dataTransfer.effectAllowed = 'move';
+                        setDraggedNodeInfo({ node, sourcePath: folderPath });
+                      }}
                       onDragEnd={() => {
                         setDraggedNodeInfo(null);
                         setDragOverTabId(null);
                         setDragOverSidebarKey(null);
+                        setDragOverFolderId(null);
+                        setDragOverMainArea(false);
                       }}
+                      onDragOver={(e) => {
+                        if (!isRecycleBin && node.kind === 'folder' && draggedNodeInfo && draggedNodeInfo.node.id !== node.id) {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          e.dataTransfer.dropEffect = 'move';
+                          if (dragOverFolderId !== node.id) setDragOverFolderId(node.id);
+                        }
+                      }}
+                      onDragLeave={(e) => {
+                        e.stopPropagation();
+                        if (dragOverFolderId === node.id) setDragOverFolderId(null);
+                      }}
+                      onDrop={(e) => {
+                        if (!isRecycleBin && node.kind === 'folder' && draggedNodeInfo && draggedNodeInfo.node.id !== node.id) {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          moveNodeBetweenFolders(draggedNodeInfo.node, draggedNodeInfo.sourcePath, [...folderPath, node.name]);
+                          setDraggedNodeInfo(null);
+                          setDragOverFolderId(null);
+                          setDragOverMainArea(false);
+                        }
+                      }}
+                      onPointerDown={(e) => startLongPressMenu(e, node, folderPath)}
+                      onPointerMove={moveLongPressCheck}
+                      onPointerUp={clearLongPress}
+                      onPointerCancel={clearLongPress}
                       onClick={(e) => handleSelectNode(e, node)}
                       onDoubleClick={(e) => {
                         e.stopPropagation();
@@ -2336,7 +2532,9 @@ export function FileExplorerApp({ payload }: Props) {
                         setContextMenu({ x: e.clientX, y: e.clientY, node, folderPath });
                       }}
                       style={isSelected ? activeAccentPill : subtleCardGlass}
-                      className="group relative flex flex-col items-center justify-between p-3 rounded-2xl transition-transform duration-200 hover:-translate-y-0.5 cursor-pointer"
+                      className={`group relative flex flex-col items-center justify-between p-3 rounded-2xl transition-transform duration-200 hover:-translate-y-0.5 cursor-pointer ${
+                        isFolderDropTarget ? 'ring-2 ring-sky-400 bg-sky-500/20' : ''
+                      }`}
                     >
                       {/* Checkbox corner */}
                       <button
@@ -2369,13 +2567,13 @@ export function FileExplorerApp({ payload }: Props) {
                       )}
 
                       <div className="w-full flex flex-col items-center mt-1">
-                        {node.kind === 'file' && node.type === 'image' ? (
+                        {node.kind === 'file' && node.type === 'image' && (node.storageUrl || (node.content && !node.content.startsWith('blob:'))) ? (
                           <div
                             style={{ height: thumbH }}
                             className="w-full rounded-xl overflow-hidden mb-2 bg-black/30"
                           >
                             <img
-                              src={node.content}
+                              src={node.storageUrl || node.content}
                               alt={node.name}
                               className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                             />
@@ -2442,9 +2640,12 @@ export function FileExplorerApp({ payload }: Props) {
               >
                 {primarySelectedEntry ? (
                   <>
-                    {primarySelectedEntry.node.kind === 'file' && primarySelectedEntry.node.type === 'image' ? (
+                    {primarySelectedEntry.node.kind === 'file' &&
+                    primarySelectedEntry.node.type === 'image' &&
+                    (primarySelectedEntry.node.storageUrl ||
+                      (primarySelectedEntry.node.content && !primarySelectedEntry.node.content.startsWith('blob:'))) ? (
                       <img
-                        src={primarySelectedEntry.node.content}
+                        src={primarySelectedEntry.node.storageUrl || primarySelectedEntry.node.content}
                         alt={primarySelectedEntry.node.name}
                         className="max-h-full max-w-full object-contain rounded-2xl shadow-2xl"
                       />
@@ -2548,9 +2749,9 @@ export function FileExplorerApp({ payload }: Props) {
                         isFocused ? 'scale-[1.03]' : 'opacity-75 hover:opacity-100'
                       }`}
                     >
-                      {node.kind === 'file' && node.type === 'image' ? (
+                      {node.kind === 'file' && node.type === 'image' && (node.storageUrl || (node.content && !node.content.startsWith('blob:'))) ? (
                         <img
-                          src={node.content}
+                          src={node.storageUrl || node.content}
                           alt={node.name}
                           className="w-full h-12 object-cover rounded-xl"
                         />
@@ -2575,11 +2776,47 @@ export function FileExplorerApp({ payload }: Props) {
               >
                 {displayedEntries.map(({ node, folderPath }) => {
                   const isSelected = primarySelectedEntry?.node.id === node.id;
+                  const isFolderDropTarget = node.kind === 'folder' && dragOverFolderId === node.id;
                   return (
                     <div
                       key={`prev-${node.id}`}
                       draggable={!isRecycleBin}
-                      onDragStart={() => setDraggedNodeInfo({ node, sourcePath: folderPath })}
+                      onDragStart={(e) => {
+                        e.dataTransfer.setData('text/plain', node.id);
+                        e.dataTransfer.effectAllowed = 'move';
+                        setDraggedNodeInfo({ node, sourcePath: folderPath });
+                      }}
+                      onDragEnd={() => {
+                        setDraggedNodeInfo(null);
+                        setDragOverFolderId(null);
+                        setDragOverMainArea(false);
+                      }}
+                      onDragOver={(e) => {
+                        if (!isRecycleBin && node.kind === 'folder' && draggedNodeInfo && draggedNodeInfo.node.id !== node.id) {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          e.dataTransfer.dropEffect = 'move';
+                          if (dragOverFolderId !== node.id) setDragOverFolderId(node.id);
+                        }
+                      }}
+                      onDragLeave={(e) => {
+                        e.stopPropagation();
+                        if (dragOverFolderId === node.id) setDragOverFolderId(null);
+                      }}
+                      onDrop={(e) => {
+                        if (!isRecycleBin && node.kind === 'folder' && draggedNodeInfo && draggedNodeInfo.node.id !== node.id) {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          moveNodeBetweenFolders(draggedNodeInfo.node, draggedNodeInfo.sourcePath, [...folderPath, node.name]);
+                          setDraggedNodeInfo(null);
+                          setDragOverFolderId(null);
+                          setDragOverMainArea(false);
+                        }
+                      }}
+                      onPointerDown={(e) => startLongPressMenu(e, node, folderPath)}
+                      onPointerMove={moveLongPressCheck}
+                      onPointerUp={clearLongPress}
+                      onPointerCancel={clearLongPress}
                       onClick={(e) => handleSelectNode(e, node)}
                       onDoubleClick={() => enterNode(node, folderPath)}
                       onContextMenu={(e) => {
@@ -2591,7 +2828,11 @@ export function FileExplorerApp({ payload }: Props) {
                       }}
                       style={isSelected ? activeAccentPill : undefined}
                       className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl cursor-pointer transition ${
-                        isSelected ? '' : 'hover:bg-white/[0.06] text-white/80'
+                        isFolderDropTarget
+                          ? 'ring-2 ring-sky-400 bg-sky-500/20 text-white'
+                          : isSelected
+                          ? ''
+                          : 'hover:bg-white/[0.06] text-white/80'
                       }`}
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
@@ -2636,12 +2877,20 @@ export function FileExplorerApp({ payload }: Props) {
 
                     {/* Visual Content Preview */}
                     <div className="rounded-2xl p-4 min-h-[210px] flex items-center justify-center overflow-hidden" style={subtleCardGlass}>
-                      {primarySelectedEntry.node.kind === 'file' && primarySelectedEntry.node.type === 'image' ? (
+                      {primarySelectedEntry.node.kind === 'file' &&
+                      primarySelectedEntry.node.type === 'image' &&
+                      (primarySelectedEntry.node.storageUrl ||
+                        (primarySelectedEntry.node.content && !primarySelectedEntry.node.content.startsWith('blob:'))) ? (
                         <img
-                          src={primarySelectedEntry.node.content}
+                          src={primarySelectedEntry.node.storageUrl || primarySelectedEntry.node.content}
                           alt={primarySelectedEntry.node.name}
                           className="max-h-64 rounded-xl object-contain"
                         />
+                      ) : primarySelectedEntry.node.kind === 'file' && primarySelectedEntry.node.type === 'image' ? (
+                        <div className="flex flex-col items-center gap-2 text-xs text-white/60 text-center">
+                          <GlassFileIcon node={primarySelectedEntry.node} size={64} />
+                          <span>{isJa ? 'ローカル保存済み（Quick Look で表示）' : 'Stored locally (open Quick Look)'}</span>
+                        </div>
                       ) : primarySelectedEntry.node.kind === 'file' ? (
                         <pre className="w-full max-h-64 overflow-auto text-[11px] font-mono text-white/80 whitespace-pre-wrap leading-relaxed">
                           {primarySelectedEntry.node.content.slice(0, 1600)}
@@ -2937,6 +3186,17 @@ export function FileExplorerApp({ payload }: Props) {
 
           {!isRecycleBin && (
             <>
+              <button
+                type="button"
+                onClick={() => {
+                  setMoveModalEntries([{ node: contextMenu.node, sourcePath: contextMenu.folderPath }]);
+                  setContextMenu(null);
+                }}
+                className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-sky-500/20 text-sky-200 text-left font-medium cursor-pointer"
+              >
+                <Icon name="Folder" size={14} fluent={false} />
+                <span>{isJa ? '移動先フォルダを選ぶ...' : 'Move to Folder...'}</span>
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -3308,6 +3568,103 @@ export function FileExplorerApp({ payload }: Props) {
                 style={{ background: 'var(--os-accent, #38bdf8)' }}
               >
                 {isJa ? 'リネームを適用' : 'Apply Rename'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ================================================================= */}
+      {/* 7. MOBILE-FRIENDLY MOVE-TO-FOLDER MODAL                           */}
+      {/* ================================================================= */}
+      {moveModalEntries && moveModalEntries.length > 0 && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          style={{ background: 'rgba(4, 7, 15, 0.72)', backdropFilter: 'blur(16px)' }}
+          onClick={() => setMoveModalEntries(null)}
+        >
+          <div
+            style={{
+              background: 'rgba(15, 22, 36, 0.94)',
+              backdropFilter: 'blur(30px) saturate(185%)',
+              boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.20), 0 28px 72px rgba(0,0,0,0.8)',
+            }}
+            className="w-full max-w-md rounded-3xl p-5 space-y-4 border border-white/15"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-white">
+                  {isJa ? '移動先フォルダを選択' : 'Choose Destination Folder'}
+                </h3>
+                <p className="text-[11px] text-white/60 mt-0.5 truncate max-w-[280px]">
+                  {moveModalEntries.length === 1
+                    ? moveModalEntries[0].node.name
+                    : isJa
+                    ? `${moveModalEntries.length} 件の項目を移動`
+                    : `Move ${moveModalEntries.length} items`}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMoveModalEntries(null)}
+                className="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer"
+              >
+                <Icon name="X" size={14} fluent={false} />
+              </button>
+            </div>
+
+            <div className="max-h-72 overflow-y-auto space-y-1 pr-1 custom-scrollbar">
+              {allFolderDestinations.map((dest) => {
+                const destKey = dest.path.join('/');
+                const isDisabled = moveModalEntries.every((entry) => {
+                  const srcFull = ['This PC', ...entry.sourcePath.filter((s) => s !== 'This PC')].join('/');
+                  if (srcFull === destKey) return true;
+                  if (entry.node.kind === 'folder') {
+                    const selfFull = `${srcFull}/${entry.node.name}`;
+                    if (destKey === selfFull || destKey.startsWith(`${selfFull}/`)) return true;
+                  }
+                  return false;
+                });
+                return (
+                  <button
+                    key={destKey}
+                    type="button"
+                    disabled={isDisabled}
+                    onClick={() => {
+                      moveModalEntries.forEach((entry) => {
+                        moveNodeBetweenFolders(entry.node, entry.sourcePath, dest.path);
+                      });
+                      setMoveModalEntries(null);
+                      setSelectedIds([]);
+                      setPrimarySelectedId(null);
+                    }}
+                    style={{ paddingLeft: `${12 + dest.depth * 16}px` }}
+                    className={`w-full pr-3 py-2.5 rounded-xl flex items-center justify-between gap-2 text-xs text-left transition ${
+                      isDisabled
+                        ? 'opacity-40 cursor-not-allowed'
+                        : 'hover:bg-sky-500/20 text-white cursor-pointer'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <Icon name="Folder" size={15} fluent={false} className="text-sky-300 shrink-0" />
+                      <span className="truncate font-medium">{dest.label}</span>
+                    </span>
+                    <span className="text-[10px] text-white/45 truncate max-w-[140px]">
+                      {dest.path.join(' / ')}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => setMoveModalEntries(null)}
+                className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs text-white/85 cursor-pointer"
+              >
+                {isJa ? 'キャンセル' : 'Cancel'}
               </button>
             </div>
           </div>

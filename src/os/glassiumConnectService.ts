@@ -27,6 +27,7 @@ export interface ConnectDevice {
 }
 
 export interface ConnectTransferPayload {
+  msgId?: string;
   track: MonochromeTrack | null;
   currentTime: number;
   isPlaying: boolean;
@@ -38,9 +39,21 @@ export interface ConnectTransferPayload {
 }
 
 export interface ConnectRemoteCommand {
-  action: 'play' | 'pause' | 'toggle-play' | 'next' | 'prev' | 'seek' | 'set-volume' | 'load-track';
+  msgId?: string;
+  action:
+    | 'play'
+    | 'pause'
+    | 'toggle-play'
+    | 'next'
+    | 'prev'
+    | 'seek'
+    | 'set-volume'
+    | 'load-track'
+    | 'transfer-ack';
   value?: number;
   track?: MonochromeTrack;
+  ok?: boolean;
+  error?: string;
   fromDeviceId?: string;
   fromDeviceName?: string;
 }
@@ -172,6 +185,76 @@ class GlassiumConnectService {
   private listeners = new Set<SnapshotListener>();
   private transferListeners = new Set<TransferListener>();
   private commandListeners = new Set<RemoteCommandListener>();
+
+  // Message deduplication (prevents double execution when WS & BroadcastChannel both deliver)
+  private msgSeq = 0;
+  private seenMsgIds = new Set<string>();
+  private pendingTransferAcks = new Map<
+    string,
+    {
+      resolve: (res: { acknowledged: boolean; reason?: string }) => void;
+      timer: number;
+    }
+  >();
+  private pendingTransferForApp: ConnectTransferPayload | null = null;
+
+  private createMsgId(): string {
+    this.msgSeq += 1;
+    return `${this.localDeviceId}-${Date.now().toString(36)}-${this.msgSeq}`;
+  }
+
+  private markSeenMsgId(msgId?: string): boolean {
+    if (!msgId) return false;
+    if (this.seenMsgIds.has(msgId)) return true;
+    this.seenMsgIds.add(msgId);
+    if (this.seenMsgIds.size > 200) {
+      const oldest = this.seenMsgIds.values().next().value;
+      if (oldest) this.seenMsgIds.delete(oldest);
+    }
+    return false;
+  }
+
+  private handleIncomingTransfer(payload: ConnectTransferPayload, fromId?: string, fromName?: string): void {
+    if (this.markSeenMsgId(payload.msgId)) return;
+    payload.fromDeviceId = fromId || payload.fromDeviceId;
+    payload.fromDeviceName = fromName || payload.fromDeviceName;
+    this.remoteTargetDeviceId = null;
+    this.lastEventMessage = payload.fromDeviceName
+      ? `${payload.fromDeviceName} から再生を引き継ぎました`
+      : 'Transferred playback to this device';
+    this.transferListeners.forEach((cb) => cb(payload));
+    this.emitSnapshot();
+  }
+
+  private handleIncomingRemoteCommand(cmd: ConnectRemoteCommand, fromId?: string, fromName?: string): void {
+    if (cmd.action === 'transfer-ack') {
+      const ackId = cmd.msgId;
+      if (ackId && this.pendingTransferAcks.has(ackId)) {
+        const entry = this.pendingTransferAcks.get(ackId)!;
+        this.pendingTransferAcks.delete(ackId);
+        if (typeof window !== 'undefined') window.clearTimeout(entry.timer);
+        entry.resolve({
+          acknowledged: cmd.ok !== false,
+          reason: cmd.error,
+        });
+      }
+      return;
+    }
+    if (this.markSeenMsgId(cmd.msgId)) return;
+    cmd.fromDeviceId = fromId || cmd.fromDeviceId;
+    cmd.fromDeviceName = fromName || cmd.fromDeviceName;
+    this.commandListeners.forEach((cb) => cb(cmd));
+  }
+
+  public setPendingTransfer(payload: ConnectTransferPayload | null): void {
+    this.pendingTransferForApp = payload;
+  }
+
+  public consumePendingTransfer(): ConnectTransferPayload | null {
+    const p = this.pendingTransferForApp;
+    this.pendingTransferForApp = null;
+    return p;
+  }
 
   private constructor() {
     this.localDeviceId = getOrCreateDeviceId();
@@ -312,19 +395,18 @@ class GlassiumConnectService {
             this.emitSnapshot();
           } else if (type === 'transfer_playback' && msg.payload) {
             const payload = msg.payload as ConnectTransferPayload;
-            payload.fromDeviceId = typeof msg.fromDeviceId === 'string' ? msg.fromDeviceId : undefined;
-            payload.fromDeviceName = typeof msg.fromDeviceName === 'string' ? msg.fromDeviceName : undefined;
-            this.remoteTargetDeviceId = null;
-            this.lastEventMessage = payload.fromDeviceName
-              ? `${payload.fromDeviceName} から再生を引き継ぎました`
-              : 'Transferred playback to this device';
-            this.transferListeners.forEach((cb) => cb(payload));
-            this.emitSnapshot();
+            this.handleIncomingTransfer(
+              payload,
+              typeof msg.fromDeviceId === 'string' ? msg.fromDeviceId : undefined,
+              typeof msg.fromDeviceName === 'string' ? msg.fromDeviceName : undefined
+            );
           } else if (type === 'remote_command' && msg.command) {
             const cmd = msg.command as ConnectRemoteCommand;
-            cmd.fromDeviceId = typeof msg.fromDeviceId === 'string' ? msg.fromDeviceId : undefined;
-            cmd.fromDeviceName = typeof msg.fromDeviceName === 'string' ? msg.fromDeviceName : undefined;
-            this.commandListeners.forEach((cb) => cb(cmd));
+            this.handleIncomingRemoteCommand(
+              cmd,
+              typeof msg.fromDeviceId === 'string' ? msg.fromDeviceId : undefined,
+              typeof msg.fromDeviceName === 'string' ? msg.fromDeviceName : undefined
+            );
           }
         } catch {
           // ignore malformed frames
@@ -397,19 +479,18 @@ class GlassiumConnectService {
           this.emitSnapshot();
         } else if (type === 'transfer_playback' && msg.targetDeviceId === this.localDeviceId && msg.payload) {
           const payload = msg.payload as ConnectTransferPayload;
-          payload.fromDeviceId = fromId;
-          payload.fromDeviceName = typeof msg.fromDeviceName === 'string' ? msg.fromDeviceName : undefined;
-          this.remoteTargetDeviceId = null;
-          this.lastEventMessage = payload.fromDeviceName
-            ? `${payload.fromDeviceName} から再生を引き継ぎました`
-            : 'Transferred playback to this tab';
-          this.transferListeners.forEach((cb) => cb(payload));
-          this.emitSnapshot();
+          this.handleIncomingTransfer(
+            payload,
+            fromId,
+            typeof msg.fromDeviceName === 'string' ? msg.fromDeviceName : undefined
+          );
         } else if (type === 'remote_command' && msg.targetDeviceId === this.localDeviceId && msg.command) {
           const cmd = msg.command as ConnectRemoteCommand;
-          cmd.fromDeviceId = fromId;
-          cmd.fromDeviceName = typeof msg.fromDeviceName === 'string' ? msg.fromDeviceName : undefined;
-          this.commandListeners.forEach((cb) => cb(cmd));
+          this.handleIncomingRemoteCommand(
+            cmd,
+            fromId,
+            typeof msg.fromDeviceName === 'string' ? msg.fromDeviceName : undefined
+          );
         }
       };
 
@@ -622,33 +703,72 @@ class GlassiumConnectService {
     this.postBroadcastState('peer_state');
   }
 
-  public transferPlayback(targetDeviceId: string, payload: ConnectTransferPayload): void {
-    if (!targetDeviceId || targetDeviceId === this.localDeviceId) {
-      this.remoteTargetDeviceId = null;
-      this.emitSnapshot();
-      return;
-    }
-    const cleanPayload: ConnectTransferPayload = {
-      ...payload,
-      track: payload.track ? { ...payload.track, lyrics: [] } : null,
-      priorityQueue: payload.priorityQueue?.slice(0, 20).map((t) => ({ ...t, lyrics: [] })),
-      upNextQueue: payload.upNextQueue?.slice(0, 30).map((t) => ({ ...t, lyrics: [] })),
+  public sendTransferAck(
+    targetDeviceId?: string,
+    ackMsgId?: string,
+    ok = true,
+    error?: string
+  ): void {
+    if (!targetDeviceId || !ackMsgId || targetDeviceId === this.localDeviceId) return;
+    const ackCmd: ConnectRemoteCommand = {
+      action: 'transfer-ack',
+      msgId: ackMsgId,
+      ok,
+      error,
     };
-
+    const isSameBrowserTab = this.tabPeers.has(targetDeviceId);
+    if (isSameBrowserTab && this.bc) {
+      try {
+        this.bc.postMessage({
+          type: 'remote_command',
+          fromDeviceId: this.localDeviceId,
+          fromDeviceName: this.localDeviceName,
+          targetDeviceId,
+          command: ackCmd,
+        });
+        return;
+      } catch {
+        // fall through to WS
+      }
+    }
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       try {
         this.ws.send(
           JSON.stringify({
-            type: 'transfer_playback',
+            type: 'remote_command',
             targetDeviceId,
-            payload: cleanPayload,
+            command: ackCmd,
           })
         );
       } catch {
         // ignore
       }
     }
-    if (this.bc) {
+  }
+
+  public async transferPlayback(
+    targetDeviceId: string,
+    payload: ConnectTransferPayload,
+    timeoutMs = 5000
+  ): Promise<{ acknowledged: boolean; reason?: string }> {
+    if (!targetDeviceId || targetDeviceId === this.localDeviceId) {
+      this.remoteTargetDeviceId = null;
+      this.emitSnapshot();
+      return { acknowledged: true };
+    }
+    const msgId = this.createMsgId();
+    const cleanPayload: ConnectTransferPayload = {
+      ...payload,
+      msgId,
+      track: payload.track ? { ...payload.track, lyrics: [] } : null,
+      priorityQueue: payload.priorityQueue?.slice(0, 20).map((t) => ({ ...t, lyrics: [] })),
+      upNextQueue: payload.upNextQueue?.slice(0, 30).map((t) => ({ ...t, lyrics: [] })),
+    };
+
+    const isSameBrowserTab = this.tabPeers.has(targetDeviceId);
+    let sent = false;
+
+    if (isSameBrowserTab && this.bc) {
       try {
         this.bc.postMessage({
           type: 'transfer_playback',
@@ -657,20 +777,72 @@ class GlassiumConnectService {
           targetDeviceId,
           payload: cleanPayload,
         });
+        sent = true;
+      } catch {
+        // fallback to WS below
+      }
+    }
+
+    if (!sent && this.ws && this.ws.readyState === WebSocket.OPEN) {
+      try {
+        this.ws.send(
+          JSON.stringify({
+            type: 'transfer_playback',
+            targetDeviceId,
+            payload: cleanPayload,
+          })
+        );
+        sent = true;
       } catch {
         // ignore
       }
     }
-    this.remoteTargetDeviceId = targetDeviceId;
-    this.emitSnapshot();
+
+    if (!sent) {
+      return { acknowledged: false, reason: 'disconnected' };
+    }
+
+    const ackResult = await new Promise<{ acknowledged: boolean; reason?: string }>((resolve) => {
+      const timer = window.setTimeout(() => {
+        if (this.pendingTransferAcks.has(msgId)) {
+          this.pendingTransferAcks.delete(msgId);
+          resolve({ acknowledged: false, reason: 'timeout' });
+        }
+      }, timeoutMs);
+      this.pendingTransferAcks.set(msgId, { resolve, timer });
+    });
+
+    if (ackResult.acknowledged) {
+      this.remoteTargetDeviceId = targetDeviceId;
+      this.emitSnapshot();
+    }
+    return ackResult;
   }
 
   public sendRemoteCommand(targetDeviceId: string, command: ConnectRemoteCommand): void {
     if (!targetDeviceId || targetDeviceId === this.localDeviceId) return;
     const cleanCmd: ConnectRemoteCommand = {
       ...command,
+      msgId: command.msgId || this.createMsgId(),
       track: command.track ? { ...command.track, lyrics: [] } : undefined,
     };
+
+    const isSameBrowserTab = this.tabPeers.has(targetDeviceId);
+    if (isSameBrowserTab && this.bc) {
+      try {
+        this.bc.postMessage({
+          type: 'remote_command',
+          fromDeviceId: this.localDeviceId,
+          fromDeviceName: this.localDeviceName,
+          targetDeviceId,
+          command: cleanCmd,
+        });
+        return;
+      } catch {
+        // fall through to WS
+      }
+    }
+
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       try {
         this.ws.send(
@@ -680,19 +852,6 @@ class GlassiumConnectService {
             command: cleanCmd,
           })
         );
-      } catch {
-        // ignore
-      }
-    }
-    if (this.bc) {
-      try {
-        this.bc.postMessage({
-          type: 'remote_command',
-          fromDeviceId: this.localDeviceId,
-          fromDeviceName: this.localDeviceName,
-          targetDeviceId,
-          command: cleanCmd,
-        });
       } catch {
         // ignore
       }

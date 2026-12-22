@@ -12,23 +12,229 @@ export interface AIChatMessage {
   content: string;
 }
 
+export type AIThinkLevel = 'off' | 'low' | 'medium' | 'high';
+
+export type AITierId =
+  | 'byok'
+  | 'backend-gemini'
+  | 'g4f'
+  | 'llm7'
+  | 'pollinations'
+  | 'kilo-ovh'
+  | 'openrouter-backend'
+  | 'puter'
+  | 'gemini-nano'
+  | 'webllm';
+
+export type AIModelSelectionId =
+  | 'auto'
+  | 'glassium-fast'
+  | 'glassium-pro'
+  | 'openrouter-free'
+  | 'puter'
+  | 'byok'
+  | 'gemini-nano'
+  | 'webllm'
+  | 'backend';
+
+export interface AIStatusEvent {
+  tierId: AITierId | 'local';
+  label: string;
+  detail: string;
+  progress?: number;
+  requiresPuterLogin?: boolean;
+}
+
 export interface AIChatRequestParams {
   message: string;
   history?: Array<{ role: string; content?: string; text?: string }>;
   systemContext?: Record<string, unknown>;
   apiKey?: string;
+  selection?: AIModelSelectionId;
+  thinkLevel?: AIThinkLevel;
+  onChunk?: (delta: string, accumulated: string) => void;
+  onThinkingChunk?: (delta: string, accumulated: string) => void;
+  onStatus?: (event: AIStatusEvent) => void;
+  signal?: AbortSignal;
 }
 
 export interface AIChatResponse {
   reply: string;
+  thinking?: string;
+  thinkingMs?: number;
   action?: AIAction;
   osAction?: AIAction;
   model?: string;
+  routeId?: AITierId | 'local';
+  routeLabel?: string;
+  attemptedRoutes?: Array<{ route: string; reason: string }>;
+  requiresPuterLogin?: boolean;
+  fallbackNotice?: string;
 }
 
-/**
- * Safe recursive-descent arithmetic parser (no eval / no Function constructor).
- */
+export interface AITierMeta {
+  id: AITierId;
+  nameJa: string;
+  nameEn: string;
+  shortLabel: string;
+  supportsThinking: boolean;
+  supportsStreaming: boolean;
+  directFromBrowser: boolean;
+  noteJa: string;
+  noteEn: string;
+  privacyNoteJa?: string;
+  privacyNoteEn?: string;
+}
+
+export const AI_TIER_METADATA: Record<AITierId, AITierMeta> = {
+  byok: {
+    id: 'byok',
+    nameJa: 'マイAPIキー (BYOK)',
+    nameEn: 'Personal API Key (BYOK)',
+    shortLabel: 'BYOK',
+    supportsThinking: true,
+    supportsStreaming: true,
+    directFromBrowser: true,
+    noteJa: 'Gemini / Groq / OpenRouter の個人キーでブラウザから直接呼び出します（枠は個人専用）',
+    noteEn: 'Calls Gemini, Groq, or OpenRouter directly from the browser using your own key and quota',
+    privacyNoteJa: '※ BYOKキー（旧保存キー含む）は現在ブラウザの localStorage に平文保存されます。共有端末では利用しないでください。',
+    privacyNoteEn: 'Note: BYOK keys (including migrated legacy keys) are stored in plaintext in browser localStorage. Do not use on shared devices.',
+  },
+  'backend-gemini': {
+    id: 'backend-gemini',
+    nameJa: 'OS バックエンド (Gemini)',
+    nameEn: 'OS Backend (Gemini)',
+    shortLabel: 'バックエンド',
+    supportsThinking: true,
+    supportsStreaming: false,
+    directFromBrowser: false,
+    noteJa: 'backendConfig 経由で /api/ai/chat を呼び出します（未設定時は自動で次段へスキップ）',
+    noteEn: 'Calls /api/ai/chat via backendConfig (automatically skipped if GEMINI_API_KEY is unconfigured)',
+  },
+  g4f: {
+    id: 'g4f',
+    nameJa: 'g4f 経路 (バックエンド)',
+    nameEn: 'g4f Route (Backend)',
+    shortLabel: 'g4f',
+    supportsThinking: false,
+    supportsStreaming: false,
+    directFromBrowser: false,
+    noteJa: 'バックエンドに g4f API が稼働している場合のみ利用（未設定・到達不可なら即スキップ）',
+    noteEn: 'Backend-only g4f relay when configured (skipped immediately if unavailable)',
+    privacyNoteJa: '注意: g4f はブラウザから直接使えず、プロバイダは頻繁に停止します。規約グレーのため機密情報は絶対に送信しないでください。',
+    privacyNoteEn: 'Warning: g4f requires backend relay, breaks frequently, sits in a ToS gray area, and must never be used for confidential data.',
+  },
+  llm7: {
+    id: 'llm7',
+    nameJa: 'LLM7 (無料匿名)',
+    nameEn: 'LLM7 (Free Anonymous)',
+    shortLabel: 'LLM7',
+    supportsThinking: false,
+    supportsStreaming: true,
+    directFromBrowser: true,
+    noteJa: 'OpenAI互換APIをフロントから直接呼び出し（IP単位 約30RPM・約50万トークン/日、429で即次段へ）',
+    noteEn: 'Direct browser OpenAI-compatible endpoint (~30 RPM, ~500k tokens/day per IP; falls through on 429)',
+    privacyNoteJa: '第三者サーバー（api.llm7.io）を経由します。機密情報の入力は避けてください。',
+    privacyNoteEn: 'Routes through third-party servers (api.llm7.io). Avoid sensitive data.',
+  },
+  pollinations: {
+    id: 'pollinations',
+    nameJa: 'Pollinations Classic (レガシー無料)',
+    nameEn: 'Pollinations Classic (Legacy Free)',
+    shortLabel: 'Pollinations',
+    supportsThinking: false,
+    supportsStreaming: false,
+    directFromBrowser: true,
+    noteJa: 'POST形式でフロントから直接呼び出し（1回/45秒・100件/日/IP・単一モデル・将来廃止予定のレガシー）',
+    noteEn: 'Direct browser POST endpoint (1 req/45s, 100/day/IP, single model; legacy endpoint slated for deprecation)',
+    privacyNoteJa: '第三者サーバー（text.pollinations.ai）を経由します。',
+    privacyNoteEn: 'Routes through third-party servers (text.pollinations.ai).',
+  },
+  'kilo-ovh': {
+    id: 'kilo-ovh',
+    nameJa: 'Kilo Gateway / OVH AI (匿名枠)',
+    nameEn: 'Kilo Gateway / OVH AI (Anonymous)',
+    shortLabel: 'Kilo/OVH',
+    supportsThinking: false,
+    supportsStreaming: true,
+    directFromBrowser: true,
+    noteJa: 'IP単位の匿名無料枠（Kilo 約200回/時、OVH 約2回/分）。CORS不可時はバックエンド経由（全ユーザー共有枠）へフォールバック',
+    noteEn: 'Anonymous per-IP free tiers (Kilo ~200/hr, OVH ~2/min); falls back to shared-quota backend relay only if CORS blocks direct call',
+    privacyNoteJa: '注意: Kilo の無料ルートは送信プロンプトがログされる可能性があります。機密情報は送らないでください。',
+    privacyNoteEn: 'Warning: Kilo free routes may log prompts. Do not send confidential information.',
+  },
+  'openrouter-backend': {
+    id: 'openrouter-backend',
+    nameJa: 'OpenRouter 無料モデル (バックエンド共有)',
+    nameEn: 'OpenRouter Free Models (Backend Shared)',
+    shortLabel: 'OpenRouter',
+    supportsThinking: true,
+    supportsStreaming: false,
+    directFromBrowser: false,
+    noteJa: 'バックエンド環境変数 OPENROUTER_API_KEY 経由で :free モデルを呼び出します（全ユーザーで枠共有: 約20回/分・1,000回/日）',
+    noteEn: 'Uses backend OPENROUTER_API_KEY for :free models (shared across all users: ~20 RPM, 1,000/day; skipped if unconfigured)',
+    privacyNoteJa: '注意: OpenRouter の :free モデルはプロバイダ側で入力内容が学習・ログに利用される場合があります。また全ユーザーで無料枠を共有します。',
+    privacyNoteEn: 'Warning: OpenRouter :free models may use prompts for provider training/logging, and free quota is shared across all users.',
+  },
+  puter: {
+    id: 'puter',
+    nameJa: 'Puter.js (ログイン無料AI)',
+    nameEn: 'Puter.js (Free Account AI)',
+    shortLabel: 'Puter.js',
+    supportsThinking: false,
+    supportsStreaming: true,
+    directFromBrowser: true,
+    noteJa: '開発者キー不要ですが利用者の Puter ログインが必要です（この経路を選択時または他段全滅時のみ案内）',
+    noteEn: 'No developer key needed; prompts user Puter sign-in only when selected or all earlier tiers fail',
+  },
+  'gemini-nano': {
+    id: 'gemini-nano',
+    nameJa: 'Chrome Prompt API (Gemini Nano)',
+    nameEn: 'Chrome Prompt API (Gemini Nano)',
+    shortLabel: 'Gemini Nano',
+    supportsThinking: false,
+    supportsStreaming: true,
+    directFromBrowser: true,
+    noteJa: 'デスクトップ Chrome 148+ 端末内AI（22GB空き・VRAM>4GB または RAM16GB+4コア）。スマホ等は自動スキップ',
+    noteEn: 'On-device Desktop Chrome 148+ Prompt API (automatically skipped on mobile / unsupported browsers)',
+  },
+  webllm: {
+    id: 'webllm',
+    nameJa: 'WebLLM (ブラウザ内 WebGPU)',
+    nameEn: 'WebLLM (In-Browser WebGPU)',
+    shortLabel: 'WebLLM',
+    supportsThinking: false,
+    supportsStreaming: true,
+    directFromBrowser: true,
+    noteJa: 'WebGPU による最終ローカルフォールバック（初回はモデル数GBをダウンロードしキャッシュ）',
+    noteEn: 'Final in-browser WebGPU fallback (downloads multi-GB model on first run and caches locally)',
+  },
+};
+
+export const DEFAULT_TIER_ORDER: AITierId[] = [
+  'byok',
+  'backend-gemini',
+  'g4f',
+  'llm7',
+  'pollinations',
+  'kilo-ovh',
+  'openrouter-backend',
+  'puter',
+  'gemini-nano',
+  'webllm',
+];
+
+export const OPENROUTER_FREE_MODEL_PRESETS = [
+  'openrouter/free',
+  'meta-llama/llama-3.3-70b-instruct:free',
+  'deepseek/deepseek-r1-0528:free',
+  'qwen/qwen3-32b:free',
+  'google/gemma-3-27b-it:free',
+];
+
+/* ============================================================================
+   Safe Math & Local OS Fallback Utilities
+   ============================================================================ */
 function parseSafeMathExpression(expr: string): number | null {
   const s = expr.replace(/\s+/g, '');
   if (!s || !/^[0-9+\-*/().%^]+$/.test(s)) return null;
@@ -190,11 +396,64 @@ function withNormalizedAction(res: AIChatResponse): AIChatResponse {
   return res;
 }
 
-async function generateSmartLocalFallback(userPrompt: string): Promise<AIChatResponse> {
+function detectDirectOSCommand(userPrompt: string): AIChatResponse | null {
   const msg = userPrompt.trim();
   const lower = msg.toLowerCase();
 
-  // 1. Editor Writing & Grammar Prompts
+  if (lower.includes('ダークモード') || lower.includes('dark mode')) {
+    return withNormalizedAction({
+      reply: 'システムテーマを **ダークモード** に設定しました。',
+      action: makeAction('set_theme', 'dark', 'ダークモードを適用'),
+      model: 'glassium-6-local-os',
+      routeId: 'local',
+      routeLabel: 'ローカルOSエンジン',
+    });
+  }
+  if (lower.includes('ライトモード') || lower.includes('light mode')) {
+    return withNormalizedAction({
+      reply: 'システムテーマを **ライトモード** に設定しました。',
+      action: makeAction('set_theme', 'light', 'ライトモードを適用'),
+      model: 'glassium-6-local-os',
+      routeId: 'local',
+      routeLabel: 'ローカルOSエンジン',
+    });
+  }
+  if (lower.includes('ロック') || lower.includes('lock screen')) {
+    return withNormalizedAction({
+      reply: 'システムを **ロック画面** に切り替えました。',
+      action: makeAction('lock_screen', 'lock', '画面をロック'),
+      model: 'glassium-6-local-os',
+      routeId: 'local',
+      routeLabel: 'ローカルOSエンジン',
+    });
+  }
+  const volMatch = lower.match(/(?:音量|ボリューム|volume).*?(\d{1,3})/);
+  if (volMatch) {
+    const v = Math.max(0, Math.min(100, Number(volMatch[1])));
+    return withNormalizedAction({
+      reply: `システム音量を **${v}%** に変更しました。`,
+      action: makeAction('set_volume', String(v), `音量を ${v}% に設定`),
+      model: 'glassium-6-local-os',
+      routeId: 'local',
+      routeLabel: 'ローカルOSエンジン',
+    });
+  }
+  return null;
+}
+
+async function generateSmartLocalFallback(
+  userPrompt: string,
+  attemptedRoutes: Array<{ route: string; reason: string }> = []
+): Promise<AIChatResponse> {
+  const msg = userPrompt.trim();
+  const lower = msg.toLowerCase();
+
+  const directCmd = detectDirectOSCommand(msg);
+  if (directCmd) {
+    return { ...directCmd, attemptedRoutes };
+  }
+
+  // Editor writing prompts
   if (msg.includes('文法や誤字脱字') || msg.includes('自然な文章に修正した本文のみ')) {
     const parts = msg.split(/\n\n+/);
     const rawBody = parts.slice(1).join('\n\n').trim() || msg;
@@ -203,15 +462,8 @@ async function generateSmartLocalFallback(userPrompt: string): Promise<AIChatRes
       .replace(/。。+/g, '。')
       .replace(/、、+/g, '、')
       .replace(/\bi\b/g, 'I')
-      .replace(/\bdont\b/gi, "don't")
-      .replace(/\bcant\b/gi, "can't")
-      .replace(/\bwont\b/gi, "won't")
-      .replace(/\bteh\b/gi, 'the')
-      .replace(/\brecieve\b/gi, 'receive')
-      .replace(/\bseperate\b/gi, 'separate')
-      .replace(/([。！？])([^\s\n」』）】])/g, '$1\n$2')
       .trim();
-    return { reply: fixed || rawBody, model: 'glassium-5-local-writer' };
+    return { reply: fixed || rawBody, model: 'glassium-6-local-writer', routeId: 'local', routeLabel: 'ローカルOSエンジン', attemptedRoutes };
   }
 
   if (msg.includes('箇条書きで簡潔に要約') || msg.includes('3〜5個の箇条書きで簡潔に要約')) {
@@ -220,53 +472,14 @@ async function generateSmartLocalFallback(userPrompt: string): Promise<AIChatRes
     const lines = rawBody
       .split(/[。\n.!?]+/)
       .map((s) => s.replace(/^[#\-*>\s]+/, '').trim())
-      .filter((s) => s.length > 4);
-    const topLines = lines.slice(0, 4);
-    if (topLines.length === 0) {
-      return {
-        reply: '• 文書の主要なテーマと目的の整理\n• 重要なポイントの構造化\n• 次のアクションアイテムの確認',
-        model: 'glassium-5-local-writer',
-      };
-    }
+      .filter((s) => s.length > 4)
+      .slice(0, 4);
     return {
-      reply: topLines.map((l) => `• ${l}`).join('\n'),
-      model: 'glassium-5-local-writer',
-    };
-  }
-
-  if (msg.includes('自然な続きの段落') || msg.includes('文脈に合う自然な続き')) {
-    return {
-      reply:
-        'さらに、これらの取り組みを継続的に進めることで、全体の効率と品質をより一層高めることができます。今後は具体的なスケジュールと優先順位を明確にし、段階的な検証を行いながら着実に推進していきます。',
-      model: 'glassium-5-local-writer',
-    };
-  }
-
-  if (msg.includes('丁寧で洗練されたビジネス表現') || msg.includes('プロフェッショナルな文章に書き換え')) {
-    const parts = msg.split(/\n\n+/);
-    const rawBody = parts.slice(1).join('\n\n').trim() || msg;
-    const polite = rawBody
-      .replace(/だよ/g, 'です')
-      .replace(/だね/g, 'ですね')
-      .replace(/するよ/g, 'いたします')
-      .replace(/お願い(\s|$|。)/g, 'お願いいたします。')
-      .replace(/よろしく(\s|$|。)/g, '何卒よろしくお願いいたします。')
-      .trim();
-    return {
-      reply: `平素より大変お世話になっております。\n\n${polite}\n\nご不明な点がございましたら、お気軽にお申し付けください。引き続き何卒よろしくお願い申し上げます。`,
-      model: 'glassium-5-local-writer',
-    };
-  }
-
-  if (msg.includes('自然な英語に翻訳した本文のみ') || msg.includes('英語に翻訳')) {
-    const parts = msg.split(/\n\n+/);
-    const rawBody = parts.slice(1).join('\n\n').trim() || msg;
-    if (/^[a-zA-Z0-9\s.,!?'"()-]+$/.test(rawBody)) {
-      return { reply: rawBody, model: 'glassium-5-local-writer' };
-    }
-    return {
-      reply: `Thank you for your continued support.\n\nRegarding the points noted in the document:\n"${rawBody.slice(0, 200)}"\n\nWe have organized the key requirements and action items above. Please let us know if you have any questions or feedback.`,
-      model: 'glassium-5-local-writer',
+      reply: lines.length > 0 ? lines.map((l) => `• ${l}`).join('\n') : '• 主要なポイントを整理しました',
+      model: 'glassium-6-local-writer',
+      routeId: 'local',
+      routeLabel: 'ローカルOSエンジン',
+      attemptedRoutes,
     };
   }
 
@@ -279,239 +492,88 @@ async function generateSmartLocalFallback(userPrompt: string): Promise<AIChatRes
         `Create initial implementation draft for ${taskTitle}`,
         `Review, test, and verify ${taskTitle}`,
       ]),
-      model: 'glassium-5-local-planner',
+      model: 'glassium-6-local-planner',
+      routeId: 'local',
+      routeLabel: 'ローカルOSエンジン',
+      attemptedRoutes,
     };
   }
 
-  // 2. OS Shell Mode & UI Style Commands
-  if (lower.includes('mac') || lower.includes('マック')) {
-    return withNormalizedAction({
-      reply: 'シェル環境を **macOS** モードに切り替えました。上部のメニューバーと下部のDockから操作できます。',
-      action: makeAction('set_shell', 'mac', 'macOS モードに切替'),
-      model: 'glassium-5-local-engine',
-    });
-  }
-  if (lower.includes('ubuntu') || lower.includes('ウブンツ') || lower.includes('linux')) {
-    return withNormalizedAction({
-      reply: 'シェル環境を **Ubuntu Desktop** モードに切り替えました。',
-      action: makeAction('set_shell', 'ubuntu', 'Ubuntu モードに切替'),
-      model: 'glassium-5-local-engine',
-    });
-  }
-  if (lower.includes('windows 11') || lower.includes('win11') || lower.includes('ウィンドウズ11')) {
-    return withNormalizedAction({
-      reply: 'シェル環境を **Windows 11** モードに切り替えました。',
-      action: makeAction('set_shell', 'windows11', 'Windows 11 モードに切替'),
-      model: 'glassium-5-local-engine',
-    });
-  }
-  if (lower.includes('windows 10') || lower.includes('win10') || lower.includes('ウィンドウズ10')) {
-    return withNormalizedAction({
-      reply: 'シェル環境を **Windows 10** モードに切り替えました。',
-      action: makeAction('set_shell', 'windows10', 'Windows 10 モードに切替'),
-      model: 'glassium-5-local-engine',
-    });
-  }
-  if (lower.includes('windows 8') || lower.includes('win8') || lower.includes('ウィンドウズ8')) {
-    return withNormalizedAction({
-      reply: 'シェル環境を **Windows 8.1** モードに切り替えました。',
-      action: makeAction('set_shell', 'windows8', 'Windows 8.1 モードに切替'),
-      model: 'glassium-5-local-engine',
-    });
-  }
-  if (lower.includes('dex') || lower.includes('デックス')) {
-    return withNormalizedAction({
-      reply: 'シェル環境を **DeX Workstation** モードに切り替えました。',
-      action: makeAction('set_shell', 'dex', 'DeX モードに切替'),
-      model: 'glassium-5-local-engine',
-    });
-  }
-  if (lower.includes('chromeos') || lower.includes('chrome os')) {
-    return withNormalizedAction({
-      reply: 'シェル環境を **ChromeOS** モードに切り替えました。',
-      action: makeAction('set_shell', 'chromeos', 'ChromeOS モードに切替'),
-      model: 'glassium-5-local-engine',
-    });
-  }
-  if (lower.includes('glassium') && (lower.includes('mode') || lower.includes('モード') || lower.includes('ui'))) {
-    return withNormalizedAction({
-      reply: 'シェル環境を **GlassiumOS 6** 標準モードに切り替えました。',
-      action: makeAction('set_shell', 'windows', 'GlassiumOS 6 モードに切替'),
-      model: 'glassium-6-local-engine',
-    });
-  }
-
-  // 3. Theme / Dark / Light Mode
-  if (lower.includes('ダークモード') || lower.includes('dark mode') || lower.includes('暗く')) {
-    return withNormalizedAction({
-      reply: 'システムテーマを **ダークモード** に設定しました。',
-      action: makeAction('set_theme', 'dark', 'ダークモードを適用'),
-      model: 'glassium-5-local-engine',
-    });
-  }
-  if (lower.includes('ライトモード') || lower.includes('light mode') || lower.includes('明るく')) {
-    return withNormalizedAction({
-      reply: 'システムテーマを **ライトモード** に設定しました。',
-      action: makeAction('set_theme', 'light', 'ライトモードを適用'),
-      model: 'glassium-5-local-engine',
-    });
-  }
-
-  // 4. Wallpapers & Live Aurora
-  if (lower.includes('壁紙') || lower.includes('wallpaper') || lower.includes('背景') || lower.includes('オーロラ') || lower.includes('aurora')) {
-    if (lower.includes('桜') || lower.includes('sakura')) {
-      return withNormalizedAction({
-        reply: 'ライブ壁紙を **Sakura Silk** に変更しました。',
-        action: makeAction('set_aurora', 'sakura-silk', 'Sakura Silk 壁紙を適用'),
-        model: 'glassium-5-local-engine',
-      });
-    }
-    if (lower.includes('サイバー') || lower.includes('cyber') || lower.includes('grid')) {
-      return withNormalizedAction({
-        reply: 'ライブ壁紙を **Cyber Grid** に変更しました。',
-        action: makeAction('set_aurora', 'cyber-grid', 'Cyber Grid 壁紙を適用'),
-        model: 'glassium-5-local-engine',
-      });
-    }
-    if (lower.includes('星') || lower.includes('starlight') || lower.includes('星座')) {
-      return withNormalizedAction({
-        reply: 'ライブ壁紙を **Starlight Pulse** に変更しました。',
-        action: makeAction('set_aurora', 'starlight-pulse', 'Starlight Pulse 壁紙を適用'),
-        model: 'glassium-5-local-engine',
-      });
-    }
-    return withNormalizedAction({
-      reply: '壁紙を **2D Aurora Live Wallpaper** に設定しました。',
-      action: makeAction('set_wallpaper', 'live2d', '2D Aurora 壁紙を適用'),
-      model: 'glassium-5-local-engine',
-    });
-  }
-
-  // 5. AI Game Creation & Cloud Game Hub Commands
-  if (
-    (lower.includes('ゲーム') || lower.includes('game') || lower.includes('シューティング') || lower.includes('レーシング')) &&
-    (lower.includes('作') || lower.includes('生成') || lower.includes('create') || lower.includes('make') || lower.includes('build'))
-  ) {
-    return withNormalizedAction({
-      reply:
-        '**Game アプリ（🤖 AI ゲーム制作スタジオ）** を起動しました！\n自然言語で「宇宙弾幕シューティング」「ヴァンサバ風魔法RPG」「黄金ブロック崩し」などを指示するだけで、AIとサーバーがその場で遊べるHTML5ゲームを生成・改造します。',
-      action: makeAction('open_app', 'game', 'AI ゲーム制作スタジオを開く'),
-      model: 'glassium-5-game-studio',
-    });
-  }
-
-  if (
-    ['github', 'jsdelivr', 'eaglercraft', 'tglsc', 'lumin', 'cloudmoon', 'cloud gaming', 'ultimate game stash'].some((k) =>
-      lower.includes(k)
-    )
-  ) {
-    return {
-      reply:
-        'Game アプリ（🌐 GitHub / jsDelivr / クラウドゲームHub）では、GitHub・jsDelivr・Eaglercraft・TGLSC・Lumin・CloudMoon・Ultimate Game Stash からHTML5ゲームを取得してiframe内で直接プレイできます。',
-      model: 'glassium-5-game-hub',
-    };
-  }
-
-  // 6. System Lock / Volume / Window Snap Commands
-  if (lower.includes('ロック') || lower.includes('スリープ') || lower.includes('lock screen') || lower.includes('sleep')) {
-    return withNormalizedAction({
-      reply: 'システムを **ロック画面** に切り替えました。上にスライドするとロック解除できます。',
-      action: makeAction('lock_screen', 'lock', '画面をロック'),
-      model: 'glassium-5-local-engine',
-    });
-  }
-
-  const volMatch = lower.match(/(?:音量|ボリューム|volume).*?(\d{1,3})/);
-  if (volMatch) {
-    const v = Math.max(0, Math.min(100, Number(volMatch[1])));
-    return withNormalizedAction({
-      reply: `システム音量を **${v}%** に変更しました。`,
-      action: makeAction('set_volume', String(v), `音量を ${v}% に設定`),
-      model: 'glassium-5-local-engine',
-    });
-  }
-
-  if (lower.includes('整列') || lower.includes('スナップ') || lower.includes('並べて') || lower.includes('snap')) {
-    return withNormalizedAction({
-      reply: '開いているすべてのウィンドウを **左右50:50に自動スナップ整列** しました。',
-      action: makeAction('snap_windows', '5050', 'ウィンドウを左右整列'),
-      model: 'glassium-5-local-engine',
-    });
-  }
-
-  // 7. App Launchers
+  // Shell & app commands
   const appKeywords: Array<{ keys: string[]; id: string; name: string }> = [
-    { keys: ['映画', 'アニメ', '動画', 'フリーレン', 'エンタメ', 'entertainment', 'movie', 'anime', 'youtube'], id: 'entertainment', name: 'エンターテインメント' },
-    { keys: ['設定', 'settings', 'カスタマイズ'], id: 'settings', name: '設定' },
-    { keys: ['ブラウザ', 'browser', '検索', 'ネット'], id: 'browser', name: 'ブラウザ' },
-    { keys: ['ターミナル', 'terminal', 'コマンド', 'shell'], id: 'terminal', name: 'ターミナル' },
-    { keys: ['メモ', 'エディタ', 'notepad', 'editor', 'ノート'], id: 'notepad', name: 'エディタ' },
-    { keys: ['電卓', 'calculator', '計算機'], id: 'calculator', name: '電卓' },
-    { keys: ['タスクマネージャー', 'task manager', 'タスク管理', 'メモリ', 'cpu'], id: 'taskmanager', name: 'タスクマネージャー' },
-    { keys: ['ファイル', 'explorer', 'エクスプローラー', 'フォルダ'], id: 'explorer', name: 'ファイル' },
-    { keys: ['音楽', 'ミュージック', 'music', 'synth', 'カラオケ'], id: 'synth', name: 'ミュージック' },
-    { keys: ['天気', 'weather', '気温'], id: 'weather', name: '天気' },
-    { keys: ['時計', 'clock', 'アラーム', 'ストップウォッチ', 'タイマー'], id: 'clock', name: '時計' },
-    { keys: ['カレンダー', 'calendar', '予定'], id: 'calendar', name: 'カレンダー' },
-    { keys: ['ゲーム', 'game', 'アーケード', 'レトロ', 'マイクラ', 'cloudmoon'], id: 'game', name: 'ゲーム' },
-    { keys: ['studio', 'スタジオ', 'ide', 'コード実行'], id: 'studio', name: 'Glassium スタジオ' },
-    { keys: ['ストア', 'app store', 'アプリストア'], id: 'appstore', name: 'アプリストア' },
-    { keys: ['ペイント', 'paint', 'お絵かき'], id: 'paint', name: 'お絵かきスタジオ' },
-    { keys: ['カンバン', 'kanban'], id: 'kanban', name: 'カンバン管理' },
-    { keys: ['辞書', 'dictionary', '辞典'], id: 'dictionary', name: 'IT用語辞典' },
+    { keys: ['映画', 'アニメ', '動画', 'エンタメ', 'entertainment', 'youtube'], id: 'entertainment', name: 'エンターテインメント' },
+    { keys: ['設定', 'settings'], id: 'settings', name: '設定' },
+    { keys: ['ブラウザ', 'browser'], id: 'browser', name: 'ブラウザ' },
+    { keys: ['ターミナル', 'terminal'], id: 'terminal', name: 'ターミナル' },
+    { keys: ['メモ', 'エディタ', 'notepad'], id: 'notepad', name: 'エディタ' },
+    { keys: ['電卓', 'calculator'], id: 'calculator', name: '電卓' },
+    { keys: ['ファイル', 'explorer'], id: 'explorer', name: 'ファイル' },
+    { keys: ['音楽', 'ミュージック', 'music', 'synth'], id: 'synth', name: 'ミュージック' },
+    { keys: ['天気', 'weather'], id: 'weather', name: '天気' },
+    { keys: ['時計', 'clock'], id: 'clock', name: '時計' },
+    { keys: ['カレンダー', 'calendar'], id: 'calendar', name: 'カレンダー' },
+    { keys: ['ゲーム', 'game'], id: 'game', name: 'ゲーム' },
+    { keys: ['studio', 'スタジオ'], id: 'studio', name: 'Glassium スタジオ' },
   ];
 
   for (const app of appKeywords) {
     if (
       app.keys.some((k) => lower.includes(k)) &&
-      (lower.includes('開') || lower.includes('起動') || lower.includes('open') || lower.includes('launch') || lower.includes('見せて') || lower.includes('出して') || lower.includes('見たい') || lower.includes('聴きたい') || msg.length <= 16)
+      (lower.includes('開') || lower.includes('起動') || lower.includes('open') || lower.includes('launch'))
     ) {
       return withNormalizedAction({
         reply: `**${app.name}** を起動しました。`,
         action: makeAction('open_app', app.id, `${app.name} を開く`),
-        model: 'glassium-5-local-engine',
+        model: 'glassium-6-local-os',
+        routeId: 'local',
+        routeLabel: 'ローカルOSエンジン',
+        attemptedRoutes,
       });
     }
   }
 
-  // 6. Safe Math Evaluation
   const mathAns = evaluateSafeMath(msg);
   if (mathAns) {
-    return { reply: mathAns, model: 'glassium-5-local-math' };
+    return { reply: mathAns, model: 'glassium-6-local-math', routeId: 'local', routeLabel: 'ローカルOSエンジン', attemptedRoutes };
   }
 
-  // 7. Date & Time
-  if (lower.includes('何時') || lower.includes('何日') || lower.includes('今日の日付') || lower.includes('what time') || lower.includes('what date')) {
-    const now = new Date();
-    const formatted = now.toLocaleString('ja-JP', {
+  if (lower.includes('何時') || lower.includes('何日') || lower.includes('今日の日付') || lower.includes('what time')) {
+    const formatted = new Date().toLocaleString('ja-JP', {
       year: 'numeric',
       month: 'long',
       day: 'numeric',
       weekday: 'long',
       hour: '2-digit',
       minute: '2-digit',
+      hour12: false,
     });
-    return {
-      reply: `現在の日時は **${formatted}** です。`,
-      model: 'glassium-5-local-clock',
-    };
+    return { reply: `現在の日時は **${formatted}** です。`, model: 'glassium-6-local-clock', routeId: 'local', routeLabel: 'ローカルOSエンジン', attemptedRoutes };
   }
 
-  // 8. Wikipedia Lookup
   const wiki = await queryBrowserWikipedia(msg);
   if (wiki) {
-    return { reply: wiki, model: 'glassium-5-knowledge' };
+    return { reply: wiki, model: 'wikipedia-summary', routeId: 'local', routeLabel: 'ローカルOSエンジン', attemptedRoutes };
   }
 
-  // 9. Default Structured Response
+  const triedSummary =
+    attemptedRoutes.length > 0
+      ? `\n\n> 試行した外部/端末AI経路（${attemptedRoutes.length}件）が現在利用できませんでした:\n${attemptedRoutes
+          .slice(0, 6)
+          .map((r) => `> - ${r.route}: ${r.reason}`)
+          .join('\n')}`
+      : '';
+
   return {
-    reply: `「**${msg.slice(0, 60)}**」についての回答です：\n\n1. **要点整理**: 目的と優先順位を明確にし、シンプルな手順に分割して進めることが効果的です。\n2. **GlassiumOS 6 での活用**: **Editor** アプリでの文書作成・要約、**Kanban Board** でのタスク分割、または **Glassium Studio** でのコード検証と連携できます。\n3. **システムコマンド**: 「設定を開いて」「macOSモードにして」「壁紙をSakura Silkにして」などの操作も直接指示できます。`,
-    model: 'glassium-6-local-engine',
+    reply: `現在すべての外部・端末内AI経路に接続できませんでした（オフライン、レート制限、またはWebGPU非対応など）。\n\n設定 → AI アシスタントから別の経路やマイAPIキー（BYOK）を確認するか、少し待ってから再試行してください。${triedSummary}`,
+    model: 'glassium-6-local-fallback',
+    routeId: 'local',
+    routeLabel: 'ローカルOSエンジン',
+    attemptedRoutes,
   };
 }
 
 /* ============================================================================
-   GlassiumOS 6.0 Hybrid AI Engine (BYOK: OpenRouter / Groq / Gemini + Puter.js)
+   Provider Configuration, Legacy Key Migration & Usage Tracker
    ============================================================================ */
 export type AIProviderMode = 'auto' | 'openrouter' | 'groq' | 'gemini' | 'puter' | 'backend';
 
@@ -519,49 +581,1155 @@ export interface AIProviderConfig {
   provider: AIProviderMode;
   openrouterKey: string;
   openrouterModel: string;
+  openrouterBackendModel: string;
   groqKey: string;
   groqModel: string;
   geminiKey: string;
   geminiModel: string;
+  llm7Model: string;
+  pollinationsModel: string;
+  kiloModel: string;
+  ovhModel: string;
+  webllmModel: string;
   enablePuterFallback: boolean;
+  tierOrder: AITierId[];
+  enabledTiers: Record<AITierId, boolean>;
+  privacyNoticeDismissed: boolean;
 }
 
-const AI_PROVIDER_STORAGE_KEY = 'glassium_os6_ai_provider_cfg_v1';
+const AI_PROVIDER_STORAGE_KEY_V1 = 'glassium_os6_ai_provider_cfg_v1';
+const AI_PROVIDER_STORAGE_KEY = 'glassium_os6_ai_provider_cfg_v2';
+const AI_USAGE_STORAGE_KEY = 'glassium_ai_usage_v1';
+
+export const DEFAULT_ENABLED_TIERS: Record<AITierId, boolean> = {
+  byok: true,
+  'backend-gemini': true,
+  g4f: true,
+  llm7: true,
+  pollinations: true,
+  'kilo-ovh': true,
+  'openrouter-backend': true,
+  puter: true,
+  'gemini-nano': true,
+  webllm: true,
+};
 
 export const DEFAULT_AI_PROVIDER_CONFIG: AIProviderConfig = {
   provider: 'auto',
   openrouterKey: '',
-  openrouterModel: 'meta-llama/llama-3.1-8b-instruct:free',
+  openrouterModel: 'openrouter/free',
+  openrouterBackendModel: 'openrouter/free',
   groqKey: '',
   groqModel: 'llama-3.3-70b-versatile',
   geminiKey: '',
   geminiModel: 'gemini-2.5-flash',
+  llm7Model: 'default',
+  pollinationsModel: 'openai',
+  kiloModel: 'kilo/auto-free',
+  ovhModel: 'Qwen2.5-Coder-32B-Instruct',
+  webllmModel: 'Llama-3.2-1B-Instruct-q4f16_1-MLC',
   enablePuterFallback: true,
+  tierOrder: [...DEFAULT_TIER_ORDER],
+  enabledTiers: { ...DEFAULT_ENABLED_TIERS },
+  privacyNoticeDismissed: false,
 };
+
+function sanitizeTierOrder(rawOrder: unknown): AITierId[] {
+  const validSet = new Set<AITierId>(DEFAULT_TIER_ORDER);
+  const result: AITierId[] = [];
+  if (Array.isArray(rawOrder)) {
+    for (const item of rawOrder) {
+      if (typeof item === 'string' && validSet.has(item as AITierId) && !result.includes(item as AITierId)) {
+        result.push(item as AITierId);
+      }
+    }
+  }
+  for (const fallback of DEFAULT_TIER_ORDER) {
+    if (!result.includes(fallback)) result.push(fallback);
+  }
+  return result;
+}
 
 export function loadAIProviderConfig(): AIProviderConfig {
   try {
-    const raw = localStorage.getItem(AI_PROVIDER_STORAGE_KEY);
-    if (!raw) return DEFAULT_AI_PROVIDER_CONFIG;
-    const parsed = JSON.parse(raw) as Partial<AIProviderConfig>;
-    return {
+    const rawV2 = localStorage.getItem(AI_PROVIDER_STORAGE_KEY);
+    const rawV1 = !rawV2 ? localStorage.getItem(AI_PROVIDER_STORAGE_KEY_V1) : null;
+    const parsed = rawV2
+      ? (JSON.parse(rawV2) as Partial<AIProviderConfig>)
+      : rawV1
+      ? (JSON.parse(rawV1) as Partial<AIProviderConfig>)
+      : {};
+
+    // Legacy key migration: migrate gemini_api_key / glassium_ai_key into BYOK geminiKey
+    let migratedGeminiKey = typeof parsed.geminiKey === 'string' ? parsed.geminiKey : '';
+    let migratedOpenRouterKey = typeof parsed.openrouterKey === 'string' ? parsed.openrouterKey : '';
+    let didMigrate = false;
+
+    const legacyGemini = localStorage.getItem('gemini_api_key')?.trim() || '';
+    const legacyGlassium = localStorage.getItem('glassium_ai_key')?.trim() || '';
+    const legacyCandidate = legacyGemini || legacyGlassium;
+    if (legacyCandidate) {
+      if (legacyCandidate.startsWith('sk-or-') && !migratedOpenRouterKey) {
+        migratedOpenRouterKey = legacyCandidate;
+        didMigrate = true;
+      } else if (!migratedGeminiKey) {
+        migratedGeminiKey = legacyCandidate;
+        didMigrate = true;
+      }
+    }
+
+    const enabledTiers: Record<AITierId, boolean> = {
+      ...DEFAULT_ENABLED_TIERS,
+      ...(parsed.enabledTiers || {}),
+    };
+    if (parsed.enablePuterFallback === false && parsed.enabledTiers?.puter === undefined) {
+      enabledTiers.puter = false;
+    }
+
+    const merged: AIProviderConfig = {
       ...DEFAULT_AI_PROVIDER_CONFIG,
       ...parsed,
+      geminiKey: migratedGeminiKey,
+      openrouterKey: migratedOpenRouterKey,
+      tierOrder: sanitizeTierOrder(parsed.tierOrder),
+      enabledTiers,
     };
+
+    if (didMigrate || rawV1) {
+      try {
+        localStorage.setItem(AI_PROVIDER_STORAGE_KEY, JSON.stringify(merged));
+      } catch {
+        // ignore storage quota errors
+      }
+    }
+    return merged;
   } catch {
-    return DEFAULT_AI_PROVIDER_CONFIG;
+    return {
+      ...DEFAULT_AI_PROVIDER_CONFIG,
+      tierOrder: [...DEFAULT_TIER_ORDER],
+      enabledTiers: { ...DEFAULT_ENABLED_TIERS },
+    };
   }
 }
 
 export function saveAIProviderConfig(cfg: AIProviderConfig): void {
   try {
-    localStorage.setItem(AI_PROVIDER_STORAGE_KEY, JSON.stringify(cfg));
+    const normalized: AIProviderConfig = {
+      ...DEFAULT_AI_PROVIDER_CONFIG,
+      ...cfg,
+      tierOrder: sanitizeTierOrder(cfg.tierOrder),
+      enabledTiers: {
+        ...DEFAULT_ENABLED_TIERS,
+        ...(cfg.enabledTiers || {}),
+      },
+      enablePuterFallback: cfg.enabledTiers?.puter ?? cfg.enablePuterFallback,
+    };
+    localStorage.setItem(AI_PROVIDER_STORAGE_KEY, JSON.stringify(normalized));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('glassium-ai-config-changed', { detail: normalized }));
+    }
   } catch {
     // ignore storage errors
   }
 }
 
+export interface AIUsageStats {
+  dateKey: string;
+  requestsToday: number;
+  charsToday: number;
+  imagesToday: number;
+  lastRouteLabel: string;
+  lastModel: string;
+  lastUpdatedAt: number;
+  byRoute: Record<string, number>;
+}
+
+function getTodayDateKey(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function getAIUsageStats(): AIUsageStats {
+  const today = getTodayDateKey();
+  const empty: AIUsageStats = {
+    dateKey: today,
+    requestsToday: 0,
+    charsToday: 0,
+    imagesToday: 0,
+    lastRouteLabel: '',
+    lastModel: '',
+    lastUpdatedAt: 0,
+    byRoute: {},
+  };
+  try {
+    const raw = localStorage.getItem(AI_USAGE_STORAGE_KEY);
+    if (!raw) return empty;
+    const parsed = JSON.parse(raw) as Partial<AIUsageStats>;
+    if (parsed.dateKey !== today) return empty;
+    return {
+      ...empty,
+      ...parsed,
+      byRoute: parsed.byRoute && typeof parsed.byRoute === 'object' ? parsed.byRoute : {},
+    };
+  } catch {
+    return empty;
+  }
+}
+
+export function recordAIUsage(params: {
+  routeLabel: string;
+  model: string;
+  charsDelta: number;
+  imagesDelta?: number;
+}): AIUsageStats {
+  const current = getAIUsageStats();
+  const next: AIUsageStats = {
+    ...current,
+    requestsToday: current.requestsToday + 1,
+    charsToday: current.charsToday + Math.max(0, params.charsDelta),
+    imagesToday: current.imagesToday + Math.max(0, params.imagesDelta || 0),
+    lastRouteLabel: params.routeLabel,
+    lastModel: params.model,
+    lastUpdatedAt: Date.now(),
+    byRoute: {
+      ...current.byRoute,
+      [params.routeLabel]: (current.byRoute[params.routeLabel] || 0) + 1,
+    },
+  };
+  try {
+    localStorage.setItem(AI_USAGE_STORAGE_KEY, JSON.stringify(next));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('glassium-ai-usage-changed', { detail: next }));
+    }
+  } catch {
+    // ignore
+  }
+  return next;
+}
+
+export function getUsageResetTimeLabel(isJa: boolean): string {
+  const nextMidnight = new Date();
+  nextMidnight.setHours(24, 0, 0, 0);
+  const diffMin = Math.max(1, Math.round((nextMidnight.getTime() - Date.now()) / 60000));
+  const h = Math.floor(diffMin / 60);
+  const m = diffMin % 60;
+  return isJa ? `00:00（あと約${h}時間${m}分）` : `00:00 (in ~${h}h ${m}m)`;
+}
+
+/* ============================================================================
+   Capability Checks (Think Level, Session Health, Mobile / Chrome Nano / WebGPU)
+   ============================================================================ */
+export function hasAnyBYOKKey(cfg: AIProviderConfig): boolean {
+  return Boolean(cfg.openrouterKey.trim() || cfg.geminiKey.trim() || cfg.groqKey.trim());
+}
+
+export function doesSelectionSupportThinking(
+  selection: AIModelSelectionId,
+  cfg: AIProviderConfig
+): { supported: boolean; reasonJa: string; reasonEn: string } {
+  if (selection === 'glassium-fast') {
+    return {
+      supported: false,
+      reasonJa: 'Glassium Fast（LLM7 / Pollinations）は Think Level に非対応です',
+      reasonEn: 'Glassium Fast (LLM7 / Pollinations) does not support Think Level',
+    };
+  }
+  if (selection === 'puter') {
+    return {
+      supported: false,
+      reasonJa: 'Puter.js 経路は Think Level（思考制御）に非対応です',
+      reasonEn: 'Puter.js does not support Think Level control',
+    };
+  }
+  if (selection === 'gemini-nano') {
+    return {
+      supported: false,
+      reasonJa: 'Chrome Gemini Nano（端末内AI）は Think Level に非対応です',
+      reasonEn: 'Chrome Gemini Nano does not support Think Level',
+    };
+  }
+  if (selection === 'webllm') {
+    return {
+      supported: false,
+      reasonJa: 'WebLLM（ブラウザ内WebGPU）は Think Level に非対応です',
+      reasonEn: 'WebLLM does not support Think Level',
+    };
+  }
+  if (selection === 'byok' && !hasAnyBYOKKey(cfg)) {
+    return {
+      supported: false,
+      reasonJa: 'BYOK APIキーが未設定のため Think Level を利用できません',
+      reasonEn: 'Set a BYOK API key to use Think Level',
+    };
+  }
+  return {
+    supported: true,
+    reasonJa: '対応経路（BYOK / OpenRouter / バックエンド）へ思考レベルを送信します',
+    reasonEn: 'Sends reasoning effort / thinking budget to supported routes',
+  };
+}
+
+// Session-scoped health cache (avoids retrying dead endpoints or burning quota on checks)
+type HealthState = 'unknown' | 'ok' | 'dead';
+const sessionTierHealth = new Map<AITierId, { state: HealthState; reason: string; checkedAt: number }>();
+
+export function resetAISessionHealth(): void {
+  sessionTierHealth.clear();
+}
+
+export function getAISessionHealthSnapshot(): Record<AITierId, { state: HealthState; reason: string }> {
+  const snap = {} as Record<AITierId, { state: HealthState; reason: string }>;
+  for (const id of DEFAULT_TIER_ORDER) {
+    const entry = sessionTierHealth.get(id);
+    snap[id] = entry ? { state: entry.state, reason: entry.reason } : { state: 'unknown', reason: '' };
+  }
+  return snap;
+}
+
+function isTierMarkedDead(id: AITierId): string | null {
+  const entry = sessionTierHealth.get(id);
+  if (!entry || entry.state !== 'dead') return null;
+  // Expire dead marker after 5 minutes for transient server states, keep for unsupported browser APIs
+  if (id !== 'gemini-nano' && Date.now() - entry.checkedAt > 5 * 60 * 1000) {
+    sessionTierHealth.delete(id);
+    return null;
+  }
+  return entry.reason || 'Session unavailable';
+}
+
+function markTierHealth(id: AITierId, state: HealthState, reason = ''): void {
+  sessionTierHealth.set(id, { state, reason, checkedAt: Date.now() });
+}
+
+/* ============================================================================
+   Shared Streaming, Timeout & Think-Tag Extraction Helpers
+   ============================================================================ */
+const REMOTE_TTFB_TIMEOUT_MS = 8000;
+
+function createTimeoutController(timeoutMs: number, externalSignal?: AbortSignal): {
+  controller: AbortController;
+  clear: () => void;
+} {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(new Error('Request timed out')), timeoutMs);
+  const onExternalAbort = () => controller.abort(externalSignal?.reason);
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort(externalSignal.reason);
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+  return {
+    controller,
+    clear: () => {
+      window.clearTimeout(timer);
+      if (externalSignal) {
+        externalSignal.removeEventListener('abort', onExternalAbort);
+      }
+    },
+  };
+}
+
+function extractThinkTags(rawText: string): { reply: string; thinking: string } {
+  const thinkMatches: string[] = [];
+  const cleaned = rawText
+    .replace(/<think>([\s\S]*?)<\/think>/gi, (_m, inner: string) => {
+      if (inner.trim()) thinkMatches.push(inner.trim());
+      return '';
+    })
+    .trim();
+  return {
+    reply: cleaned || rawText.trim(),
+    thinking: thinkMatches.join('\n\n').trim(),
+  };
+}
+
+function mapThinkLevelToEffort(level: AIThinkLevel | undefined): 'low' | 'medium' | 'high' | undefined {
+  if (!level || level === 'off') return undefined;
+  return level;
+}
+
+function mapThinkLevelToGeminiBudget(level: AIThinkLevel | undefined): number | undefined {
+  if (!level || level === 'off') return undefined;
+  if (level === 'low') return 1024;
+  if (level === 'medium') return 4096;
+  return 8192;
+}
+
+function buildSystemPrompt(systemContext?: Record<string, unknown>): string {
+  const lang = systemContext?.language === 'en' ? 'English' : 'Japanese (or match user language)';
+  return `You are the integrated AI assistant of GlassiumOS 6. Respond clearly, accurately, and helpfully in ${lang}. Preserve conversation context across turns. When providing HTML or SVG demos, wrap them in fenced \`\`\`html or \`\`\`svg code blocks.`;
+}
+
+function looksLikeBackendUnconfiguredReply(reply: string): boolean {
+  const lower = reply.toLowerCase();
+  return (
+    lower.includes('gemini_api_key') ||
+    lower.includes('api key is not configured') ||
+    lower.includes('apiキーが未設定') ||
+    lower.includes('apiキーが設定されていません') ||
+    lower.includes('backend ai is not configured')
+  );
+}
+
+interface AdapterContext {
+  messages: AIChatMessage[];
+  systemPrompt: string;
+  systemContext?: Record<string, unknown>;
+  cfg: AIProviderConfig;
+  thinkLevel: AIThinkLevel;
+  explicitApiKey?: string;
+  onChunk?: (delta: string, accumulated: string) => void;
+  onThinkingChunk?: (delta: string, accumulated: string) => void;
+  onStatus?: (event: AIStatusEvent) => void;
+  signal?: AbortSignal;
+}
+
+interface AdapterResult {
+  ok: boolean;
+  response?: AIChatResponse;
+  errorReason?: string;
+  markDead?: boolean;
+  requiresPuterLogin?: boolean;
+}
+
+/**
+ * Parses an OpenAI-compatible SSE stream (with non-streaming JSON fallback).
+ * Supports both standard `content` deltas and `reasoning` / `reasoning_content` deltas.
+ */
+async function readOpenAICompatibleResponse(
+  res: Response,
+  fallbackModel: string,
+  routeId: AITierId,
+  routeLabel: string,
+  ctx: AdapterContext,
+  startedAt: number
+): Promise<AdapterResult> {
+  const cType = (res.headers.get('content-type') || '').toLowerCase();
+
+  if (cType.includes('text/event-stream') && res.body) {
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let contentAcc = '';
+    let thinkingAcc = '';
+    let detectedModel = fallbackModel;
+
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() || '';
+
+        for (const rawLine of lines) {
+          const line = rawLine.trim();
+          if (!line.startsWith('data:')) continue;
+          const payload = line.slice(5).trim();
+          if (!payload || payload === '[DONE]') continue;
+          try {
+            const chunk = JSON.parse(payload) as {
+              model?: string;
+              choices?: Array<{
+                delta?: {
+                  content?: string;
+                  reasoning?: string;
+                  reasoning_content?: string;
+                };
+                message?: {
+                  content?: string;
+                  reasoning?: string;
+                  reasoning_content?: string;
+                };
+              }>;
+            };
+            if (chunk.model) detectedModel = chunk.model;
+            const choice = chunk.choices?.[0];
+            const rDelta =
+              choice?.delta?.reasoning ||
+              choice?.delta?.reasoning_content ||
+              choice?.message?.reasoning ||
+              choice?.message?.reasoning_content ||
+              '';
+            if (rDelta) {
+              thinkingAcc += rDelta;
+              ctx.onThinkingChunk?.(rDelta, thinkingAcc);
+            }
+            const cDelta = choice?.delta?.content || choice?.message?.content || '';
+            if (cDelta) {
+              contentAcc += cDelta;
+              ctx.onChunk?.(cDelta, contentAcc);
+            }
+          } catch {
+            // ignore partial SSE JSON frame
+          }
+        }
+      }
+    } catch (err) {
+      if (!contentAcc.trim()) {
+        return {
+          ok: false,
+          errorReason: err instanceof Error ? err.message : 'Stream interrupted',
+        };
+      }
+    }
+
+    const extracted = extractThinkTags(contentAcc);
+    const combinedThinking = [thinkingAcc.trim(), extracted.thinking].filter(Boolean).join('\n\n');
+    if (!extracted.reply) {
+      return { ok: false, errorReason: 'Empty streamed response' };
+    }
+    return {
+      ok: true,
+      response: {
+        reply: extracted.reply,
+        thinking: combinedThinking || undefined,
+        thinkingMs: combinedThinking ? Math.max(100, Date.now() - startedAt) : undefined,
+        model: detectedModel,
+        routeId,
+        routeLabel,
+      },
+    };
+  }
+
+  // Non-streaming JSON or plain text fallback
+  const text = await res.text();
+  if (!text.trim()) {
+    return { ok: false, errorReason: 'Empty response body' };
+  }
+  if (cType.includes('application/json') || text.trim().startsWith('{')) {
+    try {
+      const data = JSON.parse(text) as {
+        error?: { message?: string } | string;
+        model?: string;
+        choices?: Array<{
+          message?: {
+            content?: string;
+            reasoning?: string;
+            reasoning_content?: string;
+          };
+        }>;
+      };
+      if (data.error) {
+        const msg = typeof data.error === 'string' ? data.error : data.error.message || 'API error';
+        return { ok: false, errorReason: msg };
+      }
+      const msgObj = data.choices?.[0]?.message;
+      const rawContent = msgObj?.content?.trim() || '';
+      const rawReason = (msgObj?.reasoning || msgObj?.reasoning_content || '').trim();
+      const extracted = extractThinkTags(rawContent);
+      const combinedThinking = [rawReason, extracted.thinking].filter(Boolean).join('\n\n');
+      if (!extracted.reply) {
+        return { ok: false, errorReason: 'Empty choices content' };
+      }
+      ctx.onChunk?.(extracted.reply, extracted.reply);
+      return {
+        ok: true,
+        response: {
+          reply: extracted.reply,
+          thinking: combinedThinking || undefined,
+          thinkingMs: combinedThinking ? Math.max(100, Date.now() - startedAt) : undefined,
+          model: data.model || fallbackModel,
+          routeId,
+          routeLabel,
+        },
+      };
+    } catch {
+      return { ok: false, errorReason: 'Invalid JSON response' };
+    }
+  }
+
+  // Plain text reply (e.g. Pollinations text fallback)
+  const extracted = extractThinkTags(text);
+  if (!extracted.reply || extracted.reply.startsWith('<!DOCTYPE') || extracted.reply.startsWith('<html')) {
+    return { ok: false, errorReason: 'Non-text HTML response' };
+  }
+  ctx.onChunk?.(extracted.reply, extracted.reply);
+  return {
+    ok: true,
+    response: {
+      reply: extracted.reply,
+      thinking: extracted.thinking || undefined,
+      model: fallbackModel,
+      routeId,
+      routeLabel,
+    },
+  };
+}
+
+async function callOpenAICompatibleAdapter(params: {
+  endpoint: string;
+  apiKey?: string;
+  model: string;
+  routeId: AITierId;
+  routeLabel: string;
+  ctx: AdapterContext;
+  extraHeaders?: Record<string, string>;
+  stream?: boolean;
+  sendReasoningEffort?: boolean;
+  timeoutMs?: number;
+}): Promise<AdapterResult> {
+  const startedAt = Date.now();
+  const { controller, clear } = createTimeoutController(
+    params.timeoutMs ?? REMOTE_TTFB_TIMEOUT_MS,
+    params.ctx.signal
+  );
+
+  try {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      ...(params.extraHeaders || {}),
+    };
+    if (params.apiKey) {
+      headers.Authorization = `Bearer ${params.apiKey.trim()}`;
+    }
+
+    const body: Record<string, unknown> = {
+      model: params.model,
+      messages: [
+        { role: 'system', content: params.ctx.systemPrompt },
+        ...params.ctx.messages.slice(-16),
+      ],
+      stream: Boolean(params.stream),
+    };
+
+    const effort = params.sendReasoningEffort ? mapThinkLevelToEffort(params.ctx.thinkLevel) : undefined;
+    if (effort) {
+      body.reasoning_effort = effort;
+      if (params.endpoint.includes('openrouter.ai')) {
+        body.reasoning = { effort };
+      }
+    }
+
+    const res = await fetch(params.endpoint, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+    clear();
+
+    if (res.status === 429 || res.status === 402) {
+      return { ok: false, errorReason: `HTTP ${res.status} (枠上限/レート制限)` };
+    }
+    if (!res.ok) {
+      return { ok: false, errorReason: `HTTP ${res.status}` };
+    }
+
+    return await readOpenAICompatibleResponse(
+      res,
+      params.model,
+      params.routeId,
+      params.routeLabel,
+      params.ctx,
+      startedAt
+    );
+  } catch (err) {
+    clear();
+    const msg = err instanceof Error ? err.message : 'Network error';
+    return { ok: false, errorReason: msg };
+  }
+}
+
+/* ============================================================================
+   Tier 0a: BYOK (OpenRouter / Gemini / Groq direct from browser)
+   ============================================================================ */
+async function callGeminiDirectAdapter(
+  apiKey: string,
+  model: string,
+  ctx: AdapterContext
+): Promise<AdapterResult> {
+  const startedAt = Date.now();
+  const { controller, clear } = createTimeoutController(REMOTE_TTFB_TIMEOUT_MS, ctx.signal);
+  try {
+    const cleanModel = model || 'gemini-2.5-flash';
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      cleanModel
+    )}:generateContent?key=${encodeURIComponent(apiKey.trim())}`;
+
+    const contents = ctx.messages.slice(-16).map((m) => ({
+      role: m.role === 'assistant' ? 'model' : 'user',
+      parts: [{ text: m.content }],
+    }));
+
+    const budget = mapThinkLevelToGeminiBudget(ctx.thinkLevel);
+    const generationConfig: Record<string, unknown> = {};
+    if (budget !== undefined) {
+      generationConfig.thinkingConfig = {
+        thinkingBudget: budget,
+        includeThoughts: true,
+      };
+    }
+
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: ctx.systemPrompt }] },
+        contents,
+        ...(Object.keys(generationConfig).length > 0 ? { generationConfig } : {}),
+      }),
+      signal: controller.signal,
+    });
+    clear();
+
+    if (res.status === 429 || res.status === 402) {
+      return { ok: false, errorReason: `Gemini HTTP ${res.status} (枠上限)` };
+    }
+    if (!res.ok) {
+      return { ok: false, errorReason: `Gemini HTTP ${res.status}` };
+    }
+
+    const data = (await res.json()) as {
+      candidates?: Array<{
+        content?: {
+          parts?: Array<{ text?: string; thought?: boolean }>;
+        };
+      }>;
+    };
+    const parts = data.candidates?.[0]?.content?.parts || [];
+    const thoughtParts = parts.filter((p) => p.thought && p.text).map((p) => p.text || '');
+    const replyParts = parts.filter((p) => !p.thought && p.text).map((p) => p.text || '');
+    const reply = replyParts.join('').trim();
+    const thinking = thoughtParts.join('\n').trim();
+    if (!reply) return { ok: false, errorReason: 'Empty Gemini response' };
+
+    ctx.onChunk?.(reply, reply);
+    return {
+      ok: true,
+      response: {
+        reply,
+        thinking: thinking || undefined,
+        thinkingMs: thinking ? Math.max(100, Date.now() - startedAt) : undefined,
+        model: cleanModel,
+        routeId: 'byok',
+        routeLabel: 'BYOK (Gemini)',
+      },
+    };
+  } catch (err) {
+    clear();
+    return { ok: false, errorReason: err instanceof Error ? err.message : 'Gemini request failed' };
+  }
+}
+
+async function runTierByok(ctx: AdapterContext): Promise<AdapterResult> {
+  const { cfg } = ctx;
+  const effectiveOpenRouterKey = cfg.openrouterKey.trim();
+  const effectiveGeminiKey = (ctx.explicitApiKey && !ctx.explicitApiKey.startsWith('sk-or-')
+    ? ctx.explicitApiKey
+    : cfg.geminiKey
+  ).trim();
+  const effectiveGroqKey = cfg.groqKey.trim();
+
+  if (!effectiveOpenRouterKey && !effectiveGeminiKey && !effectiveGroqKey) {
+    return { ok: false, errorReason: 'BYOK APIキー未設定' };
+  }
+
+  // Respect explicit provider preference if set, otherwise try OpenRouter -> Gemini -> Groq
+  const attempts: Array<() => Promise<AdapterResult>> = [];
+  const pushOpenRouter = () => {
+    if (!effectiveOpenRouterKey) return;
+    attempts.push(() =>
+      callOpenAICompatibleAdapter({
+        endpoint: 'https://openrouter.ai/api/v1/chat/completions',
+        apiKey: effectiveOpenRouterKey,
+        model: cfg.openrouterModel || 'openrouter/free',
+        routeId: 'byok',
+        routeLabel: 'OpenRouter (BYOK)',
+        ctx,
+        extraHeaders: {
+          'HTTP-Referer': typeof window !== 'undefined' ? window.location.origin : 'https://glassiumos.dpdns.org',
+          'X-Title': 'GlassiumOS 6',
+        },
+        stream: true,
+        sendReasoningEffort: true,
+      })
+    );
+  };
+  const pushGemini = () => {
+    if (!effectiveGeminiKey) return;
+    attempts.push(() => callGeminiDirectAdapter(effectiveGeminiKey, cfg.geminiModel, ctx));
+  };
+  const pushGroq = () => {
+    if (!effectiveGroqKey) return;
+    attempts.push(() =>
+      callOpenAICompatibleAdapter({
+        endpoint: 'https://api.groq.com/openai/v1/chat/completions',
+        apiKey: effectiveGroqKey,
+        model: cfg.groqModel || 'llama-3.3-70b-versatile',
+        routeId: 'byok',
+        routeLabel: 'BYOK (Groq)',
+        ctx,
+        stream: true,
+        sendReasoningEffort: true,
+      })
+    );
+  };
+
+  if (cfg.provider === 'gemini') {
+    pushGemini();
+    pushOpenRouter();
+    pushGroq();
+  } else if (cfg.provider === 'groq') {
+    pushGroq();
+    pushOpenRouter();
+    pushGemini();
+  } else {
+    pushOpenRouter();
+    pushGemini();
+    pushGroq();
+  }
+
+  let lastErr = 'BYOK request failed';
+  for (const fn of attempts) {
+    const res = await fn();
+    if (res.ok) return res;
+    if (res.errorReason) lastErr = res.errorReason;
+  }
+  return { ok: false, errorReason: lastErr };
+}
+
+/* ============================================================================
+   Tier 0b: Backend Gemini (/api/ai/chat via backendConfig, 8s timeout)
+   ============================================================================ */
+async function runTierBackendGemini(ctx: AdapterContext): Promise<AdapterResult> {
+  const startedAt = Date.now();
+  const { controller, clear } = createTimeoutController(REMOTE_TTFB_TIMEOUT_MS, ctx.signal);
+  try {
+    const res = await backendFetch('/api/ai/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        messages: ctx.messages.slice(-16),
+        systemContext: {
+          ...(ctx.systemContext || {}),
+          thinkLevel: ctx.thinkLevel,
+        },
+      }),
+      signal: controller.signal,
+    });
+    clear();
+
+    if (!res.ok) {
+      return {
+        ok: false,
+        errorReason: `HTTP ${res.status}`,
+        markDead: res.status === 404 || res.status === 501,
+      };
+    }
+
+    const cType = (res.headers.get('content-type') || '').toLowerCase();
+    if (!cType.includes('application/json')) {
+      return { ok: false, errorReason: 'Non-JSON backend response' };
+    }
+
+    const data = (await res.json()) as {
+      ok?: boolean;
+      configured?: boolean;
+      error?: string;
+      reply?: string;
+      thinking?: string;
+      model?: string;
+      action?: AIAction;
+    };
+
+    if (data.configured === false) {
+      return { ok: false, errorReason: 'Backend GEMINI_API_KEY 未設定', markDead: true };
+    }
+    if (data.ok === false || data.error) {
+      return { ok: false, errorReason: String(data.error || 'Backend error') };
+    }
+    const rawReply = typeof data.reply === 'string' ? data.reply.trim() : '';
+    if (!rawReply || looksLikeBackendUnconfiguredReply(rawReply)) {
+      return { ok: false, errorReason: 'Backend unconfigured or empty reply', markDead: looksLikeBackendUnconfiguredReply(rawReply) };
+    }
+
+    const extracted = extractThinkTags(rawReply);
+    const thinking = [data.thinking?.trim(), extracted.thinking].filter(Boolean).join('\n\n');
+    ctx.onChunk?.(extracted.reply, extracted.reply);
+    return {
+      ok: true,
+      response: withNormalizedAction({
+        reply: extracted.reply,
+        thinking: thinking || undefined,
+        thinkingMs: thinking ? Math.max(100, Date.now() - startedAt) : undefined,
+        action: data.action,
+        model: data.model || 'backend-gemini',
+        routeId: 'backend-gemini',
+        routeLabel: 'バックエンド',
+      }),
+    };
+  } catch (err) {
+    clear();
+    return { ok: false, errorReason: err instanceof Error ? err.message : 'Backend timeout/network' };
+  }
+}
+
+/* ============================================================================
+   Tier 1: g4f (Backend-only relay; gray-area / unstable / no confidential data)
+   NOTE: g4f cannot run directly in browser. Providers break frequently and sit
+   in a ToS gray area. Never send confidential/sensitive user data here.
+   ============================================================================ */
+async function runTierG4f(ctx: AdapterContext): Promise<AdapterResult> {
+  const { controller, clear } = createTimeoutController(REMOTE_TTFB_TIMEOUT_MS, ctx.signal);
+  try {
+    const res = await backendFetch('/api/ai/g4f', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        messages: [
+          { role: 'system', content: ctx.systemPrompt },
+          ...ctx.messages.slice(-12),
+        ],
+      }),
+      signal: controller.signal,
+    });
+    clear();
+
+    if (res.status === 404 || res.status === 501 || res.status === 503) {
+      return { ok: false, errorReason: `g4f 未構成 (HTTP ${res.status})`, markDead: res.status === 404 || res.status === 501 };
+    }
+    if (!res.ok) {
+      return { ok: false, errorReason: `g4f HTTP ${res.status}` };
+    }
+    const data = (await res.json().catch(() => ({}))) as {
+      configured?: boolean;
+      error?: string;
+      reply?: string;
+      model?: string;
+      choices?: Array<{ message?: { content?: string } }>;
+    };
+    if (data.configured === false) {
+      return { ok: false, errorReason: 'g4f 未設定', markDead: true };
+    }
+    const reply = (data.reply || data.choices?.[0]?.message?.content || '').trim();
+    if (!reply || data.error) {
+      return { ok: false, errorReason: data.error || 'Empty g4f reply' };
+    }
+    ctx.onChunk?.(reply, reply);
+    return {
+      ok: true,
+      response: {
+        reply,
+        model: data.model || 'g4f-auto',
+        routeId: 'g4f',
+        routeLabel: 'g4f',
+      },
+    };
+  } catch (err) {
+    clear();
+    return { ok: false, errorReason: err instanceof Error ? err.message : 'g4f unreachable' };
+  }
+}
+
+/* ============================================================================
+   Tier 2: LLM7 (Direct browser OpenAI-compatible, Bearer unused, per-IP quota)
+   ============================================================================ */
+async function runTierLLM7(ctx: AdapterContext): Promise<AdapterResult> {
+  return callOpenAICompatibleAdapter({
+    endpoint: 'https://api.llm7.io/v1/chat/completions',
+    // Public anonymous token documented by LLM7 (not a secret)
+    apiKey: 'unused',
+    model: ctx.cfg.llm7Model || 'default',
+    routeId: 'llm7',
+    routeLabel: 'LLM7',
+    ctx,
+    stream: true,
+    sendReasoningEffort: false,
+  });
+}
+
+/* ============================================================================
+   Tier 3: Pollinations Classic (Direct browser POST preferred over GET)
+   NOTE: Legacy free endpoint (1 req/45s, 100/day/IP, single model, slated for
+   deprecation). Never health-checked proactively to avoid burning quota.
+   Uses POST /openai instead of GET path so prompts do not leak into URL logs.
+   ============================================================================ */
+async function runTierPollinations(ctx: AdapterContext): Promise<AdapterResult> {
+  return callOpenAICompatibleAdapter({
+    endpoint: 'https://text.pollinations.ai/openai',
+    model: ctx.cfg.pollinationsModel || 'openai',
+    routeId: 'pollinations',
+    routeLabel: 'Pollinations',
+    ctx,
+    stream: false,
+    sendReasoningEffort: false,
+  });
+}
+
+/* ============================================================================
+   Tier 4: Kilo Gateway / OVH AI Endpoints (Direct per-IP; optional backend relay)
+   NOTE: Kilo free routes may log user prompts. Prefer direct browser call so
+   each user gets their own per-IP quota; only use backend proxy if CORS fails
+   (backend proxy shares quota across all users).
+   ============================================================================ */
+async function runTierKiloOvh(ctx: AdapterContext): Promise<AdapterResult> {
+  // 4a. Try Kilo Gateway direct
+  const kiloRes = await callOpenAICompatibleAdapter({
+    endpoint: 'https://api.kilo.ai/api/gateway/chat/completions',
+    model: ctx.cfg.kiloModel || 'kilo/auto-free',
+    routeId: 'kilo-ovh',
+    routeLabel: 'Kilo Gateway',
+    ctx,
+    stream: true,
+    sendReasoningEffort: false,
+    timeoutMs: 6500,
+  });
+  if (kiloRes.ok) return kiloRes;
+
+  // 4b. Try OVH AI Endpoints direct (anonymous free tier)
+  const ovhRes = await callOpenAICompatibleAdapter({
+    endpoint: 'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions',
+    model: ctx.cfg.ovhModel || 'Qwen2.5-Coder-32B-Instruct',
+    routeId: 'kilo-ovh',
+    routeLabel: 'OVH AI',
+    ctx,
+    stream: true,
+    sendReasoningEffort: false,
+    timeoutMs: 6500,
+  });
+  if (ovhRes.ok) return ovhRes;
+
+  // 4c. Backend CORS relay fallback if backend supports /api/ai/kilo-ovh (shared quota across all users)
+  const { controller, clear } = createTimeoutController(5500, ctx.signal);
+  try {
+    const relayRes = await backendFetch('/api/ai/kilo-ovh', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        messages: [
+          { role: 'system', content: ctx.systemPrompt },
+          ...ctx.messages.slice(-12),
+        ],
+      }),
+      signal: controller.signal,
+    });
+    clear();
+    if (relayRes.ok) {
+      const data = (await relayRes.json().catch(() => ({}))) as {
+        configured?: boolean;
+        reply?: string;
+        model?: string;
+        provider?: string;
+      };
+      if (data.configured !== false && data.reply?.trim()) {
+        ctx.onChunk?.(data.reply.trim(), data.reply.trim());
+        return {
+          ok: true,
+          response: {
+            reply: data.reply.trim(),
+            model: data.model || 'kilo-ovh-relay',
+            routeId: 'kilo-ovh',
+            routeLabel: data.provider || 'Kilo/OVH (共有枠)',
+          },
+        };
+      }
+    }
+  } catch {
+    clear();
+  }
+
+  return {
+    ok: false,
+    errorReason: `Kilo(${kiloRes.errorReason || 'err'}) / OVH(${ovhRes.errorReason || 'err'})`,
+  };
+}
+
+/* ============================================================================
+   Tier 5: OpenRouter via Backend (POST /api/ai/openrouter, configurable :free)
+   NOTE: Developer OPENROUTER_API_KEY lives strictly on the backend env var.
+   NEVER embed a developer OpenRouter key in frontend code or build output.
+   Free quota (~20 RPM, 1,000/day) is shared across all users; :free providers
+   may log or train on prompts. Skips tier immediately if configured:false.
+   ============================================================================ */
+async function runTierOpenRouterBackend(ctx: AdapterContext): Promise<AdapterResult> {
+  const startedAt = Date.now();
+  const { controller, clear } = createTimeoutController(REMOTE_TTFB_TIMEOUT_MS, ctx.signal);
+  try {
+    const model = ctx.cfg.openrouterBackendModel.trim() || 'openrouter/free';
+    const effort = mapThinkLevelToEffort(ctx.thinkLevel);
+    const res = await backendFetch('/api/ai/openrouter', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model,
+        messages: [
+          { role: 'system', content: ctx.systemPrompt },
+          ...ctx.messages.slice(-16),
+        ],
+        ...(effort ? { reasoning_effort: effort } : {}),
+      }),
+      signal: controller.signal,
+    });
+    clear();
+
+    if (res.status === 404 || res.status === 501) {
+      return { ok: false, errorReason: `OpenRouter バックエンド未実装 (HTTP ${res.status})`, markDead: true };
+    }
+    if (res.status === 429 || res.status === 402) {
+      return { ok: false, errorReason: `OpenRouter 共有枠上限 (HTTP ${res.status})` };
+    }
+    if (!res.ok) {
+      return { ok: false, errorReason: `OpenRouter HTTP ${res.status}` };
+    }
+
+    const data = (await res.json().catch(() => ({}))) as {
+      configured?: boolean;
+      error?: string;
+      reply?: string;
+      thinking?: string;
+      model?: string;
+      choices?: Array<{ message?: { content?: string; reasoning?: string; reasoning_content?: string } }>;
+    };
+    if (data.configured === false) {
+      return { ok: false, errorReason: 'バックエンド OPENROUTER_API_KEY 未設定', markDead: true };
+    }
+    if (data.error) {
+      return { ok: false, errorReason: data.error };
+    }
+    const rawReply = (data.reply || data.choices?.[0]?.message?.content || '').trim();
+    if (!rawReply) {
+      return { ok: false, errorReason: 'Empty OpenRouter reply' };
+    }
+    const extracted = extractThinkTags(rawReply);
+    const rawThinking =
+      data.thinking ||
+      data.choices?.[0]?.message?.reasoning ||
+      data.choices?.[0]?.message?.reasoning_content ||
+      '';
+    const combinedThinking = [rawThinking.trim(), extracted.thinking].filter(Boolean).join('\n\n');
+    ctx.onChunk?.(extracted.reply, extracted.reply);
+    return {
+      ok: true,
+      response: {
+        reply: extracted.reply,
+        thinking: combinedThinking || undefined,
+        thinkingMs: combinedThinking ? Math.max(100, Date.now() - startedAt) : undefined,
+        model: data.model || model,
+        routeId: 'openrouter-backend',
+        routeLabel: 'OpenRouter',
+      },
+    };
+  } catch (err) {
+    clear();
+    return { ok: false, errorReason: err instanceof Error ? err.message : 'OpenRouter backend error' };
+  }
+}
+
+/* ============================================================================
+   Tier 6: Puter.js (SDK load resets on timeout; puter.ai.chat has timeout;
+   never prompts login at startup — only when selected or reached on fallback)
+   ============================================================================ */
 interface PuterGlobal {
+  auth?: {
+    isSignedIn?: () => boolean;
+    signIn?: () => Promise<unknown>;
+  };
   ai?: {
     chat: (
       prompt: string | Array<{ role: string; content: string }>,
@@ -580,21 +1748,51 @@ function loadPuterSdk(): Promise<PuterGlobal | null> {
   puterLoadPromise = new Promise<PuterGlobal | null>((resolve) => {
     const existing = document.querySelector<HTMLScriptElement>('script[data-puter-sdk="true"]');
     if (existing) {
-      window.setTimeout(() => resolve((window as unknown as { puter?: PuterGlobal }).puter ?? null), 1200);
+      const checkTimer = window.setTimeout(() => {
+        const loaded = (window as unknown as { puter?: PuterGlobal }).puter ?? null;
+        if (!loaded?.ai?.chat) {
+          puterLoadPromise = null;
+          existing.remove();
+        }
+        resolve(loaded?.ai?.chat ? loaded : null);
+      }, 2500);
+      existing.addEventListener(
+        'load',
+        () => {
+          window.clearTimeout(checkTimer);
+          const loaded = (window as unknown as { puter?: PuterGlobal }).puter ?? null;
+          if (!loaded?.ai?.chat) puterLoadPromise = null;
+          resolve(loaded?.ai?.chat ? loaded : null);
+        },
+        { once: true }
+      );
       return;
     }
+
     const script = document.createElement('script');
     script.src = 'https://js.puter.com/v2/';
     script.async = true;
     script.dataset.puterSdk = 'true';
-    const timeoutId = window.setTimeout(() => resolve(null), 6000);
+
+    const timeoutId = window.setTimeout(() => {
+      // Critical fix: reset puterLoadPromise on timeout so retries are not permanently stuck
+      puterLoadPromise = null;
+      script.remove();
+      resolve(null);
+    }, 6500);
+
     script.onload = () => {
       window.clearTimeout(timeoutId);
-      resolve((window as unknown as { puter?: PuterGlobal }).puter ?? null);
+      const loaded = (window as unknown as { puter?: PuterGlobal }).puter ?? null;
+      if (!loaded?.ai?.chat) {
+        puterLoadPromise = null;
+      }
+      resolve(loaded?.ai?.chat ? loaded : null);
     };
     script.onerror = () => {
       window.clearTimeout(timeoutId);
       puterLoadPromise = null;
+      script.remove();
       resolve(null);
     };
     document.head.appendChild(script);
@@ -603,115 +1801,437 @@ function loadPuterSdk(): Promise<PuterGlobal | null> {
   return puterLoadPromise;
 }
 
-async function callOpenAICompatible(
-  endpoint: string,
-  apiKey: string,
-  model: string,
-  messages: AIChatMessage[],
-  extraHeaders: Record<string, string> = {}
-): Promise<AIChatResponse | null> {
-  if (!apiKey.trim()) return null;
+export async function triggerPuterSignIn(): Promise<boolean> {
+  const puter = await loadPuterSdk();
+  if (!puter?.auth?.signIn) return false;
   try {
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey.trim()}`,
-        ...extraHeaders,
-      },
-      body: JSON.stringify({
-        model,
-        messages: [
-          {
-            role: 'system',
-            content:
-              'You are the integrated AI assistant of GlassiumOS 6. Respond clearly, helpfully, and concisely in the user language.',
-          },
-          ...messages,
-        ],
-      }),
-      signal: AbortSignal.timeout(15000),
-    });
-    if (!res.ok) return null;
-    const data = (await res.json()) as {
-      choices?: Array<{ message?: { content?: string } }>;
-      model?: string;
-    };
-    const reply = data.choices?.[0]?.message?.content?.trim();
-    if (!reply) return null;
-    return { reply, model: data.model || model };
+    await puter.auth.signIn();
+    return Boolean(puter.auth.isSignedIn?.());
   } catch {
-    return null;
+    return false;
   }
 }
 
-async function callGeminiDirect(
-  apiKey: string,
-  model: string,
-  messages: AIChatMessage[]
-): Promise<AIChatResponse | null> {
-  if (!apiKey.trim()) return null;
+async function runTierPuter(ctx: AdapterContext): Promise<AdapterResult> {
   try {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-      model || 'gemini-2.5-flash'
-    )}:generateContent?key=${encodeURIComponent(apiKey.trim())}`;
-    const contents = messages.map((m) => ({
-      role: m.role === 'assistant' ? 'model' : 'user',
-      parts: [{ text: m.content }],
-    }));
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ contents }),
-      signal: AbortSignal.timeout(15000),
+    ctx.onStatus?.({
+      tierId: 'puter',
+      label: 'Puter.js',
+      detail: 'Puter.js SDK を準備中...',
     });
-    if (!res.ok) return null;
-    const data = (await res.json()) as {
-      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-    };
-    const reply = data.candidates?.[0]?.content?.parts
-      ?.map((p) => p.text || '')
-      .join('')
-      .trim();
-    if (!reply) return null;
-    return { reply, model: `byok:${model}` };
-  } catch {
-    return null;
-  }
-}
-
-async function callPuterFreeAI(messages: AIChatMessage[]): Promise<AIChatResponse | null> {
-  try {
     const puter = await loadPuterSdk();
-    if (!puter?.ai?.chat) return null;
-    const prompt = messages
-      .slice(-6)
-      .map((m) => `${m.role === 'assistant' ? 'Assistant' : 'User'}: ${m.content}`)
-      .join('\n');
-    const result = await puter.ai.chat(prompt);
+    if (!puter?.ai?.chat) {
+      return { ok: false, errorReason: 'Puter SDK 読み込みタイムアウト' };
+    }
+
+    // Check if user is signed in without forcing a popup automatically if not signed in
+    const isSignedIn = puter.auth?.isSignedIn ? puter.auth.isSignedIn() : true;
+    if (!isSignedIn) {
+      ctx.onStatus?.({
+        tierId: 'puter',
+        label: 'Puter.js',
+        detail: 'Puter.js の利用には Puter アカウントへのログインが必要です',
+        requiresPuterLogin: true,
+      });
+      return {
+        ok: false,
+        errorReason: 'Puter.js 未ログイン（ログイン案内表示）',
+        requiresPuterLogin: true,
+      };
+    }
+
+    const formattedMessages = [
+      { role: 'system', content: ctx.systemPrompt },
+      ...ctx.messages.slice(-10),
+    ];
+
+    const chatPromise = puter.ai.chat(formattedMessages, { stream: true });
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      window.setTimeout(() => reject(new Error('Puter.js 応答タイムアウト')), 12000);
+    });
+
+    const result = await Promise.race([chatPromise, timeoutPromise]);
+
+    // Handle streaming AsyncIterable returned by puter.ai.chat(..., { stream: true })
+    if (result && typeof result === 'object' && Symbol.asyncIterator in result) {
+      let acc = '';
+      for await (const part of result as AsyncIterable<{ text?: string } | string>) {
+        const delta = typeof part === 'string' ? part : part?.text || '';
+        if (delta) {
+          acc += delta;
+          ctx.onChunk?.(delta, acc);
+        }
+      }
+      if (!acc.trim()) return { ok: false, errorReason: 'Empty Puter stream' };
+      return {
+        ok: true,
+        response: {
+          reply: acc.trim(),
+          model: 'puter-default',
+          routeId: 'puter',
+          routeLabel: 'Puter.js',
+        },
+      };
+    }
+
     let reply = '';
     if (typeof result === 'string') {
       reply = result.trim();
     } else if (result && typeof result === 'object') {
       const obj = result as { message?: { content?: string | Array<{ text?: string }> }; text?: string };
-      if (typeof obj.text === 'string') {
-        reply = obj.text.trim();
-      } else if (typeof obj.message?.content === 'string') {
-        reply = obj.message.content.trim();
-      } else if (Array.isArray(obj.message?.content)) {
+      if (typeof obj.text === 'string') reply = obj.text.trim();
+      else if (typeof obj.message?.content === 'string') reply = obj.message.content.trim();
+      else if (Array.isArray(obj.message?.content)) {
         reply = obj.message.content.map((c) => c.text || '').join('').trim();
       }
     }
-    if (!reply) return null;
-    return { reply, model: 'puter.js-free-ai' };
+    if (!reply) return { ok: false, errorReason: 'Empty Puter response' };
+    ctx.onChunk?.(reply, reply);
+    return {
+      ok: true,
+      response: {
+        reply,
+        model: 'puter-default',
+        routeId: 'puter',
+        routeLabel: 'Puter.js',
+      },
+    };
+  } catch (err) {
+    return { ok: false, errorReason: err instanceof Error ? err.message : 'Puter error' };
+  }
+}
+
+/* ============================================================================
+   Tier 7: Chrome Prompt API (Gemini Nano)
+   Desktop Chrome 148+ with LanguageModel.availability(); skipped on Android/iOS.
+   ============================================================================ */
+interface ChromeLanguageModelSession {
+  prompt: (text: string, options?: { signal?: AbortSignal }) => Promise<string>;
+  promptStreaming?: (text: string, options?: { signal?: AbortSignal }) => AsyncIterable<string>;
+  destroy?: () => void;
+}
+
+interface ChromeLanguageModelGlobal {
+  availability?: () => Promise<string>;
+  create?: (options?: { systemPrompt?: string; signal?: AbortSignal }) => Promise<ChromeLanguageModelSession>;
+}
+
+function getChromeLanguageModelApi(): ChromeLanguageModelGlobal | null {
+  const g = globalThis as unknown as {
+    LanguageModel?: ChromeLanguageModelGlobal;
+    ai?: { languageModel?: ChromeLanguageModelGlobal };
+  };
+  return g.LanguageModel || g.ai?.languageModel || null;
+}
+
+export async function checkChromeNanoAvailability(): Promise<{ available: boolean; status: string }> {
+  if (typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) {
+    return { available: false, status: 'mobile-unsupported' };
+  }
+  const api = getChromeLanguageModelApi();
+  if (!api || typeof api.availability !== 'function' || typeof api.create !== 'function') {
+    return { available: false, status: 'api-missing' };
+  }
+  try {
+    const status = await api.availability();
+    return {
+      available: status === 'available' || status === 'readily' || status === 'downloadable' || status === 'after-download',
+      status: String(status),
+    };
   } catch {
-    return null;
+    return { available: false, status: 'check-failed' };
+  }
+}
+
+async function runTierGeminiNano(ctx: AdapterContext): Promise<AdapterResult> {
+  const check = await checkChromeNanoAvailability();
+  if (!check.available) {
+    return {
+      ok: false,
+      errorReason: `Gemini Nano 非対応 (${check.status})`,
+      markDead: true,
+    };
+  }
+
+  const api = getChromeLanguageModelApi();
+  if (!api?.create) {
+    return { ok: false, errorReason: 'LanguageModel API missing', markDead: true };
+  }
+
+  const { controller, clear } = createTimeoutController(REMOTE_TTFB_TIMEOUT_MS, ctx.signal);
+  let session: ChromeLanguageModelSession | null = null;
+  try {
+    session = await api.create({
+      systemPrompt: ctx.systemPrompt,
+      signal: controller.signal,
+    });
+    const transcript = ctx.messages
+      .slice(-10)
+      .map((m) => `${m.role === 'assistant' ? 'Assistant' : 'User'}: ${m.content}`)
+      .join('\n');
+
+    if (typeof session.promptStreaming === 'function') {
+      const stream = session.promptStreaming(transcript, { signal: controller.signal });
+      let acc = '';
+      let cleared = false;
+      for await (const chunk of stream) {
+        if (!cleared) {
+          clear();
+          cleared = true;
+        }
+        const delta = chunk.startsWith(acc) ? chunk.slice(acc.length) : chunk;
+        acc = chunk.startsWith(acc) ? chunk : acc + chunk;
+        if (delta) ctx.onChunk?.(delta, acc);
+      }
+      clear();
+      session.destroy?.();
+      if (!acc.trim()) return { ok: false, errorReason: 'Empty Gemini Nano output' };
+      return {
+        ok: true,
+        response: {
+          reply: acc.trim(),
+          model: 'gemini-nano-on-device',
+          routeId: 'gemini-nano',
+          routeLabel: 'Gemini Nano',
+        },
+      };
+    }
+
+    const reply = (await session.prompt(transcript, { signal: controller.signal }))?.trim() || '';
+    clear();
+    session.destroy?.();
+    if (!reply) return { ok: false, errorReason: 'Empty Gemini Nano output' };
+    ctx.onChunk?.(reply, reply);
+    return {
+      ok: true,
+      response: {
+        reply,
+        model: 'gemini-nano-on-device',
+        routeId: 'gemini-nano',
+        routeLabel: 'Gemini Nano',
+      },
+    };
+  } catch (err) {
+    clear();
+    session?.destroy?.();
+    return { ok: false, errorReason: err instanceof Error ? err.message : 'Gemini Nano failed' };
+  }
+}
+
+/* ============================================================================
+   Tier 8: WebLLM (Final In-Browser WebGPU Fallback)
+   Checks navigator.gpu before loading. Shows download progress on first run,
+   caches engine in memory + browser cache for instant reuse, and never hangs
+   when WebGPU or memory is unsupported.
+   ============================================================================ */
+interface WebLLMEngineLike {
+  chat: {
+    completions: {
+      create: (req: {
+        messages: Array<{ role: string; content: string }>;
+        stream?: boolean;
+      }) => Promise<
+        | AsyncIterable<{ choices?: Array<{ delta?: { content?: string } }> }>
+        | { choices?: Array<{ message?: { content?: string } }> }
+      >;
+    };
+  };
+}
+
+let cachedWebLLMEngine: WebLLMEngineLike | null = null;
+let cachedWebLLMModelId = '';
+
+export async function checkWebGPUAvailability(): Promise<{ available: boolean; reason: string }> {
+  if (typeof navigator === 'undefined') return { available: false, reason: 'No browser environment' };
+  const navWithGpu = navigator as Navigator & {
+    gpu?: { requestAdapter?: () => Promise<unknown | null> };
+    deviceMemory?: number;
+  };
+  if (!navWithGpu.gpu || typeof navWithGpu.gpu.requestAdapter !== 'function') {
+    return { available: false, reason: 'このブラウザ/端末は WebGPU 非対応です' };
+  }
+  if (typeof navWithGpu.deviceMemory === 'number' && navWithGpu.deviceMemory < 4) {
+    return { available: false, reason: `メモリ不足のため WebLLM を実行できません (${navWithGpu.deviceMemory}GB)` };
+  }
+  try {
+    const adapter = await navWithGpu.gpu.requestAdapter();
+    if (!adapter) {
+      return { available: false, reason: 'WebGPU アダプタを取得できませんでした' };
+    }
+    return { available: true, reason: 'WebGPU Ready' };
+  } catch {
+    return { available: false, reason: 'WebGPU 初期化に失敗しました' };
+  }
+}
+
+async function runTierWebLLM(ctx: AdapterContext): Promise<AdapterResult> {
+  const gpuCheck = await checkWebGPUAvailability();
+  if (!gpuCheck.available) {
+    return { ok: false, errorReason: gpuCheck.reason, markDead: true };
+  }
+
+  const targetModel = ctx.cfg.webllmModel || 'Llama-3.2-1B-Instruct-q4f16_1-MLC';
+  try {
+    if (!cachedWebLLMEngine || cachedWebLLMModelId !== targetModel) {
+      ctx.onStatus?.({
+        tierId: 'webllm',
+        label: 'WebLLM',
+        detail: `WebLLM ランタイムを読み込み中... (${targetModel})`,
+        progress: 5,
+      });
+
+      // Dynamic ESM CDN import so Vite bundle stays small and browser loads WebLLM only when needed
+      const webllmUrl = 'https://esm.run/@mlc-ai/web-llm@0.2.79';
+      const mod = (await import(/* @vite-ignore */ webllmUrl)) as {
+        CreateMLCEngine?: (
+          modelId: string,
+          opts?: {
+            initProgressCallback?: (report: { progress?: number; text?: string }) => void;
+          }
+        ) => Promise<WebLLMEngineLike>;
+      };
+
+      if (typeof mod?.CreateMLCEngine !== 'function') {
+        return { ok: false, errorReason: 'WebLLM モジュールの読み込みに失敗しました' };
+      }
+
+      cachedWebLLMEngine = await mod.CreateMLCEngine(targetModel, {
+        initProgressCallback: (report) => {
+          const pct = Math.round((report.progress || 0) * 100);
+          ctx.onStatus?.({
+            tierId: 'webllm',
+            label: 'WebLLM',
+            detail: report.text || `モデルをダウンロード中... ${pct}%`,
+            progress: pct,
+          });
+        },
+      });
+      cachedWebLLMModelId = targetModel;
+    }
+
+    ctx.onStatus?.({
+      tierId: 'webllm',
+      label: 'WebLLM',
+      detail: 'WebGPU で推論中...',
+      progress: 100,
+    });
+
+    const streamOrRes = await cachedWebLLMEngine.chat.completions.create({
+      messages: [
+        { role: 'system', content: ctx.systemPrompt },
+        ...ctx.messages.slice(-10),
+      ],
+      stream: true,
+    });
+
+    if (streamOrRes && typeof streamOrRes === 'object' && Symbol.asyncIterator in streamOrRes) {
+      let acc = '';
+      for await (const chunk of streamOrRes as AsyncIterable<{ choices?: Array<{ delta?: { content?: string } }> }>) {
+        const delta = chunk.choices?.[0]?.delta?.content || '';
+        if (delta) {
+          acc += delta;
+          ctx.onChunk?.(delta, acc);
+        }
+      }
+      if (!acc.trim()) return { ok: false, errorReason: 'Empty WebLLM output' };
+      return {
+        ok: true,
+        response: {
+          reply: acc.trim(),
+          model: targetModel,
+          routeId: 'webllm',
+          routeLabel: 'WebLLM',
+        },
+      };
+    }
+
+    const single = (streamOrRes as { choices?: Array<{ message?: { content?: string } }> })?.choices?.[0]?.message?.content?.trim() || '';
+    if (!single) return { ok: false, errorReason: 'Empty WebLLM output' };
+    ctx.onChunk?.(single, single);
+    return {
+      ok: true,
+      response: {
+        reply: single,
+        model: targetModel,
+        routeId: 'webllm',
+        routeLabel: 'WebLLM',
+      },
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'WebLLM execution failed';
+    return { ok: false, errorReason: `WebLLM 失敗: ${msg}` };
+  }
+}
+
+/* ============================================================================
+   Adapter Dispatcher & Unified 9-Tier Request Orchestrator
+   ============================================================================ */
+async function executeTier(tierId: AITierId, ctx: AdapterContext): Promise<AdapterResult> {
+  switch (tierId) {
+    case 'byok':
+      return runTierByok(ctx);
+    case 'backend-gemini':
+      return runTierBackendGemini(ctx);
+    case 'g4f':
+      return runTierG4f(ctx);
+    case 'llm7':
+      return runTierLLM7(ctx);
+    case 'pollinations':
+      return runTierPollinations(ctx);
+    case 'kilo-ovh':
+      return runTierKiloOvh(ctx);
+    case 'openrouter-backend':
+      return runTierOpenRouterBackend(ctx);
+    case 'puter':
+      return runTierPuter(ctx);
+    case 'gemini-nano':
+      return runTierGeminiNano(ctx);
+    case 'webllm':
+      return runTierWebLLM(ctx);
+  }
+}
+
+function resolveTierQueueForSelection(
+  selection: AIModelSelectionId,
+  cfg: AIProviderConfig
+): { queue: AITierId[]; strictManual: boolean } {
+  switch (selection) {
+    case 'glassium-fast':
+      return { queue: ['llm7', 'pollinations'], strictManual: true };
+    case 'glassium-pro':
+      return {
+        queue: hasAnyBYOKKey(cfg)
+          ? ['byok', 'openrouter-backend', 'backend-gemini']
+          : ['openrouter-backend', 'backend-gemini'],
+        strictManual: true,
+      };
+    case 'openrouter-free':
+      return {
+        queue: cfg.openrouterKey.trim() ? ['byok'] : ['openrouter-backend'],
+        strictManual: true,
+      };
+    case 'puter':
+      return { queue: ['puter'], strictManual: true };
+    case 'byok':
+      return { queue: ['byok'], strictManual: true };
+    case 'gemini-nano':
+      return { queue: ['gemini-nano'], strictManual: true };
+    case 'webllm':
+      return { queue: ['webllm'], strictManual: true };
+    case 'backend':
+      return { queue: ['backend-gemini'], strictManual: true };
+    case 'auto':
+    default: {
+      const enabled = cfg.tierOrder.filter((id) => cfg.enabledTiers[id] !== false);
+      return { queue: enabled, strictManual: false };
+    }
   }
 }
 
 /**
- * Unified Hybrid AI client for GlassiumOS 6.0.
- * Cascades BYOK (Gemini / Groq / OpenRouter) -> Backend -> Puter.js Free AI -> Local OS Engine.
+ * Unified 9-Tier Hybrid AI Client for GlassiumOS 6.
+ * Supports configurable fallback order, per-tier toggle, strict manual selection,
+ * streaming, Think Level (only on capable tiers), conversation history, and usage tracking.
  */
 export async function requestAIChat(
   input: AIChatMessage[] | AIChatRequestParams | string,
@@ -719,6 +2239,13 @@ export async function requestAIChat(
 ): Promise<AIChatResponse> {
   let messages: AIChatMessage[] = [];
   let systemContext: Record<string, unknown> | undefined = systemContextArg;
+  let explicitApiKey: string | undefined;
+  let selection: AIModelSelectionId = 'auto';
+  let thinkLevel: AIThinkLevel = 'off';
+  let onChunk: AIChatRequestParams['onChunk'];
+  let onThinkingChunk: AIChatRequestParams['onThinkingChunk'];
+  let onStatus: AIChatRequestParams['onStatus'];
+  let signal: AbortSignal | undefined;
 
   if (typeof input === 'string') {
     messages = [{ role: 'user', content: input }];
@@ -726,77 +2253,127 @@ export async function requestAIChat(
     messages = input;
   } else if (input && typeof input === 'object' && 'message' in input) {
     const hist: AIChatMessage[] = Array.isArray(input.history)
-      ? input.history.map((h) => ({
-          role: h.role === 'assistant' ? 'assistant' : 'user',
-          content: String(h.content ?? h.text ?? ''),
-        }))
+      ? input.history
+          .map((h) => ({
+            role: (h.role === 'assistant' ? 'assistant' : 'user') as 'user' | 'assistant',
+            content: String(h.content ?? h.text ?? '').trim(),
+          }))
+          .filter((h) => h.content.length > 0)
       : [];
-    messages = [...hist, { role: 'user', content: String(input.message || '') }];
-    if (input.systemContext) {
-      systemContext = input.systemContext;
-    }
+    messages = [...hist, { role: 'user', content: String(input.message || '').trim() }];
+    systemContext = input.systemContext ?? systemContext;
+    explicitApiKey = input.apiKey;
+    selection = input.selection || 'auto';
+    thinkLevel = input.thinkLevel || 'off';
+    onChunk = input.onChunk;
+    onThinkingChunk = input.onThinkingChunk;
+    onStatus = input.onStatus;
+    signal = input.signal;
   }
 
   const lastUserMsg = messages[messages.length - 1]?.content || '';
   const cfg = loadAIProviderConfig();
 
-  // 1. Explicit or Auto BYOK providers
-  if ((cfg.provider === 'gemini' || cfg.provider === 'auto') && cfg.geminiKey.trim()) {
-    const res = await callGeminiDirect(cfg.geminiKey, cfg.geminiModel, messages);
-    if (res) return withNormalizedAction(res);
-  }
-  if ((cfg.provider === 'groq' || cfg.provider === 'auto') && cfg.groqKey.trim()) {
-    const res = await callOpenAICompatible(
-      'https://api.groq.com/openai/v1/chat/completions',
-      cfg.groqKey,
-      cfg.groqModel || 'llama-3.3-70b-versatile',
-      messages
-    );
-    if (res) return withNormalizedAction(res);
-  }
-  if ((cfg.provider === 'openrouter' || cfg.provider === 'auto') && cfg.openrouterKey.trim()) {
-    const res = await callOpenAICompatible(
-      'https://openrouter.ai/api/v1/chat/completions',
-      cfg.openrouterKey,
-      cfg.openrouterModel || 'meta-llama/llama-3.1-8b-instruct:free',
-      messages,
-      { 'X-Title': 'GlassiumOS 6' }
-    );
-    if (res) return withNormalizedAction(res);
+  // Map legacy Settings `provider` choice when caller didn't pass explicit selection
+  if (selection === 'auto' && cfg.provider !== 'auto') {
+    if (cfg.provider === 'puter') selection = 'puter';
+    else if (cfg.provider === 'backend') selection = 'backend';
+    else if (cfg.provider === 'gemini' || cfg.provider === 'groq' || cfg.provider === 'openrouter') {
+      if (hasAnyBYOKKey(cfg)) selection = 'byok';
+    }
   }
 
-  // 2. Explicit Puter.js mode
-  if (cfg.provider === 'puter') {
-    const puterRes = await callPuterFreeAI(messages);
-    if (puterRes) return withNormalizedAction(puterRes);
-  }
+  const { queue, strictManual } = resolveTierQueueForSelection(selection, cfg);
 
-  // 3. GlassiumOS Backend API
-  try {
-    const res = await backendFetch('/api/ai/chat', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ messages, systemContext }),
-    });
+  const ctx: AdapterContext = {
+    messages,
+    systemPrompt: buildSystemPrompt(systemContext),
+    systemContext,
+    cfg,
+    thinkLevel,
+    explicitApiKey,
+    onChunk,
+    onThinkingChunk,
+    onStatus,
+    signal,
+  };
 
-    if (res.ok) {
-      const contentType = res.headers.get('content-type') || '';
-      if (contentType.includes('application/json')) {
-        const data = (await res.json()) as AIChatResponse;
-        if (data && typeof data.reply === 'string' && data.reply.trim()) {
-          return withNormalizedAction(data);
-        }
+  const attemptedRoutes: Array<{ route: string; reason: string }> = [];
+  let sawPuterLoginRequired = false;
+
+  for (const tierId of queue) {
+    if (signal?.aborted) {
+      throw new Error('Request cancelled');
+    }
+
+    const meta = AI_TIER_METADATA[tierId];
+
+    // Skip session-dead tiers automatically in auto mode (but always attempt in strict manual mode so user sees exact error)
+    if (!strictManual) {
+      const deadReason = isTierMarkedDead(tierId);
+      if (deadReason) {
+        attemptedRoutes.push({ route: meta.shortLabel, reason: `スキップ (${deadReason})` });
+        continue;
+      }
+      if (tierId === 'byok' && !hasAnyBYOKKey(cfg) && !explicitApiKey) {
+        continue;
       }
     }
-  } catch {
-    // Fall through to Puter.js or local fallback engine
+
+    onStatus?.({
+      tierId,
+      label: meta.shortLabel,
+      detail: `${meta.shortLabel} へ接続中...`,
+    });
+
+    const result = await executeTier(tierId, ctx);
+
+    if (result.ok && result.response) {
+      markTierHealth(tierId, 'ok');
+      const finalRes: AIChatResponse = {
+        ...result.response,
+        attemptedRoutes,
+      };
+      recordAIUsage({
+        routeLabel: finalRes.routeLabel || meta.shortLabel,
+        model: finalRes.model || tierId,
+        charsDelta: lastUserMsg.length + (finalRes.reply?.length || 0),
+      });
+      return withNormalizedAction(finalRes);
+    }
+
+    if (result.markDead) {
+      markTierHealth(tierId, 'dead', result.errorReason || 'Unavailable');
+    }
+    if (result.requiresPuterLogin) {
+      sawPuterLoginRequired = true;
+    }
+
+    attemptedRoutes.push({
+      route: meta.shortLabel,
+      reason: result.errorReason || 'Failed',
+    });
   }
 
-  // 4. Puter.js Free Fallback (when enabled in auto mode)
-  if (cfg.enablePuterFallback && cfg.provider === 'auto') {
-    const puterRes = await callPuterFreeAI(messages);
-    if (puterRes) return withNormalizedAction(puterRes);
+  // Strict manual selection: DO NOT silently fall back to another route — report clear error!
+  if (strictManual) {
+    const summary = attemptedRoutes.map((r) => `${r.route}: ${r.reason}`).join(' / ');
+    const err = new Error(summary || '選択した経路からの応答取得に失敗しました。') as Error & {
+      requiresPuterLogin?: boolean;
+      attemptedRoutes?: Array<{ route: string; reason: string }>;
+    };
+    err.requiresPuterLogin = sawPuterLoginRequired;
+    err.attemptedRoutes = attemptedRoutes;
+    throw err;
   }
 
-  return generateSmartLocalFallback(lastUserMsg);
+  // Auto mode final local fallback (never hangs)
+  const localRes = await generateSmartLocalFallback(lastUserMsg, attemptedRoutes);
+  localRes.requiresPuterLogin = sawPuterLoginRequired;
+  recordAIUsage({
+    routeLabel: localRes.routeLabel || 'ローカルOSエンジン',
+    model: localRes.model || 'local',
+    charsDelta: lastUserMsg.length + (localRes.reply?.length || 0),
+  });
+  return localRes;
 }

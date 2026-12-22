@@ -13,8 +13,10 @@ import { Icon } from './Icon';
 import { AppLogo } from './AppLogo';
 import {
   auth,
-  googleProvider,
-  signInWithPopup,
+  signInWithGoogleSmart,
+  consumeRedirectSignInResult,
+  ensureUserDocument,
+  formatFirebaseAuthError,
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
   db,
@@ -27,6 +29,11 @@ import {
   saveGlassium6BetaConfig,
 } from './glasispectMaterialEngine';
 import { triggerLiquidGlassWave, setOobeGoldenAmbient } from './LiquidGlassWaveEngine';
+import {
+  hashSecurityPin,
+  isHashedPin,
+  saveHashedSecurityPinToStorage,
+} from './pinSecurity';
 
 export interface InitialSetupResult {
   user: UserProfile;
@@ -44,6 +51,7 @@ interface InitialSetupWizardProps {
   initialTheme: Theme;
   initialAccent: AccentColor;
   onComplete: (result: InitialSetupResult) => void;
+  onCancel?: () => void;
 }
 
 interface OobeStylePreset {
@@ -1003,6 +1011,7 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
   initialTheme,
   initialAccent,
   onComplete,
+  onCancel,
 }) => {
   const { language, setLanguage } = useOS();
   const isJa = language === 'ja';
@@ -1036,7 +1045,8 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [avatar, setAvatar] = useState(initialUser?.avatar || '💎');
-  const [pin, setPin] = useState(initialUser?.pin || '');
+  const [existingPinRecord, setExistingPinRecord] = useState(initialUser?.pin || '');
+  const [pin, setPin] = useState(initialUser?.pin && !isHashedPin(initialUser.pin) ? initialUser.pin : '');
   const [authLoading, setAuthLoading] = useState(false);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -1105,48 +1115,118 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
     setStep(1);
   };
 
-  // Persist profile into Firestore if signed in
+  // Persist profile into Firestore if signed in (strictly matches isValidUserDoc rules)
   const syncProfileToCloud = async (uid: string, profile: UserProfile) => {
     try {
       const userRef = doc(db, 'users', uid);
-      await setDoc(userRef, { profile }, { merge: true });
+      const safeName = (profile.name || 'Glassium User').trim().slice(0, 80) || 'Glassium User';
+      const safeAvatar =
+        profile.avatar && profile.avatar.length <= 200000 ? profile.avatar : 'avatar-1';
+      await setDoc(
+        userRef,
+        {
+          profile: {
+            ...profile,
+            name: safeName,
+            avatar: safeAvatar,
+          },
+          updatedAt: Date.now(),
+        },
+        { merge: true }
+      );
     } catch {
       // Cloud sync optional if offline
     }
   };
 
-  // Google Sign-In handler
+  // Handle return from signInWithRedirect if popup was blocked
+  useEffect(() => {
+    let active = true;
+    void consumeRedirectSignInResult().then(async (res) => {
+      if (!active) return;
+      if (res.error) {
+        const formatted = formatFirebaseAuthError(res.error, isJa);
+        setAuthError(`${formatted.message} (${formatted.code})`);
+        setStep((prev) => (prev === 0 ? 1 : prev));
+        return;
+      }
+      if (res.user) {
+        const fbUser = res.user;
+        const displayName = fbUser.displayName || fbUser.email?.split('@')[0] || 'User';
+        const userEmail = fbUser.email || '';
+        setName(displayName);
+        if (userEmail) setEmail(userEmail);
+        setEmailVerifiedUid(fbUser.uid);
+        try {
+          await ensureUserDocument(fbUser, { name: displayName, avatar, email: userEmail });
+        } catch {
+          // ignore if offline
+        }
+        setAuthNotice(
+          isJa
+            ? `${userEmail || displayName} でサインインしました。`
+            : `Signed in as ${userEmail || displayName}.`
+        );
+        setDirection(1);
+        setStep(2);
+      }
+    });
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isJa]);
+
+  // Google Sign-In handler (popup with automatic redirect fallback + new users/{uid} provisioning)
   const handleGoogleSignIn = async () => {
     setAuthLoading(true);
     setAuthError(null);
     setAuthNotice(null);
     setCanFallbackLocal(false);
     try {
-      const res = await signInWithPopup(auth, googleProvider);
+      const res = await signInWithGoogleSmart();
+      if (res.redirected) {
+        setAuthNotice(
+          isJa
+            ? 'ポップアップがブロックされたため、リダイレクト方式で Google ログインへ移動します...'
+            : 'Popup blocked — redirecting to Google Sign-In...'
+        );
+        return;
+      }
       if (res.user) {
+        const fbUser = res.user;
         const displayName =
-          res.user.displayName || res.user.email?.split('@')[0] || 'User';
-        const userEmail = res.user.email || '';
+          fbUser.displayName || fbUser.email?.split('@')[0] || 'User';
+        const userEmail = fbUser.email || '';
         setName(displayName);
         if (userEmail) setEmail(userEmail);
-        setEmailVerifiedUid(res.user.uid);
+        setEmailVerifiedUid(fbUser.uid);
         stageRef.current?.triggerPulse(0.5, 0.42, '#38bdf8', 1.3);
 
         try {
-          const userRef = doc(db, 'users', res.user.uid);
-          const snap = await getDoc(userRef);
-          if (snap.exists()) {
-            const data = snap.data();
+          const ensured = await ensureUserDocument(fbUser, {
+            name: displayName,
+            avatar,
+            email: userEmail,
+          });
+          const data = ensured.data as {
+            profile?: { name?: string; email?: string; avatar?: string; pin?: string };
+            settings?: { theme?: Theme; accentColor?: AccentColor; uiStyle?: UIStyle };
+            preferences?: { theme?: Theme; accentColor?: AccentColor; uiStyle?: UIStyle };
+          };
+          if (!ensured.created) {
             if (data.profile?.name) setName(data.profile.name);
             if (data.profile?.email) setEmail(data.profile.email);
             if (data.profile?.avatar) setAvatar(data.profile.avatar);
-            if (data.profile?.pin) setPin(data.profile.pin);
-            if (data.preferences?.theme) setTheme(data.preferences.theme);
-            if (data.preferences?.accentColor) setAccentColor(data.preferences.accentColor);
-            if (data.preferences?.uiStyle) {
-              const matched = OOBE_STYLE_PRESETS.find(
-                (p) => p.uiStyle === data.preferences.uiStyle
-              );
+            if (data.profile?.pin) {
+              setExistingPinRecord(data.profile.pin);
+              if (!isHashedPin(data.profile.pin)) setPin(data.profile.pin);
+            }
+            const prefs = data.settings || data.preferences;
+            if (prefs?.theme) setTheme(prefs.theme);
+            if (prefs?.accentColor) setAccentColor(prefs.accentColor);
+            if (prefs?.uiStyle) {
+              const matched = OOBE_STYLE_PRESETS.find((p) => p.uiStyle === prefs.uiStyle);
               if (matched) setSelectedPresetId(matched.id);
             }
             setAuthNotice(
@@ -1157,8 +1237,8 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
           } else {
             setAuthNotice(
               isJa
-                ? `${userEmail || displayName} でサインインしました。`
-                : `Signed in as ${userEmail || displayName}.`
+                ? `${userEmail || displayName} の新しいクラウドプロフィールを作成しました。`
+                : `Created cloud profile for ${userEmail || displayName}.`
             );
           }
         } catch {
@@ -1168,20 +1248,14 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
               : `Signed in as ${userEmail || displayName}.`
           );
         }
+
+        // Advance cleanly to Step 2 so newly signed-in users are never stranded on Step 1
+        setDirection(1);
+        setStep(2);
       }
     } catch (err: unknown) {
-      const code = (err as { code?: string })?.code || '';
-      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-        setAuthError(
-          isJa ? 'Googleログインがキャンセルされました。' : 'Google sign-in was cancelled.'
-        );
-      } else {
-        setAuthError(
-          isJa
-            ? 'Googleログインに接続できませんでした。メールまたはローカル作成で続行できます。'
-            : 'Could not reach Google Sign-In. You can continue with Email or Local profile.'
-        );
-      }
+      const formatted = formatFirebaseAuthError(err, isJa);
+      setAuthError(`${formatted.message} (${formatted.code})`);
     } finally {
       setAuthLoading(false);
     }
@@ -1250,11 +1324,18 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
             // Optional restore
           }
         } else {
+          const hashedPin = pin.trim()
+            ? await hashSecurityPin(pin.trim())
+            : existingPinRecord
+            ? isHashedPin(existingPinRecord)
+              ? existingPinRecord
+              : await hashSecurityPin(existingPinRecord)
+            : undefined;
           await syncProfileToCloud(uid, {
             name: derivedName,
             email: trimmedEmail,
             avatar,
-            pin: pin.trim() || undefined,
+            pin: hashedPin,
             createdAt: Date.now(),
           });
         }
@@ -1264,36 +1345,19 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
         setStep(2);
         return;
       } catch (err: unknown) {
-        const code = (err as { code?: string })?.code || '';
-        if (code === 'auth/email-already-in-use') {
+        const formatted = formatFirebaseAuthError(err, isJa);
+        if (formatted.code === 'auth/email-already-in-use') {
           setEmailAction('signin');
-          setAuthError(
-            isJa
-              ? 'このメールアドレスは登録済みです。「ログイン」モードに切り替えましたので、もう一度お試しください。'
-              : 'This email is already registered. Switched to Sign In — please try again.'
-          );
+          setAuthError(`${formatted.message} (${formatted.code})`);
         } else if (
-          code === 'auth/wrong-password' ||
-          code === 'auth/invalid-credential' ||
-          code === 'auth/user-not-found'
+          formatted.code === 'auth/wrong-password' ||
+          formatted.code === 'auth/invalid-credential' ||
+          formatted.code === 'auth/user-not-found' ||
+          formatted.code === 'auth/weak-password'
         ) {
-          setAuthError(
-            isJa
-              ? 'メールアドレスまたはパスワードが正しくありません。'
-              : 'Incorrect email or password.'
-          );
-        } else if (code === 'auth/weak-password') {
-          setAuthError(
-            isJa
-              ? 'パスワードが短すぎます。6文字以上で設定してください。'
-              : 'Password is too weak. Use at least 6 characters.'
-          );
+          setAuthError(`${formatted.message} (${formatted.code})`);
         } else {
-          setAuthError(
-            isJa
-              ? 'メール認証サーバーに接続できませんでした。ローカルプロフィールとして続行できます。'
-              : 'Email auth server is unavailable. You can continue with this email locally.'
-          );
+          setAuthError(`${formatted.message} (${formatted.code})`);
           setCanFallbackLocal(true);
         }
         return;
@@ -1372,7 +1436,7 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
   };
 
   // Step 4 -> Hyper-Light Ignition Warp into Desktop's Switch 2 staged boot!
-  const handleFinish = () => {
+  const handleFinish = async () => {
     if (isLaunching) return;
     setIsLaunching(true);
     stageRef.current?.triggerPulse(0.5, 0.5, activeAccentHex, 2.0);
@@ -1398,11 +1462,23 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
       barPosition: preset.uiStyle === 'glasispect2-material' ? 'bottom' : prevBeta.barPosition,
     });
 
+    const hashedPin = pin.trim()
+      ? await hashSecurityPin(pin.trim())
+      : existingPinRecord
+      ? isHashedPin(existingPinRecord)
+        ? existingPinRecord
+        : await hashSecurityPin(existingPinRecord)
+      : undefined;
+
+    if (hashedPin) {
+      saveHashedSecurityPinToStorage(hashedPin);
+    }
+
     const userProfile: UserProfile = {
       name: finalName,
       email: trimmedEmail,
       avatar,
-      pin: pin.trim() || undefined,
+      pin: hashedPin,
       createdAt: initialUser?.createdAt || Date.now(),
     };
 
@@ -1487,26 +1563,38 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
             transition={{ duration: 0.6, ease: CINEMATIC_EASE }}
             className="relative z-10 w-full max-w-2xl flex flex-col items-center justify-center text-center px-6 py-10"
           >
-            {/* Top-right discreet language switcher */}
-            <div className="fixed top-5 right-5 sm:top-7 sm:right-8 flex items-center gap-1 rounded-xl bg-white/[0.06] border border-white/12 p-1 backdrop-blur-xl">
-              <button
-                type="button"
-                onClick={() => setLanguage('ja')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
-                  isJa ? 'bg-white text-slate-950 shadow' : 'text-white/65 hover:text-white'
-                }`}
-              >
-                日本語
-              </button>
-              <button
-                type="button"
-                onClick={() => setLanguage('en')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
-                  !isJa ? 'bg-white text-slate-950 shadow' : 'text-white/65 hover:text-white'
-                }`}
-              >
-                English
-              </button>
+            {/* Top-right discreet language switcher & optional close button */}
+            <div className="fixed top-5 right-5 sm:top-7 sm:right-8 flex items-center gap-2">
+              <div className="flex items-center gap-1 rounded-xl bg-white/[0.06] border border-white/12 p-1 backdrop-blur-xl">
+                <button
+                  type="button"
+                  onClick={() => setLanguage('ja')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
+                    isJa ? 'bg-white text-slate-950 shadow' : 'text-white/65 hover:text-white'
+                  }`}
+                >
+                  日本語
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLanguage('en')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
+                    !isJa ? 'bg-white text-slate-950 shadow' : 'text-white/65 hover:text-white'
+                  }`}
+                >
+                  English
+                </button>
+              </div>
+              {onCancel && (
+                <button
+                  type="button"
+                  onClick={onCancel}
+                  aria-label={isJa ? '閉じる' : 'Close'}
+                  className="w-9 h-9 rounded-xl bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 text-white/80 hover:text-white flex items-center justify-center backdrop-blur-xl transition cursor-pointer"
+                >
+                  <Icon name="X" size={16} fluent={false} />
+                </button>
+              )}
             </div>
 
             {/* Floating Crystalline Emblem with Counter-Rotating Prismatic Halo */}
@@ -1571,11 +1659,16 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
               initial={{ opacity: 0, y: 14 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: 0.35, duration: 0.7, ease: CINEMATIC_EASE }}
-              className="mt-3 text-sm sm:text-base text-white/65 max-w-md leading-relaxed"
+              className="mt-3 text-sm sm:text-base text-white/65 max-w-lg leading-relaxed"
             >
-              {isJa
-                ? '光と質感が溶け合う、あなただけの GlassiumOS 6 を数ステップで構築します。'
-                : 'Craft your personal GlassiumOS 6 workspace with optical depth and tactile precision.'}
+              {isJa ? (
+                <>
+                  光と質感が溶け合う、あなただけの GlassiumOS 6 を
+                  <span className="whitespace-nowrap">数ステップ</span>で構築します。
+                </>
+              ) : (
+                'Craft your personal GlassiumOS 6 workspace with optical depth and tactile precision.'
+              )}
             </motion.p>
 
             {/* Tactile Primary Awakening CTA */}
@@ -1679,26 +1772,38 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
                 })}
               </div>
 
-              {/* Language Switcher */}
-              <div className="flex items-center gap-1 rounded-xl bg-white/[0.06] border border-white/12 p-0.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setLanguage('ja')}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition-all ${
-                    isJa ? 'bg-white text-slate-950 font-semibold' : 'text-white/65 hover:text-white'
-                  }`}
-                >
-                  日本語
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setLanguage('en')}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition-all ${
-                    !isJa ? 'bg-white text-slate-950 font-semibold' : 'text-white/65 hover:text-white'
-                  }`}
-                >
-                  EN
-                </button>
+              {/* Language Switcher & Optional Close */}
+              <div className="flex items-center gap-2 shrink-0">
+                <div className="flex items-center gap-1 rounded-xl bg-white/[0.06] border border-white/12 p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setLanguage('ja')}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition-all ${
+                      isJa ? 'bg-white text-slate-950 font-semibold' : 'text-white/65 hover:text-white'
+                    }`}
+                  >
+                    日本語
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLanguage('en')}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition-all ${
+                      !isJa ? 'bg-white text-slate-950 font-semibold' : 'text-white/65 hover:text-white'
+                    }`}
+                  >
+                    EN
+                  </button>
+                </div>
+                {onCancel && (
+                  <button
+                    type="button"
+                    onClick={onCancel}
+                    aria-label={isJa ? '閉じる' : 'Close'}
+                    className="w-8 h-8 rounded-xl bg-white/[0.07] hover:bg-white/[0.16] border border-white/12 text-white/75 hover:text-white flex items-center justify-center transition cursor-pointer"
+                  >
+                    <Icon name="X" size={14} fluent={false} />
+                  </button>
+                )}
               </div>
             </div>
 
@@ -1807,6 +1912,14 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
                           >
                             {isJa ? '既存アカウントでログイン' : 'Sign In'}
                           </button>
+                        </div>
+                      )}
+
+                      {authTab === 'local' && !emailVerifiedUid && (
+                        <div className="px-3.5 py-2 rounded-xl bg-amber-500/10 border border-amber-400/25 text-[11px] text-amber-200/90 leading-relaxed">
+                          {isJa
+                            ? 'ローカルプロフィールはオフラインですぐ使えますが、Glassium Chat やクラウド同期には Google / メールでのログインが必要です。'
+                            : 'Local profiles work offline right away, but cloud features like Glassium Chat require signing in with Google or Email.'}
                         </div>
                       )}
 
@@ -2037,44 +2150,54 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
                     {/* Split View: Dedicated Scrollable 3D Tilt Cards + Live Miniature Preview */}
                     <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[1.28fr_0.92fr] gap-4 overflow-hidden">
                       {/* Left: Scrollable Textured Card Grid */}
-                      <div className="min-h-0 overflow-y-auto pr-2 pb-3 custom-scrollbar">
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-1">
-                          {OOBE_STYLE_PRESETS.map((preset) => (
-                            <TiltStyleCard
-                              key={preset.id}
-                              preset={preset}
-                              isSelected={selectedPresetId === preset.id}
-                              isJa={isJa}
-                              registerRef={registerCardRef}
-                              onHover={(p) => {
-                                setHoveredPresetId(p.id);
-                              }}
-                              onSelect={(p, _rect, ox, oy) => {
-                                const prevStyleId = morphedPreset ? morphedPreset.id : 'obsidian';
-                                let committed = false;
-                                const commitCardStyle = () => {
-                                  if (committed) return;
-                                  committed = true;
-                                  setSelectedPresetId(p.id);
+                      <div className="relative min-h-0 flex flex-col overflow-hidden">
+                        <div className="flex-1 min-h-0 overflow-y-auto pr-2 pb-10 custom-scrollbar">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-1">
+                            {OOBE_STYLE_PRESETS.map((preset) => (
+                              <TiltStyleCard
+                                key={preset.id}
+                                preset={preset}
+                                isSelected={selectedPresetId === preset.id}
+                                isJa={isJa}
+                                registerRef={registerCardRef}
+                                onHover={(p) => {
                                   setHoveredPresetId(p.id);
-                                  setMorphedPreset(p);
-                                };
-                                triggerLiquidGlassWave({
-                                  originX: ox,
-                                  originY: oy,
-                                  oldStyleId: prevStyleId,
-                                  newStyleId: p.id,
-                                  colorHex: p.accent,
-                                  secondaryHex: '#f7d57e',
-                                  durationMs: 4000,
-                                  intensity: 1.3,
-                                  onSweepMidpoint: commitCardStyle,
-                                  onComplete: commitCardStyle,
-                                });
-                                window.setTimeout(commitCardStyle, 140);
-                              }}
-                            />
-                          ))}
+                                }}
+                                onSelect={(p, _rect, ox, oy) => {
+                                  const prevStyleId = morphedPreset ? morphedPreset.id : 'obsidian';
+                                  let committed = false;
+                                  const commitCardStyle = () => {
+                                    if (committed) return;
+                                    committed = true;
+                                    setSelectedPresetId(p.id);
+                                    setHoveredPresetId(p.id);
+                                    setMorphedPreset(p);
+                                  };
+                                  triggerLiquidGlassWave({
+                                    originX: ox,
+                                    originY: oy,
+                                    oldStyleId: prevStyleId,
+                                    newStyleId: p.id,
+                                    colorHex: p.accent,
+                                    secondaryHex: '#f7d57e',
+                                    durationMs: 4000,
+                                    intensity: 1.3,
+                                    onSweepMidpoint: commitCardStyle,
+                                    onComplete: commitCardStyle,
+                                  });
+                                  window.setTimeout(commitCardStyle, 140);
+                                }}
+                              />
+                            ))}
+                          </div>
+                        </div>
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-slate-950/90 via-slate-950/40 to-transparent flex items-end justify-center pb-0.5"
+                        >
+                          <span className="text-[10px] font-medium text-white/65 tracking-wide">
+                            {isJa ? '↓ 下にスクロールして他のスタイルを表示' : '↓ Scroll for more styles'}
+                          </span>
                         </div>
                       </div>
 
@@ -2431,8 +2554,8 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
               </AnimatePresence>
             </div>
 
-            {/* Clean Footer Navigation (Zero Mini-Icon Bar, Zero Card Overlap) */}
-            <div className="shrink-0 px-6 sm:px-8 py-4 border-t border-white/10 bg-black/35 backdrop-blur-md flex items-center justify-between gap-3">
+            {/* Clean Footer Navigation (Zero Mini-Icon Bar, Zero Card Overlap, Always Above Ambient Particles) */}
+            <div className="relative z-30 shrink-0 px-6 sm:px-8 py-4 border-t border-white/10 bg-black/55 backdrop-blur-md flex items-center justify-between gap-3">
               <div>
                 <button
                   type="button"

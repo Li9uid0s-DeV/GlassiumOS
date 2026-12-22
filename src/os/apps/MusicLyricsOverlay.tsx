@@ -1,7 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import { motion } from 'framer-motion';
 import { Icon } from '../Icon';
-import type { MonochromeTrack, LyricLine } from '../proxyService';
+import {
+  isUnsyncedLyricLines,
+  type MonochromeTrack,
+  type LyricLine,
+} from '../proxyService';
 import { globalAudio } from '../globalAudioManager';
 import {
   PhysilyricsConfig,
@@ -432,6 +436,44 @@ interface MusicLyricsOverlayProps {
   onSelectArtist?: (artistName: string) => void;
 }
 
+const LYRIC_OFFSET_STORAGE_KEY = 'glassium_lyric_offsets_v1';
+
+function loadLyricOffset(trackId?: string): number {
+  if (!trackId || typeof window === 'undefined') return 0;
+  try {
+    const raw = localStorage.getItem(LYRIC_OFFSET_STORAGE_KEY);
+    if (!raw) return 0;
+    const map = JSON.parse(raw) as Record<string, number>;
+    const val = Number(map[trackId]);
+    return Number.isFinite(val) ? Math.max(-10, Math.min(10, val)) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function saveLyricOffset(trackId: string, offsetSec: number): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const raw = localStorage.getItem(LYRIC_OFFSET_STORAGE_KEY);
+    const map: Record<string, number> = raw ? (JSON.parse(raw) as Record<string, number>) : {};
+    const rounded = Math.round(offsetSec * 10) / 10;
+    if (rounded === 0) {
+      delete map[trackId];
+    } else {
+      map[trackId] = Math.max(-10, Math.min(10, rounded));
+    }
+    const keys = Object.keys(map);
+    if (keys.length > 150) {
+      for (const k of keys.slice(0, keys.length - 150)) {
+        delete map[k];
+      }
+    }
+    localStorage.setItem(LYRIC_OFFSET_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // ignore
+  }
+}
+
 function formatClock(sec: number): string {
   const s = Math.max(0, Math.floor(Number.isFinite(sec) ? sec : 0));
   const m = Math.floor(s / 60);
@@ -463,6 +505,8 @@ export const MusicLyricsOverlay: React.FC<MusicLyricsOverlayProps> = ({
   const [palette, setPalette] = useState<ArtworkPalette>(DEFAULT_PALETTE);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [smoothTime, setSmoothTime] = useState(currentTime);
+  const [lyricOffsetSec, setLyricOffsetSec] = useState<number>(() => loadLyricOffset(track?.id));
+  const [scrubRatio, setScrubRatio] = useState<number | null>(null);
   const [exitingLine, setExitingLine] = useState<{
     index: number;
     text: string;
@@ -471,10 +515,35 @@ export const MusicLyricsOverlay: React.FC<MusicLyricsOverlayProps> = ({
   } | null>(null);
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const scrubTrackRef = useRef<HTMLDivElement | null>(null);
   const lineRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
   const manualScrollUntilRef = useRef<number>(0);
   const prevActiveIndexRef = useRef<number>(-1);
   const exitTimeoutRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setLyricOffsetSec(loadLyricOffset(track?.id));
+    prevActiveIndexRef.current = -1;
+    setExitingLine(null);
+  }, [track?.id]);
+
+  const adjustLyricOffset = useCallback(
+    (delta: number) => {
+      if (!track?.id) return;
+      setLyricOffsetSec((prev) => {
+        const next = Math.max(-10, Math.min(10, Math.round((prev + delta) * 10) / 10));
+        saveLyricOffset(track.id, next);
+        return next;
+      });
+    },
+    [track?.id]
+  );
+
+  const resetLyricOffset = useCallback(() => {
+    if (!track?.id) return;
+    setLyricOffsetSec(0);
+    saveLyricOffset(track.id, 0);
+  }, [track?.id]);
 
   // Extract 3–4 dominant colors + 1 solid dominant color from album artwork
   useEffect(() => {
@@ -506,19 +575,21 @@ export const MusicLyricsOverlay: React.FC<MusicLyricsOverlayProps> = ({
 
   const effectiveTime =
     graphicsPreset === 'brick' || graphicsPreset === 'potato' ? currentTime : smoothTime;
+  const syncedLyricTime = Math.max(0, effectiveTime + lyricOffsetSec);
+  const isUnsynced = useMemo(() => isUnsyncedLyricLines(lyrics), [lyrics]);
 
   const activeIndex = useMemo(() => {
-    if (!lyrics || lyrics.length === 0) return -1;
+    if (!lyrics || lyrics.length === 0 || isUnsynced) return -1;
     let idx = -1;
     for (let i = 0; i < lyrics.length; i++) {
-      if (effectiveTime + 0.12 >= lyrics[i].time) {
+      if (syncedLyricTime + 0.12 >= lyrics[i].time) {
         idx = i;
       } else {
         break;
       }
     }
     return idx;
-  }, [lyrics, effectiveTime]);
+  }, [lyrics, syncedLyricTime, isUnsynced]);
 
   // Effective Physilyrics intensity & particle mode based on 6-tier graphics preset
   const effectiveIntensity = useMemo(() => {
@@ -622,7 +693,20 @@ export const MusicLyricsOverlay: React.FC<MusicLyricsOverlayProps> = ({
   const isPotato = graphicsPreset === 'potato';
   const isHighOrUltra = graphicsPreset === 'high' || graphicsPreset === 'ultra';
   const allowBlur = graphicsPreset === 'medium' || graphicsPreset === 'high' || graphicsPreset === 'ultra';
-  const progressPct = duration > 0 ? Math.min(100, Math.max(0, (effectiveTime / duration) * 100)) : 0;
+  const displayedTime = scrubRatio !== null && duration > 0 ? scrubRatio * duration : effectiveTime;
+  const progressPct =
+    scrubRatio !== null
+      ? scrubRatio * 100
+      : duration > 0
+      ? Math.min(100, Math.max(0, (effectiveTime / duration) * 100))
+      : 0;
+
+  const computeRatioFromClientX = (clientX: number): number => {
+    const el = scrubTrackRef.current;
+    if (!el) return 0;
+    const rect = el.getBoundingClientRect();
+    return Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
+  };
 
   return (
     <div
@@ -705,10 +789,62 @@ export const MusicLyricsOverlay: React.FC<MusicLyricsOverlayProps> = ({
           <span className="truncate">{track.title}</span>
           <span className="opacity-40">·</span>
           <span className="truncate opacity-80">{track.artist}</span>
+          {lyrics.length > 0 && isUnsynced && (
+            <span className="ml-1 shrink-0 px-2 py-0.5 rounded-md bg-amber-500/20 border border-amber-400/40 text-amber-200 text-[10px] font-bold">
+              {isJa ? '非同期歌詞' : 'Unsynced'}
+            </span>
+          )}
         </div>
 
-        {/* Compact Settings Popover Trigger (6-Tier Graphics + Physilyrics) */}
-        <div className="relative">
+        {/* Sync Offset Adjuster + Compact Settings Popover Trigger */}
+        <div className="flex items-center gap-2">
+          {lyrics.length > 0 && !isUnsynced && (
+            <div
+              className="hidden sm:flex items-center gap-0.5 px-1.5 py-1 rounded-full bg-black/35 border border-white/15 text-[10px] font-mono tabular-nums"
+              title={isJa ? '歌詞タイミング微調整（曲ごとに保存）' : 'Lyrics timing offset (saved per track)'}
+            >
+              <button
+                type="button"
+                onClick={() => adjustLyricOffset(-0.5)}
+                className="px-1.5 py-0.5 rounded-full hover:bg-white/15 text-white/75 hover:text-white cursor-pointer"
+              >
+                -0.5s
+              </button>
+              <button
+                type="button"
+                onClick={() => adjustLyricOffset(-0.1)}
+                className="px-1 py-0.5 rounded-full hover:bg-white/15 text-white/75 hover:text-white cursor-pointer"
+              >
+                -0.1
+              </button>
+              <button
+                type="button"
+                onClick={resetLyricOffset}
+                className={`px-1.5 py-0.5 rounded-full cursor-pointer font-bold ${
+                  lyricOffsetSec !== 0 ? 'text-amber-300 bg-white/10' : 'text-white/70 hover:text-white'
+                }`}
+                title={isJa ? 'オフセットを0秒にリセット' : 'Reset offset to 0.0s'}
+              >
+                {lyricOffsetSec >= 0 ? `+${lyricOffsetSec.toFixed(1)}s` : `${lyricOffsetSec.toFixed(1)}s`}
+              </button>
+              <button
+                type="button"
+                onClick={() => adjustLyricOffset(0.1)}
+                className="px-1 py-0.5 rounded-full hover:bg-white/15 text-white/75 hover:text-white cursor-pointer"
+              >
+                +0.1
+              </button>
+              <button
+                type="button"
+                onClick={() => adjustLyricOffset(0.5)}
+                className="px-1.5 py-0.5 rounded-full hover:bg-white/15 text-white/75 hover:text-white cursor-pointer"
+              >
+                +0.5s
+              </button>
+            </div>
+          )}
+
+          <div className="relative">
           <button
             type="button"
             onClick={() => setSettingsOpen((v) => !v)}
@@ -777,6 +913,7 @@ export const MusicLyricsOverlay: React.FC<MusicLyricsOverlayProps> = ({
               />
             </div>
           )}
+          </div>
         </div>
       </div>
 
@@ -822,21 +959,50 @@ export const MusicLyricsOverlay: React.FC<MusicLyricsOverlayProps> = ({
           <div className="w-64 lg:w-72 space-y-3">
             <div className="space-y-1.5">
               <div
-                onClick={(e) => {
-                  const rect = e.currentTarget.getBoundingClientRect();
-                  const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
-                  onSeek(ratio * duration);
+                ref={scrubTrackRef}
+                role="slider"
+                aria-label={isJa ? '再生位置シークバー' : 'Seek bar'}
+                aria-valuemin={0}
+                aria-valuemax={Math.max(0, Math.round(duration))}
+                aria-valuenow={Math.round(displayedTime)}
+                onPointerDown={(e) => {
+                  if (duration <= 0) return;
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  const ratio = computeRatioFromClientX(e.clientX);
+                  setScrubRatio(ratio);
                 }}
-                className="h-1.5 rounded-full bg-white/20 overflow-hidden cursor-pointer group"
+                onPointerMove={(e) => {
+                  if (scrubRatio === null) return;
+                  setScrubRatio(computeRatioFromClientX(e.clientX));
+                }}
+                onPointerUp={(e) => {
+                  if (scrubRatio === null) return;
+                  const finalRatio = computeRatioFromClientX(e.clientX);
+                  setScrubRatio(null);
+                  if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                    e.currentTarget.releasePointerCapture(e.pointerId);
+                  }
+                  if (duration > 0) onSeek(finalRatio * duration);
+                }}
+                onPointerCancel={() => setScrubRatio(null)}
+                className="py-2 cursor-pointer group touch-none"
               >
-                <div
-                  className="h-full rounded-full bg-white transition-[width] duration-150"
-                  style={{ width: `${progressPct}%` }}
-                />
+                <div className="relative h-2 rounded-full bg-white/20">
+                  <div
+                    className="h-full rounded-full bg-white transition-[width] duration-75"
+                    style={{ width: `${progressPct}%` }}
+                  />
+                  <div
+                    className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-white shadow-md opacity-90 group-hover:scale-110 transition-transform"
+                    style={{ left: `${progressPct}%` }}
+                  />
+                </div>
               </div>
               <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-white/60">
-                <span>{formatClock(effectiveTime)}</span>
-                <span>-{formatClock(Math.max(0, duration - effectiveTime))}</span>
+                <span>{formatClock(displayedTime)}</span>
+                <span>
+                  {duration > 0 ? `-${formatClock(Math.max(0, duration - displayedTime))}` : '--:--'}
+                </span>
               </div>
             </div>
 
@@ -895,6 +1061,25 @@ export const MusicLyricsOverlay: React.FC<MusicLyricsOverlayProps> = ({
             <div className="text-white/60 text-xl font-bold py-12">
               {isJa ? 'この楽曲の同期歌詞はまだ登録されていません' : 'No synchronized lyrics available for this track'}
             </div>
+          ) : isUnsynced ? (
+            <div className="space-y-4">
+              <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-400/35 text-amber-200 text-xs font-semibold">
+                <Icon name="Info" size={14} fluent={false} />
+                <span>
+                  {isJa
+                    ? '非同期歌詞（タイムスタンプなしのため自動スクロール・行シーク無効）'
+                    : 'Unsynced lyrics (no timestamps; auto-scroll and click-to-seek disabled)'}
+                </span>
+              </div>
+              {lyrics.map((line, idx) => (
+                <div
+                  key={`unsynced-${idx}`}
+                  className="text-xl sm:text-2xl lg:text-3xl font-bold leading-[1.45] text-white/90 text-left px-2 py-0.5 select-text"
+                >
+                  {line.text}
+                </div>
+              ))}
+            </div>
           ) : (
             lyrics.map((line, idx) => {
               const isActive = idx === activeIndex;
@@ -903,7 +1088,7 @@ export const MusicLyricsOverlay: React.FC<MusicLyricsOverlayProps> = ({
               const nextLineTime = lyrics[idx + 1]?.time ?? Math.max(duration, line.time + 4);
               const lineDur = Math.max(0.4, nextLineTime - line.time);
               const lineProgress = isActive
-                ? Math.max(0, Math.min(1, (effectiveTime - line.time) / lineDur))
+                ? Math.max(0, Math.min(1, (syncedLyricTime - line.time) / lineDur))
                 : 0;
 
               // Exiting line Physilyrics animation
@@ -965,7 +1150,7 @@ export const MusicLyricsOverlay: React.FC<MusicLyricsOverlayProps> = ({
                   type="button"
                   onClick={() => {
                     manualScrollUntilRef.current = 0;
-                    onSeek(line.time);
+                    onSeek(Math.max(0, line.time - lyricOffsetSec));
                   }}
                   style={{
                     filter: blurPx > 0 ? `blur(${blurPx.toFixed(1)}px)` : undefined,
@@ -1001,7 +1186,7 @@ export const MusicLyricsOverlay: React.FC<MusicLyricsOverlayProps> = ({
                     >
                       <KaraokeSweepLine
                         line={line}
-                        currentTime={effectiveTime}
+                        currentTime={syncedLyricTime}
                         lineEndTime={nextLineTime}
                         glow={graphicsPreset === 'ultra'}
                         materialClass={materialClass}

@@ -108,41 +108,26 @@ export function generateSvgLauncher() {
 </svg>
 `;
 
+  const writeIfChanged = (filePath, nextContent) => {
+    try {
+      if (fs.existsSync(filePath) && fs.readFileSync(filePath, 'utf-8') === nextContent) {
+        return;
+      }
+    } catch {
+      // fall through and overwrite
+    }
+    fs.writeFileSync(filePath, nextContent, 'utf-8');
+  };
+
   // Write files in dist/
   fs.writeFileSync(path.join(distDir, 'site.svg'), svgContentDist, 'utf-8');
   fs.writeFileSync(path.join(distDir, 'index.svg'), svgContentDist, 'utf-8');
   fs.writeFileSync(path.join(distDir, 'して.svg'), svgContentDist, 'utf-8');
 
-  // Write files in repository root
-  fs.writeFileSync(path.join(rootDir, 'site.svg'), svgContentRoot, 'utf-8');
-  fs.writeFileSync(path.join(rootDir, 'index.svg'), svgContentRoot, 'utf-8');
-  fs.writeFileSync(path.join(rootDir, 'して.svg'), svgContentRoot, 'utf-8');
-
-  // Write SVG launchers in public/ without polluting public/assets with hashed build bundles
-  // (Vite copies public/ -> dist/ on every build, so copying dist/assets -> public/assets caused exponential bloat)
-  const publicDir = path.join(rootDir, 'public');
-  if (fs.existsSync(publicDir)) {
-    fs.writeFileSync(path.join(publicDir, 'site.svg'), svgContentDist, 'utf-8');
-    fs.writeFileSync(path.join(publicDir, 'index.svg'), svgContentDist, 'utf-8');
-    fs.writeFileSync(path.join(publicDir, 'して.svg'), svgContentDist, 'utf-8');
-
-    const publicAssetsDir = path.join(publicDir, 'assets');
-    if (fs.existsSync(publicAssetsDir)) {
-      for (const existing of fs.readdirSync(publicAssetsDir)) {
-        const fullPath = path.join(publicAssetsDir, existing);
-        try {
-          if (
-            fs.statSync(fullPath).isFile() &&
-            (existing.endsWith('.js') || existing.endsWith('.css') || /^favicon-.*\.svg$/i.test(existing))
-          ) {
-            fs.unlinkSync(fullPath);
-          }
-        } catch {
-          // ignore
-        }
-      }
-    }
-  }
+  // Update repository root launchers only when changed
+  writeIfChanged(path.join(rootDir, 'site.svg'), svgContentRoot);
+  writeIfChanged(path.join(rootDir, 'index.svg'), svgContentRoot);
+  writeIfChanged(path.join(rootDir, 'して.svg'), svgContentRoot);
 
   console.log('[svg-launcher] Successfully created site.svg and index.svg!');
 }

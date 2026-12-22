@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Icon } from '../Icon';
 import { useOS } from '../OSContext';
 import { VintageAndroidWeatherSky } from './VintageAndroidWeatherSky';
@@ -220,21 +220,34 @@ export function WeatherApp() {
 
       const curCode = Number(meteo?.current?.weather_code ?? 1);
       const curInfo = wmoCodeToCondition(curCode);
-      const nowIso = new Date().toISOString().slice(0, 13);
+      const curTemp = Math.round(Number(meteo?.current?.temperature_2m ?? 0) * 10) / 10;
+
+      // Align hourly forecast to the location's local current time returned by Open-Meteo (timezone=auto)
+      const localNowHourKey = String(meteo?.current?.time || '').slice(0, 13);
       const hourlyTimes: string[] = Array.isArray(meteo?.hourly?.time) ? meteo.hourly.time : [];
-      let startIdx = hourlyTimes.findIndex((t) => String(t).startsWith(nowIso));
+      let startIdx = localNowHourKey
+        ? hourlyTimes.findIndex((t) => String(t).startsWith(localNowHourKey))
+        : -1;
       if (startIdx < 0) startIdx = 0;
 
       const hourly: HourlyForecastItem[] = hourlyTimes.slice(startIdx, startIdx + 24).map((t, idx) => {
         const i = startIdx + idx;
-        const code = Number(meteo?.hourly?.weather_code?.[i] ?? 1);
-        const info = wmoCodeToCondition(code);
+        const code = idx === 0 ? curCode : Number(meteo?.hourly?.weather_code?.[i] ?? curCode);
+        const info = idx === 0 ? curInfo : wmoCodeToCondition(code);
+        const rawTime = String(t).slice(11, 16);
+        const formattedTime = /^\d{2}:\d{2}$/.test(rawTime)
+          ? rawTime
+          : `${String(idx % 24).padStart(2, '0')}:00`;
+        const hourTemp =
+          idx === 0
+            ? curTemp
+            : Math.round(Number(meteo?.hourly?.temperature_2m?.[i] ?? curTemp) * 10) / 10;
         return {
-          time: String(t).slice(11, 16) || `${idx}:00`,
-          temp: Math.round(Number(meteo?.hourly?.temperature_2m?.[i] ?? 20) * 10) / 10,
+          time: formattedTime,
+          temp: hourTemp,
           precipProb: Math.round(Number(meteo?.hourly?.precipitation_probability?.[i] ?? 0)),
           precipMm: Math.round(Number(meteo?.hourly?.precipitation?.[i] ?? 0) * 10) / 10,
-          windSpeed: Math.round(Number(meteo?.hourly?.wind_speed_10m?.[i] ?? 6) * 10) / 10,
+          windSpeed: Math.round(Number(meteo?.hourly?.wind_speed_10m?.[i] ?? 0) * 10) / 10,
           icon: info.icon,
           condition: info.condition,
         };
@@ -244,7 +257,7 @@ export function WeatherApp() {
       const dayNamesEn = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
       const dailyTimes: string[] = Array.isArray(meteo?.daily?.time) ? meteo.daily.time : [];
       const daily: DailyForecastItem[] = dailyTimes.slice(0, 7).map((dateStr, i) => {
-        const d = new Date(dateStr);
+        const d = new Date(`${dateStr}T12:00:00`);
         const dayLabel = isJa
           ? i === 0 ? '今日' : i === 1 ? '明日' : `${dayNamesJa[d.getDay()] || '月'}曜`
           : i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : dayNamesEn[d.getDay()] || 'Mon';
@@ -255,9 +268,9 @@ export function WeatherApp() {
           day: dayLabel,
           icon: info.icon,
           condition: info.condition,
-          high: Math.round(Number(meteo?.daily?.temperature_2m_max?.[i] ?? 22)),
-          low: Math.round(Number(meteo?.daily?.temperature_2m_min?.[i] ?? 14)),
-          precipProb: Math.round(Number(meteo?.daily?.precipitation_probability_max?.[i] ?? 10)),
+          high: Math.round(Number(meteo?.daily?.temperature_2m_max?.[i] ?? curTemp)),
+          low: Math.round(Number(meteo?.daily?.temperature_2m_min?.[i] ?? curTemp)),
+          precipProb: Math.round(Number(meteo?.daily?.precipitation_probability_max?.[i] ?? 0)),
           precipSum: Math.round(Number(meteo?.daily?.precipitation_sum?.[i] ?? 0) * 10) / 10,
         };
       });
@@ -265,20 +278,20 @@ export function WeatherApp() {
       const nowMs = Date.now();
       return {
         location: { lat: loc.lat, lon: loc.lon, name: loc.name },
-        temp: Math.round(Number(meteo?.current?.temperature_2m ?? 20) * 10) / 10,
-        feelsLike: Math.round(Number(meteo?.current?.apparent_temperature ?? 20) * 10) / 10,
-        humidity: Math.round(Number(meteo?.current?.relative_humidity_2m ?? 55)),
-        wind: Math.round(Number(meteo?.current?.wind_speed_10m ?? 8) * 10) / 10,
-        windDirection: Math.round(Number(meteo?.current?.wind_direction_10m ?? 180)),
-        pressure: Math.round(Number(meteo?.current?.surface_pressure ?? 1013)),
+        temp: curTemp,
+        feelsLike: Math.round(Number(meteo?.current?.apparent_temperature ?? curTemp) * 10) / 10,
+        humidity: Math.round(Number(meteo?.current?.relative_humidity_2m ?? 0)),
+        wind: Math.round(Number(meteo?.current?.wind_speed_10m ?? 0) * 10) / 10,
+        windDirection: Math.round(Number(meteo?.current?.wind_direction_10m ?? 0)),
+        pressure: Math.round(Number(meteo?.current?.surface_pressure ?? 0)),
         precipitation: Math.round(Number(meteo?.current?.precipitation ?? 0) * 10) / 10,
-        uvIndex: Math.round(Number(meteo?.daily?.uv_index_max?.[0] ?? 4)),
-        sunrise: String(meteo?.daily?.sunrise?.[0] || '').slice(11, 16) || '05:45',
-        sunset: String(meteo?.daily?.sunset?.[0] || '').slice(11, 16) || '18:15',
+        uvIndex: Math.round(Number(meteo?.daily?.uv_index_max?.[0] ?? 0)),
+        sunrise: String(meteo?.daily?.sunrise?.[0] || '').slice(11, 16) || '--:--',
+        sunset: String(meteo?.daily?.sunset?.[0] || '').slice(11, 16) || '--:--',
         condition: curInfo.condition,
         icon: curInfo.icon,
-        high: daily[0]?.high ?? 22,
-        low: daily[0]?.low ?? 14,
+        high: daily[0]?.high ?? Math.round(curTemp),
+        low: daily[0]?.low ?? Math.round(curTemp),
         hourly,
         daily,
         radar: {
@@ -317,6 +330,26 @@ export function WeatherApp() {
 
         if (!data) {
           data = await fetchWeatherDirectFallback(loc);
+        }
+
+        // Ensure current slot ("現在") in hourly list matches the fetched current reading from the same response
+        if (data && Array.isArray(data.hourly) && data.hourly.length > 0) {
+          const normalizedHourly = data.hourly.map((h, idx) => {
+            const cleanTime = /^\d{1,2}:\d{2}$/.test(String(h.time || ''))
+              ? String(h.time).padStart(5, '0')
+              : String(h.time || '--:--');
+            if (idx === 0) {
+              return {
+                ...h,
+                time: cleanTime,
+                temp: data!.temp,
+                icon: data!.icon || h.icon,
+                condition: data!.condition || h.condition,
+              };
+            }
+            return { ...h, time: cleanTime };
+          });
+          data = { ...data, hourly: normalizedHourly };
         }
 
         setWeather(data);
@@ -374,73 +407,154 @@ export function WeatherApp() {
     return () => clearInterval(id);
   }, [radarPlaying, weather?.radar?.frames]);
 
+  const [isComposing, setIsComposing] = useState(false);
+  const [hasSearched, setHasSearched] = useState(false);
+  const searchAbortRef = useRef<AbortController | null>(null);
+  const searchGenRef = useRef<number>(0);
+
+  useEffect(() => {
+    return () => {
+      searchAbortRef.current?.abort();
+    };
+  }, []);
+
   const executeLocationSearch = useCallback(async (queryText: string) => {
     const q = queryText.trim();
     if (!q) {
+      searchAbortRef.current?.abort();
       setSearchResults([]);
+      setHasSearched(false);
+      setSearching(false);
       return;
     }
+
+    const gen = ++searchGenRef.current;
+    searchAbortRef.current?.abort();
+    const controller = new AbortController();
+    searchAbortRef.current = controller;
     setSearching(true);
+
+    const hasJapaneseChars = /[ぁ-んァ-ヶ一-龯]/.test(q);
+    const strippedSuffix = q.replace(/(?:都道府県|[都道府県市区町村])$/, '').trim();
+    const normalizedCandidates = Array.from(
+      new Set([q, strippedSuffix.length >= 2 ? strippedSuffix : ''].filter(Boolean))
+    );
+
+    const fetchOpenMeteo = async (
+      name: string,
+      lang: 'ja' | 'en',
+      countryCode?: string
+    ): Promise<SavedWeatherLocation[]> => {
+      const params = new URLSearchParams({
+        name,
+        count: '8',
+        language: lang,
+        format: 'json',
+      });
+      if (countryCode) params.set('countryCode', countryCode);
+      const geoRes = await fetch(
+        `https://geocoding-api.open-meteo.com/v1/search?${params.toString()}`,
+        { signal: controller.signal }
+      );
+      if (!geoRes.ok) return [];
+      const geoData = await geoRes.json();
+      const rawResults = Array.isArray(geoData?.results) ? geoData.results : [];
+      return rawResults.map(
+        (r: { id: number; name: string; admin1?: string; country?: string; latitude: number; longitude: number }) => ({
+          id: `${r.latitude.toFixed(3)},${r.longitude.toFixed(3)}`,
+          name: r.name,
+          region: [r.admin1, r.country].filter(Boolean).join(', '),
+          lat: r.latitude,
+          lon: r.longitude,
+        })
+      );
+    };
+
     try {
-      let found: SavedWeatherLocation[] | null = null;
+      let found: SavedWeatherLocation[] = [];
+
+      // 1. Try backend weather search first
       try {
         const res = await backendFetch(`/api/weather/search?q=${encodeURIComponent(q)}`, {
-          signal: AbortSignal.timeout(8000),
+          signal: controller.signal,
         });
         if (res.ok) {
           const ct = res.headers.get('content-type') || '';
           if (ct.includes('json')) {
             const data = (await res.json()) as { results?: SavedWeatherLocation[] };
-            if (Array.isArray(data.results)) {
+            if (Array.isArray(data.results) && data.results.length > 0) {
               found = data.results;
             }
           }
         }
       } catch {
-        // Fall back to direct Open-Meteo Geocoding API
+        if (controller.signal.aborted) return;
       }
 
-      if (!found) {
-        const geoRes = await fetch(
-          `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=8&language=${isJa ? 'ja' : 'en'}&format=json`
-        );
-        if (geoRes.ok) {
-          const geoData = await geoRes.json();
-          found = (geoData.results || []).map(
-            (r: { id: number; name: string; admin1?: string; country?: string; latitude: number; longitude: number }) => ({
-              id: `${r.latitude.toFixed(3)},${r.longitude.toFixed(3)}`,
-              name: r.name,
-              region: [r.admin1, r.country].filter(Boolean).join(', '),
-              lat: r.latitude,
-              lon: r.longitude,
-            })
-          );
+      // 2. Fallback to direct Open-Meteo Geocoding even if backend returned [] (with suffix normalization & JP retry)
+      if (found.length === 0) {
+        const primaryLang: 'ja' | 'en' = hasJapaneseChars || isJa ? 'ja' : 'en';
+        for (const candidate of normalizedCandidates) {
+          if (controller.signal.aborted) return;
+          if (hasJapaneseChars) {
+            const jpMatches = await fetchOpenMeteo(candidate, 'ja', 'JP');
+            if (jpMatches.length > 0) {
+              found = jpMatches;
+              break;
+            }
+          }
+          const generalMatches = await fetchOpenMeteo(candidate, primaryLang);
+          if (generalMatches.length > 0) {
+            found = generalMatches;
+            break;
+          }
         }
       }
 
-      setSearchResults(found || []);
+      if (gen !== searchGenRef.current || controller.signal.aborted) return;
+
+      // Deduplicate nearby coordinate hits
+      const deduped: SavedWeatherLocation[] = [];
+      const seen = new Set<string>();
+      for (const item of found) {
+        const key = `${item.lat.toFixed(2)},${item.lon.toFixed(2)}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        deduped.push(item);
+      }
+
+      setSearchResults(deduped);
+      setHasSearched(true);
     } catch {
+      if (gen !== searchGenRef.current || controller.signal.aborted) return;
       setSearchResults([]);
+      setHasSearched(true);
     } finally {
-      setSearching(false);
+      if (gen === searchGenRef.current) {
+        setSearching(false);
+      }
     }
   }, [isJa]);
 
-  // Debounced live search when typing city names
+  // Debounced live search when typing city names (paused during IME composition)
   useEffect(() => {
+    if (isComposing) return;
     const q = searchQuery.trim();
     if (!q) {
+      searchAbortRef.current?.abort();
       setSearchResults([]);
+      setHasSearched(false);
       return;
     }
     const timer = window.setTimeout(() => {
       void executeLocationSearch(q);
     }, 340);
     return () => window.clearTimeout(timer);
-  }, [searchQuery, executeLocationSearch]);
+  }, [searchQuery, isComposing, executeLocationSearch]);
 
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isComposing) return;
     await executeLocationSearch(searchQuery);
   };
 
@@ -502,6 +616,7 @@ export function WeatherApp() {
     ? new Date(weather.serverTimestamp).toLocaleTimeString('ja-JP', {
         hour: '2-digit',
         minute: '2-digit',
+        hour12: false,
       })
     : '--:--';
 
@@ -540,19 +655,32 @@ export function WeatherApp() {
               <input
                 type="text"
                 value={searchQuery}
+                onCompositionStart={() => setIsComposing(true)}
+                onCompositionEnd={(e) => {
+                  setIsComposing(false);
+                  const val = e.currentTarget.value;
+                  setSearchQuery(val);
+                  if (!val.trim()) {
+                    setSearchResults([]);
+                    setHasSearched(false);
+                  }
+                }}
                 onChange={(e) => {
                   setSearchQuery(e.target.value);
+                  setHasSearched(false);
                   if (!e.target.value.trim()) setSearchResults([]);
                 }}
-                placeholder={isJa ? '都市名・地域を検索 (例: 横浜, 京都, 仙台, London)...' : 'Search city or region (e.g. Tokyo, London, New York)...'}
+                placeholder={isJa ? '都市名・地域を検索 (例: 横浜市, 京都府, 仙台, London)...' : 'Search city or region (e.g. Tokyo, Yokohama, London)...'}
                 className="w-full bg-transparent text-xs outline-none"
               />
               {searchQuery && (
                 <button
                   type="button"
                   onClick={() => {
+                    searchAbortRef.current?.abort();
                     setSearchQuery('');
                     setSearchResults([]);
+                    setHasSearched(false);
                   }}
                   className="opacity-50 hover:opacity-100 text-xs cursor-pointer"
                 >
@@ -569,58 +697,68 @@ export function WeatherApp() {
               {searching ? (isJa ? '検索中' : 'Searching') : (isJa ? '検索' : 'Search')}
             </button>
 
-            {/* Search Dropdown Results */}
-            {searchResults.length > 0 && (
+            {/* Search Dropdown Results or Explicit 0-Results Message */}
+            {(searchResults.length > 0 || (hasSearched && !searching && searchQuery.trim().length > 0)) && (
               <div
                 className={`absolute left-0 right-0 top-full mt-1.5 z-50 rounded-2xl border shadow-2xl overflow-hidden max-h-60 overflow-y-auto ${
                   isLight ? 'bg-white border-slate-200 text-slate-900' : 'bg-slate-900 border-white/15 text-white'
                 }`}
               >
-                {searchResults.map((loc) => {
-                  const alreadySaved = savedLocations.some((s) => s.id === loc.id);
-                  return (
-                    <div
-                      key={loc.id}
-                      onClick={() => {
-                        setActiveLoc(loc);
-                        setSearchResults([]);
-                        setSearchQuery('');
-                      }}
-                      className={`px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs cursor-pointer border-b last:border-b-0 ${
-                        isLight
-                          ? 'hover:bg-slate-100 border-slate-100'
-                          : 'hover:bg-white/10 border-white/5'
-                      }`}
-                    >
-                      <div>
-                        <div className="font-bold">{loc.name}</div>
-                        {loc.region && <div className="text-[10px] opacity-60">{loc.region}</div>}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          if (!alreadySaved) {
-                            setSavedLocations((prev) => [...prev, loc]);
-                          }
+                {searchResults.length === 0 ? (
+                  <div className="px-3.5 py-3 text-xs opacity-75">
+                    {isJa
+                      ? `「${searchQuery.trim()}」に一致する地点が見つかりません。別の表記（例: 横浜、京都）もお試しください。`
+                      : `No locations found for "${searchQuery.trim()}". Try another city name.`}
+                  </div>
+                ) : (
+                  searchResults.map((loc) => {
+                    const alreadySaved = savedLocations.some((s) => s.id === loc.id);
+                    return (
+                      <div
+                        key={loc.id}
+                        onClick={() => {
                           setActiveLoc(loc);
                           setSearchResults([]);
+                          setHasSearched(false);
                           setSearchQuery('');
                         }}
-                        style={
-                          alreadySaved
-                            ? undefined
-                            : { backgroundColor: resolvedAccentHex, color: '#0f172a' }
-                        }
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
-                          alreadySaved ? 'bg-emerald-500/20 text-emerald-400' : ''
+                        className={`px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs cursor-pointer border-b last:border-b-0 ${
+                          isLight
+                            ? 'hover:bg-slate-100 border-slate-100'
+                            : 'hover:bg-white/10 border-white/5'
                         }`}
                       >
-                        {alreadySaved ? (isJa ? '登録済み' : 'Saved') : (isJa ? '＋ 地点登録' : '+ Save')}
-                      </button>
-                    </div>
-                  );
-                })}
+                        <div>
+                          <div className="font-bold">{loc.name}</div>
+                          {loc.region && <div className="text-[10px] opacity-60">{loc.region}</div>}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (!alreadySaved) {
+                              setSavedLocations((prev) => [...prev, loc]);
+                            }
+                            setActiveLoc(loc);
+                            setSearchResults([]);
+                            setHasSearched(false);
+                            setSearchQuery('');
+                          }}
+                          style={
+                            alreadySaved
+                              ? undefined
+                              : { backgroundColor: resolvedAccentHex, color: '#0f172a' }
+                          }
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                            alreadySaved ? 'bg-emerald-500/20 text-emerald-400' : ''
+                          }`}
+                        >
+                          {alreadySaved ? (isJa ? '登録済み' : 'Saved') : (isJa ? '＋ 地点登録' : '+ Save')}
+                        </button>
+                      </div>
+                    );
+                  })
+                )}
               </div>
             )}
           </form>
@@ -829,7 +967,7 @@ export function WeatherApp() {
                 className={`p-5 rounded-2xl border flex flex-col md:flex-row items-start md:items-center justify-between gap-4 ${cardGlassClass}`}
               >
                 <div className="flex items-center gap-4">
-                  <div className="text-5xl select-none">{weather?.icon || '⛅'}</div>
+                  <div className="text-5xl select-none">{weather ? weather.icon : '⏳'}</div>
                   <div>
                     <div className="flex items-center gap-2">
                       <h2 className="text-xl font-bold">{activeLoc.name}</h2>
@@ -849,8 +987,14 @@ export function WeatherApp() {
                       </button>
                     </div>
                     <div className="text-sm opacity-85 mt-0.5">
-                      {weather?.condition || (isJa ? '取得中...' : 'Loading...')} ・ {isJa ? '最高' : 'H'} {fmtTemp(weather?.high ?? 22)}°{unit} / {isJa ? '最低' : 'L'}{' '}
-                      {fmtTemp(weather?.low ?? 14)}°{unit}
+                      {weather ? (
+                        <>
+                          {weather.condition} ・ {isJa ? '最高' : 'H'} {fmtTemp(weather.high)}°{unit} / {isJa ? '最低' : 'L'}{' '}
+                          {fmtTemp(weather.low)}°{unit}
+                        </>
+                      ) : (
+                        <span>{isJa ? '最新の気象データを取得中...' : 'Loading live weather data...'}</span>
+                      )}
                     </div>
                     <div className="text-[11px] opacity-65 mt-1 font-mono">
                       {isJa
@@ -861,24 +1005,62 @@ export function WeatherApp() {
                 </div>
 
                 <div className="flex items-baseline gap-2">
-                  <span className="text-5xl font-black tracking-tight">
-                    {fmtTemp(weather?.temp ?? 20)}°{unit}
-                  </span>
-                  <span className="text-xs opacity-70">
-                    {isJa ? '体感' : 'Feels like'} {fmtTemp(weather?.feelsLike ?? 19)}°{unit}
-                  </span>
+                  {weather ? (
+                    <>
+                      <span className="text-5xl font-black tracking-tight">
+                        {fmtTemp(weather.temp)}°{unit}
+                      </span>
+                      <span className="text-xs opacity-70">
+                        {isJa ? '体感' : 'Feels like'} {fmtTemp(weather.feelsLike)}°{unit}
+                      </span>
+                    </>
+                  ) : (
+                    <span className="text-2xl font-bold opacity-60 animate-pulse">
+                      {isJa ? '読込中...' : 'Loading...'}
+                    </span>
+                  )}
                 </div>
               </div>
 
               {/* Key Weather Metrics Grid */}
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
                 {[
-                  { label: isJa ? '湿度' : 'Humidity', value: `${weather?.humidity ?? 55}%`, sub: isJa ? '相対湿度' : 'Relative' },
-                  { label: isJa ? '風速' : 'Wind', value: `${weather?.wind ?? 8} km/h`, sub: isJa ? `風向 ${weather?.windDirection ?? 180}°` : `Dir ${weather?.windDirection ?? 180}°` },
-                  { label: isJa ? '気圧' : 'Pressure', value: `${weather?.pressure ?? 1013} hPa`, sub: isJa ? '海面更正気圧' : 'Sea Level' },
-                  { label: isJa ? '降水量' : 'Precipitation', value: `${weather?.precipitation ?? 0} mm`, sub: isJa ? '直近1時間' : 'Last 1h' },
-                  { label: isJa ? 'UV指数' : 'UV Index', value: `${weather?.uvIndex ?? 4}`, sub: (weather?.uvIndex ?? 4) >= 6 ? (isJa ? '強い' : 'High') : (isJa ? '中程度' : 'Moderate') },
-                  { label: isJa ? '日の出 / 日の入り' : 'Sunrise / Sunset', value: `${weather?.sunrise ?? '05:45'}`, sub: `${isJa ? '日没' : 'Sunset'} ${weather?.sunset ?? '18:15'}` },
+                  {
+                    label: isJa ? '湿度' : 'Humidity',
+                    value: weather ? `${weather.humidity}%` : '—',
+                    sub: isJa ? '相対湿度' : 'Relative',
+                  },
+                  {
+                    label: isJa ? '風速' : 'Wind',
+                    value: weather ? `${weather.wind} km/h` : '—',
+                    sub: weather
+                      ? isJa ? `風向 ${weather.windDirection}°` : `Dir ${weather.windDirection}°`
+                      : '—',
+                  },
+                  {
+                    label: isJa ? '気圧' : 'Pressure',
+                    value: weather ? `${weather.pressure} hPa` : '—',
+                    sub: isJa ? '海面更正気圧' : 'Sea Level',
+                  },
+                  {
+                    label: isJa ? '降水量' : 'Precipitation',
+                    value: weather ? `${weather.precipitation} mm` : '—',
+                    sub: isJa ? '直近1時間' : 'Last 1h',
+                  },
+                  {
+                    label: isJa ? 'UV指数' : 'UV Index',
+                    value: weather ? `${weather.uvIndex}` : '—',
+                    sub: weather
+                      ? weather.uvIndex >= 6
+                        ? isJa ? '強い' : 'High'
+                        : isJa ? '中程度' : 'Moderate'
+                      : '—',
+                  },
+                  {
+                    label: isJa ? '日の出 / 日の入り' : 'Sunrise / Sunset',
+                    value: weather ? weather.sunrise : '--:--',
+                    sub: `${isJa ? '日没' : 'Sunset'} ${weather ? weather.sunset : '--:--'}`,
+                  },
                 ].map((m) => (
                   <div
                     key={m.label}
@@ -904,34 +1086,31 @@ export function WeatherApp() {
                     {isJa ? '雨雲レーダーを見る →' : 'View Radar Map →'}
                   </button>
                 </div>
-                <div className="flex gap-2.5 overflow-x-auto pb-2">
-                  {(Array.isArray(weather?.hourly) && weather.hourly.length > 0
-                    ? weather.hourly
-                    : Array.from({ length: 12 }, (_, i) => ({
-                        time: `${(new Date().getHours() + i) % 24}:00`,
-                        temp: 20 - Math.sin(i / 3) * 3,
-                        precipProb: 10,
-                        precipMm: 0,
-                        windSpeed: 6,
-                        icon: '⛅',
-                        condition: isJa ? '晴れ' : 'Clear',
-                      }))
-                  ).map((h, i) => (
-                    <div
-                      key={`${h.time}-${i}`}
-                      className={`min-w-[74px] p-2.5 rounded-xl border flex flex-col items-center gap-1 shrink-0 ${
-                        isLight ? 'bg-slate-100/80 border-slate-200' : 'bg-black/35 border-white/10'
-                      }`}
-                    >
-                      <span className="text-[11px] opacity-70 font-mono">{i === 0 ? (isJa ? '現在' : 'Now') : h.time}</span>
-                      <span className="text-xl my-0.5">{h.icon}</span>
-                      <span className="text-xs font-bold">
-                        {fmtTemp(h.temp)}°{unit}
-                      </span>
-                      <span className="text-[10px] text-sky-400 font-mono">💧{h.precipProb}%</span>
-                    </div>
-                  ))}
-                </div>
+                {Array.isArray(weather?.hourly) && weather.hourly.length > 0 ? (
+                  <div className="flex gap-2.5 overflow-x-auto pb-2">
+                    {weather.hourly.map((h, i) => (
+                      <div
+                        key={`${h.time}-${i}`}
+                        className={`min-w-[74px] p-2.5 rounded-xl border flex flex-col items-center gap-1 shrink-0 ${
+                          isLight ? 'bg-slate-100/80 border-slate-200' : 'bg-black/35 border-white/10'
+                        }`}
+                      >
+                        <span className="text-[11px] opacity-70 font-mono">{i === 0 ? (isJa ? '現在' : 'Now') : h.time}</span>
+                        <span className="text-xl my-0.5">{h.icon}</span>
+                        <span className="text-xs font-bold">
+                          {fmtTemp(h.temp)}°{unit}
+                        </span>
+                        <span className="text-[10px] text-sky-400 font-mono">💧{h.precipProb}%</span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="py-6 text-center text-xs opacity-65">
+                    {loading
+                      ? isJa ? '時間別予報を取得中...' : 'Loading hourly forecast...'
+                      : isJa ? '時間別予報データがありません' : 'Hourly forecast unavailable'}
+                  </div>
+                )}
               </div>
 
               {/* 7-Day Forecast */}
@@ -1112,7 +1291,9 @@ export function WeatherApp() {
                       style={{ backgroundColor: resolvedAccentHex }}
                       className="px-2.5 py-1 rounded-full text-[11px] font-bold text-slate-950 shadow-lg mb-1 whitespace-nowrap"
                     >
-                      {activeLoc.name} {fmtTemp(weather?.temp ?? 20)}°{unit} ({weather?.condition || (isJa ? '晴れ' : 'Clear')})
+                      {weather
+                        ? `${activeLoc.name} ${fmtTemp(weather.temp)}°${unit} (${weather.condition})`
+                        : `${activeLoc.name} (${isJa ? '取得中...' : 'Loading...'})`}
                     </div>
                     <div
                       style={{ backgroundColor: resolvedAccentHex }}
@@ -1124,13 +1305,17 @@ export function WeatherApp() {
                   {showWindOverlay && (
                     <div className="weather-map-hud absolute top-3 left-3 z-20 p-3 rounded-xl bg-slate-950/85 backdrop-blur-md border border-white/15 text-white text-xs space-y-1 pointer-events-none">
                       <div className="font-bold flex items-center gap-1.5">
-                        <span>🌧️ {isJa ? '降水量' : 'Precip'}: {weather?.precipitation ?? 0} mm/h</span>
+                        <span>🌧️ {isJa ? '降水量' : 'Precip'}: {weather ? `${weather.precipitation} mm/h` : '—'}</span>
                       </div>
                       <div className="opacity-85">
-                        💨 {isJa ? `風速: ${weather?.wind ?? 8} km/h (風向 ${weather?.windDirection ?? 180}°)` : `Wind: ${weather?.wind ?? 8} km/h (Dir ${weather?.windDirection ?? 180}°)`}
+                        💨 {weather
+                          ? isJa ? `風速: ${weather.wind} km/h (風向 ${weather.windDirection}°)` : `Wind: ${weather.wind} km/h (Dir ${weather.windDirection}°)`
+                          : isJa ? '風速: —' : 'Wind: —'}
                       </div>
                       <div className="opacity-85">
-                        💧 {isJa ? `湿度: ${weather?.humidity ?? 55}% / 気圧: ${weather?.pressure ?? 1013} hPa` : `Humidity: ${weather?.humidity ?? 55}% / Pressure: ${weather?.pressure ?? 1013} hPa`}
+                        💧 {weather
+                          ? isJa ? `湿度: ${weather.humidity}% / 気圧: ${weather.pressure} hPa` : `Humidity: ${weather.humidity}% / Pressure: ${weather.pressure} hPa`
+                          : isJa ? '湿度: — / 気圧: —' : 'Humidity: — / Pressure: —'}
                       </div>
                     </div>
                   )}
@@ -1158,9 +1343,10 @@ export function WeatherApp() {
                     </button>
                     <span className="text-xs font-mono opacity-80">
                       {activeRadarFrame?.time
-                        ? new Date(activeRadarFrame.time * 1000).toLocaleTimeString(isJa ? 'ja-JP' : 'en-US', {
+                        ? new Date(activeRadarFrame.time * 1000).toLocaleTimeString('ja-JP', {
                             hour: '2-digit',
                             minute: '2-digit',
+                            hour12: false,
                           })
                         : (isJa ? '現在時刻' : 'Current')}
                     </span>

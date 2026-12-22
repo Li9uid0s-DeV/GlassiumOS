@@ -8,8 +8,11 @@ import {
   MusicSettingsConfig,
   AudioQualityTier,
   deriveTrackQualityTier,
+  detectTrackIdSource,
+  extractTidalTrackId,
   fetchLrclibDurationHint,
   getMusicSettings,
+  isUnofficialTrackCandidate,
   saveMusicSettings,
   buildOfficialPlayUrl,
   resolveClientTidalProxyStream,
@@ -316,7 +319,10 @@ class GlobalAudioManager {
   private state: GlobalAudioState;
   private playPromise: Promise<void> | null = null;
   private pendingTrack: MonochromeTrack | null = null;
+  private playGeneration = 0;
   private fallbackAttemptedForTrackId: string | null = null;
+  private runtimeFallbackUsedForTrackId: string | null = null;
+  private stalledTimer: number | null = null;
   private isSwitchingFallback = false;
 
   // Web Audio API Dolby Atmos 3D Spatial Audio + 10-Band Parametric EQ Graph
@@ -1167,6 +1173,57 @@ class GlobalAudioManager {
     }
   }
 
+  private clearStalledTimer(): void {
+    if (this.stalledTimer !== null && typeof window !== 'undefined') {
+      window.clearTimeout(this.stalledTimer);
+      this.stalledTimer = null;
+    }
+  }
+
+  private getEffectiveDuration(): number {
+    if (Number.isFinite(this.audio.duration) && this.audio.duration > 0) {
+      return this.audio.duration;
+    }
+    const trackDur = this.state.track?.duration;
+    if (typeof trackDur === 'number' && Number.isFinite(trackDur) && trackDur > 0) {
+      return trackDur;
+    }
+    return 0;
+  }
+
+  private isLocalAudioTrack(track: MonochromeTrack | null): boolean {
+    if (!track) return false;
+    return (
+      (typeof track.audioUrl === 'string' && /^(data:audio\/|blob:)/i.test(track.audioUrl)) ||
+      (typeof track.sourceUrl === 'string' && /^(data:audio\/|blob:)/i.test(track.sourceUrl))
+    );
+  }
+
+  private scheduleStalledFallback(): void {
+    if (typeof window === 'undefined') return;
+    this.clearStalledTimer();
+    const currentTrack = this.state.track;
+    const gen = this.playGeneration;
+    if (
+      !currentTrack ||
+      this.isLocalAudioTrack(currentTrack) ||
+      this.isSwitchingFallback ||
+      this.runtimeFallbackUsedForTrackId === currentTrack.id
+    ) {
+      return;
+    }
+    this.stalledTimer = window.setTimeout(() => {
+      this.stalledTimer = null;
+      if (gen !== this.playGeneration) return;
+      if (this.audio.paused || !this.state.track || this.state.track.id !== currentTrack.id) return;
+      if (this.audio.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) return;
+      if (this.isSwitchingFallback || this.runtimeFallbackUsedForTrackId === currentTrack.id) return;
+      this.runtimeFallbackUsedForTrackId = currentTrack.id;
+      const cleanArtist = this.extractCleanArtist(currentTrack.artist);
+      void this.tryFullLengthFallback(currentTrack, cleanArtist, this.audio.currentTime || 0, true, gen);
+    }, 6500);
+  }
+
   private setupAudioListeners() {
     const a = this.audio;
 
@@ -1175,20 +1232,27 @@ class GlobalAudioManager {
     });
 
     a.addEventListener('canplay', () => {
+      this.clearStalledTimer();
       this.updateState({ isBuffering: false });
     });
 
     a.addEventListener('loadedmetadata', () => {
+      this.clearStalledTimer();
       if (Number.isFinite(a.duration) && a.duration > 5) {
         const realDur = Math.round(a.duration);
         const isShortPreview = realDur <= 38;
         const currentTrack = this.state.track;
+        const gen = this.playGeneration;
         this.updateState({
           duration: a.duration,
           track: currentTrack
             ? {
                 ...currentTrack,
-                duration: isShortPreview ? Math.max(currentTrack.duration || 210, realDur) : realDur,
+                duration: isShortPreview
+                  ? currentTrack.duration && currentTrack.duration > 38
+                    ? currentTrack.duration
+                    : realDur
+                  : realDur,
                 isPreview: isShortPreview ? true : currentTrack.isPreview,
                 bitrate: isShortPreview ? '256 kbps AAC Preview (30s)' : currentTrack.bitrate,
               }
@@ -1196,23 +1260,23 @@ class GlobalAudioManager {
         });
 
         // If the loaded stream is only a 30s preview and we haven't tried full-length fallbacks yet,
-        // automatically switch to Piped -> Invidious -> SoundCloud full-length stream!
+        // automatically switch to Piped -> Invidious full-length stream!
         if (
           isShortPreview &&
           currentTrack &&
           !this.isSwitchingFallback &&
           this.fallbackAttemptedForTrackId !== currentTrack.id &&
-          !String(currentTrack.audioUrl || '').startsWith('blob:') &&
-          !String(currentTrack.audioUrl || '').startsWith('data:')
+          !this.isLocalAudioTrack(currentTrack)
         ) {
           this.fallbackAttemptedForTrackId = currentTrack.id;
           const cleanArtist = this.extractCleanArtist(currentTrack.artist);
-          void this.tryFullLengthFallback(currentTrack, cleanArtist, a.currentTime || 0, true);
+          void this.tryFullLengthFallback(currentTrack, cleanArtist, a.currentTime || 0, true, gen);
         }
       }
     });
 
     a.addEventListener('playing', () => {
+      this.clearStalledTimer();
       if (this.audioCtx && this.audioCtx.state === 'suspended') {
         this.audioCtx.resume().catch(() => {});
       }
@@ -1221,18 +1285,31 @@ class GlobalAudioManager {
     });
 
     a.addEventListener('pause', () => {
+      this.clearStalledTimer();
       this.updateState({ isPlaying: false });
       this.syncMediaSessionState('paused');
     });
 
+    a.addEventListener('stalled', () => {
+      if (this.state.isPlaying) {
+        this.updateState({ isBuffering: true });
+        this.scheduleStalledFallback();
+      }
+    });
+
+    a.addEventListener('waiting', () => {
+      if (this.state.isPlaying) {
+        this.updateState({ isBuffering: true });
+        this.scheduleStalledFallback();
+      }
+    });
+
     a.addEventListener('timeupdate', () => {
       if (Number.isFinite(a.currentTime)) {
+        this.clearStalledTimer();
         this.updateState({
           currentTime: a.currentTime,
-          duration:
-            Number.isFinite(a.duration) && a.duration > 0
-              ? a.duration
-              : this.state.track?.duration || 0,
+          duration: this.getEffectiveDuration(),
         });
         this.updateMediaPositionState();
       }
@@ -1245,23 +1322,60 @@ class GlobalAudioManager {
     });
 
     a.addEventListener('ended', () => {
+      this.clearStalledTimer();
       this.updateState({ isPlaying: false, currentTime: 0 });
       this.syncMediaSessionState('none');
       window.dispatchEvent(new CustomEvent('glassium-music-event', { detail: { event: 'track-ended' } }));
     });
 
-    a.addEventListener('error', (e) => {
-      console.warn('GlobalAudio error:', e);
-      if (a.error && a.error.code !== MediaError.MEDIA_ERR_ABORTED) {
+    a.addEventListener('error', () => {
+      this.clearStalledTimer();
+      if (!a.error || a.error.code === MediaError.MEDIA_ERR_ABORTED) return;
+      const currentTrack = this.state.track;
+      const gen = this.playGeneration;
+
+      // During active playTrack() cascade, let the promise catch handle source rotation cleanly.
+      if (this.playPromise) return;
+
+      if (
+        currentTrack &&
+        !this.isLocalAudioTrack(currentTrack) &&
+        !this.isSwitchingFallback &&
+        this.runtimeFallbackUsedForTrackId !== currentTrack.id
+      ) {
+        this.runtimeFallbackUsedForTrackId = currentTrack.id;
         this.updateState({
-          isPlaying: false,
-          isBuffering: false,
-          error: `Audio playback error (code ${a.error.code})`,
+          isBuffering: true,
           statusMessage: isStoredJa()
-            ? '別ソースのフル尺ストリームに自動切替中...'
-            : 'Switching to alternate full-length stream...',
+            ? 'ストリームエラーを検出：別ソースへ自動切替中...'
+            : 'Stream error detected: switching to alternate source...',
         });
+        const cleanArtist = this.extractCleanArtist(currentTrack.artist);
+        void this.tryFullLengthFallback(currentTrack, cleanArtist, a.currentTime || 0, false, gen).then((ok) => {
+          if (!ok && gen === this.playGeneration) {
+            const errMsg = isStoredJa()
+              ? `音声ストリームの再生に失敗しました（コード ${a.error?.code ?? '?'}）`
+              : `Audio playback failed (code ${a.error?.code ?? '?'})`;
+            this.updateState({
+              isPlaying: false,
+              isBuffering: false,
+              error: errMsg,
+              statusMessage: errMsg,
+            });
+          }
+        });
+        return;
       }
+
+      const errMsg = isStoredJa()
+        ? `音声ストリームの再生に失敗しました（コード ${a.error.code}）`
+        : `Audio playback error (code ${a.error.code})`;
+      this.updateState({
+        isPlaying: false,
+        isBuffering: false,
+        error: errMsg,
+        statusMessage: errMsg,
+      });
     });
   }
 
@@ -1381,24 +1495,55 @@ class GlobalAudioManager {
     );
   }
 
+  private setAutoplayBlockedError(): void {
+    const msg = isStoredJa()
+      ? 'ブラウザの再生許可が必要です。再生ボタンをもう一度押してください。'
+      : 'Browser autoplay policy blocked playback. Tap Play again to start audio.';
+    this.updateState({
+      isPlaying: false,
+      isBuffering: false,
+      error: msg,
+      statusMessage: msg,
+    });
+  }
+
+  private applyStartSeekListener(startAtSec: number, gen: number): void {
+    if (startAtSec <= 0.5) return;
+    const onLoaded = () => {
+      this.audio.removeEventListener('loadedmetadata', onLoaded);
+      if (gen !== this.playGeneration) return;
+      try {
+        if (Number.isFinite(this.audio.duration) && startAtSec < this.audio.duration - 1.5) {
+          this.audio.currentTime = startAtSec;
+        }
+      } catch {
+        // ignore
+      }
+    };
+    this.audio.addEventListener('loadedmetadata', onLoaded);
+  }
+
   /**
    * Attempts full-length fallback playback in priority order:
-   * Piped API (multi-instance) -> Invidious API (multi-instance) -> SoundCloud
+   * Piped API (multi-instance) -> Invidious API (multi-instance)
    * Preserves synchronized word-by-word lyrics and Dynamic Island metadata.
    */
   private async tryFullLengthFallback(
     track: MonochromeTrack,
     cleanArtist: string,
     startAtSec = 0,
-    keepCurrentOnFailure = false
+    keepCurrentOnFailure = false,
+    gen: number = this.playGeneration
   ): Promise<boolean> {
+    if (gen !== this.playGeneration) return false;
     if (this.pendingTrack && this.pendingTrack.id !== track.id) return false;
-    this.isSwitchingFallback = true;
 
     const settings = getMusicSettings();
     if (settings.sourceSite === 'tidal-strict') {
       return false;
     }
+
+    this.isSwitchingFallback = true;
 
     const query = `${track.title} ${cleanArtist}`.trim();
     const strictParam = settings.strictOfficialOnly ? '&strict=1' : '';
@@ -1411,21 +1556,21 @@ class GlobalAudioManager {
     }> = [
       {
         endpoint: `/api/music/piped?q=${encodeURIComponent(query)}&title=${encodeURIComponent(track.title)}&artist=${encodeURIComponent(cleanArtist)}${strictParam}${durParam}`,
-        label: 'Piped Official',
-        format: 'Piped Official Full-Length Stream',
-        bitrate: '256 kbps Opus · Official',
+        label: 'Piped',
+        format: 'Piped Full-Length Stream',
+        bitrate: '256 kbps Opus',
       },
       {
         endpoint: `/api/music/invidious?q=${encodeURIComponent(query)}&title=${encodeURIComponent(track.title)}&artist=${encodeURIComponent(cleanArtist)}${strictParam}${durParam}`,
-        label: 'Invidious Official',
-        format: 'Invidious Official Full-Length Stream',
-        bitrate: '256 kbps AAC · Official',
+        label: 'Invidious',
+        format: 'Invidious Full-Length Stream',
+        bitrate: '256 kbps AAC',
       },
     ];
 
     try {
       for (const source of candidates) {
-        if (this.pendingTrack && this.pendingTrack.id !== track.id) return false;
+        if (gen !== this.playGeneration) return false;
         try {
           this.updateState({
             statusMessage: isStoredJa()
@@ -1440,48 +1585,46 @@ class GlobalAudioManager {
             url?: string;
             proxyUrl?: string;
             duration?: number;
+            officialVerified?: boolean;
           };
+          if (settings.strictOfficialOnly && data?.officialVerified === false) {
+            continue;
+          }
           const urlsToTry = [data?.proxyUrl, data?.url]
             .filter((u): u is string => typeof u === 'string' && u.length > 0)
             .map((u) => (u.startsWith('/') ? resolveBackendUrl(u) : u));
 
           for (const candidateUrl of urlsToTry) {
-            if (this.pendingTrack && this.pendingTrack.id !== track.id) return false;
+            if (gen !== this.playGeneration) return false;
             try {
               this.audio.src = candidateUrl;
-              if (startAtSec > 0.5) {
-                const seekOnce = () => {
-                  try {
-                    if (Number.isFinite(this.audio.duration) && startAtSec < this.audio.duration - 2) {
-                      this.audio.currentTime = startAtSec;
-                    }
-                  } catch {
-                    // ignore
-                  }
-                  this.audio.removeEventListener('loadedmetadata', seekOnce);
-                };
-                this.audio.addEventListener('loadedmetadata', seekOnce);
-              }
+              this.applyStartSeekListener(startAtSec, gen);
               this.playPromise = this.audio.play();
               await this.playPromise;
               this.playPromise = null;
+
+              if (gen !== this.playGeneration) return false;
 
               const currentDur =
                 Number.isFinite(this.audio.duration) && this.audio.duration > 38
                   ? Math.round(this.audio.duration)
                   : data?.duration && data.duration > 38
                   ? Math.round(data.duration)
-                  : Math.max(track.duration || 210, 180);
+                  : track.duration > 38
+                  ? track.duration
+                  : 0;
 
+              const verified = data?.officialVerified === true;
               const activeTrack = this.state.track || track;
               const upgradedTrack: MonochromeTrack = {
                 ...activeTrack,
                 lyrics: activeTrack.lyrics?.length ? activeTrack.lyrics : track.lyrics,
                 isPreview: false,
                 isFullLengthStream: true,
+                officialVerified: verified,
                 duration: currentDur,
                 format: source.format,
-                bitrate: source.bitrate,
+                bitrate: verified ? `${source.bitrate} · Official` : source.bitrate,
               };
 
               this.updateState({
@@ -1491,14 +1634,19 @@ class GlobalAudioManager {
                 duration: currentDur,
                 track: upgradedTrack,
                 statusMessage: isStoredJa()
-                  ? `フル尺再生中 (${source.label}): ${track.title} — ${cleanArtist}`
-                  : `Playing Full Track (${source.label}): ${track.title} — ${cleanArtist}`,
+                  ? `${verified ? '公式確認済み・再生中' : '再生中'} (${source.label}): ${track.title} — ${cleanArtist}`
+                  : `${verified ? 'Official Verified' : 'Playing'} (${source.label}): ${track.title} — ${cleanArtist}`,
               });
               this.syncMediaSessionMetadata(upgradedTrack);
               return true;
             } catch (playErr: unknown) {
               this.playPromise = null;
-              if ((playErr as Error)?.name === 'AbortError' || (this.pendingTrack && this.pendingTrack.id !== track.id)) {
+              const errName = (playErr as Error)?.name;
+              if (errName === 'NotAllowedError') {
+                if (gen === this.playGeneration) this.setAutoplayBlockedError();
+                return true; // Stop further fallback attempts; user needs to click Play
+              }
+              if (errName === 'AbortError' || gen !== this.playGeneration) {
                 return false;
               }
             }
@@ -1507,11 +1655,11 @@ class GlobalAudioManager {
           // Try next fallback source
         }
       }
-      if (!keepCurrentOnFailure && this.pendingTrack?.id === track.id) {
+      if (!keepCurrentOnFailure && gen === this.playGeneration) {
         this.updateState({
           statusMessage: isStoredJa()
-            ? `${track.title} — フル尺ソース取得待機中`
-            : `${track.title} — Waiting for full-length stream`,
+            ? `${track.title} — 再生可能なフル尺ソースが見つかりませんでした`
+            : `${track.title} — No playable full-length stream found`,
         });
       }
       return false;
@@ -1521,8 +1669,12 @@ class GlobalAudioManager {
   }
 
   public async playTrack(track: MonochromeTrack, startAtSec = 0): Promise<void> {
+    const gen = ++this.playGeneration;
+    this.clearStalledTimer();
     this.pendingTrack = track;
     this.fallbackAttemptedForTrackId = null;
+    this.runtimeFallbackUsedForTrackId = null;
+
     if (typeof window !== 'undefined') {
       window.dispatchEvent(
         new CustomEvent('glassium-media-focus', { detail: { source: 'music' } })
@@ -1534,25 +1686,23 @@ class GlobalAudioManager {
 
     const settings = getMusicSettings();
     const cleanArtist = this.extractCleanArtist(track.artist);
+    const idSource = detectTrackIdSource(track);
+    const confirmedTidalId = extractTidalTrackId({ ...track, idSource });
 
-    // Probe browser Dolby Atmos (E-AC-3) capability silently; auto-fallback to Lossless FLAC on Chrome/ChromeOS
-    const cap = await this.probeDeviceAudioCapability().catch(() => null);
-    this.atmosFallbackUsed = Boolean(
-      (track.qualityTier === 'DOLBY ATMOS' || this.state.dolbyAtmosEnabled) &&
-        cap &&
-        !cap.supportsAtmosEac3
-    );
-
-    // Fetch exact LRCLIB studio duration hint (±4s matching) if track duration looks generic
-    let resolvedDurationHint = track.duration;
-    if (!resolvedDurationHint || resolvedDurationHint === 215 || resolvedDurationHint <= 40) {
-      const hint = await Promise.race([
-        fetchLrclibDurationHint(track.title, cleanArtist),
-        new Promise<null>((r) => setTimeout(() => r(null), 900)),
-      ]).catch(() => null);
-      if (hint && hint > 40) {
-        resolvedDurationHint = hint;
-      }
+    // Non-blocking hardware audio capability probe (never delays audio.play() user activation)
+    if (!this.cachedCapability) {
+      void this.probeDeviceAudioCapability().then((cap) => {
+        this.atmosFallbackUsed = Boolean(
+          (track.qualityTier === 'DOLBY ATMOS' || this.state.dolbyAtmosEnabled) &&
+            cap &&
+            !cap.supportsAtmosEac3
+        );
+      });
+    } else {
+      this.atmosFallbackUsed = Boolean(
+        (track.qualityTier === 'DOLBY ATMOS' || this.state.dolbyAtmosEnabled) &&
+          !this.cachedCapability.supportsAtmosEac3
+      );
     }
 
     const qualityBadge =
@@ -1563,21 +1713,8 @@ class GlobalAudioManager {
         : `${settings.streamingQuality} kbps HIGH`;
     const sourceBadge =
       settings.sourceSite === 'official-piped'
-        ? 'Piped/Invidious Official'
-        : 'Tidal Proxy Official';
-
-    const resolvedUrl = resolveBackendUrl(
-      buildOfficialPlayUrl(
-        {
-          id: track.id,
-          monoTrackId: track.monoTrackId,
-          title: track.title,
-          artist: cleanArtist,
-          duration: resolvedDurationHint,
-        },
-        settings
-      )
-    );
+        ? 'Piped / Invidious'
+        : 'Tidal Proxy';
 
     try {
       this.audio.pause();
@@ -1587,32 +1724,22 @@ class GlobalAudioManager {
     this.audio.volume = this.state.isMuted ? 0 : this.state.volume;
     this.audio.playbackRate = this.state.playbackRate;
 
-    if (startAtSec > 0.5) {
-      const onLoaded = () => {
-        try {
-          this.audio.currentTime = startAtSec;
-        } catch {
-          // ignore
-        }
-        this.audio.removeEventListener('loadedmetadata', onLoaded);
-      };
-      this.audio.addEventListener('loadedmetadata', onLoaded);
-    }
+    const trackDurInitial = track.duration && track.duration > 0 ? track.duration : 0;
 
     this.updateState({
-      track,
+      track: { ...track, idSource },
       currentTime: startAtSec,
-      duration: track.duration,
+      duration: trackDurInitial,
       isBuffering: true,
       error: null,
-      statusMessage: `${isStoredJa() ? '公式音源を取得中' : 'Loading Official Track'} (${sourceBadge} · ${qualityBadge}${
+      statusMessage: `${isStoredJa() ? '音源を取得中' : 'Loading Track'} (${sourceBadge} · ${qualityBadge}${
         this.state.dolbyAtmosEnabled ? ' · Dolby Atmos' : ''
       }): ${track.title} — ${cleanArtist}`,
     });
 
     this.syncMediaSessionMetadata(track);
 
-    // Fast path: Local WAV/Blob URL (GarageBand export)
+    // 1. Fast path: Local WAV/Blob/Data URL (GarageBand export or offline file)
     const localBlobOrDataUrl =
       typeof track.audioUrl === 'string' && /^(data:audio\/|blob:)/i.test(track.audioUrl)
         ? track.audioUrl
@@ -1623,41 +1750,226 @@ class GlobalAudioManager {
     if (localBlobOrDataUrl) {
       try {
         this.audio.src = localBlobOrDataUrl;
+        this.applyStartSeekListener(startAtSec, gen);
         this.playPromise = this.audio.play();
         await this.playPromise;
         this.playPromise = null;
-        if (this.pendingTrack === track) {
+        if (gen === this.playGeneration) {
           this.updateState({
             isPlaying: true,
             isBuffering: false,
             error: null,
             statusMessage: isStoredJa()
-              ? `GarageBand スタジオ書き出し音源を再生中: ${track.title}`
-              : `Playing GarageBand Studio export: ${track.title}`,
+              ? `ローカル音源を再生中: ${track.title}`
+              : `Playing local audio: ${track.title}`,
           });
         }
         return;
-      } catch {
+      } catch (errLocal: unknown) {
         this.playPromise = null;
+        if ((errLocal as Error)?.name === 'NotAllowedError') {
+          if (gen === this.playGeneration) this.setAutoplayBlockedError();
+          return;
+        }
+        if (gen !== this.playGeneration) return;
       }
     }
 
-    // Priority 0: Direct Browser Tidal Proxy Primary (reaches live CORS Tidal Proxy nodes directly from user browser)
-    if (settings.sourceSite !== 'official-piped' && this.pendingTrack === track) {
+    // Strict official-only guard against obviously unofficial cover/karaoke entries
+    if (
+      settings.strictOfficialOnly &&
+      isUnofficialTrackCandidate(`${track.title} ${track.album || ''}`) &&
+      !track.officialVerified
+    ) {
+      const blockedMsg = isStoredJa()
+        ? `公式音源のみモードのため、カバー/非公式候補「${track.title}」の再生をスキップしました。設定でオフにできます。`
+        : `Skipped unofficial/cover candidate "${track.title}" (Official-Only mode is enabled).`;
+      this.updateState({
+        isPlaying: false,
+        isBuffering: false,
+        error: blockedMsg,
+        statusMessage: blockedMsg,
+      });
+      return;
+    }
+
+    // 2. Fast path: Confirmed direct non-preview HTTPS audioUrl on track (zero network awaits before play())
+    const directConfirmedAudioUrl =
+      typeof track.audioUrl === 'string' &&
+      /^https:\/\//i.test(track.audioUrl) &&
+      !track.audioUrl.includes('mzstatic.com') &&
+      !track.audioUrl.includes('itunes.apple.com') &&
+      !track.isPreview
+        ? track.audioUrl
+        : null;
+
+    if (directConfirmedAudioUrl) {
       try {
+        this.audio.src = directConfirmedAudioUrl;
+        this.applyStartSeekListener(startAtSec, gen);
+        this.playPromise = this.audio.play();
+        await this.playPromise;
+        this.playPromise = null;
+        if (gen === this.playGeneration) {
+          const loadedDur = Number.isFinite(this.audio.duration) ? this.audio.duration : 0;
+          const realDur = loadedDur > 38 ? Math.round(loadedDur) : trackDurInitial;
+          const activeTrack = this.state.track || track;
+          this.updateState({
+            isPlaying: true,
+            isBuffering: false,
+            duration: realDur,
+            error: null,
+            track: {
+              ...activeTrack,
+              isPreview: false,
+              isFullLengthStream: true,
+            },
+            statusMessage: `${
+              activeTrack.officialVerified
+                ? isStoredJa()
+                  ? '公式確認済み・再生中'
+                  : 'Official Verified'
+                : isStoredJa()
+                ? '再生中'
+                : 'Playing'
+            }: ${track.title} — ${cleanArtist}`,
+          });
+          return;
+        }
+      } catch (errDirectUrl: unknown) {
+        this.playPromise = null;
+        const errName = (errDirectUrl as Error)?.name;
+        if (errName === 'NotAllowedError') {
+          if (gen === this.playGeneration) this.setAutoplayBlockedError();
+          return;
+        }
+        if (errName === 'AbortError' || gen !== this.playGeneration) return;
+      }
+    }
+
+    // Start LRCLIB studio duration hint in parallel (only awaited briefly when no confirmed Tidal ID)
+    let resolvedDurationHint = trackDurInitial;
+    const durationHintPromise =
+      !resolvedDurationHint || resolvedDurationHint <= 40
+        ? fetchLrclibDurationHint(track.title, cleanArtist).catch(() => null)
+        : Promise.resolve<number | null>(null);
+
+    if (!confirmedTidalId && (!resolvedDurationHint || resolvedDurationHint <= 40)) {
+      const hint = await Promise.race([
+        durationHintPromise,
+        new Promise<null>((r) => setTimeout(() => r(null), 650)),
+      ]);
+      if (gen !== this.playGeneration) return;
+      if (hint && hint > 40) {
+        resolvedDurationHint = hint;
+      }
+    }
+
+    const resolvedUrl = resolveBackendUrl(
+      buildOfficialPlayUrl(
+        {
+          id: track.id,
+          monoTrackId: track.monoTrackId,
+          idSource,
+          audioUrl: track.audioUrl,
+          sourceUrl: track.sourceUrl,
+          title: track.title,
+          artist: cleanArtist,
+          duration: resolvedDurationHint,
+        },
+        settings
+      )
+    );
+
+    // 3. Backend Stream Proxy (/api/music/play) — called immediately while user gesture activation is fresh
+    //    When confirmedTidalId exists, /api/music/play hits exact Tidal ID directly (zero search drift!).
+    try {
+      this.audio.src = resolvedUrl;
+      this.applyStartSeekListener(startAtSec, gen);
+      this.playPromise = this.audio.play();
+      await this.playPromise;
+      this.playPromise = null;
+      if (gen !== this.playGeneration) return;
+
+      const loadedDur = Number.isFinite(this.audio.duration) ? this.audio.duration : 0;
+      const isOnlyPreview = loadedDur > 5 && loadedDur <= 38;
+      if (isOnlyPreview && this.fallbackAttemptedForTrackId !== track.id) {
+        this.fallbackAttemptedForTrackId = track.id;
+        const switched = await this.tryFullLengthFallback(track, cleanArtist, startAtSec, true, gen);
+        if (switched) return;
+      }
+      const realDur = loadedDur > 38 ? Math.round(loadedDur) : resolvedDurationHint;
+      const verified = Boolean(confirmedTidalId) || track.officialVerified === true;
+      const activeTrack = this.state.track || track;
+      this.updateState({
+        isPlaying: true,
+        isBuffering: false,
+        duration: realDur,
+        error: null,
+        track: {
+          ...activeTrack,
+          isPreview: false,
+          isFullLengthStream: true,
+          officialVerified: verified,
+          format: `${sourceBadge} · ${qualityBadge}`,
+          bitrate: verified ? `${qualityBadge} · Official` : qualityBadge,
+        },
+        statusMessage: `${
+          verified
+            ? isStoredJa()
+              ? '公式確認済み・再生中'
+              : 'Official Verified'
+            : isStoredJa()
+            ? '再生中'
+            : 'Playing'
+        } (${sourceBadge} · ${qualityBadge}): ${track.title} — ${cleanArtist}`,
+      });
+      return;
+    } catch (err: unknown) {
+      this.playPromise = null;
+      const errName = (err as Error)?.name;
+      if (errName === 'NotAllowedError') {
+        if (gen === this.playGeneration) this.setAutoplayBlockedError();
+        return;
+      }
+      if (errName === 'AbortError' || gen !== this.playGeneration) {
+        return;
+      }
+    }
+
+    // 4. Direct Browser Tidal Proxy (uses confirmedTidalId directly first, else strict title+artist+duration search)
+    if (settings.sourceSite !== 'official-piped' && gen === this.playGeneration) {
+      try {
+        if (!resolvedDurationHint || resolvedDurationHint <= 40) {
+          const hint = await Promise.race([
+            durationHintPromise,
+            new Promise<null>((r) => setTimeout(() => r(null), 350)),
+          ]);
+          if (hint && hint > 40) resolvedDurationHint = hint;
+        }
         const directTidal = await Promise.race([
-          resolveClientTidalProxyStream(track.title, cleanArtist, settings),
-          new Promise<null>((resolve) => setTimeout(() => resolve(null), 3200)),
+          resolveClientTidalProxyStream(track.title, cleanArtist, settings, {
+            tidalId: confirmedTidalId || undefined,
+            expectedDuration: resolvedDurationHint || undefined,
+          }),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 4200)),
         ]);
-        if (directTidal?.audioUrl && this.pendingTrack === track) {
+        if (directTidal?.audioUrl && gen === this.playGeneration) {
           this.audio.src = directTidal.audioUrl;
+          this.applyStartSeekListener(startAtSec, gen);
           this.playPromise = this.audio.play();
           await this.playPromise;
           this.playPromise = null;
-          if (this.pendingTrack === track) {
+          if (gen === this.playGeneration) {
             const loadedDur = Number.isFinite(this.audio.duration) ? this.audio.duration : 0;
-            const realDur = loadedDur > 45 ? Math.round(loadedDur) : track.duration;
+            const realDur =
+              loadedDur > 38
+                ? Math.round(loadedDur)
+                : directTidal.resolvedDuration && directTidal.resolvedDuration > 38
+                ? directTidal.resolvedDuration
+                : resolvedDurationHint;
             const activeTrack = this.state.track || track;
+            const verified = directTidal.officialVerified === true;
             this.updateState({
               isPlaying: true,
               isBuffering: false,
@@ -1667,70 +1979,48 @@ class GlobalAudioManager {
                 ...activeTrack,
                 isPreview: false,
                 isFullLengthStream: true,
+                officialVerified: verified,
                 format: `Tidal Proxy (${directTidal.providerNode}) · ${directTidal.qualityLabel}`,
-                bitrate: directTidal.qualityLabel,
+                bitrate: verified ? `${directTidal.qualityLabel} · Official` : directTidal.qualityLabel,
               },
-              statusMessage: `${isStoredJa() ? '公式再生中' : 'Playing Official'} (Tidal Proxy · ${directTidal.qualityLabel}): ${track.title} — ${cleanArtist}`,
+              statusMessage: `${
+                verified
+                  ? isStoredJa()
+                    ? '公式確認済み・再生中'
+                    : 'Official Verified'
+                  : isStoredJa()
+                  ? '再生中'
+                  : 'Playing'
+              } (Tidal Proxy · ${directTidal.qualityLabel}): ${track.title} — ${cleanArtist}`,
             });
             return;
           }
         }
       } catch (errDirect: unknown) {
         this.playPromise = null;
-        if ((errDirect as Error)?.name === 'AbortError' || this.pendingTrack !== track) {
+        const errName = (errDirect as Error)?.name;
+        if (errName === 'NotAllowedError') {
+          if (gen === this.playGeneration) this.setAutoplayBlockedError();
+          return;
+        }
+        if (errName === 'AbortError' || gen !== this.playGeneration) {
           return;
         }
       }
     }
 
-    // Priority 1: Backend Official Stream Proxy (/api/music/play — Tidal Proxy Primary -> Official Piped/Invidious -> Official Studio)
-    try {
-      this.audio.src = resolvedUrl;
-      this.playPromise = this.audio.play();
-      await this.playPromise;
-      this.playPromise = null;
-      if (this.pendingTrack === track) {
-        const loadedDur = Number.isFinite(this.audio.duration) ? this.audio.duration : 0;
-        const isOnlyPreview = loadedDur > 5 && loadedDur <= 38;
-        if (isOnlyPreview && this.fallbackAttemptedForTrackId !== track.id) {
-          this.fallbackAttemptedForTrackId = track.id;
-          const switched = await this.tryFullLengthFallback(track, cleanArtist, startAtSec, true);
-          if (switched) return;
-        }
-        const realDur = loadedDur > 45 ? Math.round(loadedDur) : track.duration;
-        const activeTrack = this.state.track || track;
-        this.updateState({
-          isPlaying: true,
-          isBuffering: false,
-          duration: realDur,
-          error: null,
-          track: {
-            ...activeTrack,
-            isPreview: false,
-            isFullLengthStream: true,
-            format: `${sourceBadge} · ${qualityBadge}`,
-            bitrate: `${qualityBadge} · Official`,
-          },
-          statusMessage: `${isStoredJa() ? '公式再生中' : 'Playing Official'} (${sourceBadge} · ${qualityBadge}): ${track.title} — ${cleanArtist}`,
-        });
-      }
-      return;
-    } catch (err: unknown) {
-      this.playPromise = null;
-      if ((err as Error)?.name === 'AbortError' || this.pendingTrack !== track) {
-        return;
-      }
-    }
-
-    // Priority 2: Query /api/music/info for direct verified Tidal Proxy / Official stream URL
-    if (this.pendingTrack === track) {
+    // 5. Query /api/music/info for resolved stream metadata & URL
+    if (gen === this.playGeneration) {
       try {
         const directStream = await resolveFullLengthAudioStream(
           track.title,
           cleanArtist,
-          track.monoTrackId || track.id,
-          track.duration
+          confirmedTidalId || undefined,
+          resolvedDurationHint || undefined,
+          idSource
         );
+        if (gen !== this.playGeneration) return;
+
         const clientAudioUrl = directStream?.proxyAudioUrl
           ? resolveBackendUrl(directStream.proxyAudioUrl)
           : directStream?.audioUrl || null;
@@ -1744,17 +2034,21 @@ class GlobalAudioManager {
 
           if (!isPreview) {
             this.audio.src = clientAudioUrl;
+            this.applyStartSeekListener(startAtSec, gen);
             this.playPromise = this.audio.play();
             await this.playPromise;
             this.playPromise = null;
+            if (gen !== this.playGeneration) return;
+
             const provLabel =
               directStream?.provider === 'tidal-proxy'
-                ? 'Tidal Proxy Official'
+                ? 'Tidal Proxy'
                 : directStream?.provider === 'piped'
-                ? 'Piped Official'
+                ? 'Piped'
                 : directStream?.provider === 'invidious'
-                ? 'Invidious Official'
+                ? 'Invidious'
                 : sourceBadge;
+            const verified = directStream?.officialVerified === true;
             this.updateState({
               isPlaying: true,
               isBuffering: false,
@@ -1764,35 +2058,49 @@ class GlobalAudioManager {
                     ...this.state.track,
                     isPreview: false,
                     isFullLengthStream: true,
+                    officialVerified: verified,
                     format: directStream?.format || `${provLabel} · ${qualityBadge}`,
-                    bitrate: directStream?.bitrate || `${qualityBadge} · Official`,
+                    bitrate: directStream?.bitrate || qualityBadge,
                   }
                 : null,
-              statusMessage: `${isStoredJa() ? '公式再生中' : 'Playing Official'} (${provLabel} · ${qualityBadge}): ${track.title} — ${cleanArtist}`,
+              statusMessage: `${
+                verified
+                  ? isStoredJa()
+                    ? '公式確認済み・再生中'
+                    : 'Official Verified'
+                  : isStoredJa()
+                  ? '再生中'
+                  : 'Playing'
+              } (${provLabel} · ${qualityBadge}): ${track.title} — ${cleanArtist}`,
             });
             return;
           }
         }
       } catch (err3: unknown) {
         this.playPromise = null;
-        if ((err3 as Error)?.name === 'AbortError' || this.pendingTrack !== track) {
+        const errName = (err3 as Error)?.name;
+        if (errName === 'NotAllowedError') {
+          if (gen === this.playGeneration) this.setAutoplayBlockedError();
+          return;
+        }
+        if (errName === 'AbortError' || gen !== this.playGeneration) {
           return;
         }
       }
     }
 
-    // Priority 3: Official-Only Piped -> Invidious Fallback (skipped if tidal-strict)
-    if (this.pendingTrack === track && this.fallbackAttemptedForTrackId !== track.id) {
+    // 6. Piped -> Invidious Full-Length Fallback (skipped if tidal-strict)
+    if (gen === this.playGeneration && this.fallbackAttemptedForTrackId !== track.id) {
       this.fallbackAttemptedForTrackId = track.id;
-      const fallbackOk = await this.tryFullLengthFallback(track, cleanArtist, startAtSec, false);
+      const fallbackOk = await this.tryFullLengthFallback(track, cleanArtist, startAtSec, false, gen);
       if (fallbackOk) return;
     }
 
-    // Strict Official-Only Guarantee: NEVER play covers, unofficial uploads, or 30s previews
-    if (this.pendingTrack === track) {
+    // Final failure feedback
+    if (gen === this.playGeneration) {
       const notFoundMsg = isStoredJa()
-        ? `公式音源を確認できませんでした（Tidal Proxy / 公式Piped・Invidious）: ${track.title}`
-        : `Official audio could not be verified on Tidal Proxy or Piped/Invidious: ${track.title}`;
+        ? `再生可能な音源を確認できませんでした（Tidal Proxy / Piped・Invidious）: ${track.title}`
+        : `No playable audio stream found on Tidal Proxy or Piped/Invidious: ${track.title}`;
       this.updateState({
         isPlaying: false,
         isBuffering: false,
@@ -1852,16 +2160,27 @@ class GlobalAudioManager {
   }
 
   public seek(seconds: number): void {
-    const dur =
-      Number.isFinite(this.audio.duration) && this.audio.duration > 0
-        ? this.audio.duration
-        : this.state.track?.duration || 0;
+    const dur = this.getEffectiveDuration();
+    if (dur <= 0) return;
     const clamped = Math.max(0, Math.min(dur, seconds));
     if (Number.isFinite(clamped)) {
-      this.audio.currentTime = clamped;
-      this.updateState({ currentTime: clamped });
+      try {
+        this.audio.currentTime = clamped;
+      } catch {
+        // ignore if audio not seekable yet
+      }
+      this.updateState({ currentTime: clamped, duration: dur });
       this.updateMediaPositionState();
     }
+  }
+
+  public seekByRatio(ratio0to1: number): number {
+    const dur = this.getEffectiveDuration();
+    if (dur <= 0) return 0;
+    const clampedRatio = Math.max(0, Math.min(1, ratio0to1));
+    const targetSec = clampedRatio * dur;
+    this.seek(targetSec);
+    return targetSec;
   }
 
   public setVolume(vol: number): void {
@@ -1900,6 +2219,8 @@ class GlobalAudioManager {
   }
 
   public stop(): void {
+    this.playGeneration += 1;
+    this.clearStalledTimer();
     this.pendingTrack = null;
     this.audio.pause();
     this.audio.removeAttribute('src');

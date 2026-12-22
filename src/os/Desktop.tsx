@@ -54,10 +54,18 @@ import { InitialSetupWizard, InitialSetupResult } from './InitialSetupWizard';
 import { DesktopOverlaySuite } from './DesktopOverlaySuite';
 import { Glassium6MaterialLightOverlay } from './Glassium6BetaOverlay';
 import { GlasispectGenUIDesktopSurface } from './genui/GlasispectGenUIDesktopSurface';
-import { auth, db, doc, getDoc, onAuthStateChanged } from './firebaseService';
+import {
+  auth,
+  onAuthStateChanged,
+  ensureUserDocument,
+  consumeRedirectSignInResult,
+} from './firebaseService';
 import { SettingsApp } from './apps/Settings';
 import { BrowserApp } from './apps/Browser';
 import { SynthVisualizerApp } from './apps/SynthVisualizer';
+import { glassiumConnect } from './glassiumConnectService';
+import { globalAudio } from './globalAudioManager';
+import { isMusicAppMounted } from './musicBridge';
 
 // Automatic multi-retry for dynamic chunks so transient network/SW hiccups never break app launch
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -445,17 +453,14 @@ export function Desktop() {
     startupTimersRef.current.forEach((id) => window.clearTimeout(id));
     startupTimersRef.current = [];
     setStartupSequenceId((n) => n + 1);
-    setStartupStage('black');
+    setStartupStage('icons');
 
-    const t0 = window.setTimeout(() => setStartupStage('wallpaper'), 40);
-    const t1 = window.setTimeout(() => setStartupStage('dock'), 500);
-    const t2 = window.setTimeout(() => setStartupStage('icons'), 700);
-    const t3 = window.setTimeout(() => {
+    const t1 = window.setTimeout(() => {
       setStartupStage('ready');
       runDeviceDetectionNotification();
-    }, 1300);
+    }, 260);
 
-    startupTimersRef.current = [t0, t1, t2, t3];
+    startupTimersRef.current = [t1];
   };
 
   useEffect(() => {
@@ -490,23 +495,25 @@ export function Desktop() {
     return () => window.removeEventListener('open-glassium-setup', handleReopenSetup);
   }, []);
 
-  // Restore saved Firebase account settings automatically when signed in
+  // Restore saved Firebase account settings (and provision users/{uid} for new accounts) when signed in
   useEffect(() => {
+    void consumeRedirectSignInResult();
     const unsub = onAuthStateChanged(auth, async (fbUser) => {
       if (!fbUser) return;
       try {
-        const snap = await getDoc(doc(db, 'users', fbUser.uid));
-        if (snap.exists()) {
-          const data = snap.data();
-          if (data.profile) setUser(data.profile as UserProfile);
-          if (data.settings) {
-            if (data.settings.uiStyle) setUiStyle(data.settings.uiStyle as UIStyle);
-            if (data.settings.theme) setTheme(data.settings.theme as Theme);
-            if (data.settings.accentColor) setAccentColor(data.settings.accentColor as string);
-          }
-          localStorage.setItem('glassium_setup_completed', 'true');
-          setSetupWizardOpen(false);
+        const ensured = await ensureUserDocument(fbUser);
+        const data = ensured.data as {
+          profile?: UserProfile;
+          settings?: { uiStyle?: UIStyle; theme?: Theme; accentColor?: string };
+        };
+        if (data.profile) setUser(data.profile);
+        if (data.settings) {
+          if (data.settings.uiStyle) setUiStyle(data.settings.uiStyle);
+          if (data.settings.theme) setTheme(data.settings.theme);
+          if (data.settings.accentColor) setAccentColor(data.settings.accentColor as string);
         }
+        localStorage.setItem('glassium_setup_completed', 'true');
+        setSetupWizardOpen(false);
       } catch {
         // Fallback to wizard or cached user
       }
@@ -523,7 +530,7 @@ export function Desktop() {
     return localStorage.getItem('glassium_show_desktop_widget') === 'true';
   });
   const [showWhatsNewModal, setShowWhatsNewModal] = useState<boolean>(() => {
-    return localStorage.getItem('glassium_v6.0_fix1_whats_new_dismissed') !== 'true';
+    return localStorage.getItem('glassium_v6.0_fix2_whats_new_dismissed') !== 'true';
   });
 
   useEffect(() => subscribeSharedStickyNotes(setSharedStickies), []);
@@ -716,6 +723,110 @@ export function Desktop() {
     window.addEventListener('glassium-music-state', onMusicState);
     return () => window.removeEventListener('glassium-music-state', onMusicState);
   }, []);
+
+  // OS-level resident Glassium Connect & background music command handler
+  // Ensures device stays discoverable, receives Cast transfers even when Music app is closed,
+  // and handles Dynamic Island / Taskbar / MediaSession commands when SynthVisualizer is unmounted.
+  useEffect(() => {
+    glassiumConnect.start();
+
+    let lastBgConnectPub = 0;
+    const unsubAudio = globalAudio.subscribe((st) => {
+      if (isMusicAppMounted()) return;
+      const now = Date.now();
+      if (!st.isPlaying || now - lastBgConnectPub >= 800) {
+        lastBgConnectPub = now;
+        glassiumConnect.publishPlaybackState({
+          isPlaying: st.isPlaying,
+          track: st.track,
+          currentTime: st.currentTime,
+          duration: st.duration,
+          volume: st.volume,
+        });
+      }
+      window.dispatchEvent(
+        new CustomEvent('glassium-music-state', {
+          detail: st.track
+            ? {
+                isPlaying: st.isPlaying,
+                title: st.track.title,
+                artist: st.track.artist,
+                album: st.track.album,
+                artworkUrl: st.track.artworkUrl,
+                coverGradient: st.track.coverGradient,
+                currentTime: st.currentTime,
+                duration: st.duration || st.track.duration || 0,
+                volume: st.volume,
+                lyricLine: '',
+              }
+            : {
+                isPlaying: false,
+                title: '',
+                artist: '',
+                currentTime: 0,
+                duration: 0,
+                volume: st.volume,
+                lyricLine: '',
+              },
+        })
+      );
+    });
+
+    const unsubTransfer = glassiumConnect.onTransferReceived((payload) => {
+      if (isMusicAppMounted()) return;
+      glassiumConnect.setPendingTransfer(payload);
+      if (typeof payload.volume === 'number') {
+        globalAudio.setVolume(payload.volume);
+      }
+      glassiumConnect.sendTransferAck(payload.fromDeviceId, payload.msgId, true);
+      if (payload.track) {
+        void globalAudio.playTrack(payload.track, payload.currentTime || 0).then(() => {
+          if (!payload.isPlaying) {
+            globalAudio.pause();
+          }
+        });
+      }
+      openApp('synth');
+    });
+
+    const unsubRemote = glassiumConnect.onRemoteCommandReceived((cmd) => {
+      if (isMusicAppMounted()) return;
+      if (cmd.action === 'play') void globalAudio.resume();
+      else if (cmd.action === 'pause') globalAudio.pause();
+      else if (cmd.action === 'toggle-play') void globalAudio.togglePlay();
+      else if (cmd.action === 'seek' && typeof cmd.value === 'number') globalAudio.seek(cmd.value);
+      else if (cmd.action === 'set-volume' && typeof cmd.value === 'number') globalAudio.setVolume(cmd.value);
+      else if (cmd.action === 'load-track' && cmd.track) {
+        void globalAudio.playTrack(cmd.track, cmd.value || 0);
+        openApp('synth');
+      }
+    });
+
+    const onFallbackMusicCmd = (e: Event) => {
+      if (isMusicAppMounted()) return;
+      const detail = (e as CustomEvent<{ action?: string; time?: number; volume?: number }>).detail;
+      if (!detail?.action) return;
+      const st = globalAudio.getState();
+      if (detail.action === 'toggle-play') {
+        if (st.track) void globalAudio.togglePlay();
+        else openApp('synth');
+      } else if (detail.action === 'seek' && typeof detail.time === 'number') {
+        globalAudio.seek(detail.time);
+      } else if (detail.action === 'set-volume' && typeof detail.volume === 'number') {
+        globalAudio.setVolume(detail.volume);
+      } else if (detail.action === 'next' || detail.action === 'prev') {
+        openApp('synth');
+      }
+    };
+    window.addEventListener('glassium-music-command', onFallbackMusicCmd);
+
+    return () => {
+      unsubAudio();
+      unsubTransfer();
+      unsubRemote();
+      window.removeEventListener('glassium-music-command', onFallbackMusicCmd);
+    };
+  }, [openApp]);
 
   useEffect(() => {
     const onWeatherPill = (e: Event) => {
@@ -1014,6 +1125,9 @@ export function Desktop() {
           onUnlock={unlockSystem}
           expectedPassword={user?.password}
           expectedPin={user?.pin}
+          onMigratePinHash={(hashedPin) => {
+            if (user) setUser({ ...user, pin: hashedPin });
+          }}
           userName={user?.name}
           userEmail={user?.email}
           userAvatar={user?.avatar}
@@ -1027,6 +1141,11 @@ export function Desktop() {
               initialTheme={theme}
               initialAccent={accentColor}
               onComplete={handleOobeComplete}
+              onCancel={
+                localStorage.getItem('glassium_setup_completed') === 'true'
+                  ? () => setSetupWizardOpen(false)
+                  : undefined
+              }
             />
           )}
         </AnimatePresence>
@@ -1094,9 +1213,9 @@ export function Desktop() {
             className="w-full h-full object-cover object-center transition-opacity duration-700"
           />
           <div className="absolute inset-0 bg-gradient-to-t from-black/35 via-transparent to-black/15" />
-          <div className="pointer-events-auto fixed bottom-14 right-4 z-10 flex items-center gap-2 px-3 py-1 rounded-full bg-black/45 backdrop-blur-xl border border-white/15 text-[10px] text-white/85 shadow-lg">
+          <div className="pointer-events-auto fixed bottom-14 right-4 z-10 flex items-center gap-2 px-3 py-1 rounded-full bg-slate-950/75 backdrop-blur-xl border border-white/25 text-[10.5px] font-medium text-white shadow-lg">
             <Icon name="Globe" size={11} className="text-cyan-300 shrink-0" />
-            <span className="truncate max-w-[200px] sm:max-w-[280px]" title={activeDesktopBing.copyright}>
+            <span className="truncate max-w-[200px] sm:max-w-[280px] [text-shadow:0_1px_2px_rgba(0,0,0,0.8)]" title={activeDesktopBing.copyright}>
               Bing: {activeDesktopBing.title}
             </span>
             {desktopBingImages.length > 1 && (
@@ -1871,9 +1990,9 @@ export function Desktop() {
                   }
                   transition={{
                     type: 'spring',
-                    stiffness: 420,
-                    damping: 22,
-                    delay: startupSequenceId > 0 && startupStage === 'icons' ? idx * 0.055 : 0,
+                    stiffness: 460,
+                    damping: 26,
+                    delay: startupSequenceId > 0 && startupStage === 'icons' ? Math.min(idx * 0.015, 0.14) : 0,
                   }}
                   draggable={false}
                   onPointerDown={(e) => handleIconPointerDown(e, item.id, savedPos.x, savedPos.y)}
@@ -1923,14 +2042,14 @@ export function Desktop() {
                     <Icon name={item.icon || item.id} size={iconPreset.iconPx} />
                   </div>
                   <span
-                    className={`${iconPreset.fontClass} text-center line-clamp-2 break-words max-w-full px-1 py-0.5 rounded-md leading-tight select-none pointer-events-none transition-colors duration-150 ${
+                    className={`${iconPreset.fontClass} text-center line-clamp-2 [word-break:keep-all] [overflow-wrap:anywhere] max-w-full px-1.5 py-0.5 rounded-md leading-tight select-none pointer-events-none transition-colors duration-150 ${
                       useDarkDesktopText
-                        ? 'text-slate-900 font-semibold bg-white/55 backdrop-blur-xs drop-shadow-[0_1px_1px_rgba(255,255,255,0.9)]'
+                        ? 'text-slate-900 font-semibold bg-white/75 backdrop-blur-xs shadow-xs drop-shadow-[0_1px_1px_rgba(255,255,255,0.9)]'
                         : (shellMode as string) === 'xp'
-                        ? 'text-white font-bold drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]'
+                        ? 'text-white font-bold bg-slate-950/35 drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]'
                         : isSelected
-                        ? 'text-white font-semibold bg-slate-950/35 drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]'
-                        : 'text-white/95 font-medium group-hover:text-white group-hover:bg-slate-950/25 [text-shadow:0_1px_3px_rgba(0,0,0,0.88),0_0_8px_rgba(0,0,0,0.45)]'
+                        ? 'text-white font-semibold bg-slate-950/60 backdrop-blur-[2px] drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]'
+                        : 'text-white font-medium bg-slate-950/42 backdrop-blur-[2px] group-hover:bg-slate-950/58 [text-shadow:0_1px_3px_rgba(0,0,0,0.92),0_0_8px_rgba(0,0,0,0.55)]'
                     }`}
                   >
                     {item.label}
@@ -2701,7 +2820,7 @@ export function Desktop() {
         )}
       </AnimatePresence>
 
-      {/* What's New Release Notes Modal (GlassiumOS 6 FIX 1 + OS 6 Highlights) */}
+      {/* What's New Release Notes Modal (GlassiumOS 6 FIX 2 + FIX 1 + OS 6 Highlights) */}
       <AnimatePresence>
         {showWhatsNewModal && !setupWizardOpen && (
           <motion.div
@@ -2710,7 +2829,7 @@ export function Desktop() {
             exit={{ opacity: 0 }}
             className="fixed inset-0 z-[9999] bg-black/75 backdrop-blur-2xl flex items-center justify-center p-4 sm:p-6"
             onClick={() => {
-              localStorage.setItem('glassium_v6.0_fix1_whats_new_dismissed', 'true');
+              localStorage.setItem('glassium_v6.0_fix2_whats_new_dismissed', 'true');
               setShowWhatsNewModal(false);
             }}
           >
@@ -2734,7 +2853,7 @@ export function Desktop() {
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
                       <h2 className="text-lg sm:text-xl font-bold tracking-tight">
-                        {isJa ? 'GlassiumOS 6 FIX 1 ＆ OS 6 新機能' : 'GlassiumOS 6 FIX 1 & OS 6 Highlights'}
+                        {isJa ? 'GlassiumOS 6 FIX 2 ＆ OS 6 新機能' : 'GlassiumOS 6 FIX 2 & OS 6 Highlights'}
                       </h2>
                       <span
                         className="px-2.5 py-0.5 rounded-lg text-[10px] font-mono font-bold"
@@ -2744,17 +2863,17 @@ export function Desktop() {
                           boxShadow: `inset 0 1px 0 rgba(255,255,255,0.16)`,
                         }}
                       >
-                        OS 6 FIX 1 · BUILD 610
+                        OS 6 FIX 2 · BUILD 620
                       </span>
                     </div>
                     <p className="text-xs text-white/60 font-mono mt-0.5">
-                      Liquid Glass Suite · Game Hub · Note · Files · Glasispect UI 2 &amp; Generative
+                      9-Tier AI Chain · Security Hardening · Music &amp; Cast · Mobile UX · Unified Backend
                     </p>
                   </div>
                 </div>
                 <button
                   onClick={() => {
-                    localStorage.setItem('glassium_v6.0_fix1_whats_new_dismissed', 'true');
+                    localStorage.setItem('glassium_v6.0_fix2_whats_new_dismissed', 'true');
                     setShowWhatsNewModal(false);
                   }}
                   className="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center text-white/75 hover:text-white transition cursor-pointer"
@@ -2765,17 +2884,183 @@ export function Desktop() {
 
               {/* Release Notes Content List */}
               <div className="flex-1 overflow-y-auto pr-1 text-xs space-y-3">
-                {/* SECTION 1: OS 6 FIX 1 */}
-                <div className="text-[10px] uppercase tracking-widest font-bold text-white/45 px-1">
-                  {isJa ? 'OS 6 FIX 1 アップデート新機能' : 'NEW IN OS 6 FIX 1'}
+                {/* SECTION 1: OS 6 FIX 2 */}
+                <div className="text-[10px] uppercase tracking-widest font-bold text-cyan-300/80 px-1">
+                  {isJa ? 'OS 6 FIX 2 新機能・全面修正' : 'NEW & FIXED IN OS 6 FIX 2'}
+                </div>
+
+                {/* FIX 2 - 1: 9-Tier AI Fallback Chain & GenUI Separation */}
+                <div
+                  className="p-4 rounded-2xl flex flex-col gap-2"
+                  style={{
+                    background: 'rgba(255,255,255,0.055)',
+                    boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.14)',
+                  }}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-cyan-300 text-sm flex items-center gap-2">
+                      <Icon name="Bot" size={16} fluent={false} />
+                      <span>{isJa ? '【OS 6 FIX 2】9段AIフォールバックチェーン ＆ GenUI分離・安全プレビュー' : 'OS 6 FIX 2 — 9-Tier AI Fallback Chain & Safe Preview'}</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        localStorage.setItem('glassium_v6.0_fix2_whats_new_dismissed', 'true');
+                        setShowWhatsNewModal(false);
+                        openApp('ai');
+                      }}
+                      style={{ backgroundColor: resolvedAccentHex }}
+                      className="px-3 py-1 rounded-xl text-slate-950 text-[11px] font-bold hover:brightness-110 transition cursor-pointer"
+                    >
+                      {isJa ? 'AIアシスタントを開く →' : 'Open AI Assistant →'}
+                    </button>
+                  </div>
+                  <p className="text-white/75 leading-relaxed">
+                    {isJa
+                      ? 'BYOK（OpenRouter含む）→ バックエンド Gemini → g4f / LLM7 / Pollinations / Kilo・OVH → OpenRouter共有枠 → Puter.js → Chrome Gemini Nano → WebLLM の9経路自動フォールバック（優先順変更・ON/OFF・手動モデル選択・8秒タイムアウト・SSEストリーミング・Think Level制御・日次Usage集計）を実装。GenUI はデフォルトOFF＋失敗時通常チャット自動切替へ改善し、HTML/SVG の隔離ライブプレビューも搭載しました。'
+                      : 'Implemented a configurable 9-tier AI fallback chain (BYOK/OpenRouter, Backend Gemini, g4f, LLM7, Pollinations, Kilo/OVH, Shared OpenRouter, Puter.js, Chrome Gemini Nano, and WebLLM) with 8s timeout, SSE streaming, Think Level capability gating, manual model selector, daily Usage stats, automatic GenUI-to-chat fallback, and sandboxed HTML/SVG live preview.'}
+                  </p>
+                </div>
+
+                {/* FIX 2 - 2: Security Hardening & GlassBlox Official Web Play */}
+                <div
+                  className="p-4 rounded-2xl flex flex-col gap-2"
+                  style={{
+                    background: 'rgba(255,255,255,0.055)',
+                    boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.14)',
+                  }}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-emerald-300 text-sm flex items-center gap-2">
+                      <Icon name="ShieldCheck" size={16} fluent={false} />
+                      <span>{isJa ? '【OS 6 FIX 2】セキュリティ基盤強化 ＆ GlassBlox 公式 Web Play ランチャー刷新' : 'OS 6 FIX 2 — Security Hardening & GlassBlox Official Web Play'}</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        localStorage.setItem('glassium_v6.0_fix2_whats_new_dismissed', 'true');
+                        setShowWhatsNewModal(false);
+                        openApp('glassblox');
+                      }}
+                      className="px-3 py-1 rounded-xl bg-emerald-500/25 hover:bg-emerald-500/40 text-emerald-200 text-[11px] font-bold transition cursor-pointer"
+                    >
+                      {isJa ? 'GlassBlox を開く →' : 'Open GlassBlox →'}
+                    </button>
+                  </div>
+                  <p className="text-white/75 leading-relaxed">
+                    {isJa
+                      ? '内蔵HTMLゲーム・AIプレビューの隔離サンドボックス化（allow-same-origin 除外）、ブラウザ postMessage の送信元オリジン厳密検証、PIN のソルト付き SHA-256 ハッシュ自動移行、バックエンドURL保存前の到達性テストを導入。GlassBlox は生 Cookie 入力・平文保存を完全撤去（起動時に既存データ自動消去）し、公式ゲーム検索から安全に公式 Web Play へ案内するランチャーへ刷新しました。'
+                      : 'Hardened iframe sandboxes (no allow-same-origin), enforced strict browser postMessage origin validation, migrated PINs to salted SHA-256 hashes, added reachability checks before saving backend URLs, and rebuilt GlassBlox as a zero-cookie Official Web Play launcher with automatic cleanup of legacy sessions.'}
+                  </p>
+                </div>
+
+                {/* FIX 2 - 3: Music, Lyrics, OS-Resident Cast & Entertainment */}
+                <div
+                  className="p-4 rounded-2xl flex flex-col gap-2"
+                  style={{
+                    background: 'rgba(255,255,255,0.055)',
+                    boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.14)',
+                  }}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-rose-300 text-sm flex items-center gap-2">
+                      <Icon name="Music" size={16} fluent={false} />
+                      <span>{isJa ? '【OS 6 FIX 2】音楽（公式音源照合・OS常駐Cast）＆ エンタメ全面修正' : 'OS 6 FIX 2 — Music Official Matching, OS-Resident Cast & Entertainment'}</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        localStorage.setItem('glassium_v6.0_fix2_whats_new_dismissed', 'true');
+                        setShowWhatsNewModal(false);
+                        openApp('synth');
+                      }}
+                      className="px-3 py-1 rounded-xl bg-rose-500/25 hover:bg-rose-500/40 text-rose-200 text-[11px] font-bold transition cursor-pointer"
+                    >
+                      {isJa ? 'ミュージックを開く →' : 'Open Music →'}
+                    </button>
+                  </div>
+                  <p className="text-white/75 leading-relaxed">
+                    {isJa
+                      ? '検索確定ID＋実尺照合（±4秒）＆カバー除外を全画面へ徹底し、同期/非同期歌詞の分離とシーク・プログレスバー跳びを解消。Cast を OS 常駐化して受信時の音楽自動起動・重複排除・ack 確認後停止に対応しました。エンタメは検索時のジャンル絞り込み切離し、Shorts 整理と YouTube 検索/URL 再生統一、再生エラー診断UIを実装しています。'
+                      : 'Enforced exact track ID and duration matching (±4s) with cover filtering, separated synced vs unsynced lyrics, fixed seek/progress glitches, made Cast OS-resident with auto-launch and ack-verified handoff, and rebuilt Entertainment search, YouTube playback, and error diagnostics.'}
+                  </p>
+                </div>
+
+                {/* FIX 2 - 4: Chat, GlassiumStudio GitHub Push & Standard Apps */}
+                <div
+                  className="p-4 rounded-2xl flex flex-col gap-2"
+                  style={{
+                    background: 'rgba(255,255,255,0.055)',
+                    boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.14)',
+                  }}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-violet-300 text-sm flex items-center gap-2">
+                      <Icon name="MessageSquare" size={16} fluent={false} />
+                      <span>{isJa ? '【OS 6 FIX 2】チャット・GitHub実プッシュ ＆ 標準アプリ一括修正' : 'OS 6 FIX 2 — Chat Auth, Real GitHub Push & Core App Fixes'}</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        localStorage.setItem('glassium_v6.0_fix2_whats_new_dismissed', 'true');
+                        setShowWhatsNewModal(false);
+                        openApp('chat');
+                      }}
+                      className="px-3 py-1 rounded-xl bg-violet-500/25 hover:bg-violet-500/40 text-violet-200 text-[11px] font-bold transition cursor-pointer"
+                    >
+                      {isJa ? 'チャットを開く →' : 'Open Chat →'}
+                    </button>
+                  </div>
+                  <p className="text-white/75 leading-relaxed">
+                    {isJa
+                      ? 'チャット専用ログイン（ポップアップ失敗時のリダイレクト移行・新規プロフィール作成・最新50件取得・送信失敗時入力保持）と、GlassiumStudio の GitHub Contents API 実プッシュ＋自動保存・ダウンロードを実装。さらに実 QR コード生成、ブラウザ世代管理・タブ履歴分離、ファイル管理のモバイル移動＆容量超過通知、GameHub 事前疎通チェック、天気ジオコーディング/24h統一、電卓背面入力遮断、お絵かき座標補正＆自動保存を一括修正しました。'
+                      : 'Added dedicated Chat login with redirect fallback and latest-50 message sync, real GitHub Contents API push & auto-save in GlassiumStudio, scannable QR code generation, Browser history isolation, mobile File move & quota alerts, GameHub reachability checks, 24h Weather geocoding, Calculator background input guard, and Paint coordinate scaling + auto-save.'}
+                  </p>
+                </div>
+
+                {/* FIX 2 - 5: Typography, Icons, Window/Mobile UX, Backend & Build Optimization */}
+                <div
+                  className="p-4 rounded-2xl flex flex-col gap-2"
+                  style={{
+                    background: 'rgba(255,255,255,0.055)',
+                    boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.14)',
+                  }}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-amber-300 text-sm flex items-center gap-2">
+                      <Icon name="Server" size={16} fluent={false} />
+                      <span>{isJa ? '【OS 6 FIX 2】UI/モバイル操作性・バックエンド統一 ＆ ビルド最適化' : 'OS 6 FIX 2 — UI/Mobile UX, Unified Backend & Build Optimization'}</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        localStorage.setItem('glassium_v6.0_fix2_whats_new_dismissed', 'true');
+                        setShowWhatsNewModal(false);
+                        openApp('settings');
+                      }}
+                      className="px-3 py-1 rounded-xl bg-amber-500/25 hover:bg-amber-500/40 text-amber-200 text-[11px] font-bold transition cursor-pointer"
+                    >
+                      {isJa ? '設定を開く →' : 'Open Settings →'}
+                    </button>
+                  </div>
+                  <p className="text-white/75 leading-relaxed">
+                    {isJa
+                      ? '未登録アイコンの生テキスト漏れ修復・和文フォント＆ラベル視認性向上、ウィンドウ移動クランプと最大化セーフエリア計算（トップバー/ドック除外）で電卓下段やドックの見切れを解消。旧バックエンドURLのバージョン付き自動リセット＆Service Worker厳格検証に加え、本番ビルドの軽量化・高速化とコンテナ起動安定化を実施しました。'
+                      : 'Fixed broken icon names, improved Japanese typography & label contrast, added window drag clamping and work-area safe maximization, unified backend URL migration with strict Service Worker host validation, and optimized production bundle size and build speed.'}
+                  </p>
+                </div>
+
+                {/* SECTION 2: OS 6 FIX 1 HIGHLIGHTS */}
+                <div className="text-[10px] uppercase tracking-widest font-bold text-white/45 px-1 pt-2">
+                  {isJa ? 'OS 6 FIX 1 アップデートハイライト' : 'OS 6 FIX 1 HIGHLIGHTS'}
                 </div>
 
                 {/* 1. GlassiumOS Game Hub */}
                 <div
                   className="p-4 rounded-2xl flex flex-col gap-2"
                   style={{
-                    background: 'rgba(255,255,255,0.045)',
-                    boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.12)',
+                    background: 'rgba(255,255,255,0.04)',
+                    boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.11)',
                   }}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2786,12 +3071,11 @@ export function Desktop() {
                     <button
                       type="button"
                       onClick={() => {
-                        localStorage.setItem('glassium_v6.0_fix1_whats_new_dismissed', 'true');
+                        localStorage.setItem('glassium_v6.0_fix2_whats_new_dismissed', 'true');
                         setShowWhatsNewModal(false);
                         openApp('game');
                       }}
-                      style={{ backgroundColor: resolvedAccentHex }}
-                      className="px-3 py-1 rounded-xl text-slate-950 text-[11px] font-bold hover:brightness-110 transition cursor-pointer"
+                      className="px-3 py-1 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/35 text-cyan-200 text-[11px] font-bold transition cursor-pointer"
                     >
                       {isJa ? 'Game Hub を開く →' : 'Open Game Hub →'}
                     </button>
@@ -2807,8 +3091,8 @@ export function Desktop() {
                 <div
                   className="p-4 rounded-2xl flex flex-col gap-2"
                   style={{
-                    background: 'rgba(255,255,255,0.045)',
-                    boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.12)',
+                    background: 'rgba(255,255,255,0.04)',
+                    boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.11)',
                   }}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2819,11 +3103,11 @@ export function Desktop() {
                     <button
                       type="button"
                       onClick={() => {
-                        localStorage.setItem('glassium_v6.0_fix1_whats_new_dismissed', 'true');
+                        localStorage.setItem('glassium_v6.0_fix2_whats_new_dismissed', 'true');
                         setShowWhatsNewModal(false);
                         openApp('notepad');
                       }}
-                      className="px-3 py-1 rounded-xl bg-violet-500/25 hover:bg-violet-500/40 text-violet-200 text-[11px] font-bold transition cursor-pointer"
+                      className="px-3 py-1 rounded-xl bg-violet-500/20 hover:bg-violet-500/35 text-violet-200 text-[11px] font-bold transition cursor-pointer"
                     >
                       {isJa ? 'Note を開く →' : 'Open Note →'}
                     </button>
@@ -2839,8 +3123,8 @@ export function Desktop() {
                 <div
                   className="p-4 rounded-2xl flex flex-col gap-2"
                   style={{
-                    background: 'rgba(255,255,255,0.045)',
-                    boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.12)',
+                    background: 'rgba(255,255,255,0.04)',
+                    boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.11)',
                   }}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2851,11 +3135,11 @@ export function Desktop() {
                     <button
                       type="button"
                       onClick={() => {
-                        localStorage.setItem('glassium_v6.0_fix1_whats_new_dismissed', 'true');
+                        localStorage.setItem('glassium_v6.0_fix2_whats_new_dismissed', 'true');
                         setShowWhatsNewModal(false);
                         openApp('explorer');
                       }}
-                      className="px-3 py-1 rounded-xl bg-emerald-500/25 hover:bg-emerald-500/40 text-emerald-200 text-[11px] font-bold transition cursor-pointer"
+                      className="px-3 py-1 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-200 text-[11px] font-bold transition cursor-pointer"
                     >
                       {isJa ? 'Files を開く →' : 'Open Files →'}
                     </button>
@@ -2867,7 +3151,7 @@ export function Desktop() {
                   </p>
                 </div>
 
-                {/* SECTION 2: OS 6 MAJOR FEATURES */}
+                {/* SECTION 3: OS 6 MAJOR FEATURES */}
                 <div className="text-[10px] uppercase tracking-widest font-bold text-white/45 px-1 pt-2">
                   {isJa ? 'GlassiumOS 6 メジャー新機能' : 'GLASSIUMOS 6 FLAGSHIP FEATURES'}
                 </div>
@@ -2888,7 +3172,7 @@ export function Desktop() {
                     <button
                       type="button"
                       onClick={() => {
-                        localStorage.setItem('glassium_v6.0_fix1_whats_new_dismissed', 'true');
+                        localStorage.setItem('glassium_v6.0_fix2_whats_new_dismissed', 'true');
                         setShowWhatsNewModal(false);
                         openApp('settings');
                       }}
@@ -2920,7 +3204,7 @@ export function Desktop() {
                     <button
                       type="button"
                       onClick={() => {
-                        localStorage.setItem('glassium_v6.0_fix1_whats_new_dismissed', 'true');
+                        localStorage.setItem('glassium_v6.0_fix2_whats_new_dismissed', 'true');
                         setShowWhatsNewModal(false);
                         openApp('synth');
                       }}
@@ -2961,17 +3245,17 @@ export function Desktop() {
               {/* Modal Footer */}
               <div className="pt-3 flex items-center justify-between" style={{ boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.1)' }}>
                 <span className="text-[11px] text-white/50 font-mono">
-                  GlassiumOS 6 FIX 1 · v6.1.0
+                  GlassiumOS 6 FIX 2 · v6.2.0
                 </span>
                 <button
                   onClick={() => {
-                    localStorage.setItem('glassium_v6.0_fix1_whats_new_dismissed', 'true');
+                    localStorage.setItem('glassium_v6.0_fix2_whats_new_dismissed', 'true');
                     setShowWhatsNewModal(false);
                   }}
                   style={{ backgroundColor: resolvedAccentHex }}
                   className="px-5 py-2 rounded-xl text-slate-950 font-black text-xs hover:brightness-110 transition cursor-pointer shadow-lg"
                 >
-                  {isJa ? 'GlassiumOS 6 FIX 1 をはじめる' : 'Launch GlassiumOS 6 FIX 1'}
+                  {isJa ? 'GlassiumOS 6 FIX 2 をはじめる' : 'Launch GlassiumOS 6 FIX 2'}
                 </button>
               </div>
             </motion.div>
@@ -3132,44 +3416,44 @@ export function Desktop() {
         {/* Quick Spotlight (Ctrl+K) & Window Tile Group Memory Trigger Pill */}
         <div
           style={{ background: 'var(--os-glass-taskbar-bg)', borderColor: 'var(--os-glass-border)' }}
-          className="pointer-events-auto flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-slate-950/75 hover:bg-slate-950/85 backdrop-blur-2xl border border-white/15 hover:border-white/30 shadow-xl transition"
+          className="pointer-events-auto flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-slate-950/75 hover:bg-slate-950/85 backdrop-blur-2xl border border-white/15 hover:border-white/30 shadow-xl transition shrink-0 whitespace-nowrap"
         >
           <button
             type="button"
             onClick={() => window.dispatchEvent(new CustomEvent('glassium-open-spotlight'))}
-            className="flex items-center gap-1.5 text-[11px] font-bold text-white/85 hover:text-cyan-300 transition cursor-pointer px-1"
-            title={isJa ? 'コマンドパレットを開く' : 'Open Spotlight Command Palette'}
+            className="flex items-center gap-1.5 text-[11px] font-bold text-white/85 hover:text-cyan-300 transition cursor-pointer px-1 whitespace-nowrap shrink-0"
+            title={isJa ? '検索・コマンドパレット (⌘K)' : 'Open Spotlight Command Palette (⌘K)'}
           >
-            <Icon name="Search" size={12} className="text-cyan-400" />
-            <span className="hidden sm:inline">{isJa ? '検索・コマンド' : 'Search & Run'}</span>
-            <span className="text-[9px] font-mono px-1 py-0.2 rounded bg-white/10 text-white/60">
+            <Icon name="Search" size={12} className="text-cyan-400 shrink-0" />
+            <span className="hidden lg:inline">{isJa ? '検索・コマンド' : 'Search & Run'}</span>
+            <span className="text-[9px] font-mono px-1 py-0.2 rounded bg-white/10 text-white/70 hidden sm:inline">
               ⌘K
             </span>
           </button>
-          <span className="h-3.5 w-px bg-white/15" />
+          <span className="h-3.5 w-px bg-white/15 shrink-0" />
           <button
             type="button"
             onClick={() => window.dispatchEvent(new CustomEvent('glassium-toggle-tile-manager'))}
-            className="flex items-center gap-1 text-[11px] font-bold text-white/80 hover:text-violet-300 transition cursor-pointer px-1"
-            title={isJa ? 'タイルグループ管理' : 'Window Tile Groups'}
+            className="flex items-center gap-1 text-[11px] font-bold text-white/85 hover:text-violet-300 transition cursor-pointer px-1 whitespace-nowrap shrink-0"
+            title={isJa ? 'タイル記憶（ウィンドウ配置グループ）' : 'Window Tile Groups'}
           >
-            <Icon name="Columns" size={12} className="text-violet-400" />
-            <span className="hidden md:inline">{isJa ? 'タイル記憶' : 'Tile Groups'}</span>
+            <Icon name="Columns" size={12} className="text-violet-400 shrink-0" />
+            <span className="hidden lg:inline">{isJa ? 'タイル記憶' : 'Tile Groups'}</span>
           </button>
           {musicState && (pillDismissed || topMusicPillDismissed) && (
             <>
-              <span className="h-3.5 w-px bg-white/15" />
+              <span className="h-3.5 w-px bg-white/15 shrink-0" />
               <button
                 type="button"
                 onClick={() => {
                   setPillDismissed(false);
                   setTopMusicPillDismissed(false);
                 }}
-                className="flex items-center gap-1 text-[11px] font-bold text-rose-300 hover:text-rose-200 transition cursor-pointer px-1"
+                className="flex items-center gap-1 text-[11px] font-bold text-rose-300 hover:text-rose-200 transition cursor-pointer px-1 whitespace-nowrap shrink-0"
                 title={isJa ? '非表示にした音楽ピルを再表示' : 'Restore Music Player Pill'}
               >
-                <Icon name="Music" size={11} className="text-rose-400" />
-                <span>{isJa ? '音楽ピル復帰' : 'Restore Player'}</span>
+                <Icon name="Music" size={11} className="text-rose-400 shrink-0" />
+                <span className="hidden md:inline">{isJa ? '音楽ピル復帰' : 'Restore Player'}</span>
               </button>
             </>
           )}
@@ -4123,6 +4407,9 @@ export function Desktop() {
         onUnlock={unlockSystem}
         expectedPassword={user?.password}
         expectedPin={user?.pin}
+        onMigratePinHash={(hashedPin) => {
+          if (user) setUser({ ...user, pin: hashedPin });
+        }}
         userName={user?.name}
         userEmail={user?.email}
         userAvatar={user?.avatar}
@@ -4138,6 +4425,11 @@ export function Desktop() {
             initialTheme={theme}
             initialAccent={accentColor}
             onComplete={handleOobeComplete}
+            onCancel={
+              localStorage.getItem('glassium_setup_completed') === 'true'
+                ? () => setSetupWizardOpen(false)
+                : undefined
+            }
           />
         )}
       </AnimatePresence>

@@ -263,102 +263,14 @@ export async function fetchMultiSourceWeatherConsensus(
     }
   }
 
-  // Fallback defaults tailored to the city's meteorological profile if offline or Sci-Fi city
-  if (predictions.length === 0) {
-    const baseCond: WeatherConditionKey = preset.defaultCondition || 'Sunny';
-    const baseTemp = preset.defaultTemp ?? 21;
-    const meta = conditionToMeta(baseCond);
-    const altCond: WeatherConditionKey =
-      baseCond === 'Rainy'
-        ? 'Cloudy'
-        : baseCond === 'Cloudy'
-        ? 'Rainy'
-        : baseCond === 'Snow'
-        ? 'Cloudy'
-        : baseCond === 'Aurora'
-        ? 'Thunderstorm'
-        : 'Cloudy';
-    const altMeta = conditionToMeta(altCond);
+  // Never fabricate meteorological agency forecasts when offline or when all upstream sources fail.
+  // Return an explicit empty-source result so callers only display data from real fetched sources.
+  const updatedAt24 = new Date().toLocaleTimeString('ja-JP', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
 
-    predictions.push(
-      {
-        sourceId: 'jma-local',
-        sourceName: '気象庁',
-        agencyLabel: '気象庁 高解像度数値予報',
-        country: '日本',
-        condition: baseCond,
-        conditionLabelJa: meta.labelJa,
-        temp: baseTemp,
-        humidity: baseCond === 'Rainy' ? 78 : 50,
-        iconName: meta.icon,
-        rawCode: meta.rawCode,
-      },
-      {
-        sourceId: 'ecmwf-local',
-        sourceName: 'ECMWF IFS',
-        agencyLabel: '欧州中期気象予報センター',
-        country: '欧州',
-        condition: baseCond,
-        conditionLabelJa: meta.labelJa,
-        temp: baseTemp + 1,
-        humidity: baseCond === 'Rainy' ? 80 : 52,
-        iconName: meta.icon,
-        rawCode: meta.rawCode,
-      },
-      {
-        sourceId: 'gfs-local',
-        sourceName: 'NOAA GFS',
-        agencyLabel: '米国国立気象局',
-        country: 'アメリカ',
-        condition: baseCond,
-        conditionLabelJa: meta.labelJa,
-        temp: baseTemp,
-        humidity: baseCond === 'Rainy' ? 76 : 48,
-        iconName: meta.icon,
-        rawCode: meta.rawCode,
-      },
-      {
-        sourceId: 'dwd-local',
-        sourceName: 'DWD ICON',
-        agencyLabel: 'ドイツ気象局',
-        country: 'ドイツ',
-        condition: altCond,
-        conditionLabelJa: altMeta.labelJa,
-        temp: baseTemp - 1,
-        humidity: 58,
-        iconName: altMeta.icon,
-        rawCode: altMeta.rawCode,
-      },
-      {
-        sourceId: 'meteofrance-local',
-        sourceName: 'Météo-France',
-        agencyLabel: 'フランス気象局',
-        country: 'フランス',
-        condition: baseCond,
-        conditionLabelJa: meta.labelJa,
-        temp: baseTemp,
-        humidity: 54,
-        iconName: meta.icon,
-        rawCode: meta.rawCode,
-      },
-      {
-        sourceId: 'wttr-local',
-        sourceName: 'wttr.in Global',
-        agencyLabel: 'WMO グローバル観測網',
-        country: 'グローバル',
-        condition: baseCond,
-        conditionLabelJa: meta.labelJa,
-        temp: baseTemp,
-        humidity: 52,
-        iconName: meta.icon,
-        rawCode: meta.rawCode,
-      }
-    );
-  }
-
-  // -------------------------------------------------------------------------
-  // CONSENSUS CALCULATION (一番予想された数が多い天気を抽出)
-  // -------------------------------------------------------------------------
   const tally: Record<WeatherConditionKey, number> = {
     Sunny: 0,
     Cloudy: 0,
@@ -369,12 +281,39 @@ export async function fetchMultiSourceWeatherConsensus(
     'Cosmic Dust': 0,
   };
 
+  if (predictions.length === 0) {
+    const fallbackCond: WeatherConditionKey = preset.defaultCondition || 'Cloudy';
+    const fallbackMeta = conditionToMeta(fallbackCond);
+    return {
+      city: preset.name,
+      coords: { lat, lon },
+      consensusCondition: fallbackCond,
+      consensusLabelJa: 'データ未取得',
+      consensusIcon: fallbackMeta.icon,
+      consensusTemp: Number.NaN,
+      high: Number.NaN,
+      low: Number.NaN,
+      humidity: Number.NaN,
+      windSpeed: Number.NaN,
+      pressure: Number.NaN,
+      confidencePercent: 0,
+      voteTally: tally,
+      totalSourcesQueried: 0,
+      winningVoteCount: 0,
+      modelPredictions: [],
+      updatedAt: updatedAt24,
+    };
+  }
+
+  // -------------------------------------------------------------------------
+  // CONSENSUS CALCULATION (取得できた出典のみで多数決コンセンサスを集計)
+  // -------------------------------------------------------------------------
   predictions.forEach((p) => {
     tally[p.condition] = (tally[p.condition] || 0) + 1;
   });
 
-  // Pick condition with highest vote count
-  let winner: WeatherConditionKey = preset.defaultCondition || 'Sunny';
+  // Pick condition with highest vote count among actually fetched sources
+  let winner: WeatherConditionKey = predictions[0].condition;
   let maxVotes = -1;
 
   (Object.keys(tally) as WeatherConditionKey[]).forEach((cond) => {
@@ -384,15 +323,20 @@ export async function fetchMultiSourceWeatherConsensus(
     }
   });
 
-  const confidence = Math.round((maxVotes / Math.max(1, predictions.length)) * 100);
+  const confidence = Math.round((maxVotes / predictions.length) * 100);
 
-  // Average temperature across all predictions
+  // Average temperature & humidity across fetched predictions only
   const avgTemp = Math.round(
-    predictions.reduce((acc, p) => acc + p.temp, 0) / Math.max(1, predictions.length)
+    predictions.reduce((acc, p) => acc + p.temp, 0) / predictions.length
   );
-  const avgHumidity = Math.round(
-    predictions.reduce((acc, p) => acc + (p.humidity || 50), 0) / Math.max(1, predictions.length)
-  );
+  const humiditySamples = predictions.filter((p) => typeof p.humidity === 'number');
+  const avgHumidity =
+    humiditySamples.length > 0
+      ? Math.round(
+          humiditySamples.reduce((acc, p) => acc + (p.humidity as number), 0) /
+            humiditySamples.length
+        )
+      : 50;
 
   const metaWinner = conditionToMeta(winner);
 
@@ -404,7 +348,7 @@ export async function fetchMultiSourceWeatherConsensus(
     consensusIcon: metaWinner.icon,
     consensusTemp: avgTemp,
     high: avgTemp + 3,
-    low: Math.max(0, avgTemp - 6),
+    low: Math.max(-30, avgTemp - 6),
     humidity: avgHumidity,
     windSpeed: 12,
     pressure: 1014,
@@ -413,6 +357,6 @@ export async function fetchMultiSourceWeatherConsensus(
     totalSourcesQueried: predictions.length,
     winningVoteCount: maxVotes,
     modelPredictions: predictions,
-    updatedAt: new Date().toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' }),
+    updatedAt: updatedAt24,
   };
 }

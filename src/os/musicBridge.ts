@@ -18,6 +18,15 @@ export interface MusicPlayerState {
 }
 
 let latestMusicState: MusicPlayerState | null = null;
+let musicAppMounted = false;
+
+export function setMusicAppMounted(mounted: boolean): void {
+  musicAppMounted = mounted;
+}
+
+export function isMusicAppMounted(): boolean {
+  return musicAppMounted;
+}
 
 if (typeof window !== 'undefined') {
   window.addEventListener('glassium-music-state', (e: Event) => {
