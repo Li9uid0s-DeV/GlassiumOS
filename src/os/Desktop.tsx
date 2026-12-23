@@ -18,16 +18,6 @@ import {
   setDesktopBingIndex,
   makeFallbackNatureSvgDataUri,
 } from './bingWallpaperService';
-import { TerminalApp } from './apps/Terminal';
-import { NotepadApp } from './apps/Notepad';
-import { FileExplorerApp } from './apps/FileExplorer';
-import { AppStoreApp } from './apps/AppStore';
-import { CalendarApp } from './apps/CalendarApp';
-import { WeatherApp } from './apps/Weather';
-import { ClockApp } from './apps/ClockApp';
-import { AIAssistantApp } from './apps/AIAssistantApp';
-import { Calculator } from './apps/Calculator';
-import { TaskManager } from './apps/TaskManager';
 import { renderExtraApp } from './apps/ExtraAppsSuite';
 import { Icon } from './Icon';
 import {
@@ -60,9 +50,6 @@ import {
   ensureUserDocument,
   consumeRedirectSignInResult,
 } from './firebaseService';
-import { SettingsApp } from './apps/Settings';
-import { BrowserApp } from './apps/Browser';
-import { SynthVisualizerApp } from './apps/SynthVisualizer';
 import { glassiumConnect } from './glassiumConnectService';
 import { globalAudio } from './globalAudioManager';
 import { isMusicAppMounted } from './musicBridge';
@@ -89,6 +76,20 @@ function lazyWithRetry<T extends React.ComponentType<any>>(
   });
 }
 
+const TerminalApp = lazyWithRetry(() => import('./apps/Terminal').then((m) => ({ default: m.TerminalApp })));
+const NotepadApp = lazyWithRetry(() => import('./apps/Notepad').then((m) => ({ default: m.NotepadApp })));
+const FileExplorerApp = lazyWithRetry(() => import('./apps/FileExplorer').then((m) => ({ default: m.FileExplorerApp })));
+const AppStoreApp = lazyWithRetry(() => import('./apps/AppStore').then((m) => ({ default: m.AppStoreApp })));
+const CalendarApp = lazyWithRetry(() => import('./apps/CalendarApp').then((m) => ({ default: m.CalendarApp })));
+const WeatherApp = lazyWithRetry(() => import('./apps/Weather').then((m) => ({ default: m.WeatherApp })));
+const ClockApp = lazyWithRetry(() => import('./apps/ClockApp').then((m) => ({ default: m.ClockApp })));
+const AIAssistantApp = lazyWithRetry(() => import('./apps/AIAssistantApp').then((m) => ({ default: m.AIAssistantApp })));
+const Calculator = lazyWithRetry(() => import('./apps/Calculator').then((m) => ({ default: m.Calculator })));
+const TaskManager = lazyWithRetry(() => import('./apps/TaskManager').then((m) => ({ default: m.TaskManager })));
+const SettingsApp = lazyWithRetry(() => import('./apps/Settings').then((m) => ({ default: m.SettingsApp })));
+const BrowserApp = lazyWithRetry(() => import('./apps/Browser').then((m) => ({ default: m.BrowserApp })));
+const SynthVisualizerApp = lazyWithRetry(() => import('./apps/SynthVisualizer').then((m) => ({ default: m.SynthVisualizerApp })));
+const MobileShell = lazyWithRetry(() => import('./mobile/MobileShell').then((m) => ({ default: m.MobileShell })));
 const GameApp = lazyWithRetry(() => import('./apps/Game').then((m) => ({ default: m.GameApp })));
 const EntertainmentApp = lazyWithRetry(() =>
   import('./apps/Entertainment').then((m) => ({ default: m.EntertainmentApp }))
@@ -371,12 +372,15 @@ export function Desktop() {
     snapAllWindows5050,
     language,
     addNotification,
+    isMobileUI,
+    isRealMobileDevice,
   } = useOS();
 
   const isJa = language === 'ja';
   const [time, setTime] = useState(new Date());
   const [notifCenterOpen, setNotifCenterOpen] = useState(false);
   const [setupWizardOpen, setSetupWizardOpen] = useState<boolean>(() => {
+    if (isRealMobileDevice) return false;
     const done = localStorage.getItem('glassium_setup_completed');
     return !done || !user;
   });
@@ -530,7 +534,7 @@ export function Desktop() {
     return localStorage.getItem('glassium_show_desktop_widget') === 'true';
   });
   const [showWhatsNewModal, setShowWhatsNewModal] = useState<boolean>(() => {
-    return localStorage.getItem('glassium_v6.0_fix2_whats_new_dismissed') !== 'true';
+    return localStorage.getItem('glassium_v6.1_u1_whats_new_dismissed') !== 'true';
   });
 
   useEffect(() => subscribeSharedStickyNotes(setSharedStickies), []);
@@ -883,6 +887,7 @@ export function Desktop() {
   const [desktopBingFallbackTier, setDesktopBingFallbackTier] = useState<number>(0);
 
   useEffect(() => {
+    if (!useBingDesktop) return;
     let cancelled = false;
     fetchBingWallpapers()
       .then((items) => {
@@ -895,7 +900,7 @@ export function Desktop() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [useBingDesktop]);
 
   useEffect(() => {
     const onDesktopBingChanged = (e: Event) => {
@@ -1105,6 +1110,14 @@ export function Desktop() {
     { id: 'recycle', label: isJa ? 'ゴミ箱' : 'Trash', icon: 'recycle' },
   ];
 
+  if (isMobileUI) {
+    return (
+      <Suspense fallback={<div className="fixed inset-0 bg-slate-950" />}>
+        <MobileShell renderApp={renderApp} musicState={musicState} />
+      </Suspense>
+    );
+  }
+
   if (locked) {
     return (
       <div
@@ -1261,69 +1274,124 @@ export function Desktop() {
          ======================================================== */}
       {shellMode === 'mac' && !setupWizardOpen && (
         <>
-          {/* Mac Top Global Bar (Zero Border Line) */}
+          {/* Mac Top Global Bar (Always above windows at z-[600]) */}
           <motion.div
             initial={startupStage !== 'ready' ? { y: -32, opacity: 0 } : false}
             animate={
               startupStage === 'ready' ? { y: 0, opacity: 1 } : { y: -32, opacity: 0 }
             }
             transition={{ type: 'spring', stiffness: 320, damping: 28 }}
-            className="fixed top-0 inset-x-0 h-7 bg-black/40 backdrop-blur-xl shadow-[0_4px_20px_rgba(0,0,0,0.35)] z-40 px-4 flex items-center justify-between text-xs text-white/90"
+            className="fixed top-0 inset-x-0 h-7 bg-slate-950/55 backdrop-blur-2xl border-b border-white/10 shadow-[0_4px_20px_rgba(0,0,0,0.35)] z-[600] px-4 flex items-center justify-between text-xs text-white/95 select-none"
           >
-            <div className="flex items-center gap-4">
-              <div className="cursor-pointer hover:opacity-80" onClick={() => openApp('settings')}>
-                <AppLogo size={16} />
-              </div>
-              <span className="font-bold tracking-tight">GlassiumOS 6</span>
-              <span className="text-white/60 hover:text-white cursor-pointer" onClick={() => openApp('explorer')}>
-                {isJa ? 'ファイル' : 'Files'}
+            <div className="flex items-center gap-3.5 min-w-0">
+              <button
+                type="button"
+                className="cursor-pointer hover:opacity-80 flex items-center shrink-0"
+                onClick={() => openApp('settings')}
+                title="GlassiumOS 6 U1"
+              >
+                <AppLogo size={15} />
+              </button>
+              <span className="font-bold tracking-tight truncate max-w-[140px]">
+                {(() => {
+                  const topWin = windows
+                    .filter((w) => !w.closed && !w.minimized)
+                    .sort((a, b) => b.zIndex - a.zIndex)[0];
+                  return topWin ? getLocalizedAppTitle(topWin.appId, language, topWin.title) : 'Finder';
+                })()}
               </span>
-              <span className="text-white/60 hover:text-white cursor-pointer" onClick={() => openApp('settings')}>
-                {isJa ? '設定' : 'Settings'}
+              <span className="text-white/70 hover:text-white cursor-pointer hidden sm:inline" onClick={() => openApp('explorer')}>
+                {isJa ? 'ファイル' : 'File'}
               </span>
-              <span className="text-white/60 hover:text-white cursor-pointer" onClick={() => setShellMode('windows')}>
+              <span className="text-white/70 hover:text-white cursor-pointer hidden sm:inline" onClick={() => openApp('notepad')}>
+                {isJa ? '編集' : 'Edit'}
+              </span>
+              <span className="text-white/70 hover:text-white cursor-pointer hidden md:inline" onClick={() => setShellMode('windows')}>
                 {isJa ? '表示' : 'View'}
               </span>
-              <span className="text-white/60 hover:text-white cursor-pointer" onClick={() => openApp('terminal')}>
+              <span className="text-white/70 hover:text-white cursor-pointer hidden md:inline" onClick={() => openApp('settings')}>
+                {isJa ? '設定' : 'Settings'}
+              </span>
+              <span className="text-white/70 hover:text-white cursor-pointer hidden lg:inline" onClick={() => openApp('terminal')}>
                 {isJa ? 'ターミナル' : 'Terminal'}
               </span>
             </div>
 
-            <div className="flex items-center gap-3 font-medium text-[11px]">
-              <Icon name="Wifi" size={13} />
-              <Icon name="Battery" size={13} />
+            <div className="flex items-center gap-2.5 font-medium text-[11px] shrink-0">
               <button
-                onClick={() => setNotifCenterOpen(!notifCenterOpen)}
-                className="flex items-center gap-1.5 rounded-md px-1.5 py-0.5 hover:bg-white/10"
+                type="button"
+                onClick={() => openApp('ai')}
+                className="p-1 rounded hover:bg-white/15 transition"
+                title="Spotlight / AI"
               >
-                <Icon name="Bell" size={12} />
+                <Icon name="Search" size={12} />
+              </button>
+              <Icon name="Wifi" size={13} className="opacity-90" />
+              <Icon name="Battery" size={13} className="opacity-90" />
+              <button
+                type="button"
+                onClick={() => openApp('settings')}
+                className="p-1 rounded hover:bg-white/15 transition"
+                title={isJa ? 'コントロールセンター' : 'Control Center'}
+              >
+                <Icon name="SlidersHorizontal" size={12} />
+              </button>
+              <button
+                type="button"
+                onClick={() => setNotifCenterOpen(!notifCenterOpen)}
+                className="flex items-center gap-1.5 rounded-md px-1.5 py-0.5 hover:bg-white/15 transition"
+              >
+                <span className="hidden sm:inline opacity-80">{dateStr}</span>
                 <span className="tabular-nums font-mono">{timeStr}</span>
               </button>
             </div>
           </motion.div>
 
-          {/* Mac Magnified Bottom Dock */}
-          <div className="fixed bottom-3 inset-x-0 flex justify-center z-40 pointer-events-none">
-            <div className="liquid-glass-card p-2 rounded-2xl flex items-center gap-2 pointer-events-auto shadow-2xl">
+          {/* Mac Magnified Bottom Dock (Always above windows at z-[600]) */}
+          <div className="fixed bottom-2.5 inset-x-0 flex justify-center z-[600] pointer-events-none px-2">
+            <div className="liquid-glass-card px-2.5 py-2 rounded-[22px] border border-white/25 bg-slate-950/45 backdrop-blur-2xl flex items-center gap-2 pointer-events-auto shadow-[0_18px_48px_rgba(0,0,0,0.5)] max-w-full overflow-x-auto no-scrollbar">
               {TASKBAR_APPS.map((app) => {
-                const wins = windows.filter((w) => w.appId === app.appId);
+                const wins = windows.filter((w) => !w.closed && w.appId === app.appId);
                 const active = wins.length > 0;
                 return (
                   <button
                     key={app.appId}
                     onClick={() => handleAppClick(app.appId)}
-                    className="mac-dock-item relative h-11 w-11 rounded-xl glass-panel flex items-center justify-center text-white hover:border-orange-400"
+                    className="mac-dock-item relative h-11 w-11 rounded-2xl glass-panel flex items-center justify-center text-white hover:border-white/50 shrink-0"
                     title={getLocalizedAppTitle(app.appId, language, app.label)}
                   >
-                    <Icon name={app.icon} size={22} className="text-white" />
+                    <Icon name={app.appId} size={26} className="text-white" />
                     {active && <span className="app-active-pip" />}
                   </button>
                 );
               })}
 
+              {/* Running non-pinned macOS windows */}
+              {windows
+                .filter(
+                  (w, idx, arr) =>
+                    !w.closed &&
+                    !TASKBAR_APPS.some((t) => t.appId === w.appId) &&
+                    !['calculator', 'taskmanager'].includes(w.appId) &&
+                    arr.findIndex((x) => x.appId === w.appId) === idx
+                )
+                .map((win) => (
+                  <button
+                    key={win.id}
+                    onClick={() => handleAppClick(win.appId)}
+                    className="mac-dock-item relative h-11 w-11 rounded-2xl glass-panel flex items-center justify-center text-white shrink-0"
+                    title={getLocalizedAppTitle(win.appId, language, win.title)}
+                  >
+                    <Icon name={win.appId} size={24} className="text-white" />
+                    <span className="app-active-pip" />
+                  </button>
+                ))}
+
+              <div className="h-7 w-px bg-white/20 mx-0.5 shrink-0" />
+
               <button
                 onClick={() => handleAppClick('calculator')}
-                className="mac-dock-item relative h-11 w-11 rounded-xl glass-panel flex items-center justify-center text-white"
+                className="mac-dock-item relative h-11 w-11 rounded-2xl glass-panel flex items-center justify-center text-white shrink-0"
                 title={getLocalizedAppTitle('calculator', language)}
               >
                 <Icon name="Calculator" size={22} className="text-amber-400" />
@@ -1331,7 +1399,7 @@ export function Desktop() {
 
               <button
                 onClick={() => handleAppClick('taskmanager')}
-                className="mac-dock-item relative h-11 w-11 rounded-xl glass-panel flex items-center justify-center text-white"
+                className="mac-dock-item relative h-11 w-11 rounded-2xl glass-panel flex items-center justify-center text-white shrink-0"
                 title={getLocalizedAppTitle('taskmanager', language)}
               >
                 <Icon name="Cpu" size={22} className="text-sky-400" />
@@ -1341,7 +1409,7 @@ export function Desktop() {
                 <button
                   key={app.id}
                   onClick={() => launchInstalledApp(app.id)}
-                  className="mac-dock-item relative h-11 w-11 rounded-xl glass-panel flex items-center justify-center text-white hover:border-orange-400"
+                  className="mac-dock-item relative h-11 w-11 rounded-2xl glass-panel flex items-center justify-center text-white hover:border-orange-400 shrink-0"
                   title={getLocalizedAppTitle(app.builtInAppId || app.appId, language, app.name)}
                 >
                   <Icon name={app.icon} size={22} className="text-white" />
@@ -1358,56 +1426,96 @@ export function Desktop() {
          ======================================================== */}
       {shellMode === 'ubuntu' && !setupWizardOpen && (
         <>
-          {/* Top Activity Bar */}
-          <div className="fixed top-0 inset-x-0 h-7 bg-slate-950/80 backdrop-blur-md border-b border-white/10 z-40 px-3 flex items-center justify-between text-xs text-white">
-            <div className="flex items-center gap-3">
-              <span className="font-semibold text-cyan-300 cursor-pointer" onClick={() => openApp('terminal')}>
-                {isJa ? 'アクティビティ' : 'Activities'}
+          {/* GNOME / Ubuntu Top Activity Bar (z-[600]) */}
+          <div className="fixed top-0 inset-x-0 h-7 bg-[#141318]/92 backdrop-blur-xl border-b border-white/10 z-[600] px-3 grid grid-cols-3 items-center text-xs text-white select-none">
+            <div className="flex items-center gap-3 min-w-0">
+              <button
+                type="button"
+                onClick={() => toggleTaskView()}
+                className="px-2 py-0.5 rounded-full hover:bg-white/10 font-semibold text-white flex items-center gap-1.5 transition"
+              >
+                <span className="w-3 h-1.5 rounded-full bg-[#e95420]" />
+                <span>{isJa ? 'アクティビティ' : 'Activities'}</span>
+              </button>
+              <span className="text-white/65 truncate hidden sm:inline">
+                {(() => {
+                  const topWin = windows
+                    .filter((w) => !w.closed && !w.minimized)
+                    .sort((a, b) => b.zIndex - a.zIndex)[0];
+                  return topWin ? getLocalizedAppTitle(topWin.appId, language, topWin.title) : 'Ubuntu Desktop';
+                })()}
               </span>
-              <span className="text-white/60">GlassiumOS 6</span>
             </div>
-            <div className="flex items-center gap-3">
-              <span className="font-mono text-[11px]">{dateStr} {timeStr}</span>
-              <button onClick={() => setNotifCenterOpen(!notifCenterOpen)} className="p-1 hover:bg-white/10 rounded">
-                <Icon name="Bell" size={13} />
+
+            <div className="flex justify-center">
+              <button
+                type="button"
+                onClick={() => setNotifCenterOpen(!notifCenterOpen)}
+                className="px-2.5 py-0.5 rounded-full hover:bg-white/10 font-mono text-[11px] font-semibold transition flex items-center gap-1.5"
+              >
+                <span>{dateStr}</span>
+                <span>{timeStr}</span>
               </button>
-              <button onClick={lockSystem} className="p-1 hover:bg-white/10 rounded" title={isJa ? '電源 / ロック' : 'Power / Lock'}>
-                <Icon name="Power" size={13} className="text-rose-400" />
-              </button>
+            </div>
+
+            <div className="flex items-center justify-end gap-1.5">
+              <div className="flex items-center gap-2 px-2 py-0.5 rounded-full hover:bg-white/10 transition">
+                <Icon name="Wifi" size={12} className="text-white/85" />
+                <Icon name="Volume2" size={12} className="text-white/85" />
+                <button
+                  type="button"
+                  onClick={() => setNotifCenterOpen(!notifCenterOpen)}
+                  className="hover:text-orange-300 transition"
+                  title={isJa ? '通知' : 'Notifications'}
+                >
+                  <Icon name="Bell" size={12} />
+                </button>
+                <button
+                  type="button"
+                  onClick={lockSystem}
+                  className="hover:text-rose-400 transition"
+                  title={isJa ? '電源 / ロック' : 'Power / Lock'}
+                >
+                  <Icon name="Power" size={12} className="text-rose-400" />
+                </button>
+              </div>
             </div>
           </div>
 
-          {/* Left Vertical Launcher */}
-          <div className="fixed left-0 top-7 bottom-0 w-16 bg-black/60 backdrop-blur-2xl border-r border-white/10 z-40 flex flex-col items-center py-3 justify-between">
+          {/* Left Vertical Yaru Launcher (z-[600]) */}
+          <div className="fixed left-0 top-7 bottom-0 w-16 bg-[#1c1a21]/82 backdrop-blur-2xl border-r border-white/10 z-[600] flex flex-col items-center py-3 justify-between select-none">
             <div className="flex flex-col items-center gap-2 w-full">
               <button
                 onClick={() => openApp('settings')}
-                className="h-10 w-10 rounded-xl bg-orange-500 flex items-center justify-center text-white shadow-lg shadow-orange-500/40 mb-2"
+                className="h-10 w-10 rounded-xl bg-[#e95420] hover:bg-[#f26535] flex items-center justify-center text-white shadow-lg shadow-orange-600/35 mb-1.5 transition"
                 title={isJa ? '設定' : 'Settings'}
               >
-                <Icon name="SlidersHorizontal" size={20} />
+                <Icon name="SlidersHorizontal" size={19} />
               </button>
 
               {TASKBAR_APPS.map((app) => {
-                const wins = windows.filter((w) => w.appId === app.appId);
+                const wins = windows.filter((w) => !w.closed && w.appId === app.appId);
                 const active = wins.length > 0;
                 return (
                   <button
                     key={app.appId}
                     onClick={() => handleAppClick(app.appId)}
                     className={`relative h-11 w-11 rounded-xl flex items-center justify-center transition ${
-                      active ? 'bg-white/20 border-l-2 border-orange-400' : 'hover:bg-white/10'
+                      active ? 'bg-white/15' : 'hover:bg-white/10'
                     }`}
                     title={getLocalizedAppTitle(app.appId, language, app.label)}
                   >
-                    <Icon name={app.icon} size={20} className="text-white" />
+                    {active && (
+                      <span className="absolute -left-2 top-1/2 -translate-y-1/2 w-1.5 h-1.5 rounded-full bg-[#e95420] shadow-[0_0_8px_#e95420]" />
+                    )}
+                    <Icon name={app.appId} size={22} className="text-white" />
                   </button>
                 );
               })}
 
               <button
                 onClick={() => handleAppClick('calculator')}
-                className="relative h-11 w-11 rounded-xl flex items-center justify-center hover:bg-white/10 text-amber-400"
+                className="relative h-11 w-11 rounded-xl flex items-center justify-center hover:bg-white/10 text-amber-400 transition"
                 title={getLocalizedAppTitle('calculator', language)}
               >
                 <Icon name="Calculator" size={20} />
@@ -1415,19 +1523,37 @@ export function Desktop() {
 
               <button
                 onClick={() => handleAppClick('taskmanager')}
-                className="relative h-11 w-11 rounded-xl flex items-center justify-center hover:bg-white/10 text-sky-400"
+                className="relative h-11 w-11 rounded-xl flex items-center justify-center hover:bg-white/10 text-sky-400 transition"
                 title={getLocalizedAppTitle('taskmanager', language)}
               >
                 <Icon name="Cpu" size={20} />
               </button>
             </div>
 
-            <div className="flex flex-col items-center gap-3">
-              <button onClick={() => setShellMode('windows')} className="p-2 text-white/60 hover:text-white" title={isJa ? '標準デスクトップへ切替' : 'Switch to Desktop Shell'}>
-                <Icon name="LayoutGrid" size={16} />
+            <div className="flex flex-col items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setShellMode('windows')}
+                className="h-10 w-10 rounded-xl hover:bg-white/12 flex items-center justify-center text-white/80 hover:text-white transition"
+                title={isJa ? '標準デスクトップへ切替' : 'Switch to Desktop Shell'}
+              >
+                <Icon name="Monitor" size={16} />
               </button>
-              <button onClick={lockSystem} className="p-2 text-white/60 hover:text-white" title={isJa ? 'ロック' : 'Lock'}>
-                <Icon name="Lock" size={16} />
+              <button
+                type="button"
+                onClick={() => openApp('appstore')}
+                className="h-10 w-10 rounded-xl bg-white/[0.06] hover:bg-[#e95420]/30 border border-white/10 flex items-center justify-center text-white transition"
+                title={isJa ? 'アプリケーションを表示' : 'Show Applications'}
+              >
+                <Icon name="Grip" size={18} />
+              </button>
+              <button
+                type="button"
+                onClick={lockSystem}
+                className="p-2 text-white/60 hover:text-white transition"
+                title={isJa ? 'ロック' : 'Lock'}
+              >
+                <Icon name="Lock" size={15} />
               </button>
             </div>
           </div>
@@ -2820,7 +2946,7 @@ export function Desktop() {
         )}
       </AnimatePresence>
 
-      {/* What's New Release Notes Modal (GlassiumOS 6 FIX 2 + FIX 1 + OS 6 Highlights) */}
+      {/* What's New Release Notes Modal (GlassiumOS 6 U1 + FIX 2 + FIX 1 + OS 6 Highlights) */}
       <AnimatePresence>
         {showWhatsNewModal && !setupWizardOpen && (
           <motion.div
@@ -2829,7 +2955,7 @@ export function Desktop() {
             exit={{ opacity: 0 }}
             className="fixed inset-0 z-[9999] bg-black/75 backdrop-blur-2xl flex items-center justify-center p-4 sm:p-6"
             onClick={() => {
-              localStorage.setItem('glassium_v6.0_fix2_whats_new_dismissed', 'true');
+              localStorage.setItem('glassium_v6.1_u1_whats_new_dismissed', 'true');
               setShowWhatsNewModal(false);
             }}
           >
@@ -2853,7 +2979,7 @@ export function Desktop() {
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
                       <h2 className="text-lg sm:text-xl font-bold tracking-tight">
-                        {isJa ? 'GlassiumOS 6 FIX 2 ＆ OS 6 新機能' : 'GlassiumOS 6 FIX 2 & OS 6 Highlights'}
+                        {isJa ? 'GlassiumOS 6 U1 ＆ アップデート新機能' : 'GlassiumOS 6 U1 & Release Highlights'}
                       </h2>
                       <span
                         className="px-2.5 py-0.5 rounded-lg text-[10px] font-mono font-bold"
@@ -2863,17 +2989,17 @@ export function Desktop() {
                           boxShadow: `inset 0 1px 0 rgba(255,255,255,0.16)`,
                         }}
                       >
-                        OS 6 FIX 2 · BUILD 620
+                        OS 6 U1 · BUILD 630
                       </span>
                     </div>
                     <p className="text-xs text-white/60 font-mono mt-0.5">
-                      9-Tier AI Chain · Security Hardening · Music &amp; Cast · Mobile UX · Unified Backend
+                      GLSL Cloud/Fog Taskbar · 13-Material WebGL Optics · Glass 2 Legibility · Multi-OS Skins
                     </p>
                   </div>
                 </div>
                 <button
                   onClick={() => {
-                    localStorage.setItem('glassium_v6.0_fix2_whats_new_dismissed', 'true');
+                    localStorage.setItem('glassium_v6.1_u1_whats_new_dismissed', 'true');
                     setShowWhatsNewModal(false);
                   }}
                   className="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center text-white/75 hover:text-white transition cursor-pointer"
@@ -2884,8 +3010,120 @@ export function Desktop() {
 
               {/* Release Notes Content List */}
               <div className="flex-1 overflow-y-auto pr-1 text-xs space-y-3">
-                {/* SECTION 1: OS 6 FIX 2 */}
-                <div className="text-[10px] uppercase tracking-widest font-bold text-cyan-300/80 px-1">
+                {/* SECTION 1: OS 6 U1 */}
+                <div className="text-[10px] uppercase tracking-widest font-bold text-cyan-300/90 px-1">
+                  {isJa ? 'OS 6 U1 デスクトップ刷新・新機能' : 'NEW IN OS 6 U1 — DESKTOP REFRESH'}
+                </div>
+
+                {/* U1 - 1: GLSL Cloud / Fog Condensation Taskbar */}
+                <div
+                  className="p-4 rounded-2xl flex flex-col gap-2"
+                  style={{
+                    background: 'rgba(255,255,255,0.065)',
+                    boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.16)',
+                  }}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-cyan-300 text-sm flex items-center gap-2">
+                      <Icon name="Cloud" size={16} fluent={false} />
+                      <span>{isJa ? '【OS 6 U1】GLSL クラウド / フォグ凝結タスクバー刷新' : 'OS 6 U1 — Volumetric GLSL Cloud / Fog Taskbar'}</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        localStorage.setItem('glassium_v6.1_u1_whats_new_dismissed', 'true');
+                        setShowWhatsNewModal(false);
+                        openApp('settings');
+                      }}
+                      style={{ backgroundColor: resolvedAccentHex }}
+                      className="px-3 py-1 rounded-xl text-slate-950 text-[11px] font-bold hover:brightness-110 transition cursor-pointer"
+                    >
+                      {isJa ? '個人用設定で試す →' : 'Try in Settings →'}
+                    </button>
+                  </div>
+                  <p className="text-white/80 leading-relaxed">
+                    {isJa
+                      ? 'タスクバー特殊エフェクト「クラウド / フォグ」を GLSL Fragment Shader（フラクタル・ブラウン運動 FBM ノイズ＋メタボール融合）で抜本刷新。カーソルが上下左右の配置辺へ近づくと漂う霧と雲の渦が吸い寄せられるように凝結して立体タスクバーを形成し、離れると端から滑らかに霧散します。最大9個のピン留めアプリや検索・AI・ニュースウィジェットも凝結に合わせて浮かび上がります。'
+                      : 'Rebuilt the Cloud / Fog taskbar special effect using a real-time GLSL Fragment Shader (FBM noise + metaball fusion). Moving the cursor near any configured edge draws drifting mist into a volumetric cloud taskbar with up to 9 pinned apps and Search/AI/News widgets, smoothly dissipating into smoke as you move away.'}
+                  </p>
+                </div>
+
+                {/* U1 - 2: Glasispect UI 2: Material 13-Material WebGL Optical & Acoustic Engine */}
+                <div
+                  className="p-4 rounded-2xl flex flex-col gap-2"
+                  style={{
+                    background: 'rgba(255,255,255,0.065)',
+                    boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.16)',
+                  }}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-fuchsia-300 text-sm flex items-center gap-2">
+                      <Icon name="Sparkles" size={16} fluent={false} />
+                      <span>{isJa ? '【OS 6 U1】Glasispect UI 2: Material — 13種 WebGL 光学シェーダー ＆ 素材サウンド' : 'OS 6 U1 — Glasispect UI 2: Material 13-Material WebGL Optics & Acoustics'}</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        localStorage.setItem('glassium_v6.1_u1_whats_new_dismissed', 'true');
+                        setShowWhatsNewModal(false);
+                        openApp('settings');
+                      }}
+                      className="px-3 py-1 rounded-xl bg-fuchsia-500/25 hover:bg-fuchsia-500/40 text-fuchsia-200 text-[11px] font-bold transition cursor-pointer"
+                    >
+                      {isJa ? 'マテリアル設定へ →' : 'Material Settings →'}
+                    </button>
+                  </div>
+                  <p className="text-white/80 leading-relaxed">
+                    {isJa
+                      ? '背景が透けるクリスタル透過と八角形面取りベベルを備えた Material 2 へ全面進化。単一共有 WebGL コンテキストで全ウィンドウ＋タスクバーに13種の物理マテリアル（宝石6種：ルビー・サファイア・エメラルド・アメジスト・ダイヤモンド・アンバーのボロノイ多面体ファセット・屈折率 n・RGB色収差プリズム・マウス連動十字スパークル、自然素材7種：鉄・革・石材・水・氷・葉・木）を描画し、0%〜100% 乱反射スライダーと Web Audio API 物理素材サウンドに連動します。'
+                      : 'Upgraded Glasispect UI 2: Material to translucent crystal surfaces with octagonal bevel cuts. A single shared WebGL optical engine renders 13 physical materials (6 Voronoi gemstones with IOR, RGB prism dispersion & mouse-linked star sparkles + 7 natural materials: Steel, Leather, Basalt, Water, Ice, Leaf, Wood) across all windows and the taskbar, paired with a 0–100% diffuse light slider and synthesized Web Audio click/drag acoustics.'}
+                  </p>
+                </div>
+
+                {/* U1 - 3: Glasispect UI 2: Glass Legibility & Settings Header Fix */}
+                <div
+                  className="p-4 rounded-2xl flex flex-col gap-2"
+                  style={{
+                    background: 'rgba(255,255,255,0.065)',
+                    boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.16)',
+                  }}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-sky-300 text-sm flex items-center gap-2">
+                      <Icon name="Layers" size={16} fluent={false} />
+                      <span>{isJa ? '【OS 6 U1】Glasispect UI 2: Glass 視認性向上・上部歪み修正 ＆ 設定UI改善' : 'OS 6 U1 — Glass 2 Legibility, Rim-Only Refraction & Settings Header Fix'}</span>
+                    </span>
+                  </div>
+                  <p className="text-white/80 leading-relaxed">
+                    {isJa
+                      ? 'Glass 2 ウィンドウに高視認スモークティントと精細な 1px 上端ハイライトを導入し、光学屈折フィルタを外周ベゼルのみへ限定することで上部タイトルバーの歪み（伸び）を解消。さらに設定アプリのスティッキーヘッダーを不透明ベースへ改善し、「←」戻るボタンとサブ画面タイトルの重なりバグを修正しました。'
+                      : 'Enhanced Glass 2 readability with refined smoke tinting and crisp 1px top rim highlights, restricted optical distortion to outer edges to eliminate titlebar stretching artifacts, and fixed sticky Settings headers so back buttons never overlap sub-view titles.'}
+                  </p>
+                </div>
+
+                {/* U1 - 4: Gen 1 Revival, Multi-OS Skins & Free Window Drag */}
+                <div
+                  className="p-4 rounded-2xl flex flex-col gap-2"
+                  style={{
+                    background: 'rgba(255,255,255,0.065)',
+                    boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.16)',
+                  }}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-emerald-300 text-sm flex items-center gap-2">
+                      <Icon name="Monitor" size={16} fluent={false} />
+                      <span>{isJa ? '【OS 6 U1】初代 Glasispect UI 復活・マルチOSスキン刷新 ＆ ウィンドウ自由移動' : 'OS 6 U1 — Gen 1 Revival, Multi-OS Shell Refresh & Free Window Drag'}</span>
+                    </span>
+                  </div>
+                  <p className="text-white/80 leading-relaxed">
+                    {isJa
+                      ? '初代 Glasispect UI のクラシックなタスクバー＆スタートメニューを復活させるとともに、Samsung DeX と ChromeOS を明確分離し、Windows 8/8.1 フラットタスクバーを追加。Windows 10/11・macOS・Ubuntu のシェル装飾と Z-index 階層を全モードで統一し、タスクバー・ドック背面への自由なウィンドウドラッグ（画面外消失防止付き）に対応しました。'
+                      : 'Revived the classic Gen 1 Glasispect UI taskbar & Start Menu, separated Samsung DeX from ChromeOS, added Windows 8/8.1 flat shell styling, refined Windows 10/11, macOS, and Ubuntu chrome, unified Z-index layering across all shells, and enabled free window dragging behind taskbars/docks while preventing off-screen loss.'}
+                  </p>
+                </div>
+
+                {/* SECTION 2: OS 6 FIX 2 */}
+                <div className="text-[10px] uppercase tracking-widest font-bold text-white/45 px-1 pt-2">
                   {isJa ? 'OS 6 FIX 2 新機能・全面修正' : 'NEW & FIXED IN OS 6 FIX 2'}
                 </div>
 
@@ -2905,7 +3143,7 @@ export function Desktop() {
                     <button
                       type="button"
                       onClick={() => {
-                        localStorage.setItem('glassium_v6.0_fix2_whats_new_dismissed', 'true');
+                        localStorage.setItem('glassium_v6.1_u1_whats_new_dismissed', 'true');
                         setShowWhatsNewModal(false);
                         openApp('ai');
                       }}
@@ -2938,7 +3176,7 @@ export function Desktop() {
                     <button
                       type="button"
                       onClick={() => {
-                        localStorage.setItem('glassium_v6.0_fix2_whats_new_dismissed', 'true');
+                        localStorage.setItem('glassium_v6.1_u1_whats_new_dismissed', 'true');
                         setShowWhatsNewModal(false);
                         openApp('glassblox');
                       }}
@@ -2970,7 +3208,7 @@ export function Desktop() {
                     <button
                       type="button"
                       onClick={() => {
-                        localStorage.setItem('glassium_v6.0_fix2_whats_new_dismissed', 'true');
+                        localStorage.setItem('glassium_v6.1_u1_whats_new_dismissed', 'true');
                         setShowWhatsNewModal(false);
                         openApp('synth');
                       }}
@@ -3002,7 +3240,7 @@ export function Desktop() {
                     <button
                       type="button"
                       onClick={() => {
-                        localStorage.setItem('glassium_v6.0_fix2_whats_new_dismissed', 'true');
+                        localStorage.setItem('glassium_v6.1_u1_whats_new_dismissed', 'true');
                         setShowWhatsNewModal(false);
                         openApp('chat');
                       }}
@@ -3034,7 +3272,7 @@ export function Desktop() {
                     <button
                       type="button"
                       onClick={() => {
-                        localStorage.setItem('glassium_v6.0_fix2_whats_new_dismissed', 'true');
+                        localStorage.setItem('glassium_v6.1_u1_whats_new_dismissed', 'true');
                         setShowWhatsNewModal(false);
                         openApp('settings');
                       }}
@@ -3071,7 +3309,7 @@ export function Desktop() {
                     <button
                       type="button"
                       onClick={() => {
-                        localStorage.setItem('glassium_v6.0_fix2_whats_new_dismissed', 'true');
+                        localStorage.setItem('glassium_v6.1_u1_whats_new_dismissed', 'true');
                         setShowWhatsNewModal(false);
                         openApp('game');
                       }}
@@ -3103,7 +3341,7 @@ export function Desktop() {
                     <button
                       type="button"
                       onClick={() => {
-                        localStorage.setItem('glassium_v6.0_fix2_whats_new_dismissed', 'true');
+                        localStorage.setItem('glassium_v6.1_u1_whats_new_dismissed', 'true');
                         setShowWhatsNewModal(false);
                         openApp('notepad');
                       }}
@@ -3135,7 +3373,7 @@ export function Desktop() {
                     <button
                       type="button"
                       onClick={() => {
-                        localStorage.setItem('glassium_v6.0_fix2_whats_new_dismissed', 'true');
+                        localStorage.setItem('glassium_v6.1_u1_whats_new_dismissed', 'true');
                         setShowWhatsNewModal(false);
                         openApp('explorer');
                       }}
@@ -3172,7 +3410,7 @@ export function Desktop() {
                     <button
                       type="button"
                       onClick={() => {
-                        localStorage.setItem('glassium_v6.0_fix2_whats_new_dismissed', 'true');
+                        localStorage.setItem('glassium_v6.1_u1_whats_new_dismissed', 'true');
                         setShowWhatsNewModal(false);
                         openApp('settings');
                       }}
@@ -3204,7 +3442,7 @@ export function Desktop() {
                     <button
                       type="button"
                       onClick={() => {
-                        localStorage.setItem('glassium_v6.0_fix2_whats_new_dismissed', 'true');
+                        localStorage.setItem('glassium_v6.1_u1_whats_new_dismissed', 'true');
                         setShowWhatsNewModal(false);
                         openApp('synth');
                       }}
@@ -3245,17 +3483,17 @@ export function Desktop() {
               {/* Modal Footer */}
               <div className="pt-3 flex items-center justify-between" style={{ boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.1)' }}>
                 <span className="text-[11px] text-white/50 font-mono">
-                  GlassiumOS 6 FIX 2 · v6.2.0
+                  GlassiumOS 6 U1 · v6.3.0
                 </span>
                 <button
                   onClick={() => {
-                    localStorage.setItem('glassium_v6.0_fix2_whats_new_dismissed', 'true');
+                    localStorage.setItem('glassium_v6.1_u1_whats_new_dismissed', 'true');
                     setShowWhatsNewModal(false);
                   }}
                   style={{ backgroundColor: resolvedAccentHex }}
                   className="px-5 py-2 rounded-xl text-slate-950 font-black text-xs hover:brightness-110 transition cursor-pointer shadow-lg"
                 >
-                  {isJa ? 'GlassiumOS 6 FIX 2 をはじめる' : 'Launch GlassiumOS 6 FIX 2'}
+                  {isJa ? 'GlassiumOS 6 U1 をはじめる' : 'Launch GlassiumOS 6 U1'}
                 </button>
               </div>
             </motion.div>
@@ -4381,7 +4619,7 @@ export function Desktop() {
 
       {/* Desktop Shell Mode Taskbar (Hidden completely during OOBE; springs up at 0.5s during staged boot) */}
       {!setupWizardOpen &&
-        ['windows', 'windows11', 'windows10', 'vista', 'xp', 'dex', 'chromeos', 'zorin'].includes(shellMode) && (
+        ['windows', 'windows11', 'windows10', 'windows8', 'metro', 'vista', 'xp', 'dex', 'chromeos', 'zorin'].includes(shellMode) && (
           <motion.div
             key={`taskbar-stage-${startupSequenceId}`}
             initial={startupSequenceId > 0 ? { y: 76, opacity: 0 } : false}
@@ -4392,7 +4630,7 @@ export function Desktop() {
             }
             transition={{ type: 'spring', stiffness: 320, damping: 26 }}
             style={startupStage === 'ready' ? { transform: 'none' } : undefined}
-            className="fixed inset-0 pointer-events-none z-[5000] [&>*]:pointer-events-auto"
+            className="fixed inset-0 pointer-events-none z-[600] [&>*]:pointer-events-auto"
           >
             <Taskbar onLock={lockSystem} />
           </motion.div>

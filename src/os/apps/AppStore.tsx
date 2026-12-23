@@ -2,7 +2,7 @@ import React, { useState, useMemo, useRef } from 'react';
 import { useOS } from '../OSContext';
 import { StoreApp, StoreTheme } from '../types';
 import { Icon } from '../Icon';
-import { DEFAULT_SAMPLE_TSX_CODE } from './GlassiumOfficeSuite';
+import { DEFAULT_SAMPLE_TSX_CODE } from './defaultSampleTsxCode';
 
 type StoreNavId =
   | 'home'

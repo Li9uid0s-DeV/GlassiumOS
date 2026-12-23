@@ -342,7 +342,9 @@ class GlassiumConnectService {
 
   private buildWsCandidateUrls(): void {
     const candidates: string[] = [];
-    if (typeof window !== 'undefined' && hasIntegratedLocalServer()) {
+    const isAiStudioPreview =
+      typeof window !== 'undefined' && /^ais-(dev|pre)-.*\.run\.app$/i.test(window.location.hostname);
+    if (typeof window !== 'undefined' && hasIntegratedLocalServer() && !isAiStudioPreview) {
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       candidates.push(`${proto}//${window.location.host}/ws/connect`);
     }
@@ -422,12 +424,12 @@ class GlassiumConnectService {
           this.wsPingTimer = null;
         }
         this.emitSnapshot();
-        if (this.started) {
+        if (this.started && this.wsReconnectAttempt < 4) {
           this.wsReconnectAttempt += 1;
           if (this.wsUrls.length > 1) {
             this.wsUrlIndex = (this.wsUrlIndex + 1) % this.wsUrls.length;
           }
-          const delay = Math.min(18000, 1500 * Math.pow(1.5, Math.min(this.wsReconnectAttempt, 6)));
+          const delay = Math.min(30000, 3000 * Math.pow(2, Math.min(this.wsReconnectAttempt, 5)));
           this.wsReconnectTimer = window.setTimeout(() => this.connectWebSocket(), delay);
         }
       };

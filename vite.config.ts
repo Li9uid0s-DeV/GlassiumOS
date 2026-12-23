@@ -151,6 +151,7 @@ export default defineConfig(({ command }) => ({
     emptyOutDir: true,
     copyPublicDir: false,
     reportCompressedSize: false,
+    sourcemap: false,
     chunkSizeWarningLimit: 1200,
     rollupOptions: {
       // Direct icon imports + esbuild minification keep bundle size compact while
@@ -164,20 +165,11 @@ export default defineConfig(({ command }) => ({
       },
       output: {
         manualChunks(id) {
-          if (id.includes('node_modules/react/') || id.includes('node_modules/react-dom/') || id.includes('node_modules/scheduler/')) {
-            return 'vendor-react';
+          if (id.includes('node_modules/pdfjs-dist/')) {
+            return 'vendor-pdf';
           }
-          if (id.includes('node_modules/framer-motion/') || id.includes('node_modules/motion-')) {
-            return 'vendor-motion';
-          }
-          if (id.includes('node_modules/three/')) {
-            return 'vendor-three';
-          }
-          if (id.includes('node_modules/firebase/') || id.includes('node_modules/@firebase/')) {
-            return 'vendor-firebase';
-          }
-          if (id.includes('node_modules/lucide-react/')) {
-            return 'vendor-icons';
+          if (id.includes('node_modules/@google/genai/')) {
+            return 'vendor-genai';
           }
           return undefined;
         },

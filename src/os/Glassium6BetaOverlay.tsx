@@ -12,6 +12,7 @@ import {
   materialAcousticSynth,
   buildGlasispectSurfaceStyle,
 } from './glasispectMaterialEngine';
+import { CloudFogTaskbarCanvas, CloudEdge } from './CloudFogTaskbarCanvas';
 
 export const PINNABLE_APPS_CATALOG: { appId: AppId; labelJa: string; labelEn: string; icon: string }[] = [
   { appId: 'browser', labelJa: 'ブラウザ', labelEn: 'Browser', icon: 'browser' },
@@ -360,15 +361,22 @@ export const Glassium6TaskbarRenderer: React.FC<Glassium6TaskbarRendererProps> =
   };
 
   const [mousePos, setMousePos] = useState<{ x: number; y: number }>({ x: 500, y: 40 });
+  const [viewportCursor, setViewportCursor] = useState<{ x: number; y: number }>({
+    x: typeof window !== 'undefined' ? window.innerWidth * 0.5 : 640,
+    y: typeof window !== 'undefined' ? window.innerHeight * 0.5 : 400,
+  });
+  const [condenseProgress, setCondenseProgress] = useState<number>(0);
+  const [cloudBarRect, setCloudBarRect] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
   const [isMouseRevealed, setIsMouseRevealed] = useState<boolean>(cfg.autoHideMode === 'always');
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchText, setSearchText] = useState('');
   const [newsOpen, setNewsOpen] = useState(false);
   const barRef = useRef<HTMLDivElement>(null);
+  const cloudCapsuleRef = useRef<HTMLDivElement>(null);
   const startBtnRef = useRef<HTMLButtonElement>(null);
 
   const variant = cfg.taskbarVariant;
-  const resolvedEdge: 'bottom' | 'top' | 'left' | 'right' =
+  const resolvedEdge: CloudEdge =
     cfg.barPosition ||
     (variant === 'side-dock' || variant === 'sidebar' ? cfg.sidePosition : 'bottom');
   const isVertical =
@@ -378,6 +386,26 @@ export const Glassium6TaskbarRenderer: React.FC<Glassium6TaskbarRendererProps> =
     resolvedEdge === 'right';
   const isTopEdge = !isVertical && resolvedEdge === 'top';
   const isCloudFog = variant === 'cloud-fog';
+
+  // Measure cloud capsule bounds for accurate GLSL metaball condensation target
+  useEffect(() => {
+    if (!isCloudFog) return;
+    const measure = () => {
+      if (cloudCapsuleRef.current) {
+        const r = cloudCapsuleRef.current.getBoundingClientRect();
+        if (r.width > 10 && r.height > 10) {
+          setCloudBarRect({ x: r.left, y: r.top, w: r.width, h: r.height });
+        }
+      }
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    const t = window.setTimeout(measure, 120);
+    return () => {
+      window.removeEventListener('resize', measure);
+      window.clearTimeout(t);
+    };
+  }, [isCloudFog, resolvedEdge, cfg.pinnedApps.length, cfg.showAIButton, cfg.showNewsButton, cfg.showSearchUI]);
 
   // Smart Hide: detect whether any visible window overlaps the bar's edge zone
   const hasWindowOverlap = (() => {
@@ -399,6 +427,7 @@ export const Glassium6TaskbarRenderer: React.FC<Glassium6TaskbarRendererProps> =
   // Track mouse movement for Cloud/Fog gathering, auto-hide revealing, Smart Hide, and diffuse light
   useEffect(() => {
     const handleMove = (e: MouseEvent) => {
+      setViewportCursor({ x: e.clientX, y: e.clientY });
       if (barRef.current) {
         const rect = barRef.current.getBoundingClientRect();
         setMousePos({
@@ -410,10 +439,29 @@ export const Glassium6TaskbarRenderer: React.FC<Glassium6TaskbarRendererProps> =
       }
 
       if (isCloudFog) {
-        const nearBottom = e.clientY >= window.innerHeight - 85;
-        if (nearBottom || startOpen || trayOpen || newsOpen || searchOpen) {
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const activeEdge = resolvedEdge;
+        const nearEdge =
+          activeEdge === 'top'
+            ? e.clientY <= 92
+            : activeEdge === 'left'
+            ? e.clientX <= 92
+            : activeEdge === 'right'
+            ? e.clientX >= vw - 92
+            : e.clientY >= vh - 96;
+        const farEdge =
+          activeEdge === 'top'
+            ? e.clientY > 152
+            : activeEdge === 'left'
+            ? e.clientX > 152
+            : activeEdge === 'right'
+            ? e.clientX < vw - 152
+            : e.clientY < vh - 156;
+
+        if (nearEdge || startOpen || trayOpen || newsOpen || searchOpen) {
           setIsMouseRevealed(true);
-        } else if (e.clientY < window.innerHeight - 135) {
+        } else if (farEdge) {
           setIsMouseRevealed(false);
         }
         return;
@@ -511,116 +559,329 @@ export const Glassium6TaskbarRenderer: React.FC<Glassium6TaskbarRendererProps> =
   ).slice(0, 6);
 
   // ==========================================================================
-  // 1. CLOUD / FOG TASKBAR (マウスを下に移動すると雲が集まってきてタスクバーになる)
+  // 1. VOLUMETRIC GLSL CLOUD / FOG CONDENSATION TASKBAR (GlassiumOS 6 U1)
+  //    FBM Noise + Metaball Fusion Shader · 4-Edge Support · 9 Pinned Apps + AI/News/Search
   // ==========================================================================
   if (isCloudFog) {
     const gatherSec = cfg.cloudGatherSpeed;
     const opacityVal = cfg.cloudOpacity / 100;
     const cloudHex = cfg.cloudColor || '#38bdf8';
+    const cloudVertical = resolvedEdge === 'left' || resolvedEdge === 'right';
+    const condenseActive = isMouseRevealed || startOpen || trayOpen || newsOpen || searchOpen;
+    const emerge = Math.max(0, Math.min(1, condenseProgress));
+    const interactive = condenseActive || emerge > 0.35;
+
+    const wrapperEdgeClass =
+      resolvedEdge === 'top'
+        ? 'fixed top-0 inset-x-0 h-22 z-[600] flex items-start justify-center pt-3 pointer-events-none select-none'
+        : resolvedEdge === 'left'
+        ? 'fixed left-0 inset-y-0 w-22 z-[600] flex items-center justify-start pl-3 pointer-events-none select-none'
+        : resolvedEdge === 'right'
+        ? 'fixed right-0 inset-y-0 w-22 z-[600] flex items-center justify-end pr-3 pointer-events-none select-none'
+        : 'fixed bottom-0 inset-x-0 h-22 z-[600] flex items-end justify-center pb-3 pointer-events-none select-none';
+
+    const sensorEdgeClass =
+      resolvedEdge === 'top'
+        ? 'fixed top-0 inset-x-0 h-6 z-[599]'
+        : resolvedEdge === 'left'
+        ? 'fixed left-0 inset-y-0 w-6 z-[599]'
+        : resolvedEdge === 'right'
+        ? 'fixed right-0 inset-y-0 w-6 z-[599]'
+        : 'fixed bottom-0 inset-x-0 h-6 z-[599]';
+
+    const popoverPosClass =
+      resolvedEdge === 'top'
+        ? 'fixed top-20 left-1/2 -translate-x-1/2 z-[760]'
+        : resolvedEdge === 'left'
+        ? 'fixed left-24 top-1/2 -translate-y-1/2 z-[760]'
+        : resolvedEdge === 'right'
+        ? 'fixed right-24 top-1/2 -translate-y-1/2 z-[760]'
+        : 'fixed bottom-20 left-1/2 -translate-x-1/2 z-[760]';
+
+    const capsuleTranslate =
+      resolvedEdge === 'top'
+        ? `translateY(${((1 - emerge) * -22).toFixed(1)}px)`
+        : resolvedEdge === 'left'
+        ? `translateX(${((1 - emerge) * -22).toFixed(1)}px)`
+        : resolvedEdge === 'right'
+        ? `translateX(${((1 - emerge) * 22).toFixed(1)}px)`
+        : `translateY(${((1 - emerge) * 22).toFixed(1)}px)`;
 
     return (
       <>
-        {/* Bottom hover sensor strip */}
+        {/* Real-time WebGL GLSL Volumetric Cloud/Fog Condensation Canvas */}
+        <CloudFogTaskbarCanvas
+          edge={resolvedEdge}
+          colorHex={cloudHex}
+          opacity={opacityVal}
+          condenseTarget={condenseActive ? 1 : 0}
+          gatherSpeedSec={gatherSec}
+          cursorX={viewportCursor.x}
+          cursorY={viewportCursor.y}
+          barRect={cloudBarRect}
+          onCondenseProgress={setCondenseProgress}
+        />
+
+        {/* Edge hover sensor strip */}
         <div
-          className="fixed bottom-0 inset-x-0 h-6 z-[4999]"
+          className={sensorEdgeClass}
           onMouseEnter={() => setIsMouseRevealed(true)}
         />
 
+        {/* Cloud Search Popover */}
+        <AnimatePresence>
+          {cfg.showSearchUI && searchOpen && (
+            <motion.div
+              initial={{ opacity: 0, y: 10, scale: 0.95 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 10, scale: 0.95 }}
+              className={`liquid-glass-menu ${popoverPosClass} w-80 sm:w-96 p-3.5 ${
+                isLight ? 'text-slate-900' : 'text-white'
+              }`}
+            >
+              <div className="flex items-center gap-2 pb-2.5 border-b border-current/10">
+                <Icon name="Search" size={15} className="text-sky-400" />
+                <input
+                  type="text"
+                  value={searchText}
+                  onChange={(e) => setSearchText(e.target.value)}
+                  placeholder={isJa ? 'アプリを検索して起動...' : 'Search apps to launch...'}
+                  autoFocus
+                  className="flex-1 bg-transparent text-xs outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setSearchOpen(false)}
+                  className="opacity-60 hover:opacity-100 cursor-pointer"
+                >
+                  <Icon name="X" size={14} />
+                </button>
+              </div>
+              <div className="mt-2 space-y-1">
+                {filteredSearch.map((item) => (
+                  <button
+                    key={item.appId}
+                    type="button"
+                    onClick={() => {
+                      handleAppLaunchOrToggle(item.appId);
+                      setSearchOpen(false);
+                      setSearchText('');
+                    }}
+                    className="w-full flex items-center gap-3 px-2.5 py-2 rounded-xl hover:bg-white/10 text-left text-xs font-bold transition cursor-pointer"
+                  >
+                    <Icon name={item.appId} size={20} />
+                    <span>{isJa ? item.labelJa : item.labelEn}</span>
+                  </button>
+                ))}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Cloud News Flyout Panel */}
+        <AnimatePresence>
+          {cfg.showNewsButton && newsOpen && (
+            <motion.div
+              initial={{ opacity: 0, y: 12, scale: 0.95 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 12, scale: 0.95 }}
+              className={`liquid-glass-menu ${popoverPosClass} w-[360px] sm:w-[420px] max-w-[92vw] p-4 space-y-3 ${
+                isLight ? 'text-slate-900' : 'text-white'
+              }`}
+            >
+              <div className="flex items-center justify-between border-b border-current/10 pb-2.5">
+                <div className="flex items-center gap-2">
+                  <Icon name="Globe" size={16} className="text-sky-400" />
+                  <div>
+                    <div className="text-xs font-black">
+                      {isJa ? 'Glassium ニュースフィード' : 'Glassium News Feed'}
+                    </div>
+                    <div className="text-[10px] opacity-60">
+                      {isJa ? '最新ニュース・アップデート速報' : 'Latest updates & release highlights'}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setNewsOpen(false)}
+                  className="p-1 rounded-lg hover:bg-white/10 cursor-pointer"
+                >
+                  <Icon name="X" size={14} />
+                </button>
+              </div>
+              <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+                {CURATED_NEWS_ITEMS.map((n) => (
+                  <div
+                    key={n.id}
+                    className="p-3 rounded-2xl bg-white/[0.06] border border-white/10 space-y-1"
+                  >
+                    <div className="flex items-center justify-between text-[10px] opacity-70">
+                      <span className="font-mono font-bold text-sky-300">
+                        {isJa ? n.categoryJa : n.categoryEn}
+                      </span>
+                      <span>{isJa ? n.timeJa : n.timeEn}</span>
+                    </div>
+                    <div className="text-xs font-bold leading-snug">{isJa ? n.titleJa : n.titleEn}</div>
+                    <div className="text-[11px] opacity-75 leading-relaxed">
+                      {isJa ? n.summaryJa : n.summaryEn}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Condensed Cloud Capsule Container */}
         <div
           ref={barRef}
           onMouseEnter={() => setIsMouseRevealed(true)}
-          className={`fixed bottom-0 inset-x-0 h-20 z-[5000] flex items-end justify-center pb-3 pointer-events-none select-none`}
+          className={wrapperEdgeClass}
         >
-          {/* Gathering Cloud / Fog Layers */}
           <div
+            ref={cloudCapsuleRef}
+            onPointerDown={handleBetaCtrlDrag}
             style={{
-              transitionDuration: `${gatherSec}s`,
-              opacity: isMouseRevealed ? opacityVal : 0,
-              transform: isMouseRevealed ? 'translateY(0) scale(1)' : 'translateY(38px) scale(0.88)',
+              opacity: Math.pow(emerge, 0.72),
+              transform: `${capsuleTranslate} scale(${(0.88 + emerge * 0.12).toFixed(3)})`,
+              background: `linear-gradient(180deg, rgba(255,255,255,0.20) 0%, rgba(15,23,42,0.46) 100%)`,
+              boxShadow: `0 14px 44px ${cloudHex}44, 0 2px 18px rgba(0,0,0,0.42), inset 0 1px 1px rgba(255,255,255,0.58), inset 0 -10px 22px ${cloudHex}2e`,
+              border: '1px solid rgba(255,255,255,0.36)',
+              backdropFilter: `blur(${Math.round(emerge * 24)}px) saturate(165%)`,
+              WebkitBackdropFilter: `blur(${Math.round(emerge * 24)}px) saturate(165%)`,
             }}
-            className="pointer-events-auto relative px-7 py-2.5 rounded-full flex items-center gap-3 transition-all ease-out"
+            className={`${
+              interactive ? 'pointer-events-auto' : 'pointer-events-none'
+            } relative flex ${
+              cloudVertical ? 'flex-col py-3.5 px-2.5 gap-2' : 'flex-row px-5 py-2 gap-2'
+            } items-center rounded-[32px] text-white transition-[filter] duration-150`}
           >
-            {/* Volumetric Cloud Puffs Behind Taskbar */}
-            <div
-              style={{
-                background: `radial-gradient(ellipse at 50% 60%, ${cloudHex}88 0%, ${cloudHex}33 52%, transparent 80%)`,
-                transitionDuration: `${gatherSec}s`,
-                transform: isMouseRevealed ? 'translateX(0) scale(1.12)' : 'translateX(-120px) scale(0.5)',
-              }}
-              className="pointer-events-none absolute -inset-x-10 -inset-y-4 rounded-full blur-2xl transition-all"
-            />
-            <div
-              style={{
-                background: `radial-gradient(circle at 25% 50%, rgba(255,255,255,0.55) 0%, ${cloudHex}55 45%, transparent 75%)`,
-                transitionDuration: `${gatherSec * 1.1}s`,
-                transform: isMouseRevealed ? 'translateX(0) scale(1)' : 'translateX(-90px) translateY(20px) scale(0.4)',
-              }}
-              className="pointer-events-none absolute -left-8 -top-3 w-44 h-16 rounded-full blur-xl transition-all"
-            />
-            <div
-              style={{
-                background: `radial-gradient(circle at 75% 50%, rgba(255,255,255,0.55) 0%, ${cloudHex}55 45%, transparent 75%)`,
-                transitionDuration: `${gatherSec * 1.1}s`,
-                transform: isMouseRevealed ? 'translateX(0) scale(1)' : 'translateX(90px) translateY(20px) scale(0.4)',
-              }}
-              className="pointer-events-none absolute -right-8 -top-3 w-44 h-16 rounded-full blur-xl transition-all"
-            />
-            <div
-              style={{
-                background: `linear-gradient(180deg, rgba(255,255,255,0.26) 0%, ${cloudHex}44 100%)`,
-                boxShadow: `0 12px 42px ${cloudHex}55, inset 0 2px 6px rgba(255,255,255,0.65)`,
-                border: '1px solid rgba(255,255,255,0.45)',
-              }}
-              className="absolute inset-0 rounded-full backdrop-blur-2xl"
-            />
-
             {/* Start Button */}
             <button
               ref={startBtnRef}
               type="button"
               onClick={() => onStartClick(startBtnRef.current)}
-              className="relative z-10 w-10 h-10 rounded-full flex items-center justify-center hover:scale-110 active:scale-95 transition cursor-pointer"
+              style={{
+                opacity: Math.max(0, Math.min(1, (emerge - 0.12) / 0.55)),
+                transform: `scale(${(0.76 + Math.max(0, Math.min(1, (emerge - 0.1) / 0.6)) * 0.24).toFixed(3)})`,
+              }}
+              className="relative z-10 w-10 h-10 rounded-full flex items-center justify-center hover:bg-white/15 hover:scale-110 active:scale-95 transition cursor-pointer"
               title={isJa ? 'スタート' : 'Start'}
             >
               <AppLogo size={22} glow={startOpen} />
             </button>
 
-            <div className="relative z-10 h-5 w-px bg-white/30" />
+            {/* Optional Search, AI, and News Widgets Emerging with Condensation */}
+            {cfg.showSearchUI && (
+              <button
+                type="button"
+                onClick={() => {
+                  setNewsOpen(false);
+                  setSearchOpen((v) => !v);
+                }}
+                style={{
+                  opacity: Math.max(0, Math.min(1, (emerge - 0.16) / 0.55)),
+                  transform: `scale(${(0.78 + Math.max(0, Math.min(1, (emerge - 0.14) / 0.58)) * 0.22).toFixed(3)})`,
+                }}
+                className={`relative z-10 h-9 ${
+                  cloudVertical ? 'w-9 justify-center' : 'px-3 gap-1.5'
+                } rounded-full flex items-center transition cursor-pointer ${
+                  searchOpen ? 'bg-white/25 text-white ring-1 ring-white/50' : 'bg-white/10 hover:bg-white/20 text-white/90'
+                }`}
+                title={isJa ? 'アプリ検索' : 'Search Apps'}
+              >
+                <Icon name="Search" size={14} fluent={false} />
+                {!cloudVertical && <span className="text-[11px] font-semibold hidden md:inline">{isJa ? '検索' : 'Search'}</span>}
+              </button>
+            )}
 
-            {/* Core Fixed Cloud Taskbar Icons (Detailed customization intentionally disabled per spec) */}
-            <div className="relative z-10 flex items-center gap-2">
-              {(['browser', 'entertainment', 'synth', 'notepad', 'explorer', 'weather', 'settings'] as AppId[]).map(
-                (appId) => {
-                  const wins = currentDesktopWindows.filter((w) => w.appId === appId);
-                  const active = wins.length > 0;
-                  return (
-                    <button
-                      key={appId}
-                      type="button"
-                      onClick={() => handleAppLaunchOrToggle(appId)}
-                      className="relative w-10 h-10 rounded-full flex items-center justify-center hover:-translate-y-1 hover:scale-110 active:scale-95 transition cursor-pointer"
-                      title={appId}
-                    >
-                      <Icon name={appId} size={22} />
-                      {active && (
-                        <span
-                          style={{ backgroundColor: cloudHex }}
-                          className="absolute -bottom-0.5 w-2 h-1 rounded-full shadow"
-                        />
-                      )}
-                    </button>
-                  );
-                }
-              )}
+            {cfg.showAIButton && (
+              <button
+                type="button"
+                onClick={() => handleAppLaunchOrToggle('ai')}
+                style={{
+                  opacity: Math.max(0, Math.min(1, (emerge - 0.2) / 0.55)),
+                  transform: `scale(${(0.78 + Math.max(0, Math.min(1, (emerge - 0.18) / 0.58)) * 0.22).toFixed(3)})`,
+                }}
+                className="relative z-10 w-9 h-9 rounded-full flex items-center justify-center hover:bg-white/18 hover:scale-110 active:scale-95 transition cursor-pointer"
+                title={isJa ? 'AI アシスタント' : 'AI Assistant'}
+              >
+                <Icon name="ai" size={21} />
+              </button>
+            )}
+
+            {cfg.showNewsButton && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchOpen(false);
+                  setNewsOpen((v) => !v);
+                }}
+                style={{
+                  opacity: Math.max(0, Math.min(1, (emerge - 0.22) / 0.55)),
+                  transform: `scale(${(0.78 + Math.max(0, Math.min(1, (emerge - 0.2) / 0.58)) * 0.22).toFixed(3)})`,
+                }}
+                className={`relative z-10 w-9 h-9 rounded-full flex items-center justify-center transition cursor-pointer ${
+                  newsOpen ? 'bg-white/25 ring-1 ring-white/50' : 'hover:bg-white/18'
+                }`}
+                title={isJa ? 'ニュースフィード' : 'News Feed'}
+              >
+                <Icon name="FileText" size={16} fluent={false} />
+              </button>
+            )}
+
+            <div className={`relative z-10 ${cloudVertical ? 'w-5 h-px' : 'h-5 w-px'} bg-white/30`} />
+
+            {/* Up to 9 User-Pinned Apps Emerging Staggered from the Cloud */}
+            <div className={`relative z-10 flex ${cloudVertical ? 'flex-col' : 'flex-row'} items-center gap-1.5`}>
+              {pinnedAppsList.map((appId, idx) => {
+                const wins = currentDesktopWindows.filter((w) => w.appId === appId);
+                const active = wins.length > 0;
+                const anyVisible = wins.some((w) => !w.minimized);
+                const delayThreshold = 0.14 + idx * 0.038;
+                const itemVis = Math.max(0, Math.min(1, (emerge - delayThreshold) / 0.45));
+                return (
+                  <button
+                    key={appId}
+                    type="button"
+                    onClick={() => handleAppLaunchOrToggle(appId)}
+                    style={{
+                      opacity: itemVis,
+                      transform: `translateY(${((1 - itemVis) * 8).toFixed(1)}px) scale(${(0.72 + itemVis * 0.28).toFixed(3)})`,
+                    }}
+                    className={`relative w-10 h-10 rounded-full flex items-center justify-center hover:-translate-y-1 hover:scale-110 active:scale-95 transition-transform cursor-pointer ${
+                      anyVisible ? 'bg-white/20 shadow-inner' : 'hover:bg-white/15'
+                    }`}
+                    title={appId}
+                  >
+                    <Icon name={appId} size={23} />
+                    {active && (
+                      <span
+                        style={{ backgroundColor: cloudHex }}
+                        className={`absolute rounded-full shadow ${
+                          cloudVertical
+                            ? `${resolvedEdge === 'left' ? 'left-0.5' : 'right-0.5'} w-1 ${anyVisible ? 'h-3.5' : 'h-1.5'}`
+                            : `-bottom-0.5 h-1 ${anyVisible ? 'w-3.5' : 'w-1.5'}`
+                        }`}
+                      />
+                    )}
+                  </button>
+                );
+              })}
             </div>
 
-            <div className="relative z-10 h-5 w-px bg-white/30" />
+            <div className={`relative z-10 ${cloudVertical ? 'w-5 h-px' : 'h-5 w-px'} bg-white/30`} />
 
             {/* Cloud Clock & Tray */}
             <button
               type="button"
               onClick={onToggleTray}
-              className="relative z-10 px-3 py-1 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-mono font-bold flex items-center gap-2 cursor-pointer transition"
+              style={{
+                opacity: Math.max(0, Math.min(1, (emerge - 0.35) / 0.45)),
+              }}
+              className={`relative z-10 ${
+                cloudVertical ? 'flex-col px-1.5 py-2 gap-1' : 'flex-row px-3 py-1.5 gap-2'
+              } rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-mono font-bold flex items-center cursor-pointer transition`}
             >
               <Icon name="Cloud" size={14} />
               <span>{timeStr}</span>
@@ -641,11 +902,11 @@ export const Glassium6TaskbarRenderer: React.FC<Glassium6TaskbarRendererProps> =
   const containerPositionClasses = (() => {
     if (variant === 'dock' && !isVertical) {
       if (isTopEdge) {
-        return `fixed top-3 left-1/2 -translate-x-1/2 z-[5000] rounded-3xl px-3.5 py-2 flex items-center gap-2 transition-all duration-300 ${
+        return `fixed top-3 left-1/2 -translate-x-1/2 z-[600] rounded-3xl px-3.5 py-2 flex items-center gap-2 transition-all duration-300 ${
           effectiveBarVisible ? 'translate-y-0 opacity-100' : '-translate-y-20 opacity-0 pointer-events-none'
         }`;
       }
-      return `fixed bottom-3 left-1/2 -translate-x-1/2 z-[5000] rounded-3xl px-3.5 py-2 flex items-center gap-2 transition-all duration-300 ${
+      return `fixed bottom-3 left-1/2 -translate-x-1/2 z-[600] rounded-3xl px-3.5 py-2 flex items-center gap-2 transition-all duration-300 ${
         effectiveBarVisible ? 'translate-y-0 opacity-100' : 'translate-y-20 opacity-0 pointer-events-none'
       }`;
     }
@@ -653,7 +914,7 @@ export const Glassium6TaskbarRenderer: React.FC<Glassium6TaskbarRendererProps> =
       const isLeft = activeSide === 'left';
       return `fixed top-1/2 -translate-y-1/2 ${
         isLeft ? 'left-3' : 'right-3'
-      } z-[5000] rounded-3xl py-3.5 px-2 flex flex-col items-center gap-2 transition-all duration-300 ${
+      } z-[600] rounded-3xl py-3.5 px-2 flex flex-col items-center gap-2 transition-all duration-300 ${
         effectiveBarVisible
           ? 'translate-x-0 opacity-100'
           : isLeft
@@ -665,7 +926,7 @@ export const Glassium6TaskbarRenderer: React.FC<Glassium6TaskbarRendererProps> =
       const isLeft = activeSide === 'left';
       return `fixed inset-y-0 ${
         isLeft ? 'left-0 border-r' : 'right-0 border-l'
-      } z-[5000] w-16 py-3 px-1.5 flex flex-col items-center justify-between transition-all duration-300 ${
+      } z-[600] w-16 py-3 px-1.5 flex flex-col items-center justify-between transition-all duration-300 ${
         effectiveBarVisible
           ? 'translate-x-0 opacity-100'
           : isLeft
@@ -674,11 +935,11 @@ export const Glassium6TaskbarRenderer: React.FC<Glassium6TaskbarRendererProps> =
       }`;
     }
     if (isTopEdge) {
-      return `fixed top-0 inset-x-0 h-12 z-[5000] px-4 flex items-center justify-between border-b transition-all duration-300 ${
+      return `fixed top-0 inset-x-0 h-12 z-[600] px-4 flex items-center justify-between border-b transition-all duration-300 ${
         effectiveBarVisible ? 'translate-y-0 opacity-100' : '-translate-y-full opacity-0 pointer-events-none'
       }`;
     }
-    return `fixed bottom-0 inset-x-0 h-12 z-[5000] px-4 flex items-center justify-between border-t transition-all duration-300 ${
+    return `fixed bottom-0 inset-x-0 h-12 z-[600] px-4 flex items-center justify-between border-t transition-all duration-300 ${
       effectiveBarVisible ? 'translate-y-0 opacity-100' : 'translate-y-full opacity-0 pointer-events-none'
     }`;
   })();
@@ -695,10 +956,10 @@ export const Glassium6TaskbarRenderer: React.FC<Glassium6TaskbarRendererProps> =
           onMouseEnter={() => setIsMouseRevealed(true)}
           className={
             isVertical
-              ? `fixed inset-y-0 ${activeSide === 'left' ? 'left-0' : 'right-0'} w-3 z-[4999]`
+              ? `fixed inset-y-0 ${activeSide === 'left' ? 'left-0' : 'right-0'} w-3 z-[599]`
               : isTopEdge
-              ? 'fixed top-0 inset-x-0 h-3 z-[4999]'
-              : 'fixed bottom-0 inset-x-0 h-3 z-[4999]'
+              ? 'fixed top-0 inset-x-0 h-3 z-[599]'
+              : 'fixed bottom-0 inset-x-0 h-3 z-[599]'
           }
         />
       )}
@@ -711,7 +972,7 @@ export const Glassium6TaskbarRenderer: React.FC<Glassium6TaskbarRendererProps> =
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 12, scale: 0.96 }}
             style={useGlasispectSurface && glasispectStyle ? glasispectStyle : undefined}
-            className={`liquid-glass-menu fixed bottom-16 left-1/2 -translate-x-1/2 z-[5300] w-80 sm:w-96 p-3.5 ${
+            className={`liquid-glass-menu fixed bottom-16 left-1/2 -translate-x-1/2 z-[760] w-80 sm:w-96 p-3.5 ${
               isLight ? 'text-slate-900' : 'text-white'
             }`}
           >
@@ -762,7 +1023,7 @@ export const Glassium6TaskbarRenderer: React.FC<Glassium6TaskbarRendererProps> =
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 14, scale: 0.96 }}
             style={useGlasispectSurface && glasispectStyle ? glasispectStyle : undefined}
-            className={`liquid-glass-menu fixed bottom-16 left-1/2 -translate-x-1/2 z-[5300] w-[360px] sm:w-[420px] max-w-[92vw] p-4 space-y-3 ${
+            className={`liquid-glass-menu fixed bottom-16 left-1/2 -translate-x-1/2 z-[760] w-[360px] sm:w-[420px] max-w-[92vw] p-4 space-y-3 ${
               isLight ? 'text-slate-900' : 'text-white'
             }`}
           >

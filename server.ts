@@ -553,24 +553,22 @@ async function startServer() {
       }
 
       const lastMsg = messages[messages.length - 1]?.content || '';
-      const localCheck = await getIntelligentLocalResponse(String(lastMsg));
-
       const apiKey = process.env.GEMINI_API_KEY;
       if (!apiKey || apiKey === 'MY_GEMINI_API_KEY' || apiKey.trim() === '') {
-        res.json({
-          reply: localCheck.reply,
-          action: localCheck.action,
-          model: 'glassium-5-u5-local-engine',
-          isFallback: true,
+        res.status(503).json({
+          ok: false,
+          configured: false,
+          error: 'Backend GEMINI_API_KEY is not configured.',
         });
         return;
       }
 
+      const localCheck = await getIntelligentLocalResponse(String(lastMsg));
       const ai = new GoogleGenAI({ apiKey });
 
-      const systemInstruction = `You are GlassiumOS 5 u5 AI Assistant, an intelligent assistant integrated into the GlassiumOS 5 u5 web desktop environment.
+      const systemInstruction = `You are GlassiumOS 6 AI Assistant, an intelligent assistant integrated into the GlassiumOS 6 web desktop environment.
 Answer any question the user asks accurately, helpfully, and concisely in the same language the user uses (Japanese if asked in Japanese, English if asked in English).
-You can help with general knowledge, programming, writing, math, productivity, and controlling GlassiumOS 5 u5.
+You can help with general knowledge, programming, writing, math, productivity, and controlling GlassiumOS 6.
 Current OS State: ${JSON.stringify(systemContext || {})}
 
 If the user explicitly asks to perform an OS action (like opening an app, changing theme/wallpaper, switching shell mode, locking screen, or snapping windows), include an JSON block at the VERY END of your response wrapped in <os_action>...</os_action> tags.
@@ -590,6 +588,7 @@ Only output <os_action> if the user is asking to change an OS setting or open an
 
       const candidateModels = ['gemini-3-flash-preview', 'gemini-2.5-flash'];
       let rawText = '';
+      let usedModel = '';
 
       for (const modelName of candidateModels) {
         try {
@@ -603,18 +602,19 @@ Only output <os_action> if the user is asking to change an OS setting or open an
           });
           if (response.text) {
             rawText = response.text;
+            usedModel = modelName;
             break;
           }
         } catch {
-          // Try next candidate model or fall back to local engine
+          // Try next candidate model
         }
       }
 
       if (!rawText) {
-        res.json({
-          reply: localCheck.reply,
-          action: localCheck.action,
-          model: 'glassium-5-hybrid-engine',
+        res.status(503).json({
+          ok: false,
+          configured: true,
+          error: 'Backend Gemini failed to produce a response.',
         });
         return;
       }
@@ -636,16 +636,17 @@ Only output <os_action> if the user is asking to change an OS setting or open an
       }
 
       res.json({
-        reply: cleanText || localCheck.reply,
+        ok: true,
+        configured: true,
+        reply: cleanText,
+        model: usedModel || undefined,
         action,
       });
-    } catch {
-      const fallbackMsg = req.body?.messages?.[req.body.messages.length - 1]?.content || '';
-      const fallback = await getIntelligentLocalResponse(String(fallbackMsg));
-      res.json({
-        reply: fallback.reply,
-        action: fallback.action,
-        model: 'glassium-5-fallback-engine',
+    } catch (err) {
+      res.status(503).json({
+        ok: false,
+        configured: true,
+        error: err instanceof Error ? err.message : 'Backend Gemini request failed.',
       });
     }
   });
@@ -7493,27 +7494,44 @@ ${contextInfo ? `Current OS context: ${contextInfo}` : ''}`;
     }
   });
 
-  if (process.env.NODE_ENV !== 'production') {
-    const { createServer: createViteServer } = await import('vite');
-    const vite = await createViteServer({
-      server: {
-        middlewareMode: true,
-        hmr: false,
-        ws: false,
-        watch: {
-          ignored: ['**/dist/**', '**/public/assets/aistudio/**', '**/site.svg', '**/index.svg', '**/して.svg'],
+  const hasBuiltDist =
+    fs.existsSync(path.join(distPath, 'index.html')) && fs.existsSync(path.join(distPath, 'assets'));
+  const useViteDevMiddleware =
+    process.env.NODE_ENV !== 'production' &&
+    (!hasBuiltDist || process.env.VITE_FORCE_DEV_MIDDLEWARE === '1');
+
+  if (useViteDevMiddleware) {
+    const viteReadyPromise = import('vite').then(({ createServer: createViteServer }) =>
+      createViteServer({
+        server: {
+          middlewareMode: true,
+          hmr: false,
+          ws: false,
+          watch: {
+            ignored: ['**/dist/**', '**/public/assets/aistudio/**', '**/site.svg', '**/index.svg', '**/して.svg'],
+          },
         },
-      },
-      appType: 'spa',
+        appType: 'spa',
+      })
+    );
+    app.use((req, res, next) => {
+      viteReadyPromise
+        .then((vite) => vite.middlewares(req, res, next))
+        .catch(next);
     });
-    app.use(vite.middlewares);
-    app.use('/assets', express.static(path.join(distPath, 'assets')));
+    app.use('/assets', express.static(path.join(distPath, 'assets'), { maxAge: '1y', immutable: true }));
     app.use('/dist', express.static(distPath));
   } else {
-    app.use('/assets', express.static(path.join(distPath, 'assets')));
+    app.use('/assets', express.static(path.join(distPath, 'assets'), { maxAge: '1y', immutable: true }));
     app.use('/dist', express.static(distPath));
-    app.use(express.static(distPath));
+    app.use(
+      express.static(distPath, {
+        index: false,
+        maxAge: '1d',
+      })
+    );
     app.use((_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }

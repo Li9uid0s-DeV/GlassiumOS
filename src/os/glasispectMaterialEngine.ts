@@ -416,7 +416,13 @@ export function saveGlassium6BetaConfig(next: Glassium6BetaConfig): void {
     pinnedApps: (next.pinnedApps || []).slice(0, 9),
     cloudOpacity: Math.max(20, Math.min(95, Number(next.cloudOpacity) || 78)),
     cloudGatherSpeed: Math.max(0.25, Math.min(2.5, Number(next.cloudGatherSpeed) || 0.85)),
-    diffuseLightIntensity: Math.max(20, Math.min(100, Number(next.diffuseLightIntensity) || 85)),
+    diffuseLightIntensity: Math.max(
+      0,
+      Math.min(
+        100,
+        Number.isFinite(Number(next.diffuseLightIntensity)) ? Number(next.diffuseLightIntensity) : 85
+      )
+    ),
   };
   cachedBetaConfig = sanitized;
   try {

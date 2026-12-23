@@ -211,6 +211,62 @@ export type ShellMode =
   | 'android'
   | 'ios'
   | 'metro';
+
+export type MobileOSMode = 'glassium-mobile' | 'ios26' | 'android17' | 'hyperos3';
+
+export interface MobileOSModeMeta {
+  id: MobileOSMode;
+  name: string;
+  taglineJa: string;
+  taglineEn: string;
+  accentHex: string;
+  cardGradient: string;
+  navStyle: 'gesture-dock' | 'dynamic-island' | 'material-pill' | 'hyper-depth';
+}
+
+export const MOBILE_OS_MODES: MobileOSModeMeta[] = [
+  {
+    id: 'glassium-mobile',
+    name: 'Glassium Mobile',
+    taglineJa: 'Glasispect UI 2 流体ガラス・フローティングドック・透明コントロールセンター',
+    taglineEn: 'Glasispect UI 2 liquid glass, floating dock & translucent control center',
+    accentHex: '#38bdf8',
+    cardGradient:
+      'radial-gradient(circle at 20% 18%, rgba(56,189,248,0.45), transparent 45%), radial-gradient(circle at 82% 82%, rgba(168,85,247,0.38), transparent 48%), linear-gradient(145deg, #06182c 0%, #0b2d4d 52%, #070d1a 100%)',
+    navStyle: 'gesture-dock',
+  },
+  {
+    id: 'ios26',
+    name: 'iOS 26',
+    taglineJa: 'Liquid Glass ホーム・Dynamic Island・スワイプ型コントロールセンター',
+    taglineEn: 'Liquid Glass home, Dynamic Island & fluid control center',
+    accentHex: '#60a5fa',
+    cardGradient:
+      'radial-gradient(circle at 28% 20%, rgba(251,146,60,0.42), transparent 46%), radial-gradient(circle at 78% 76%, rgba(96,165,250,0.48), transparent 48%), linear-gradient(150deg, #171530 0%, #2b2250 52%, #0b1022 100%)',
+    navStyle: 'dynamic-island',
+  },
+  {
+    id: 'android17',
+    name: 'Android 17',
+    taglineJa: 'Material 3 Expressive・トナルクイック設定シェード・検索バー＆ドロワー',
+    taglineEn: 'Material 3 Expressive tonal quick shade, bottom search & app drawer',
+    accentHex: '#a78bfa',
+    cardGradient:
+      'radial-gradient(circle at 25% 22%, rgba(167,139,250,0.46), transparent 48%), radial-gradient(circle at 80% 78%, rgba(52,211,153,0.36), transparent 48%), linear-gradient(150deg, #171329 0%, #261f47 52%, #0f1722 100%)',
+    navStyle: 'material-pill',
+  },
+  {
+    id: 'hyperos3',
+    name: 'HyperOS 3',
+    taglineJa: 'Alive 深度クロック・スカークルアイコン・分割コントロールセンター',
+    taglineEn: 'Alive depth clock, squircle icons & split control center',
+    accentHex: '#fb923c',
+    cardGradient:
+      'radial-gradient(circle at 24% 20%, rgba(251,146,60,0.46), transparent 46%), radial-gradient(circle at 76% 80%, rgba(56,189,248,0.42), transparent 48%), linear-gradient(150deg, #1b1218 0%, #311d24 52%, #0e131d 100%)',
+    navStyle: 'hyper-depth',
+  },
+];
+
 export type WindowsTaskbarStyle = 'modern' | 'classic';
 export type DesignEngine = 'liquid-glass' | 'frosted-blur' | 'windows-mica' | 'dark-slate' | 'cyberpunk-neon' | 'miuix-glass';
 export type LockScreenStyle = 'hyperos3' | 'miuix' | 'windows-hello' | 'cosmic-liquid';

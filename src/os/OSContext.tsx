@@ -18,6 +18,7 @@ import {
   AccentColor,
   ACCENT_COLOR_PRESETS,
   ShellMode,
+  MobileOSMode,
   WindowsTaskbarStyle,
   DesignEngine,
   NebulaPreset,
@@ -339,6 +340,14 @@ export interface OSContextValue {
 
   closeAllWindows: () => void;
   isMobileClient: boolean;
+  isRealMobileDevice: boolean;
+  isMobileUI: boolean;
+  mobilePreviewEnabled: boolean;
+  setMobilePreviewEnabled: (enabled: boolean) => void;
+  mobileOsMode: MobileOSMode;
+  setMobileOsMode: (mode: MobileOSMode) => void;
+  mobileOobeOpen: boolean;
+  setMobileOobeOpen: (open: boolean) => void;
 }
 
 const OSContext = createContext<OSContextValue | null>(null);
@@ -492,12 +501,35 @@ function clampWindowRect(
   const minVisibleX = Math.min(140, Math.round(width * 0.5));
   const minX = -(width - minVisibleX);
   const maxX = Math.max(8, vw - minVisibleX);
-  const maxY = Math.max(12, vh - 84);
+  const maxY = Math.max(0, vh - 36);
   const rawX = typeof rect.x === 'number' && Number.isFinite(rect.x) ? rect.x : 72;
   const rawY = typeof rect.y === 'number' && Number.isFinite(rect.y) ? rect.y : 36;
   const x = Math.max(minX, Math.min(maxX, Math.round(rawX)));
-  const y = Math.max(8, Math.min(maxY, Math.round(rawY)));
+  const y = Math.max(0, Math.min(maxY, Math.round(rawY)));
   return { x, y, width, height };
+}
+
+const WINDOW_Z_MIN = 100;
+const WINDOW_Z_MAX = 499;
+
+function allocateWindowZ(
+  ws: WindowState[],
+  zCounterRef: React.MutableRefObject<number>
+): { baseWindows: WindowState[]; nextZ: number } {
+  const highest = ws.reduce((m, w) => Math.max(m, w.zIndex || WINDOW_Z_MIN), Math.max(WINDOW_Z_MIN, zCounterRef.current));
+  if (highest < WINDOW_Z_MAX - 8) {
+    const nextZ = highest + 1;
+    zCounterRef.current = nextZ;
+    return { baseWindows: ws, nextZ };
+  }
+  // Re-normalize existing windows strictly into 100..499 preserving stacking order
+  const sortedIds = [...ws].sort((a, b) => (a.zIndex || WINDOW_Z_MIN) - (b.zIndex || WINDOW_Z_MIN)).map((w) => w.id);
+  const rankMap = new Map<string, number>();
+  sortedIds.forEach((wid, idx) => rankMap.set(wid, WINDOW_Z_MIN + idx));
+  const normalized = ws.map((w) => ({ ...w, zIndex: rankMap.get(w.id) ?? WINDOW_Z_MIN }));
+  const nextZ = Math.min(WINDOW_Z_MAX, WINDOW_Z_MIN + sortedIds.length);
+  zCounterRef.current = nextZ;
+  return { baseWindows: normalized, nextZ };
 }
 
 export function OSProvider({ children }: { children: ReactNode }) {
@@ -527,21 +559,26 @@ export function OSProvider({ children }: { children: ReactNode }) {
     const primaryDesktopId = desktopsRef.current[0]?.id || 'desk-1';
     return saved
       .filter((w) => w && typeof w.id === 'string' && typeof w.appId === 'string')
-      .map((w) => {
+      .map((w, idx) => {
         const safeRect = clampWindowRect(w);
         const desktopId = w.desktopId && validDesktopIds.has(w.desktopId) ? w.desktopId : primaryDesktopId;
+        const rawZ = typeof w.zIndex === 'number' && Number.isFinite(w.zIndex) ? w.zIndex : WINDOW_Z_MIN + idx;
+        const clampedZ = Math.max(WINDOW_Z_MIN, Math.min(WINDOW_Z_MAX - 10, rawZ));
         return {
           ...w,
           ...safeRect,
           desktopId,
-          zIndex: typeof w.zIndex === 'number' && Number.isFinite(w.zIndex) ? w.zIndex : 60,
+          zIndex: clampedZ,
         };
       });
   });
   const windows = useMemo(() => allWindows.filter((w) => !w.closed), [allWindows]);
   const mountedWindows = windows;
   const zCounter = useRef(
-    allWindows.reduce((max, w) => Math.max(max, w.zIndex || 60), 60) + 1
+    Math.min(
+      WINDOW_Z_MAX - 10,
+      allWindows.reduce((max, w) => Math.max(max, w.zIndex || WINDOW_Z_MIN), WINDOW_Z_MIN) + 1
+    )
   );
   const idCounter = useRef(
     allWindows.reduce((max, w) => {
@@ -760,27 +797,72 @@ export function OSProvider({ children }: { children: ReactNode }) {
 
   const [temperature] = useState<number>(21);
 
-  // Mobile Client Device Detection (window width <= 768 or mobile UserAgent)
-  const [isMobileClient, setIsMobileClient] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
-    return window.innerWidth <= 768 || /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
+  // Strict real smartphone detection — NEVER auto-switch PC desktop browsers on window resize!
+  const [isRealMobileDevice] = useState<boolean>(() => {
+    if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
+    const ua = navigator.userAgent || '';
+    const isPhoneUA = /Android.*Mobile|iPhone|iPod|Windows Phone|BlackBerry|Opera Mini|IEMobile/i.test(ua);
+    if (!isPhoneUA) return false;
+    const hasCoarse =
+      (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches) ||
+      (navigator.maxTouchPoints || 0) > 0;
+    return hasCoarse;
   });
 
-  useEffect(() => {
-    const checkMobile = () => {
-      const mob = window.innerWidth <= 768 || /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
-      setIsMobileClient(mob);
-    };
-    window.addEventListener('resize', checkMobile);
-    return () => window.removeEventListener('resize', checkMobile);
+  // Manual Mobile UI Preview toggle (for PC users inside Settings only)
+  const [mobilePreviewEnabled, setMobilePreviewEnabledState] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('glassium_mobile_ui_preview_v1') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const setMobilePreviewEnabled = useCallback((enabled: boolean) => {
+    setMobilePreviewEnabledState(enabled);
+    try {
+      localStorage.setItem('glassium_mobile_ui_preview_v1', enabled ? 'true' : 'false');
+    } catch {
+      // ignore storage failure
+    }
   }, []);
 
-  // Shell & Design Engines — Default to 'android' mobile shell on mobile devices, or 'windows' on desktop
+  // 4 Mobile OS Modes (Glassium Mobile / iOS 26 / Android 17 / HyperOS 3)
+  const [mobileOsMode, setMobileOsModeState] = useState<MobileOSMode>(() => {
+    try {
+      const saved = localStorage.getItem('glassium_mobile_os_mode_v1');
+      if (saved === 'glassium-mobile' || saved === 'ios26' || saved === 'android17' || saved === 'hyperos3') {
+        return saved;
+      }
+    } catch {
+      // ignore
+    }
+    return 'glassium-mobile';
+  });
+  const setMobileOsMode = useCallback((mode: MobileOSMode) => {
+    setMobileOsModeState(mode);
+    try {
+      localStorage.setItem('glassium_mobile_os_mode_v1', mode);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  // Dedicated Mobile OOBE state (auto-shown on real mobile devices on first launch; replayable from Settings)
+  const [mobileOobeOpen, setMobileOobeOpen] = useState<boolean>(() => {
+    if (!isRealMobileDevice) return false;
+    try {
+      return localStorage.getItem('glassium_mobile_setup_completed') !== 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  const isMobileUI = isRealMobileDevice || mobilePreviewEnabled;
+  const isMobileClient = isMobileUI;
+
+  // Shell & Design Engines — Always default to 'windows' on desktop PC browsers (never auto-flip by width)
   const [shellMode, setShellMode] = useState<ShellMode>(() => {
     if (persistedSettings.shellMode) return persistedSettings.shellMode as ShellMode;
-    if (typeof window !== 'undefined' && (window.innerWidth <= 768 || /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent))) {
-      return 'android';
-    }
     return 'windows';
   });
   const [taskbarStyle, setTaskbarStyle] = useState<WindowsTaskbarStyle>(persistedSettings.taskbarStyle ?? 'modern');
@@ -988,6 +1070,12 @@ export function OSProvider({ children }: { children: ReactNode }) {
       }
     } catch {
       // ignore
+    }
+
+    const isAiStudioPreview =
+      typeof window !== 'undefined' && /^ais-(dev|pre)-.*\.run\.app$/i.test(window.location.hostname);
+    if (isAiStudioPreview) {
+      return;
     }
 
     const timer = window.setTimeout(async () => {
@@ -2215,9 +2303,8 @@ export function OSProvider({ children }: { children: ReactNode }) {
 
   const focusWindow = useCallback((id: string) => {
     setWindows((ws) => {
-      const nextZ = ws.reduce((m, w) => Math.max(m, w.zIndex || 60), zCounter.current) + 1;
-      zCounter.current = nextZ;
-      return ws.map((w) => {
+      const { baseWindows, nextZ } = allocateWindowZ(ws, zCounter);
+      return baseWindows.map((w) => {
         if (w.id !== id) return w;
         const safeRect = w.maximized ? {} : clampWindowRect(w);
         return { ...w, ...safeRect, zIndex: nextZ, minimized: false, closed: false };
@@ -2231,12 +2318,11 @@ export function OSProvider({ children }: { children: ReactNode }) {
       playSound('open');
       setTaskViewOpen(false);
       setWindows((ws) => {
-        const nextZ = ws.reduce((m, w) => Math.max(m, w.zIndex || 60), zCounter.current) + 1;
-        zCounter.current = nextZ;
+        const { baseWindows, nextZ } = allocateWindowZ(ws, zCounter);
         // Reuse existing window (even if closed or minimized) so progress and current screen are preserved!
-        const existing = ws.find((w) => w.appId === appId);
+        const existing = baseWindows.find((w) => w.appId === appId);
         if (existing && (appId !== 'notepad' || !opts?.payload)) {
-          return ws.map((w) => {
+          return baseWindows.map((w) => {
             if (w.id !== existing.id) return w;
             const safeRect = w.maximized ? {} : clampWindowRect(w);
             return {
@@ -2282,7 +2368,7 @@ export function OSProvider({ children }: { children: ReactNode }) {
           desktopId: activeDesktopId,
           payload: opts?.payload,
         };
-        return [...ws, win];
+        return [...baseWindows, win];
       });
     },
     [activeDesktopId, playSound, language]
@@ -2308,11 +2394,10 @@ export function OSProvider({ children }: { children: ReactNode }) {
         return;
       }
       setWindows((ws) => {
-        const nextZ = ws.reduce((m, w) => Math.max(m, w.zIndex || 60), zCounter.current) + 1;
-        zCounter.current = nextZ;
-        const existing = ws.find((w) => w.appId === app.appId);
+        const { baseWindows, nextZ } = allocateWindowZ(ws, zCounter);
+        const existing = baseWindows.find((w) => w.appId === app.appId);
         if (existing) {
-          return ws.map((w) => {
+          return baseWindows.map((w) => {
             if (w.id !== existing.id) return w;
             const safeRect = w.maximized ? {} : clampWindowRect(w);
             return {
@@ -2327,7 +2412,7 @@ export function OSProvider({ children }: { children: ReactNode }) {
         }
         idCounter.current += 1;
         const id = `win-${idCounter.current}`;
-        const count = ws.filter((w) => !w.closed && (!w.desktopId || w.desktopId === activeDesktopId)).length;
+        const count = baseWindows.filter((w) => !w.closed && (!w.desktopId || w.desktopId === activeDesktopId)).length;
         const vw = typeof window !== 'undefined' ? window.innerWidth : 1200;
         const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
         const width = Math.min(vw - 20, 840);
@@ -2356,7 +2441,7 @@ export function OSProvider({ children }: { children: ReactNode }) {
             isCustomApp: Boolean(app.url || app.tsxSource),
           },
         };
-        return [...ws, win];
+        return [...baseWindows, win];
       });
     },
     [installedApps, activeDesktopId, openApp, playSound]
@@ -2382,9 +2467,8 @@ export function OSProvider({ children }: { children: ReactNode }) {
   const restoreWindow = useCallback(
     (id: string) => {
       setWindows((ws) => {
-        const nextZ = ws.reduce((m, w) => Math.max(m, w.zIndex || 60), zCounter.current) + 1;
-        zCounter.current = nextZ;
-        return ws.map((w) => {
+        const { baseWindows, nextZ } = allocateWindowZ(ws, zCounter);
+        return baseWindows.map((w) => {
           if (w.id !== id) return w;
           const safeRect = w.maximized ? {} : clampWindowRect(w);
           return { ...w, ...safeRect, minimized: false, closed: false, zIndex: nextZ };
@@ -2396,24 +2480,23 @@ export function OSProvider({ children }: { children: ReactNode }) {
 
   const toggleMaximize = useCallback((id: string) => {
     playSound('click');
-    zCounter.current += 1;
-    const z = zCounter.current;
-    setWindows((ws) =>
-      ws.map((w) => {
+    setWindows((ws) => {
+      const { baseWindows, nextZ } = allocateWindowZ(ws, zCounter);
+      return baseWindows.map((w) => {
         if (w.id !== id) return w;
         if (w.maximized) {
           const fallbackRect = { x: 80, y: 50, width: 820, height: 540 };
           const safeRect = clampWindowRect(w.prevRect ?? fallbackRect);
-          return { ...w, maximized: false, zIndex: z, ...safeRect, prevRect: undefined };
+          return { ...w, maximized: false, zIndex: nextZ, ...safeRect, prevRect: undefined };
         }
         return {
           ...w,
           maximized: true,
-          zIndex: z,
+          zIndex: nextZ,
           prevRect: { x: w.x, y: w.y, width: w.width, height: w.height },
         };
-      })
-    );
+      });
+    });
   }, [playSound]);
 
   const updateWindowRect = useCallback(
@@ -2972,6 +3055,14 @@ export function OSProvider({ children }: { children: ReactNode }) {
     deleteDeskNote,
     closeAllWindows,
     isMobileClient,
+    isRealMobileDevice,
+    isMobileUI,
+    mobilePreviewEnabled,
+    setMobilePreviewEnabled,
+    mobileOsMode,
+    setMobileOsMode,
+    mobileOobeOpen,
+    setMobileOobeOpen,
   };
 
   return <OSContext.Provider value={value}>{children}</OSContext.Provider>;

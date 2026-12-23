@@ -111,6 +111,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({
   const [imgFallbackTier, setImgFallbackTier] = useState<number>(0);
 
   useEffect(() => {
+    if (lockWallCfg.mode !== 'bing') return;
     let cancelled = false;
     fetchBingWallpapers()
       .then((items) => {
@@ -123,7 +124,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [lockWallCfg.mode]);
 
   useEffect(() => {
     const onLockWallChanged = (e: Event) => {
@@ -173,26 +174,30 @@ export const LockScreen: React.FC<LockScreenProps> = ({
     };
 
     const syncLockWeather = async () => {
-      try {
-        const res = await backendFetch('/api/weather?lat=35.6762&lon=139.6503&name=%E6%9D%B1%E4%BA%AC', {
-          signal: AbortSignal.timeout(8000),
-        });
-        if (res.ok) {
-          const w = await res.json();
-          if (active && w && typeof w.temp === 'number') {
-            setCustomInfo((prev) => ({
-              ...prev,
-              tempC: Math.round(w.temp),
-              condition: w.condition || prev.condition,
-              highC: typeof w.high === 'number' ? w.high : prev.highC,
-              lowC: typeof w.low === 'number' ? w.low : prev.lowC,
-              rainChance: w.daily?.[0]?.precipProb ?? prev.rainChance,
-            }));
-            return;
+      const isAiStudioPreview =
+        typeof window !== 'undefined' && /^ais-(dev|pre)-.*\.run\.app$/i.test(window.location.hostname);
+      if (!isAiStudioPreview) {
+        try {
+          const res = await backendFetch('/api/weather?lat=35.6762&lon=139.6503&name=%E6%9D%B1%E4%BA%AC', {
+            signal: AbortSignal.timeout(8000),
+          });
+          if (res.ok) {
+            const w = await res.json();
+            if (active && w && typeof w.temp === 'number') {
+              setCustomInfo((prev) => ({
+                ...prev,
+                tempC: Math.round(w.temp),
+                condition: w.condition || prev.condition,
+                highC: typeof w.high === 'number' ? w.high : prev.highC,
+                lowC: typeof w.low === 'number' ? w.low : prev.lowC,
+                rainChance: w.daily?.[0]?.precipProb ?? prev.rainChance,
+              }));
+              return;
+            }
           }
+        } catch {
+          // fall through to direct Open-Meteo fallback
         }
-      } catch {
-        // fall through to direct Open-Meteo fallback
       }
 
       try {

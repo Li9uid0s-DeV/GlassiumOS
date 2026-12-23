@@ -248,7 +248,7 @@ function getPaperPatternStyle(paperStyle: CloudNoteRecord['paperStyle'], lineCol
 }
 
 export function NotepadApp({ initialTab, payload }: Props) {
-  const { language, resolvedAccentHex, resolvedAccentRgb, triggerDynamicIsland, user } = useOS();
+  const { language, resolvedAccentHex, resolvedAccentRgb, triggerDynamicIsland, user, isMobileUI } = useOS();
   const isJa = language === 'ja';
 
   const [authUid, setAuthUid] = useState<string | null>(() => auth.currentUser?.uid || null);
@@ -275,7 +275,10 @@ export function NotepadApp({ initialTab, payload }: Props) {
   const [selectedFolder, setSelectedFolder] = useState<string>('All');
   const [selectedColorFilter, setSelectedColorFilter] = useState<'all' | CloudNoteRecord['colorLabel']>('all');
   const [searchQuery, setSearchQuery] = useState('');
-  const [editorSidebarOpen, setEditorSidebarOpen] = useState(true);
+  const [editorSidebarOpen, setEditorSidebarOpen] = useState(() => !isMobileUI);
+  useEffect(() => {
+    if (isMobileUI) setEditorSidebarOpen(false);
+  }, [isMobileUI]);
   const [newFolderInput, setNewFolderInput] = useState('');
 
   // Hybrid Editor Mode & Ink Engine State
@@ -1538,14 +1541,23 @@ export function NotepadApp({ initialTab, payload }: Props) {
         <div className="flex flex-1 min-h-0 overflow-hidden relative">
           {/* Collapsible Folder / Tag / Notes Tree Sidebar */}
           {editorSidebarOpen && (
-            <aside
-              className="w-56 shrink-0 flex flex-col p-3 overflow-y-auto space-y-4"
-              style={{
-                background: 'rgba(10, 14, 26, 0.84)',
-                backdropFilter: 'blur(24px)',
-                boxShadow: 'inset -1px 0 0 rgba(255,255,255,0.07)',
-              }}
-            >
+            <>
+              {isMobileUI && (
+                <div
+                  className="absolute inset-0 z-20 bg-black/55 backdrop-blur-sm"
+                  onClick={() => setEditorSidebarOpen(false)}
+                />
+              )}
+              <aside
+                className={`${
+                  isMobileUI ? 'absolute inset-y-0 left-0 z-30 w-[min(240px,80vw)] shadow-2xl' : 'w-56 shrink-0'
+                } flex flex-col p-3 overflow-y-auto space-y-4`}
+                style={{
+                  background: 'rgba(10, 14, 26, 0.94)',
+                  backdropFilter: 'blur(24px)',
+                  boxShadow: 'inset -1px 0 0 rgba(255,255,255,0.07)',
+                }}
+              >
               <button
                 type="button"
                 onClick={() => setActiveNoteId(null)}
@@ -1619,6 +1631,7 @@ export function NotepadApp({ initialTab, payload }: Props) {
                   ))}
               </div>
             </aside>
+            </>
           )}
 
           {/* Right Main Hybrid Canvas Pane */}

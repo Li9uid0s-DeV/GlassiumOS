@@ -173,7 +173,7 @@ function normalizeUrl(input: string): string {
 }
 
 export function BrowserApp({ payload }: Props) {
-  const { language, theme } = useOS();
+  const { language, theme, isMobileUI } = useOS();
   const isJa = language === 'ja';
   const isLight = theme === 'light';
   const initialUrl = payload?.url ?? DEFAULT_HOME;
@@ -896,7 +896,7 @@ export function BrowserApp({ payload }: Props) {
     }
   };
 
-  const isVerticalDock = browserLayoutMode === 'vertical-dock';
+  const isVerticalDock = !isMobileUI && browserLayoutMode === 'vertical-dock';
   const isMinimalBar = browserLayoutMode === 'minimal';
   const dockSpring = { type: 'spring' as const, stiffness: 390, damping: 32, mass: 0.85 };
 

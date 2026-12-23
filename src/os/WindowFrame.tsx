@@ -4,6 +4,7 @@ import { useOS } from './OSContext';
 import { Icon } from './Icon';
 import { triggerLiquidGlassWave } from './LiquidGlassWaveEngine';
 import { WindowMorphProvider } from './WindowMorphDock';
+import { MaterialPhysicsSurface, playMaterialPhysicsSound } from './MaterialPhysicsEngine';
 
 interface Props {
   win: WindowState;
@@ -118,11 +119,14 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
     uiStyle,
     theme,
     language,
+    volume,
+    soundEnabled,
     isMobileClient: isMobileFromOS,
   } = useOS();
 
   const isMobileClient = Boolean(isMobileFromOS || shellMode === 'android' || shellMode === 'ios');
   const isGlasispect2Glass = uiStyle === 'glasispect2-glass';
+  const isGlasispect2Material = uiStyle === 'glasispect2-material';
 
   const isJa = language === 'ja';
   const displayTitle = getLocalizedAppTitle(win.appId, language, win.title);
@@ -304,28 +308,25 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
           setSnapPreview(detectedZone);
         }
 
-        // Clamp drag so the title bar and window control buttons (close/max/min) always remain visible and reachable
-        const dockClearance = shellMode === 'ubuntu' ? 12 : 82;
-        const minY = shellMode === 'mac' || shellMode === 'ubuntu' ? 32 : 0;
-        const maxY = Math.max(minY, vh - dockClearance - 44);
+        // Free drag across taskbar/dock regions (windows slide cleanly behind z-[600] taskbar/dock)
+        // while keeping minimal top/left/right grab area so windows never vanish off-screen
+        const minY = 0;
+        const maxY = Math.max(minY, vh - 36);
         const w = dragStart.current.winW;
-        let minX: number;
-        let maxX: number;
-        if (shellMode === 'mac') {
-          // macOS traffic lights are on the left side of the titlebar
-          minX = 0;
-          maxX = Math.max(0, vw - 160);
-        } else if (w <= vw) {
-          // Right-aligned caption buttons (~148px): keep them 100% inside right viewport edge and visible on left
-          minX = Math.min(0, -w + 180);
-          maxX = Math.max(0, vw - w);
-        } else {
-          // Window wider than viewport (e.g. narrow mobile): allow panning between left and right edges
-          minX = vw - w;
-          maxX = 0;
-        }
+        const minVisibleEdge = Math.min(140, Math.max(88, w * 0.35));
+        const minX = -w + minVisibleEdge;
+        const maxX = vw - minVisibleEdge;
         const nextX = Math.max(minX, Math.min(maxX, dragStart.current.winX + dx));
         const nextY = Math.max(minY, Math.min(maxY, dragStart.current.winY + dy));
+
+        if (isGlasispect2Material && (Math.abs(nextX - liveRectRef.current.x) + Math.abs(nextY - liveRectRef.current.y)) > 6) {
+          playMaterialPhysicsSound(
+            'drag',
+            volume / 100,
+            soundEnabled,
+            Math.hypot(nextX - liveRectRef.current.x, nextY - liveRectRef.current.y)
+          );
+        }
 
         liveRectRef.current.x = nextX;
         liveRectRef.current.y = nextY;
@@ -495,8 +496,11 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
   const isUbuntuMode = shellMode === 'ubuntu';
   const isGlassium5Mode = shellMode === 'windows';
   const isWin10Mode = shellMode === 'windows10';
+  const isWin8Mode = shellMode === 'windows8' || shellMode === 'metro';
   const isWin11Mode = shellMode === 'windows11';
-  const isDexOrChrome = shellMode === 'dex' || shellMode === 'chromeos';
+  const isDexMode = shellMode === 'dex';
+  const isChromeOSMode = shellMode === 'chromeos';
+  const isDexOrChrome = isDexMode || isChromeOSMode;
 
   const previewRect = snapPreview === 'maximize' ? getMaximizedBounds() : computeSnapRect(snapPreview);
 
@@ -517,32 +521,55 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
   // Determine window frame shape & border per shellMode
   const getWindowShapeClass = () => {
     if (win.maximized) return '!rounded-none';
+    if (isGlasispect2Material) {
+      return isFocused
+        ? 'shadow-[0_26px_68px_rgba(0,0,0,0.62)]'
+        : 'opacity-95';
+    }
     if (isGlassium5Mode) {
       return `!rounded-2xl border-t ${isFocused ? 'border-t-[var(--os-accent)]/80 shadow-[0_24px_60px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.25)]' : 'border-t-white/20'}`;
+    }
+    if (isWin8Mode) {
+      return `!rounded-none border-2 ${isFocused ? 'border-[#0078d7] shadow-2xl' : 'border-slate-500/60'}`;
     }
     if (isWin10Mode) {
       return `!rounded-none border ${isFocused ? 'border-[var(--os-accent)]/60' : isLight ? 'border-slate-300' : 'border-white/15'}`;
     }
     if (isUbuntuMode) {
-      return '!rounded-t-xl !rounded-b-md';
+      return '!rounded-t-xl !rounded-b-md border border-white/12 shadow-[0_22px_52px_rgba(0,0,0,0.58)]';
+    }
+    if (isMacMode) {
+      return '!rounded-[14px] border border-white/18 shadow-[0_24px_64px_rgba(0,0,0,0.55)]';
     }
     if (isDexOrChrome) {
-      return '!rounded-2xl';
+      return '!rounded-2xl border border-white/15 shadow-[0_20px_54px_rgba(0,0,0,0.48)]';
     }
     return '!rounded-xl';
   };
 
-  // Determine titlebar height & background per shellMode (Solid in 1st-Gen & standard shells; optical translucent ONLY in Glasispect UI 2: Glass)
+  // Determine titlebar height & background per shellMode
   const getTitleBarClass = () => {
+    if (isGlasispect2Material) {
+      return isLight
+        ? 'h-10 bg-white/40 text-slate-900 border-b border-black/10 pl-4 pr-0 backdrop-blur-md'
+        : 'h-10 bg-slate-950/38 text-white border-b border-white/18 pl-4 pr-0 backdrop-blur-md';
+    }
     if (isGlasispect2Glass) {
       return isLight
-        ? 'h-10 bg-white/35 text-slate-900 border-b border-white/50 pl-3.5 pr-0 backdrop-blur-md'
-        : 'h-10 bg-slate-950/32 text-white border-b border-white/15 pl-3.5 pr-0 backdrop-blur-md';
+        ? 'h-10 bg-white/50 text-slate-900 border-b border-white/60 pl-3.5 pr-0'
+        : 'h-10 bg-slate-950/48 text-white border-b border-white/18 pl-3.5 pr-0';
+    }
+    if (isWin8Mode) {
+      return isFocused
+        ? 'h-9 bg-[#0078d7] text-white border-b border-white/15 pl-3 pr-0'
+        : isLight
+        ? 'h-9 bg-[#dbe3ee] text-slate-800 border-b border-slate-300 pl-3 pr-0'
+        : 'h-9 bg-[#2c3442] text-white/85 border-b border-white/10 pl-3 pr-0';
     }
     if (isUbuntuMode) {
       return isLight
         ? 'h-10 bg-[#eceff4] text-slate-800 border-b border-slate-200 px-3'
-        : 'h-10 bg-[#1e2330] text-white border-b border-white/10 px-3';
+        : 'h-10 bg-[#2b292d] text-white border-b border-white/10 px-3';
     }
     if (isWin10Mode) {
       return isLight
@@ -556,13 +583,18 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
     }
     if (isMacMode) {
       return isLight
-        ? 'h-10 bg-[#f4f6fa] text-slate-900 border-b border-slate-200/80 px-3.5'
-        : 'h-10 bg-[#111725] text-white border-b border-white/10 px-3.5';
+        ? 'h-10 bg-[#f2f3f5]/95 text-slate-900 border-b border-black/10 px-3.5'
+        : 'h-10 bg-[#23252c]/95 text-white border-b border-white/10 px-3.5';
     }
-    if (isDexOrChrome) {
+    if (isChromeOSMode) {
       return isLight
-        ? 'h-11 bg-[#f4f6fa] text-slate-900 border-b border-slate-200/80 px-4'
-        : 'h-11 bg-[#111725] text-white border-b border-white/10 px-4';
+        ? 'h-10 bg-[#e8eef7] text-slate-900 border-b border-slate-300/80 px-3.5'
+        : 'h-10 bg-[#1b2029] text-white border-b border-white/10 px-3.5';
+    }
+    if (isDexMode) {
+      return isLight
+        ? 'h-11 bg-[#f5f7fb] text-slate-900 border-b border-slate-200/80 px-4'
+        : 'h-11 bg-[#141926] text-white border-b border-white/10 px-4';
     }
     // Windows 11 default
     return isLight
@@ -591,7 +623,12 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
 
       <div
         ref={frameRef}
-        onPointerDown={() => focusWindow(win.id)}
+        onPointerDown={() => {
+          focusWindow(win.id);
+          if (isGlasispect2Material) {
+            playMaterialPhysicsSound('click', volume / 100, soundEnabled);
+          }
+        }}
         onPointerMove={(e) => {
           if (!isGlasispect2Glass || !frameRef.current) return;
           const r = frameRef.current.getBoundingClientRect();
@@ -627,29 +664,17 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
             : 'transition-[box-shadow,background-color] duration-200'
         } ${isFocused ? 'is-focused' : 'opacity-95'} ${glassLensActive ? 'glass-lens-active' : ''}`}
       >
-        {/* Glasispect UI 2: Glass Optical Caustic Sheen & Top Specular Bevel (ONLY in UI 2: Glass mode) */}
-        {isGlasispect2Glass && (
-          <>
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 z-[1]"
-              style={{
-                background: isLight
-                  ? `radial-gradient(360px circle at ${lensCoords.x}% ${lensCoords.y}%, rgba(255,255,255,0.42), rgba(56,189,248,0.08) 42%, transparent 72%)`
-                  : `radial-gradient(380px circle at ${lensCoords.x}% ${lensCoords.y}%, rgba(255,255,255,0.16), rgba(56,189,248,0.08) 42%, transparent 72%)`,
-              }}
-            />
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-x-0 top-0 z-[3] h-[1.5px]"
-              style={{
-                background:
-                  'linear-gradient(90deg, transparent 4%, rgba(56,189,248,0.55) 22%, rgba(255,255,255,0.92) 50%, rgba(244,114,182,0.55) 78%, transparent 96%)',
-              }}
-            />
-          </>
+        {/* Glasispect UI 2: Material Real-Time WebGL 13-Material Physics Shader Layer */}
+        {isGlasispect2Material && (
+          <MaterialPhysicsSurface
+            focused={isFocused}
+            isLight={isLight}
+            bevelPx={win.maximized ? 3 : 9}
+            className="z-[0]"
+          />
         )}
-        {/* Glasispect UI 2: Glass Optical Caustic Sheen & Top Specular Bevel (ONLY in UI 2: Glass mode) */}
+
+        {/* Glasispect UI 2: Glass Optical Caustic Sheen & Sharp 1px Top Edge Highlight (non-distorted) */}
         {isGlasispect2Glass && (
           <>
             <div
@@ -657,16 +682,15 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
               className="pointer-events-none absolute inset-0 z-[1]"
               style={{
                 background: isLight
-                  ? `radial-gradient(360px circle at ${lensCoords.x}% ${lensCoords.y}%, rgba(255,255,255,0.42), rgba(56,189,248,0.08) 42%, transparent 72%)`
-                  : `radial-gradient(380px circle at ${lensCoords.x}% ${lensCoords.y}%, rgba(255,255,255,0.16), rgba(56,189,248,0.08) 42%, transparent 72%)`,
+                  ? `radial-gradient(360px circle at ${lensCoords.x}% ${lensCoords.y}%, rgba(255,255,255,0.34), rgba(56,189,248,0.06) 44%, transparent 72%)`
+                  : `radial-gradient(380px circle at ${lensCoords.x}% ${lensCoords.y}%, rgba(255,255,255,0.12), rgba(56,189,248,0.06) 44%, transparent 72%)`,
               }}
             />
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute inset-x-0 top-0 z-[3] h-[1.5px]"
+              className="pointer-events-none absolute inset-x-0 top-0 z-[3] h-px"
               style={{
-                background:
-                  'linear-gradient(90deg, transparent 4%, rgba(56,189,248,0.55) 22%, rgba(255,255,255,0.92) 50%, rgba(244,114,182,0.55) 78%, transparent 96%)',
+                background: 'rgba(255, 255, 255, 0.35)',
               }}
             />
           </>
@@ -800,7 +824,11 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
               </div>
               <span
                 className={`truncate text-xs font-medium tracking-wide ${
-                  isLight ? 'text-slate-900' : 'text-white/95'
+                  isWin8Mode && isFocused
+                    ? 'text-white'
+                    : isLight
+                    ? 'text-slate-900'
+                    : 'text-white/95'
                 }`}
               >
                 {displayTitle}
@@ -808,7 +836,19 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
             </div>
           )}
 
-          {/* Top-center space reserved for the universal WindowMorphDock compact pill */}
+          {/* Authentic centered macOS window title */}
+          {isMacMode && (
+            <div className="pointer-events-none absolute inset-x-20 flex items-center justify-center gap-1.5 overflow-hidden">
+              <Icon name={win.icon} size={13} className="shrink-0 opacity-85" />
+              <span
+                className={`truncate text-xs font-semibold tracking-tight ${
+                  isLight ? 'text-slate-800' : 'text-white/90'
+                }`}
+              >
+                {displayTitle}
+              </span>
+            </div>
+          )}
 
           {/* Right Side Window Controls */}
           {isMacMode ? (
@@ -1114,15 +1154,19 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
           )}
         </div>
 
-        {/* Window Content Container (Solid Non-Glass in 1st-Gen & standard modes; translucent optical glass ONLY in Glasispect UI 2: Glass) */}
+        {/* Window Content Container: Translucent crystal pass-through in Material 2 & high-legibility smoke glass in Glass 2 */}
         <div
           style={{
             backgroundColor: glassLensActive
               ? 'transparent'
+              : isGlasispect2Material
+              ? isLight
+                ? 'rgba(248, 250, 254, 0.68)'
+                : 'rgba(12, 16, 28, 0.56)'
               : isGlasispect2Glass
               ? isLight
-                ? 'rgba(255, 255, 255, 0.56)'
-                : 'rgba(12, 18, 32, 0.54)'
+                ? 'rgba(248, 250, 254, 0.66)'
+                : 'rgba(15, 20, 35, 0.48)'
               : 'var(--os-surface-solid)',
           }}
           className={`glass-lens-body window-body-shell-${shellMode} relative z-[2] flex-1 overflow-hidden transition-colors duration-200`}

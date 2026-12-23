@@ -182,6 +182,8 @@ import {
   PanelBottom,
   PanelRight,
   Bookmark,
+  Menu,
+  Paperclip,
 } from 'lucide-react';
 
 const uiStyleSubscribers = new Set<(style: string) => void>();
@@ -391,6 +393,8 @@ const map = {
   PanelBottom,
   PanelRight,
   Bookmark,
+  Menu,
+  Paperclip,
 };
 
 const lowerCaseMap: Record<string, typeof FolderOpen> = Object.fromEntries(

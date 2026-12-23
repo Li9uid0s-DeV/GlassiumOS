@@ -100,6 +100,7 @@ export function Taskbar(_props?: TaskbarProps) {
     installedApps,
     launchInstalledApp,
     shellMode,
+    uiStyle,
     setShellMode,
     setTheme,
     setWallpaper,
@@ -394,6 +395,7 @@ export function Taskbar(_props?: TaskbarProps) {
   const isXP = (shellMode as string) === 'xp';
   const isVista = (shellMode as string) === 'vista';
   const isWin10 = shellMode === 'windows10';
+  const isWin8 = shellMode === 'windows8' || shellMode === 'metro';
   const isDeX = shellMode === 'dex';
   const isChromeOS = shellMode === 'chromeos';
   const useBetaTaskbar =
@@ -401,9 +403,11 @@ export function Taskbar(_props?: TaskbarProps) {
     !isXP &&
     !isVista &&
     !isWin10 &&
+    !isWin8 &&
     !isDeX &&
     !isChromeOS;
-  const isGlassium5 = shellMode === 'windows' && !useBetaTaskbar;
+  const isGlasispectGen1 = shellMode === 'windows' && uiStyle === 'glassium' && !useBetaTaskbar;
+  const isGlassium5 = shellMode === 'windows' && !isGlasispectGen1 && !useBetaTaskbar;
 
   return (
     <>
@@ -426,11 +430,243 @@ export function Taskbar(_props?: TaskbarProps) {
       )}
 
       {/* ==============================================================
+          0.5. GLASISPECT UI (GEN 1) REVIVED CLASSIC TASKBAR
+         ============================================================== */}
+      {isGlasispectGen1 && (
+        <>
+          {autoHideTaskbar && (
+            <div
+              className="fixed bottom-0 left-0 right-0 h-1.5 z-[601] cursor-pointer"
+              onMouseEnter={() => setIsTaskbarHovered(true)}
+            />
+          )}
+          <div
+            className={`fixed bottom-0 inset-x-0 h-12 w-screen z-[600] backdrop-blur-2xl flex items-center justify-between px-3 select-none transition-all duration-200 border-t ${
+              autoHideTaskbar && !isTaskbarHovered
+                ? 'translate-y-full opacity-0 pointer-events-none'
+                : 'translate-y-0 opacity-100'
+            } ${
+              isLight
+                ? 'bg-white/62 border-cyan-500/35 text-slate-900 shadow-[0_-10px_30px_rgba(6,182,212,0.12),inset_0_1px_0_rgba(255,255,255,0.85)]'
+                : 'bg-slate-950/66 border-cyan-400/35 text-white shadow-[0_-12px_36px_rgba(0,0,0,0.52),inset_0_1px_0_rgba(165,243,252,0.3)]'
+            }`}
+            onMouseEnter={() => setIsTaskbarHovered(true)}
+          >
+            {/* Left: Gen 1 Glowing Start Orb + Compact Search Pill + Task View */}
+            <div className="flex items-center gap-2 min-w-0" ref={searchContainerRef}>
+              <button
+                ref={startBtnRef}
+                type="button"
+                onClick={handleStartClick}
+                className={`h-9 w-9 rounded-full flex items-center justify-center transition-all duration-150 shrink-0 border ${
+                  startOpen
+                    ? 'bg-cyan-500/30 border-cyan-300/80 shadow-[0_0_18px_rgba(34,211,238,0.55)] scale-95'
+                    : isLight
+                    ? 'bg-cyan-500/12 hover:bg-cyan-500/20 border-cyan-500/35 active:scale-95'
+                    : 'bg-cyan-400/12 hover:bg-cyan-400/22 border-cyan-300/35 shadow-[0_0_14px_rgba(6,182,212,0.22)] active:scale-95'
+                }`}
+                title={isJa ? 'Glasispect 初代スタート' : 'Glasispect Gen 1 Start'}
+              >
+                <AppLogo size={20} glow={startOpen} />
+              </button>
+
+              <div className="relative hidden sm:block">
+                <div
+                  className={`flex items-center gap-2 h-8 px-3 rounded-full border transition-all duration-200 ${
+                    searchFocused
+                      ? isLight
+                        ? 'w-52 bg-white border-cyan-500/60 shadow-sm'
+                        : 'w-52 bg-slate-900/90 border-cyan-400/60 shadow-[0_0_14px_rgba(34,211,238,0.2)]'
+                      : isLight
+                      ? 'w-36 bg-slate-900/5 hover:bg-slate-900/8 border-slate-900/12'
+                      : 'w-36 bg-white/[0.07] hover:bg-white/[0.12] border-cyan-300/20'
+                  }`}
+                >
+                  <Icon name="Search" size={13} className="text-cyan-400 shrink-0" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onFocus={() => {
+                      setStartOpen(false);
+                      setTrayOpen(false);
+                      setTaskViewOpen(false);
+                      setSearchFocused(true);
+                    }}
+                    onChange={(e) => {
+                      setSearchQuery(e.target.value);
+                      setSearchFocused(true);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && filteredSearchApps.length > 0) {
+                        openApp(filteredSearchApps[0].appId);
+                        setSearchQuery('');
+                        setSearchFocused(false);
+                      } else if (e.key === 'Escape') {
+                        setSearchFocused(false);
+                      }
+                    }}
+                    placeholder={isJa ? '検索...' : 'Search...'}
+                    className={`w-full bg-transparent border-0 outline-none text-xs ${
+                      isLight ? 'text-slate-900 placeholder:text-slate-500' : 'text-white placeholder:text-white/55'
+                    }`}
+                  />
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={toggleTaskView}
+                className={`h-8 w-8 rounded-full flex items-center justify-center transition shrink-0 ${
+                  taskViewOpen
+                    ? 'bg-cyan-500/25 text-cyan-300 border border-cyan-300/50'
+                    : isLight
+                    ? 'hover:bg-slate-900/10 text-slate-700'
+                    : 'hover:bg-white/10 text-white/80'
+                }`}
+                title={isJa ? 'タスクビュー' : 'Task View'}
+              >
+                <Icon name="Layers" size={15} />
+              </button>
+            </div>
+
+            {/* Center: Classic Gen 1 Glass App Strip */}
+            <div
+              className={`flex items-center gap-1 ${
+                taskbarAlign === 'left' ? 'justify-start pl-3' : 'justify-center'
+              } flex-1 max-w-2xl px-2 overflow-x-auto no-scrollbar`}
+            >
+              {TASKBAR_APPS.map((app) => {
+                const wins = currentDesktopWindows.filter((w) => w.appId === app.appId);
+                const active = wins.length > 0;
+                const anyVisible = wins.some((w) => !w.minimized);
+                return (
+                  <button
+                    key={app.appId}
+                    type="button"
+                    onClick={() => handleAppClick(app.appId)}
+                    className={`relative h-9 px-2.5 rounded-xl flex items-center justify-center transition-all duration-150 shrink-0 ${
+                      anyVisible
+                        ? isLight
+                          ? 'bg-cyan-500/18 border border-cyan-500/35'
+                          : 'bg-cyan-400/18 border border-cyan-300/35 shadow-[0_0_12px_rgba(34,211,238,0.2)]'
+                        : isLight
+                        ? 'hover:bg-slate-900/8'
+                        : 'hover:bg-white/10'
+                    }`}
+                    title={getLocalizedAppTitle(app.appId, language, app.label)}
+                  >
+                    <Icon name={app.appId} size={22} />
+                    {active && (
+                      <span
+                        className={`absolute bottom-0.5 left-1/2 -translate-x-1/2 h-[2.5px] rounded-full bg-cyan-300 shadow-[0_0_8px_rgba(34,211,238,0.9)] transition-all ${
+                          anyVisible ? 'w-5' : 'w-2 opacity-65'
+                        }`}
+                      />
+                    )}
+                  </button>
+                );
+              })}
+
+              {currentDesktopWindows
+                .filter(
+                  (w, idx, arr) =>
+                    !TASKBAR_APPS.some((t) => t.appId === w.appId) &&
+                    arr.findIndex((x) => x.appId === w.appId) === idx
+                )
+                .map((win) => {
+                  const anyVisible = !win.minimized;
+                  return (
+                    <button
+                      key={win.id}
+                      type="button"
+                      onClick={() => handleAppClick(win.appId as AppId)}
+                      className={`relative h-9 px-2.5 rounded-xl flex items-center justify-center transition shrink-0 ${
+                        anyVisible
+                          ? isLight
+                            ? 'bg-cyan-500/18 border border-cyan-500/35'
+                            : 'bg-cyan-400/18 border border-cyan-300/35'
+                          : isLight
+                          ? 'hover:bg-slate-900/8'
+                          : 'hover:bg-white/10'
+                      }`}
+                      title={getLocalizedAppTitle(win.appId, language, win.title)}
+                    >
+                      <Icon name={win.appId} size={21} />
+                      <span
+                        className={`absolute bottom-0.5 left-1/2 -translate-x-1/2 h-[2.5px] rounded-full bg-cyan-300 ${
+                          anyVisible ? 'w-5' : 'w-2 opacity-65'
+                        }`}
+                      />
+                    </button>
+                  );
+                })}
+            </div>
+
+            {/* Right: Classic Tray + Clock */}
+            <div className="flex items-center gap-1.5 shrink-0">
+              <AIAssistant />
+              <button
+                type="button"
+                onClick={() => {
+                  setTrayOpen(false);
+                  setCalendarFlyoutOpen(false);
+                  setLiveClipOpen((v) => !v);
+                }}
+                className={`p-1.5 rounded-lg transition cursor-pointer ${
+                  liveClipOpen
+                    ? 'bg-cyan-500/25 text-cyan-300'
+                    : isLight
+                    ? 'hover:bg-slate-900/10 text-slate-700'
+                    : 'hover:bg-white/10 text-white/80'
+                }`}
+                title={isJa ? 'LiveClip マルチデバイス同期' : 'LiveClip Cross-Device Sync'}
+              >
+                <ClipboardCopy size={14} />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setCalendarFlyoutOpen(false);
+                  setTrayOpen((v) => !v);
+                }}
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-xl border transition ${
+                  isLight
+                    ? 'bg-slate-900/5 border-slate-900/10 hover:bg-slate-900/10'
+                    : 'bg-white/[0.06] border-cyan-300/20 hover:bg-white/[0.12]'
+                }`}
+                title={isJa ? 'クイックコントロール' : 'Quick Controls'}
+              >
+                <Icon name="Wifi" size={13} className="text-cyan-400" />
+                <Icon
+                  name={soundEnabled && volume > 0 ? 'Volume2' : 'VolumeX'}
+                  size={13}
+                  className={soundEnabled && volume > 0 ? 'text-cyan-300' : 'opacity-45'}
+                />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setTrayOpen(false);
+                  setCalendarFlyoutOpen((v) => !v);
+                }}
+                className={`px-2 py-0.5 rounded-lg text-right leading-tight transition ${
+                  isLight ? 'hover:bg-slate-900/8' : 'hover:bg-white/10'
+                }`}
+              >
+                <div className="text-[11.5px] font-semibold tabular-nums font-mono whitespace-nowrap">{timeStr}</div>
+                <div className="text-[10px] opacity-75 whitespace-nowrap">{dateStr}</div>
+              </button>
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* ==============================================================
           1. WINDOWS XP LUNA TASKBAR
          ============================================================== */}
       {isXP && (
         <div
-          className="fixed bottom-0 inset-x-0 h-10 w-screen z-[5000] flex items-center justify-between select-none shadow-2xl font-sans"
+          className="fixed bottom-0 inset-x-0 h-10 w-screen z-[600] flex items-center justify-between select-none shadow-2xl font-sans"
           style={{
             background: 'linear-gradient(to bottom, #245edb 0%, #3f88f8 8%, #1f57ce 50%, #1545ad 100%)',
             borderTop: '2px solid #3876fc',
@@ -500,7 +736,7 @@ export function Taskbar(_props?: TaskbarProps) {
          ============================================================== */}
       {isVista && (
         <div
-          className="fixed bottom-0 inset-x-0 h-10 w-screen z-[5000] flex items-center justify-between select-none shadow-2xl font-sans bg-slate-900/60 backdrop-blur-xl border-t border-sky-400/30"
+          className="fixed bottom-0 inset-x-0 h-10 w-screen z-[600] flex items-center justify-between select-none shadow-2xl font-sans bg-slate-900/60 backdrop-blur-xl border-t border-sky-400/30"
         >
           <div className="flex items-center h-full pl-2">
             <button
@@ -566,49 +802,212 @@ export function Taskbar(_props?: TaskbarProps) {
       )}
 
       {/* ==============================================================
+          2.5. WINDOWS 8 / 8.1 METRO FLAT DESKTOP TASKBAR
+         ============================================================== */}
+      {isWin8 && (
+        <div className="fixed bottom-0 inset-x-0 h-10 w-screen z-[600] flex items-center justify-between select-none font-sans bg-[#0a192f]/92 backdrop-blur-xl border-t border-[#00aba9]/45 text-white shadow-[0_-6px_24px_rgba(0,0,0,0.45)]">
+          <div className="flex items-center h-full min-w-0">
+            <button
+              ref={startBtnRef}
+              type="button"
+              onClick={() => {
+                const visible = currentDesktopWindows.filter((w) => !w.minimized);
+                if (visible.length > 0) {
+                  visible.forEach((w) => minimizeWindow(w.id));
+                } else {
+                  handleStartClick();
+                }
+              }}
+              className="h-10 w-12 flex items-center justify-center bg-[#0078d7] hover:bg-[#198ce6] transition shrink-0"
+              title={isJa ? 'Windows 8 スタート画面 / メニュー' : 'Windows 8 Start Screen / Menu'}
+            >
+              <Icon name="LayoutGrid" size={16} className="text-white" />
+            </button>
+
+            <div className="flex items-center h-full overflow-x-auto no-scrollbar">
+              {TASKBAR_APPS.slice(0, 5).map((app) => {
+                const wins = currentDesktopWindows.filter((w) => w.appId === app.appId);
+                const active = wins.length > 0;
+                const anyVisible = wins.some((w) => !w.minimized);
+                return (
+                  <button
+                    key={app.appId}
+                    type="button"
+                    onClick={() => handleAppClick(app.appId)}
+                    className={`relative h-10 w-11 flex items-center justify-center transition shrink-0 ${
+                      anyVisible ? 'bg-white/18' : 'hover:bg-white/10'
+                    }`}
+                    title={getLocalizedAppTitle(app.appId, language, app.label)}
+                  >
+                    <Icon name={app.appId} size={17} className="text-white" />
+                    {active && (
+                      <span
+                        className={`absolute bottom-0 inset-x-0.5 h-[3px] bg-[#00aba9] ${
+                          anyVisible ? 'opacity-100' : 'opacity-50'
+                        }`}
+                      />
+                    )}
+                  </button>
+                );
+              })}
+
+              {currentDesktopWindows
+                .filter(
+                  (w, idx, arr) =>
+                    !TASKBAR_APPS.slice(0, 5).some((t) => t.appId === w.appId) &&
+                    arr.findIndex((x) => x.appId === w.appId) === idx
+                )
+                .map((win) => (
+                  <button
+                    key={win.id}
+                    type="button"
+                    onClick={() => handleAppClick(win.appId as AppId)}
+                    className={`relative h-10 px-2.5 flex items-center gap-1.5 text-xs transition shrink-0 max-w-[130px] ${
+                      !win.minimized ? 'bg-[#0078d7]/40' : 'hover:bg-white/10'
+                    }`}
+                    title={getLocalizedAppTitle(win.appId, language, win.title)}
+                  >
+                    <Icon name={win.appId} size={15} className="shrink-0" />
+                    <span className="truncate">{getLocalizedAppTitle(win.appId, language, win.title)}</span>
+                    <span className="absolute bottom-0 inset-x-0.5 h-[3px] bg-[#00aba9]" />
+                  </button>
+                ))}
+            </div>
+          </div>
+
+          <div className="flex items-center h-full gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => setTrayOpen((v) => !v)}
+              className="flex items-center gap-1.5 px-2.5 h-full hover:bg-white/10 transition"
+            >
+              <Icon name="Wifi" size={13} />
+              <Icon name="Volume2" size={13} />
+            </button>
+            <button
+              type="button"
+              onClick={() => setCalendarFlyoutOpen((v) => !v)}
+              className="px-2.5 h-full hover:bg-white/10 text-right leading-tight flex flex-col justify-center"
+            >
+              <span className="text-[11px] font-mono">{timeStr}</span>
+              <span className="text-[10px] text-white/75">{dateStr}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => currentDesktopWindows.forEach((w) => minimizeWindow(w.id))}
+              className="w-2 h-full border-l border-white/20 hover:bg-white/20 transition"
+              title={isJa ? 'スタート画面を表示' : 'Show Start Screen'}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* ==============================================================
           3. WINDOWS 10 TASKBAR
          ============================================================== */}
       {isWin10 && (
         <div
-          className="fixed bottom-0 inset-x-0 h-10 w-screen z-[5000] flex items-center justify-between select-none shadow-2xl font-sans bg-zinc-950/90 backdrop-blur-md border-t border-zinc-800 text-white"
+          className="fixed bottom-0 inset-x-0 h-10 w-screen z-[600] flex items-center justify-between select-none shadow-2xl font-sans bg-[#10131a]/94 backdrop-blur-xl border-t border-white/10 text-white"
         >
-          <div className="flex items-center h-full">
+          <div className="flex items-center h-full min-w-0" ref={searchContainerRef}>
             <button
               ref={startBtnRef}
               onClick={handleStartClick}
-              className={`h-10 w-12 flex items-center justify-center hover:bg-white/10 transition ${
-                startOpen ? 'bg-white/20' : ''
+              className={`h-10 w-12 flex items-center justify-center hover:bg-white/12 transition shrink-0 ${
+                startOpen ? 'bg-[#0078d7]/40' : ''
               }`}
-              title={isJa ? 'スタート' : 'GlassiumOS Start'}
+              title={isJa ? 'Windows 10 スタート' : 'Windows 10 Start'}
             >
               <AppLogo size={18} glow={startOpen} />
             </button>
 
-            <div className="flex items-center h-full">
+            {/* Authentic Windows 10 Flat Search Box */}
+            <div className="hidden sm:flex items-center h-full px-2.5 w-48 md:w-56 bg-white/95 text-slate-900 border-r border-slate-300/60">
+              <Icon name="Search" size={13} className="text-slate-600 shrink-0 mr-2" />
+              <input
+                type="text"
+                value={searchQuery}
+                onFocus={() => {
+                  setStartOpen(false);
+                  setTrayOpen(false);
+                  setSearchFocused(true);
+                }}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setSearchFocused(true);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && filteredSearchApps.length > 0) {
+                    openApp(filteredSearchApps[0].appId);
+                    setSearchQuery('');
+                    setSearchFocused(false);
+                  }
+                }}
+                placeholder={isJa ? 'ここに入力して検索' : 'Type here to search'}
+                className="w-full bg-transparent text-xs text-slate-900 placeholder:text-slate-500 outline-none"
+              />
+            </div>
+
+            <button
+              type="button"
+              onClick={toggleTaskView}
+              className={`h-10 w-10 flex items-center justify-center hover:bg-white/12 transition shrink-0 ${
+                taskViewOpen ? 'bg-white/20' : ''
+              }`}
+              title={isJa ? 'タスクビュー' : 'Task View'}
+            >
+              <Icon name="Layers" size={15} className="text-white/90" />
+            </button>
+
+            <div className="flex items-center h-full overflow-x-auto no-scrollbar">
               {TASKBAR_APPS.map((app) => {
-                const wins = windows.filter((w) => w.appId === app.appId);
+                const wins = currentDesktopWindows.filter((w) => w.appId === app.appId);
                 const active = wins.length > 0;
                 const anyVisible = wins.some((w) => !w.minimized);
                 return (
                   <button
                     key={app.appId}
                     onClick={() => handleAppClick(app.appId)}
-                    className={`relative h-10 w-11 flex items-center justify-center hover:bg-white/10 transition ${
-                      anyVisible ? 'bg-white/15' : ''
+                    className={`relative h-10 w-11 flex items-center justify-center hover:bg-white/12 transition shrink-0 ${
+                      anyVisible ? 'bg-white/16' : ''
                     }`}
                     title={getLocalizedAppTitle(app.appId, language, app.label)}
                   >
-                    <Icon name={app.icon} size={16} className="text-white" />
+                    <Icon name={app.appId} size={18} className="text-white" />
                     {active && (
-                      <span className={`absolute bottom-0 left-0 right-0 h-0.5 bg-cyan-400 ${anyVisible ? 'opacity-100' : 'opacity-50'}`} />
+                      <span
+                        className={`absolute bottom-0 left-1 right-1 h-[2.5px] bg-[#38bdf8] ${
+                          anyVisible ? 'opacity-100' : 'opacity-50'
+                        }`}
+                      />
                     )}
                   </button>
                 );
               })}
+
+              {currentDesktopWindows
+                .filter(
+                  (w, idx, arr) =>
+                    !TASKBAR_APPS.some((t) => t.appId === w.appId) &&
+                    arr.findIndex((x) => x.appId === w.appId) === idx
+                )
+                .map((win) => (
+                  <button
+                    key={win.id}
+                    onClick={() => handleAppClick(win.appId as AppId)}
+                    className={`relative h-10 w-11 flex items-center justify-center hover:bg-white/12 transition shrink-0 ${
+                      !win.minimized ? 'bg-white/16' : ''
+                    }`}
+                    title={getLocalizedAppTitle(win.appId, language, win.title)}
+                  >
+                    <Icon name={win.appId} size={18} className="text-white" />
+                    <span className="absolute bottom-0 left-1 right-1 h-[2.5px] bg-[#38bdf8]" />
+                  </button>
+                ))}
             </div>
           </div>
 
-          <div className="flex items-center h-full px-2 gap-1 text-white">
+          <div className="flex items-center h-full gap-0.5 text-white shrink-0">
             <AIAssistant />
             <button
               type="button"
@@ -627,53 +1026,81 @@ export function Taskbar(_props?: TaskbarProps) {
               <Icon name="Wifi" size={13} />
               <Icon name="Volume2" size={13} />
             </div>
-            <div className="px-2 hover:bg-white/10 h-full flex flex-col justify-center text-right leading-tight cursor-pointer" onClick={() => setCalendarFlyoutOpen(!calendarFlyoutOpen)}>
+            <div className="px-2.5 hover:bg-white/10 h-full flex flex-col justify-center text-right leading-tight cursor-pointer" onClick={() => setCalendarFlyoutOpen(!calendarFlyoutOpen)}>
               <div className="text-[11px] font-mono">{timeStr}</div>
-              <div className="text-[10.5px] text-white/80 whitespace-nowrap">{dateStr}</div>
+              <div className="text-[10px] text-white/80 whitespace-nowrap">{dateStr}</div>
             </div>
+            {/* Authentic Windows 10 Show Desktop vertical sliver */}
+            <button
+              type="button"
+              onClick={() => currentDesktopWindows.forEach((w) => minimizeWindow(w.id))}
+              className="w-1.5 h-full border-l border-white/20 hover:bg-white/20 transition"
+              title={isJa ? 'デスクトップを表示' : 'Show Desktop'}
+            />
           </div>
         </div>
       )}
 
       {/* ==============================================================
-          4. SAMSUNG DEX / CHROMEOS SHELLS
+          4A. SAMSUNG DEX SHELL (One UI Desktop Bar)
          ============================================================== */}
-      {(isDeX || isChromeOS) && (
+      {isDeX && (
         <div
-          className="fixed bottom-0 inset-x-0 h-11 w-screen z-[5000] flex items-center justify-between px-3 select-none font-sans bg-slate-900/60 backdrop-blur-2xl shadow-[0_-8px_32px_rgba(0,0,0,0.45)] text-white"
+          className="fixed bottom-0 inset-x-0 h-11 w-screen z-[600] flex items-center justify-between px-2.5 select-none font-sans bg-[#0c1018]/90 backdrop-blur-2xl border-t border-white/12 shadow-[0_-8px_32px_rgba(0,0,0,0.5)] text-white"
         >
-          <div className="flex items-center gap-2">
+          {/* Left: 9-dot App Drawer + Android 3-button DeX nav + left-aligned apps */}
+          <div className="flex items-center gap-1.5 min-w-0">
             <button
               ref={startBtnRef}
               onClick={handleStartClick}
-              className="h-8 w-8 rounded-xl flex items-center justify-center bg-white/10 hover:bg-white/15 transition"
-              title={isJa ? 'GlassiumOS メニュー' : 'GlassiumOS Menu'}
+              className={`h-8 w-8 rounded-xl flex items-center justify-center transition shrink-0 ${
+                startOpen ? 'bg-blue-500/35 text-blue-200' : 'hover:bg-white/12 text-white/90'
+              }`}
+              title={isJa ? 'Samsung DeX アプリ一覧' : 'Samsung DeX Apps'}
             >
-              <AppLogo size={18} glow={startOpen} />
+              <Icon name="Grip" size={17} />
             </button>
+            <button
+              type="button"
+              onClick={() => setSearchFocused((v) => !v)}
+              className="h-8 w-8 rounded-xl flex items-center justify-center hover:bg-white/12 text-white/80 transition shrink-0"
+              title={isJa ? 'Finder 検索' : 'Finder Search'}
+            >
+              <Icon name="Search" size={14} />
+            </button>
+
+            <div className="h-5 w-px bg-white/15 mx-1 shrink-0" />
+
+            <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+              {TASKBAR_APPS.map((app) => {
+                const wins = currentDesktopWindows.filter((w) => w.appId === app.appId);
+                const active = wins.length > 0;
+                const anyVisible = wins.some((w) => !w.minimized);
+                return (
+                  <button
+                    key={app.appId}
+                    onClick={() => handleAppClick(app.appId)}
+                    className={`relative h-8 w-9 rounded-xl flex items-center justify-center transition shrink-0 ${
+                      anyVisible ? 'bg-white/18' : 'hover:bg-white/10'
+                    }`}
+                    title={getLocalizedAppTitle(app.appId, language, app.label)}
+                  >
+                    <Icon name={app.appId} size={18} />
+                    {active && (
+                      <span
+                        className={`absolute bottom-0.5 h-[2.5px] rounded-full bg-blue-400 transition-all ${
+                          anyVisible ? 'w-4' : 'w-1.5 opacity-60'
+                        }`}
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
-          <div className="flex items-center gap-1.5">
-            {TASKBAR_APPS.map((app) => {
-              const wins = windows.filter((w) => w.appId === app.appId);
-              const active = wins.length > 0;
-              return (
-                <button
-                  key={app.appId}
-                  onClick={() => handleAppClick(app.appId)}
-                  className={`relative h-8 w-8 rounded-xl flex items-center justify-center transition ${
-                    active ? 'bg-white/20' : 'hover:bg-white/10'
-                  }`}
-                  title={getLocalizedAppTitle(app.appId, language, app.label)}
-                >
-                  <Icon name={app.icon} size={16} className="text-white" />
-                  {active && <span className="absolute bottom-0.5 w-1.5 h-0.5 rounded-full bg-cyan-400" />}
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="flex items-center gap-2">
+          {/* Right: DeX Quick Panel Pill + Android Navigation Controls */}
+          <div className="flex items-center gap-1.5 shrink-0">
             <AIAssistant />
             <button
               type="button"
@@ -682,19 +1109,126 @@ export function Taskbar(_props?: TaskbarProps) {
                 setLiveClipOpen((v) => !v);
               }}
               className={`p-1.5 rounded-xl transition cursor-pointer ${
-                liveClipOpen ? 'bg-cyan-500/30 text-cyan-200' : 'bg-white/10 hover:bg-white/15 text-white/85'
+                liveClipOpen ? 'bg-blue-500/30 text-blue-200' : 'hover:bg-white/12 text-white/80'
               }`}
               title={isJa ? 'LiveClip マルチデバイス同期' : 'LiveClip Cross-Device Sync'}
             >
               <ClipboardCopy size={13} />
             </button>
             <button
-              onClick={() => setTrayOpen(!trayOpen)}
-              className="flex items-center gap-2 px-3 py-1 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-mono"
+              type="button"
+              onClick={() => setTrayOpen((v) => !v)}
+              className="flex items-center gap-2 px-3 py-1 rounded-full bg-white/[0.08] hover:bg-white/[0.15] border border-white/10 text-xs transition"
             >
-              <Icon name="Wifi" size={13} className="text-cyan-400" />
-              <Icon name="Volume2" size={13} className="text-fuchsia-400" />
-              <span className="font-semibold text-white">{timeStr}</span>
+              <Icon name="Wifi" size={13} className="text-blue-300" />
+              <Icon name="Volume2" size={13} className="text-white/85" />
+              <Icon name="Battery" size={13} className="text-emerald-400" />
+              <span className="font-semibold font-mono">{timeStr}</span>
+            </button>
+            <div className="hidden sm:flex items-center gap-0.5 pl-1 border-l border-white/15">
+              <button
+                type="button"
+                onClick={toggleTaskView}
+                className="h-7 w-7 rounded-lg hover:bg-white/12 flex items-center justify-center text-white/75"
+                title={isJa ? '最近のアプリ' : 'Recents'}
+              >
+                <Icon name="Square" size={11} />
+              </button>
+              <button
+                type="button"
+                onClick={() => currentDesktopWindows.forEach((w) => minimizeWindow(w.id))}
+                className="h-7 w-7 rounded-lg hover:bg-white/12 flex items-center justify-center text-white/75"
+                title={isJa ? 'ホーム' : 'Home'}
+              >
+                <Icon name="Circle" size={11} />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==============================================================
+          4B. CHROMEOS SHELF
+         ============================================================== */}
+      {isChromeOS && (
+        <div
+          className="fixed bottom-0 inset-x-0 h-12 w-screen z-[600] flex items-center justify-between px-3 select-none font-sans bg-[#171a23]/86 backdrop-blur-2xl border-t border-white/12 shadow-[0_-8px_32px_rgba(0,0,0,0.45)] text-white"
+        >
+          {/* Left: Iconic Concentric Circular ChromeOS Launcher Button */}
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              ref={startBtnRef}
+              onClick={handleStartClick}
+              className={`h-9 w-9 rounded-full flex items-center justify-center transition ${
+                startOpen ? 'bg-white/25' : 'bg-white/10 hover:bg-white/18'
+              }`}
+              title={isJa ? 'ChromeOS ランチャー' : 'ChromeOS Launcher'}
+            >
+              <span className="w-4 h-4 rounded-full border-2 border-white flex items-center justify-center">
+                <span className="w-1.5 h-1.5 rounded-full bg-white" />
+              </span>
+            </button>
+          </div>
+
+          {/* Center: Circular Shelf Icons with White Active Dots */}
+          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar px-2">
+            {TASKBAR_APPS.map((app) => {
+              const wins = currentDesktopWindows.filter((w) => w.appId === app.appId);
+              const active = wins.length > 0;
+              const anyVisible = wins.some((w) => !w.minimized);
+              return (
+                <button
+                  key={app.appId}
+                  onClick={() => handleAppClick(app.appId)}
+                  className={`relative h-9 w-9 rounded-full flex items-center justify-center transition shrink-0 ${
+                    anyVisible ? 'bg-white/20' : 'hover:bg-white/12'
+                  }`}
+                  title={getLocalizedAppTitle(app.appId, language, app.label)}
+                >
+                  <Icon name={app.appId} size={20} />
+                  {active && (
+                    <span
+                      className={`absolute bottom-0.5 rounded-full bg-white transition-all ${
+                        anyVisible ? 'w-3 h-1' : 'w-1 h-1 opacity-70'
+                      }`}
+                    />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Right: Unified ChromeOS Status Pill */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            <AIAssistant />
+            <button
+              type="button"
+              onClick={() => {
+                setTrayOpen(false);
+                setLiveClipOpen((v) => !v);
+              }}
+              className={`h-8 w-8 rounded-full flex items-center justify-center transition cursor-pointer ${
+                liveClipOpen ? 'bg-sky-500/30 text-sky-200' : 'bg-white/10 hover:bg-white/18 text-white/85'
+              }`}
+              title={isJa ? 'LiveClip マルチデバイス同期' : 'LiveClip Cross-Device Sync'}
+            >
+              <ClipboardCopy size={13} />
+            </button>
+            <button
+              type="button"
+              onClick={() => setCalendarFlyoutOpen((v) => !v)}
+              className="px-3 h-8 rounded-full bg-white/10 hover:bg-white/18 text-xs font-medium transition hidden sm:flex items-center"
+            >
+              {dateStr}
+            </button>
+            <button
+              type="button"
+              onClick={() => setTrayOpen((v) => !v)}
+              className="flex items-center gap-2 px-3.5 h-8 rounded-full bg-white/12 hover:bg-white/20 text-xs font-medium transition"
+            >
+              <span className="font-mono font-semibold">{timeStr}</span>
+              <Icon name="Wifi" size={13} className="text-sky-300" />
+              <Icon name="Battery" size={13} className="text-emerald-300" />
             </button>
           </div>
         </div>
@@ -752,29 +1286,52 @@ export function Taskbar(_props?: TaskbarProps) {
       {/* ==============================================================
           6. WINDOWS 11 TASKBAR (shellMode === 'windows11')
          ============================================================== */}
-      {!isXP && !isVista && !isWin10 && !isDeX && !isChromeOS && !isGlassium5 && !useBetaTaskbar && (
+      {!isXP && !isVista && !isWin10 && !isWin8 && !isDeX && !isChromeOS && !isGlassium5 && !isGlasispectGen1 && !useBetaTaskbar && (
         <>
           {autoHideTaskbar && (
             <div
-              className="fixed bottom-0 left-0 right-0 h-1.5 z-[5001] cursor-pointer"
+              className="fixed bottom-0 left-0 right-0 h-1.5 z-[601] cursor-pointer"
               onMouseEnter={() => setIsTaskbarHovered(true)}
             />
           )}
           <div
-            className={`fixed bottom-0 inset-x-0 h-12 w-screen z-[5000] backdrop-blur-2xl flex items-center justify-between px-3 select-none transition-all duration-200 shadow-[0_-8px_32px_rgba(0,0,0,0.3)] ${
+            className={`fixed bottom-0 inset-x-0 h-12 w-screen z-[600] backdrop-blur-2xl flex items-center justify-between px-3 select-none transition-all duration-200 border-t ${
               autoHideTaskbar && !isTaskbarHovered ? 'translate-y-full opacity-0 pointer-events-none' : 'translate-y-0 opacity-100'
             } ${
               isLight
-                ? 'bg-slate-100/45 text-slate-900 shadow-[0_-8px_32px_rgba(0,0,0,0.08)]'
-                : 'bg-slate-900/38 text-white'
+                ? 'bg-slate-100/72 border-slate-900/10 text-slate-900 shadow-[0_-8px_32px_rgba(0,0,0,0.08)]'
+                : 'bg-[#181b24]/80 border-white/10 text-white shadow-[0_-8px_32px_rgba(0,0,0,0.35)]'
             }`}
             style={{ position: 'fixed', bottom: 0, left: 0, right: 0, width: '100vw', borderRadius: 0 }}
             onPointerDown={handleLegacyCtrlDragToSideDock}
             onMouseEnter={() => setIsTaskbarHovered(true)}
             title={isJa ? 'Ctrl を押しながらドラッグしてサイドドックへ切り替え' : 'Hold Ctrl + Drag to switch to Side Dock'}
           >
-          {/* Left: Start Button + Flat App Search Bar + Task View */}
-          <div className="flex items-center gap-2 min-w-0" ref={searchContainerRef}>
+          {/* Left: Authentic Windows 11 Weather / Widgets Pill */}
+          <div className="hidden md:flex items-center min-w-[120px]">
+            <button
+              type="button"
+              onClick={() => openApp('weather')}
+              className={`flex items-center gap-2 px-2.5 py-1 rounded-lg transition text-left ${
+                isLight ? 'hover:bg-slate-900/8 text-slate-800' : 'hover:bg-white/10 text-white/90'
+              }`}
+              title={isJa ? 'ウィジェット / 天気' : 'Widgets / Weather'}
+            >
+              <Icon name="CloudSun" size={16} className="text-sky-400 shrink-0" />
+              <div className="leading-tight">
+                <div className="text-[11px] font-semibold">21°C</div>
+                <div className="text-[9.5px] opacity-70">{isJa ? '晴れ' : 'Clear'}</div>
+              </div>
+            </button>
+          </div>
+
+          {/* Center (Authentic Windows 11): Start + Pill Search + Task View + App Icons */}
+          <div
+            ref={searchContainerRef}
+            className={`flex items-center gap-1 ${
+              taskbarAlign === 'left' ? 'justify-start pl-1' : 'justify-center'
+            } flex-1 max-w-3xl px-2`}
+          >
             <button
               ref={startBtnRef}
               type="button"
@@ -783,31 +1340,31 @@ export function Taskbar(_props?: TaskbarProps) {
                 startOpen
                   ? 'os-accent-soft border scale-95'
                   : isLight
-                  ? 'bg-slate-900/5 hover:bg-slate-900/10 active:scale-95'
-                  : 'bg-white/[0.06] hover:bg-white/[0.12] active:scale-95'
+                  ? 'hover:bg-slate-900/10 active:scale-95'
+                  : 'hover:bg-white/[0.12] active:scale-95'
               }`}
               title={isJa ? 'Windows 11 スタート' : 'Windows 11 Start'}
             >
               <AppLogo size={20} />
             </button>
 
-            {/* Flat Search Bar */}
-            <div className="relative">
+            {/* Windows 11 Pill Search Bar */}
+            <div className="relative hidden sm:block">
               <div
-                className={`flex items-center gap-2 h-8 px-3 rounded-lg border transition-all duration-200 ${
+                className={`flex items-center gap-2 h-8 px-3 rounded-full border transition-all duration-200 ${
                   searchFocused
                     ? isLight
-                      ? 'w-44 sm:w-56 bg-white border-slate-300 shadow-sm'
-                      : 'w-44 sm:w-56 bg-slate-950/80 border-white/20 shadow-sm'
+                      ? 'w-44 sm:w-52 bg-white border-sky-400/70 shadow-sm'
+                      : 'w-44 sm:w-52 bg-slate-950/85 border-sky-400/60 shadow-sm'
                     : isLight
-                    ? 'w-32 sm:w-44 bg-slate-900/5 hover:bg-slate-900/8 border-slate-900/10'
-                    : 'w-32 sm:w-44 bg-white/[0.06] hover:bg-white/[0.10] border-white/10'
+                    ? 'w-32 sm:w-40 bg-white/75 hover:bg-white border-slate-900/12'
+                    : 'w-32 sm:w-40 bg-white/[0.08] hover:bg-white/[0.12] border-white/12'
                 }`}
               >
                 <Icon
                   name="Search"
                   size={13}
-                  className={searchFocused ? 'os-accent-text shrink-0' : 'opacity-50 shrink-0'}
+                  className={searchFocused ? 'os-accent-text shrink-0' : 'opacity-60 shrink-0'}
                 />
                 <input
                   type="text"
@@ -833,7 +1390,7 @@ export function Taskbar(_props?: TaskbarProps) {
                   }}
                   placeholder={isJa ? '検索' : 'Search'}
                   className={`w-full bg-transparent border-0 outline-none text-xs ${
-                    isLight ? 'text-slate-900 placeholder:text-slate-400' : 'text-white/95 placeholder:text-white/45'
+                    isLight ? 'text-slate-900 placeholder:text-slate-500' : 'text-white/95 placeholder:text-white/55'
                   }`}
                 />
                 {searchQuery && (
@@ -856,8 +1413,8 @@ export function Taskbar(_props?: TaskbarProps) {
                 taskViewOpen
                   ? 'os-accent-soft border'
                   : isLight
-                  ? 'bg-slate-900/5 hover:bg-slate-900/10 text-slate-700 hover:text-slate-900 active:scale-95'
-                  : 'bg-white/[0.06] hover:bg-white/[0.12] text-white/80 hover:text-white active:scale-95'
+                  ? 'hover:bg-slate-900/10 text-slate-700 hover:text-slate-900 active:scale-95'
+                  : 'hover:bg-white/[0.12] text-white/80 hover:text-white active:scale-95'
               }`}
               title={isJa ? 'タスクビューと仮想デスクトップ' : 'Task View & Virtual Desktops'}
             >
@@ -866,14 +1423,6 @@ export function Taskbar(_props?: TaskbarProps) {
                 <path d="M8.5 19.5H19C20.3807 19.5 21.5 18.3807 21.5 17V8.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
               </svg>
             </button>
-          </div>
-
-          {/* Center: Curated Essential Taskbar Icons */}
-          <div
-            className={`flex items-center gap-1 ${
-              taskbarAlign === 'left' ? 'justify-start pl-3' : 'justify-center'
-            } flex-1 max-w-xl px-2`}
-          >
             {TASKBAR_APPS.map((app) => {
               const wins = currentDesktopWindows.filter((w) => w.appId === app.appId);
               const active = wins.length > 0;
@@ -926,7 +1475,7 @@ export function Taskbar(_props?: TaskbarProps) {
                         }}
                         onMouseEnter={() => setHoveredApp(app.appId)}
                         onMouseLeave={() => { setHoveredApp(null); setHoverPos(null); }}
-                        className="fixed bottom-14 z-[5500] flex items-center gap-2 p-2 rounded-xl bg-slate-900/95 backdrop-blur-2xl border border-white/15 shadow-2xl pointer-events-auto text-white font-sans max-w-[90vw] overflow-x-auto"
+                        className="fixed bottom-14 z-[760] flex items-center gap-2 p-2 rounded-xl bg-slate-900/95 backdrop-blur-2xl border border-white/15 shadow-2xl pointer-events-auto text-white font-sans max-w-[90vw] overflow-x-auto"
                       >
                         {wins.map((win) => {
                           const displayWinTitle = getLocalizedAppTitle(win.appId, language, win.title);
@@ -1052,7 +1601,7 @@ export function Taskbar(_props?: TaskbarProps) {
                           }}
                           onMouseEnter={() => setHoveredApp(win.appId)}
                           onMouseLeave={() => { setHoveredApp(null); setHoverPos(null); }}
-                          className="fixed bottom-14 z-[5500] flex items-center gap-2 p-2 rounded-xl bg-slate-900/95 backdrop-blur-2xl border border-white/15 shadow-2xl pointer-events-auto text-white font-sans max-w-[90vw] overflow-x-auto"
+                          className="fixed bottom-14 z-[760] flex items-center gap-2 p-2 rounded-xl bg-slate-900/95 backdrop-blur-2xl border border-white/15 shadow-2xl pointer-events-auto text-white font-sans max-w-[90vw] overflow-x-auto"
                         >
                           {wins.map((w) => {
                             const wTitle = getLocalizedAppTitle(w.appId, language, w.title);
@@ -1183,7 +1732,7 @@ export function Taskbar(_props?: TaskbarProps) {
                           }}
                           onMouseEnter={() => setHoveredApp(app.id || app.appId)}
                           onMouseLeave={() => { setHoveredApp(null); setHoverPos(null); }}
-                          className="fixed bottom-14 z-[5500] flex items-center gap-2 p-2 rounded-xl bg-slate-900/95 backdrop-blur-2xl border border-white/15 shadow-2xl pointer-events-auto text-white font-sans max-w-[90vw] overflow-x-auto"
+                          className="fixed bottom-14 z-[760] flex items-center gap-2 p-2 rounded-xl bg-slate-900/95 backdrop-blur-2xl border border-white/15 shadow-2xl pointer-events-auto text-white font-sans max-w-[90vw] overflow-x-auto"
                         >
                           {wins.map((w) => {
                             const wTitle = getLocalizedAppTitle(w.appId, language, w.title);
@@ -1314,7 +1863,7 @@ export function Taskbar(_props?: TaskbarProps) {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 8, scale: 0.98 }}
             transition={{ duration: 0.14 }}
-            className={`liquid-glass-menu fixed bottom-14 left-3 z-[5200] w-64 p-2 overflow-hidden ${
+            className={`liquid-glass-menu fixed bottom-14 left-3 z-[750] w-64 p-2 overflow-hidden ${
               isLight ? 'text-slate-900' : 'text-white'
             }`}
           >
@@ -1358,13 +1907,13 @@ export function Taskbar(_props?: TaskbarProps) {
       <AnimatePresence>
         {trayOpen && (
           <>
-            <div className="fixed inset-0 z-[5100]" onClick={() => setTrayOpen(false)} />
+            <div className="fixed inset-0 z-[690]" onClick={() => setTrayOpen(false)} />
             <motion.div
               initial={{ opacity: 0, y: 14, scale: 0.96 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 14, scale: 0.96 }}
               transition={{ type: 'spring', stiffness: 420, damping: 30 }}
-              className={`liquid-glass-menu fixed z-[5200] p-4 space-y-3.5 select-none overflow-y-auto no-scrollbar ${
+              className={`liquid-glass-menu fixed z-[750] p-4 space-y-3.5 select-none overflow-y-auto no-scrollbar ${
                 activeBarEdge === 'left'
                   ? 'left-[80px] top-4 bottom-4 w-[min(88vw,348px)]'
                   : activeBarEdge === 'right'
@@ -1788,13 +2337,13 @@ export function Taskbar(_props?: TaskbarProps) {
       <AnimatePresence>
         {calendarFlyoutOpen && (
           <>
-            <div className="fixed inset-0 z-[5200]" onClick={() => setCalendarFlyoutOpen(false)} />
+            <div className="fixed inset-0 z-[690]" onClick={() => setCalendarFlyoutOpen(false)} />
             <motion.div
               initial={{ opacity: 0, y: 16, scale: 0.95 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 16, scale: 0.95 }}
               transition={{ type: 'spring', damping: 25, stiffness: 300 }}
-              className={`liquid-glass-menu fixed z-[5300] w-80 max-w-[calc(100vw-24px)] max-h-[calc(100vh-112px)] overflow-y-auto p-4 select-none flex flex-col gap-3 ${
+              className={`liquid-glass-menu fixed z-[760] w-80 max-w-[calc(100vw-24px)] max-h-[calc(100vh-112px)] overflow-y-auto p-4 select-none flex flex-col gap-3 ${
                 activeBarEdge === 'left'
                   ? 'left-[84px] bottom-4'
                   : activeBarEdge === 'right'

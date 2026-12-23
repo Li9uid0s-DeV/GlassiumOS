@@ -257,6 +257,7 @@ export function FileExplorerApp({ payload }: Props) {
     triggerDynamicIsland,
     playSound,
     language,
+    isMobileUI,
   } = useOS();
   const [currentUser, setCurrentUser] = useState<{ uid: string; displayName?: string | null; email?: string | null } | null>(
     () => (auth?.currentUser ? { uid: auth.currentUser.uid, displayName: auth.currentUser.displayName, email: auth.currentUser.email } : null)
@@ -284,7 +285,12 @@ export function FileExplorerApp({ payload }: Props) {
     }
   }, []);
 
-  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(Boolean(initialPrefs.sidebarCollapsed));
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(
+    () => Boolean(isMobileUI || initialPrefs.sidebarCollapsed)
+  );
+  useEffect(() => {
+    if (isMobileUI) setSidebarCollapsed(true);
+  }, [isMobileUI]);
   const [aiBarVisible, setAiBarVisible] = useState<boolean>(
     initialPrefs.aiBarVisible !== undefined ? Boolean(initialPrefs.aiBarVisible) : false
   );
@@ -1351,13 +1357,27 @@ export function FileExplorerApp({ payload }: Props) {
         }}
       />
 
+      {/* Mobile backdrop when sidebar drawer is expanded */}
+      {isMobileUI && !sidebarCollapsed && (
+        <div
+          className="absolute inset-0 z-30 bg-black/55 backdrop-blur-sm"
+          onClick={() => setSidebarCollapsed(true)}
+        />
+      )}
+
       {/* ================================================================= */}
       {/* 1. COLLAPSIBLE VERTICAL LIQUID GLASS SIDEBAR DOCK                  */}
       {/* ================================================================= */}
       <aside
         style={surfaceGlassStyle}
-        className={`shrink-0 my-3 ml-3 mb-14 rounded-[26px] flex flex-col justify-between overflow-hidden transition-[width] duration-300 ease-out relative z-20 ${
-          sidebarCollapsed ? 'w-[68px] px-2 py-3' : 'w-[252px] px-3 py-3'
+        className={`shrink-0 flex flex-col justify-between overflow-hidden transition-[width] duration-300 ease-out ${
+          isMobileUI
+            ? sidebarCollapsed
+              ? 'w-[52px] my-2 ml-2 mb-2 rounded-[20px] px-1.5 py-2.5 relative z-20'
+              : 'absolute inset-y-2 left-2 z-40 w-[min(252px,calc(100%-24px))] rounded-[24px] px-3 py-3'
+            : sidebarCollapsed
+            ? 'w-[68px] my-3 ml-3 mb-14 rounded-[26px] px-2 py-3 relative z-20'
+            : 'w-[252px] my-3 ml-3 mb-14 rounded-[26px] px-3 py-3 relative z-20'
         }`}
         onMouseLeave={() => setCompactTooltip(null)}
       >

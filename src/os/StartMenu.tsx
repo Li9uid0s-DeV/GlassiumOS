@@ -201,6 +201,8 @@ export function StartMenu({ open, onClose, startPos }: Props) {
     lockSystem,
     theme,
     language,
+    shellMode,
+    uiStyle,
     setTheme,
     setShellMode,
     setWallpaper,
@@ -212,6 +214,11 @@ export function StartMenu({ open, onClose, startPos }: Props) {
 
   const isLight = theme === 'light';
   const isJa = language === 'ja';
+  const isGen1 = shellMode === 'windows' && uiStyle === 'glassium';
+  const isWin10Skin = shellMode === 'windows10';
+  const isWin11Skin = shellMode === 'windows11';
+  const isDeXSkin = shellMode === 'dex';
+  const isChromeOSSkin = shellMode === 'chromeos';
 
   const [query, setQuery] = useState('');
   const [showAllApps, setShowAllApps] = useState(false);
@@ -464,7 +471,7 @@ export function StartMenu({ open, onClose, startPos }: Props) {
       {open && (
         <>
           {/* Click-outside dismiss backdrop */}
-          <div className="fixed inset-0 z-[5150]" onClick={onClose} />
+          <div className="fixed inset-0 z-[690]" onClick={onClose} />
 
           {/* Wide Side-by-Side Liquid Glass Start Menu (always anchored to Start button coordinates) */}
           <motion.div
@@ -477,14 +484,75 @@ export function StartMenu({ open, onClose, startPos }: Props) {
               ...placement.style,
               transformOrigin: placement.transformOrigin,
             }}
-            className="liquid-glass-menu z-[5200] select-none overflow-hidden"
+            className={`liquid-glass-menu z-[720] select-none overflow-hidden ${
+              isWin10Skin
+                ? '!rounded-none border border-sky-400/35 !bg-[#11151f]/95 shadow-[0_24px_60px_rgba(0,0,0,0.72)]'
+                : isGen1
+                ? 'border border-cyan-300/35 shadow-[0_24px_64px_rgba(6,182,212,0.22),inset_0_1px_0_rgba(165,243,252,0.45)]'
+                : isDeXSkin
+                ? '!rounded-3xl border border-blue-400/25 !bg-[#0f1422]/90'
+                : isChromeOSSkin
+                ? '!rounded-3xl border border-white/20 !bg-[#161a24]/92'
+                : ''
+            }`}
           >
+            {/* Skin-Specific Top Accent Strip (Glasispect Gen 1 / Win10 / Win11 / DeX / ChromeOS) */}
+            {(isGen1 || isWin10Skin || isWin11Skin || isDeXSkin || isChromeOSSkin) && (
+              <div
+                className={`px-4 py-1.5 flex items-center justify-between text-[10.5px] font-semibold border-b ${subtleDivider} ${
+                  isGen1
+                    ? 'bg-gradient-to-r from-cyan-500/20 via-sky-500/12 to-indigo-500/18 text-cyan-200'
+                    : isWin10Skin
+                    ? 'bg-[#0078d7]/25 text-sky-200 tracking-wide uppercase'
+                    : isDeXSkin
+                    ? 'bg-blue-500/15 text-blue-200'
+                    : isChromeOSSkin
+                    ? 'bg-white/[0.06] text-slate-200'
+                    : isLight
+                    ? 'bg-white/40 text-slate-700'
+                    : 'bg-white/[0.04] text-slate-200'
+                }`}
+              >
+                <span className="flex items-center gap-1.5">
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      isGen1
+                        ? 'bg-cyan-300 shadow-[0_0_8px_rgba(34,211,238,0.9)]'
+                        : isWin10Skin
+                        ? 'bg-sky-400 rounded-none'
+                        : isDeXSkin
+                        ? 'bg-blue-400'
+                        : 'bg-sky-300'
+                    }`}
+                  />
+                  {isGen1
+                    ? isJa
+                      ? 'Glasispect UI 初代 · クラシックスタート'
+                      : 'Glasispect UI Gen 1 · Classic Start'
+                    : isWin10Skin
+                    ? 'Windows 10 Start · Live Tiles'
+                    : isWin11Skin
+                    ? 'Windows 11 Start'
+                    : isDeXSkin
+                    ? 'Samsung DeX · App Launcher'
+                    : 'ChromeOS Launcher'}
+                </span>
+                <span className="opacity-70 font-mono text-[9.5px]">GlassiumOS 6 U1</span>
+              </div>
+            )}
+
             <div className="flex flex-col sm:flex-row max-h-[min(590px,calc(100vh-100px))]">
               {/* ================= LEFT COLUMN: SEARCH + APPS + FILES + FOOTER ================= */}
               <div className="flex-[1.22] min-w-0 flex flex-col p-4 gap-3.5">
                 {/* Unified Search Bar (Apps + Files + Browser Web Search) */}
                 <div
-                  className={`flex items-center gap-2.5 h-10 px-3.5 rounded-2xl border transition ${inputBg}`}
+                  className={`flex items-center gap-2.5 h-10 px-3.5 border transition ${inputBg} ${
+                    isWin10Skin
+                      ? 'rounded-sm'
+                      : isChromeOSSkin || isWin11Skin
+                      ? 'rounded-full'
+                      : 'rounded-2xl'
+                  }`}
                 >
                   <Icon
                     name="Search"
@@ -665,20 +733,34 @@ export function StartMenu({ open, onClose, startPos }: Props) {
                         </div>
 
                         <div className="grid grid-cols-4 gap-1.5">
-                          {pinnedApps.map((app) => (
-                            <button
-                              key={app.uid}
-                              type="button"
-                              title={app.label}
-                              onClick={() => launchAppEntry(app)}
-                              className={`flex flex-col items-center justify-start gap-1.5 py-2.5 px-1 rounded-2xl transition cursor-pointer ${cardTileBg}`}
-                            >
-                              <Icon name={app.icon} size={28} />
-                              <span className="text-[10.5px] leading-tight font-semibold line-clamp-2 [word-break:keep-all] [overflow-wrap:anywhere] w-full text-center">
-                                {app.label}
-                              </span>
-                            </button>
-                          ))}
+                          {pinnedApps.map((app, idx) => {
+                            const win10TilePalette = [
+                              'bg-[#0078d7]/85 hover:bg-[#1084e0] border-sky-300/30 text-white',
+                              'bg-[#008272]/85 hover:bg-[#009684] border-teal-300/30 text-white',
+                              'bg-[#5c2d91]/85 hover:bg-[#6d39a8] border-purple-300/30 text-white',
+                              'bg-[#d83b01]/85 hover:bg-[#e64a12] border-orange-300/30 text-white',
+                            ];
+                            return (
+                              <button
+                                key={app.uid}
+                                type="button"
+                                title={app.label}
+                                onClick={() => launchAppEntry(app)}
+                                className={`flex flex-col items-center justify-start gap-1.5 py-2.5 px-1 transition cursor-pointer ${
+                                  isWin10Skin
+                                    ? `rounded-sm border ${win10TilePalette[idx % win10TilePalette.length]}`
+                                    : isGen1
+                                    ? `rounded-xl ${cardTileBg} hover:border-cyan-300/45 hover:shadow-[0_0_16px_rgba(34,211,238,0.2)]`
+                                    : `rounded-2xl ${cardTileBg}`
+                                }`}
+                              >
+                                <Icon name={app.icon} size={28} />
+                                <span className="text-[10.5px] leading-tight font-semibold line-clamp-2 [word-break:keep-all] [overflow-wrap:anywhere] w-full text-center">
+                                  {app.label}
+                                </span>
+                              </button>
+                            );
+                          })}
                         </div>
                       </div>
 

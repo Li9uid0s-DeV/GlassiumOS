@@ -12,6 +12,12 @@ interface ChatMessage {
   action?: () => void;
   actionLabel?: string;
   timestamp: number;
+  isError?: boolean;
+  errorReason?: string;
+  sourcePrompt?: string;
+  routeLabel?: string;
+  modelName?: string;
+  isLocalFallback?: boolean;
 }
 
 const QUICK_PROMPTS_JA = [
@@ -75,7 +81,7 @@ export function AIAssistant() {
     return msg.text.toLowerCase().includes(q);
   });
 
-  const sendMessage = async (textToSend: string) => {
+  const sendMessage = async (textToSend: string, fromInput = false) => {
     const trimmed = textToSend.trim();
     if (!trimmed || isThinking) return;
 
@@ -87,13 +93,16 @@ export function AIAssistant() {
     };
 
     setChatMessages((prev) => [...prev, userMsg]);
-    setChatInput('');
+    if (fromInput) setChatInput('');
     setIsThinking(true);
     playSound?.('click');
 
     try {
       const data = await requestAIChat({ message: trimmed });
-      const aiReply = data.reply || (isJa ? '応答を受信しました。' : 'Response received.');
+      const aiReply = data.reply?.trim();
+      if (!aiReply) {
+        throw new Error(isJa ? 'AI から空の応答が返りました。' : 'AI returned an empty response.');
+      }
       const act = data.action || data.osAction;
 
       if (act && act.type) {
@@ -121,6 +130,7 @@ export function AIAssistant() {
         }
       }
 
+      const isLocal = Boolean(data.isLocalFallback || data.routeId === 'local');
       setChatMessages((prev) => [
         ...prev,
         {
@@ -128,19 +138,33 @@ export function AIAssistant() {
           sender: 'ai',
           text: aiReply,
           actionLabel: act?.label,
+          routeLabel: isLocal ? 'ローカル' : data.routeLabel || undefined,
+          modelName: isLocal ? undefined : data.model?.trim() || undefined,
+          isLocalFallback: isLocal,
+          sourcePrompt: trimmed,
           timestamp: Date.now(),
         },
       ]);
       playSound?.('notify');
-    } catch {
+    } catch (err) {
+      if (fromInput) {
+        setChatInput((current) => (current.trim() ? current : trimmed));
+      }
+      const reason =
+        err instanceof Error && err.message.trim()
+          ? err.message.trim()
+          : isJa
+          ? '利用可能な AI 経路から応答を取得できませんでした。'
+          : 'Unable to reach an available AI route.';
       setChatMessages((prev) => [
         ...prev,
         {
-          id: `ai-${Date.now()}`,
+          id: `ai-err-${Date.now()}`,
           sender: 'ai',
-          text: isJa
-            ? '回答を生成しました。続けてご質問があれば入力してください。'
-            : 'Response generated. Feel free to ask another question.',
+          text: isJa ? '応答できませんでした' : 'Could not generate a response',
+          errorReason: reason,
+          sourcePrompt: trimmed,
+          isError: true,
           timestamp: Date.now(),
         },
       ]);
@@ -151,7 +175,7 @@ export function AIAssistant() {
 
   const handleChatSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    sendMessage(chatInput);
+    void sendMessage(chatInput, true);
   };
 
   const clearChat = () => {
@@ -279,33 +303,81 @@ export function AIAssistant() {
                       : `No messages matching "${searchFilter}"`}
                   </div>
                 ) : (
-                  visibleMessages.map((msg) => (
-                  <div
-                    key={msg.id}
-                    className={`flex flex-col ${msg.sender === 'user' ? 'items-end' : 'items-start'}`}
-                  >
-                    <div
-                      className={`max-w-[88%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed whitespace-pre-wrap select-text ${
-                        msg.sender === 'user'
-                          ? 'glass-jelly bg-sky-500/25 text-white'
-                          : 'glass-panel text-white/95'
-                      }`}
-                    >
-                      {msg.text}
-                      {msg.action && (
-                        <div className="mt-2.5 pt-2 border-t border-white/10">
-                          <button
-                            onClick={msg.action}
-                            className="px-3 py-1.5 rounded-xl glass-jelly text-sky-300 font-semibold text-[11px] flex items-center gap-1.5"
-                          >
-                            <Icon name="Sparkles" size={12} />
-                            <span>{msg.actionLabel || (isJa ? '実行する' : 'Execute')}</span>
-                          </button>
+                  visibleMessages.map((msg) => {
+                    const metaText =
+                      msg.sender === 'ai' && !msg.isError
+                        ? msg.isLocalFallback
+                          ? isJa
+                            ? 'ローカル'
+                            : 'Local'
+                          : [msg.routeLabel, msg.modelName]
+                              .filter((s): s is string => Boolean(s && s.trim()))
+                              .join(' · ')
+                        : '';
+                    return (
+                      <div
+                        key={msg.id}
+                        className={`flex flex-col ${msg.sender === 'user' ? 'items-end' : 'items-start'}`}
+                      >
+                        <div
+                          className={`max-w-[88%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed whitespace-pre-wrap select-text ${
+                            msg.sender === 'user'
+                              ? 'glass-jelly bg-sky-500/25 text-white'
+                              : msg.isError
+                              ? 'bg-rose-500/15 border border-rose-400/40 text-rose-100'
+                              : 'glass-panel text-white/95'
+                          }`}
+                        >
+                          {msg.isError ? (
+                            <div className="space-y-1.5">
+                              <div className="font-semibold text-rose-200 flex items-center gap-1.5">
+                                <Icon name="AlertCircle" size={13} />
+                                <span>{msg.text}</span>
+                              </div>
+                              {msg.errorReason && (
+                                <div className="text-[11px] text-rose-200/80 break-words">{msg.errorReason}</div>
+                              )}
+                              {msg.sourcePrompt && (
+                                <button
+                                  type="button"
+                                  disabled={isThinking}
+                                  onClick={() => void sendMessage(msg.sourcePrompt!, false)}
+                                  className="mt-1 px-2.5 py-1 rounded-lg bg-rose-500/25 hover:bg-rose-500/40 border border-rose-400/45 text-[11px] font-semibold text-rose-100 inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                >
+                                  <Icon name="RefreshCw" size={11} />
+                                  <span>{isJa ? '再試行' : 'Retry'}</span>
+                                </button>
+                              )}
+                            </div>
+                          ) : (
+                            <>
+                              <div>{msg.text}</div>
+                              {msg.action && (
+                                <div className="mt-2.5 pt-2 border-t border-white/10">
+                                  <button
+                                    onClick={msg.action}
+                                    className="px-3 py-1.5 rounded-xl glass-jelly text-sky-300 font-semibold text-[11px] flex items-center gap-1.5"
+                                  >
+                                    <Icon name="Sparkles" size={12} />
+                                    <span>{msg.actionLabel || (isJa ? '実行する' : 'Execute')}</span>
+                                  </button>
+                                </div>
+                              )}
+                              {metaText && (
+                                <div
+                                  className={`mt-1.5 pt-1 border-t border-white/10 font-mono text-[10px] ${
+                                    msg.isLocalFallback ? 'text-amber-300/85' : 'text-white/55'
+                                  }`}
+                                >
+                                  {metaText}
+                                </div>
+                              )}
+                            </>
+                          )}
                         </div>
-                      )}
-                    </div>
-                  </div>
-                ))
+                      </div>
+                    );
+                  })
                 )}
 
                 {isThinking && (

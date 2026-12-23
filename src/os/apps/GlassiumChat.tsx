@@ -62,11 +62,12 @@ const RTC_CONFIG: RTCConfiguration = {
 const PAGE_SIZE = 50;
 
 export default function GlassiumChatApp() {
-  const { user, setUser, openApp, language } = useOS();
+  const { user, setUser, openApp, language, isMobileUI } = useOS();
   const isJa = language === 'ja';
   const [authUid, setAuthUid] = useState<string | null>(() => auth.currentUser?.uid || null);
   const [authEmail, setAuthEmail] = useState<string>(() => auth.currentUser?.email || '');
   const [activeChannel, setActiveChannel] = useState<'general' | 'random' | 'links' | 'voice' | 'video'>('general');
+  const [mobileChannelsOpen, setMobileChannelsOpen] = useState(false);
 
   // Latest-50 live messages + paginated older history
   const [latestMessages, setLatestMessages] = useState<ChatMessage[]>([]);
@@ -690,9 +691,25 @@ export default function GlassiumChatApp() {
   };
 
   return (
-    <div className="h-full w-full flex bg-slate-950/80 text-white select-none overflow-hidden">
-      {/* Discord-inspired Left Channel Sidebar */}
-      <div className="w-60 bg-black/45 backdrop-blur-2xl border-r border-white/10 flex flex-col justify-between shrink-0">
+    <div className="relative h-full w-full flex bg-slate-950/80 text-white select-none overflow-hidden">
+      {/* Mobile backdrop for slide-over channel drawer */}
+      {isMobileUI && mobileChannelsOpen && (
+        <div
+          className="absolute inset-0 z-30 bg-black/60 backdrop-blur-sm"
+          onClick={() => setMobileChannelsOpen(false)}
+        />
+      )}
+
+      {/* Discord-inspired Left Channel Sidebar (Slide-over drawer on Mobile UI) */}
+      <div
+        className={`${
+          isMobileUI
+            ? `absolute inset-y-0 left-0 z-40 w-[min(260px,82vw)] transition-transform duration-200 ${
+                mobileChannelsOpen ? 'translate-x-0' : '-translate-x-full'
+              }`
+            : 'w-60 shrink-0'
+        } bg-slate-950/95 backdrop-blur-2xl border-r border-white/10 flex flex-col justify-between`}
+      >
         <div>
           <div className="h-14 px-4 flex items-center justify-between border-b border-white/10 font-bold text-sm tracking-tight text-cyan-300">
             <span>Glassium Hub</span>
@@ -721,6 +738,7 @@ export default function GlassiumChatApp() {
                     type="button"
                     onClick={() => {
                       setActiveChannel(ch.id);
+                      setMobileChannelsOpen(false);
                       soundService.playClick();
                     }}
                     className={`w-full px-3 py-2 rounded-xl text-xs font-medium flex items-center gap-2 transition cursor-pointer ${
@@ -750,6 +768,7 @@ export default function GlassiumChatApp() {
                     type="button"
                     onClick={() => {
                       setActiveChannel(ch.id);
+                      setMobileChannelsOpen(false);
                       soundService.playClick();
                     }}
                     className={`w-full px-3 py-2 rounded-xl text-xs font-medium flex items-center gap-2 transition cursor-pointer ${
@@ -962,13 +981,25 @@ export default function GlassiumChatApp() {
           </div>
         ) : isTextChannel ? (
           <>
-            <div className="h-14 px-6 flex items-center justify-between border-b border-white/10 bg-black/20 backdrop-blur-xl shrink-0">
+            <div className="h-14 px-3 sm:px-6 flex items-center justify-between border-b border-white/10 bg-black/20 backdrop-blur-xl shrink-0">
               <div className="flex items-center gap-2 font-bold text-sm min-w-0">
+                {isMobileUI && (
+                  <button
+                    type="button"
+                    onClick={() => setMobileChannelsOpen(true)}
+                    className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/10 hover:bg-white/20 text-white shrink-0 cursor-pointer"
+                    aria-label={isJa ? 'チャンネル一覧' : 'Channels'}
+                  >
+                    <Icon name="Menu" size={18} />
+                  </button>
+                )}
                 <Icon name="Hash" size={18} className="text-cyan-400 shrink-0" />
-                <span>{activeChannel}</span>
-                <span className="text-xs text-white/40 font-normal truncate">
-                  | {isJa ? '最新50件リアルタイム同期' : 'Latest 50 Real-Time Sync'}
-                </span>
+                <span className="truncate">{activeChannel}</span>
+                {!isMobileUI && (
+                  <span className="text-xs text-white/40 font-normal truncate">
+                    | {isJa ? '最新50件リアルタイム同期' : 'Latest 50 Real-Time Sync'}
+                  </span>
+                )}
               </div>
               {chatError && <span className="text-[11px] text-amber-300 truncate ml-2">{chatError}</span>}
             </div>

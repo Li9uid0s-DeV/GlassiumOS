@@ -2411,32 +2411,52 @@ app.get('/api/entertainment/player', async (req, res) => {
 // ============================================================================
 app.all('/api/ai/chat', async (req, res) => {
   const messages = req.body?.messages || [];
-  const lastMsg = messages[messages.length - 1]?.content || req.query.q || 'こんにちは';
+  const lastMsg = messages[messages.length - 1]?.content || req.query.q || '';
   const apiKey = process.env.GEMINI_API_KEY;
 
-  if (apiKey && apiKey.trim() !== '') {
-    try {
-      const ai = new GoogleGenAI({
-        apiKey,
-        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-      });
-      const response = await ai.models.generateContent({
-        model: 'gemini-2.5-flash',
-        contents: String(lastMsg),
-      });
-      if (response.text) {
-        res.json({ reply: response.text, model: 'gemini-2.5-flash', isFallback: false });
-        return;
-      }
-    } catch {
-      // fall through
-    }
+  if (!apiKey || apiKey.trim() === '') {
+    res.status(503).json({
+      ok: false,
+      configured: false,
+      error: 'Backend GEMINI_API_KEY is not configured.',
+    });
+    return;
   }
-  res.json({
-    reply: `GlassiumOS 5 Backend Server より応答: 「${String(lastMsg).slice(0, 80)}」を受け付けました。`,
-    model: 'glassium-backend-engine',
-    isFallback: true,
-  });
+
+  if (!String(lastMsg).trim()) {
+    res.status(400).json({
+      ok: false,
+      configured: true,
+      error: 'messages array or query is required.',
+    });
+    return;
+  }
+
+  try {
+    const ai = new GoogleGenAI({
+      apiKey,
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    });
+    const response = await ai.models.generateContent({
+      model: 'gemini-2.5-flash',
+      contents: String(lastMsg),
+    });
+    if (response.text) {
+      res.json({ ok: true, configured: true, reply: response.text, model: 'gemini-2.5-flash', isFallback: false });
+      return;
+    }
+    res.status(503).json({
+      ok: false,
+      configured: true,
+      error: 'Gemini returned an empty response.',
+    });
+  } catch (err) {
+    res.status(503).json({
+      ok: false,
+      configured: true,
+      error: err instanceof Error ? err.message : 'Backend Gemini request failed.',
+    });
+  }
 });
 
 app.post('/api/ai/generate-game', async (req, res) => {

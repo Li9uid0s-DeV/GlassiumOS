@@ -12,20 +12,19 @@ createRoot(document.getElementById('root')!).render(
   </StrictMode>
 );
 
-// Register Wisp + Ultraviolet (/uv/service/) & Scramjet (/scramjet/) Service Worker Proxy safely
-if ('serviceWorker' in navigator) {
-  window.addEventListener('load', () => {
+// Service Worker Proxy (/sw-proxy.js) is registered on demand by proxyService when the user
+// activates Ultraviolet/Scramjet proxy browsing. On AI Studio preview hosts (ais-dev/ais-pre),
+// clean up any previously registered SW so it never intercepts preview auth cookies or adds boot traffic.
+if ('serviceWorker' in navigator && typeof window !== 'undefined') {
+  const isAiStudioPreview = /^ais-(dev|pre)-.*\.run\.app$/i.test(window.location.hostname);
+  if (isAiStudioPreview) {
     navigator.serviceWorker
-      .register('./sw-proxy.js')
-      .then((reg) => {
-        reg.update().catch(() => {});
-        if (reg.waiting) {
-          reg.waiting.postMessage({ type: 'SKIP_WAITING' });
-        }
+      .getRegistrations()
+      .then((regs) => {
+        regs.forEach((reg) => {
+          reg.unregister().catch(() => {});
+        });
       })
-      .catch(() => {
-        // Fallback handled by server-side /uv/service/* & /scramjet/* Wisp routes
-      });
-  });
+      .catch(() => {});
+  }
 }
-

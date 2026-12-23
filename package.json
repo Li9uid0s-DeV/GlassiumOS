@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "tsx server.ts",
     "start": "tsx server.ts",
-    "build": "NODE_ENV=production vite build && node scripts/generate-svg-launcher.js",
+    "build": "NODE_ENV=production NODE_OPTIONS=--max-old-space-size=1536 vite build && node scripts/generate-svg-launcher.js",
     "lint": "eslint .",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.app.json"

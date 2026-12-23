@@ -1,24 +1,20 @@
 {
-  "version": "6.2.0",
-  "build": 620,
-  "codename": "GlassiumOS 6 FIX 2",
-  "releasedAt": "2026-12-22",
-  "releaseNotes": {
-    "ja": [
-      "9段AIフォールバックチェーン（BYOK/OpenRouter・Gemini・g4f・LLM7・Pollinations・Kilo/OVH・Puter・Gemini Nano・WebLLM）とGenUI自動フォールバック・隔離HTML/SVGプレビューを実装",
-      "セキュリティ基盤を強化（iframeサンドボックス分離、postMessage送信元厳密検証、ソルト付きSHA-256 PIN自動移行、バックエンドURL保存前疎通テスト）",
-      "GlassBlox から生Cookie入力・平文保存を完全撤去し、公式ゲーム検索から安全に公式 Web Play へ案内するランチャーへ刷新",
-      "音楽の公式音源ID/実尺照合・同期歌詞分離・OS常駐Cast（自動起動＆ack確認後停止）と、エンタメ検索・YouTube再生・エラー診断UIを修正",
-      "チャット専用ログイン・GlassiumStudio の GitHub 実プッシュ・実QRコード生成・ブラウザ/ファイル/GameHub/天気/電卓/お絵かきの不具合とモバイル操作性を一括修正",
-      "バックエンドURL自動リセット＆Service Worker厳格検証に加え、本番ビルドの軽量化・高速化とコンテナ起動安定化を完了"
-    ],
-    "en": [
-      "Added a configurable 9-tier AI fallback chain (BYOK/OpenRouter, Gemini, g4f, LLM7, Pollinations, Kilo/OVH, Puter, Chrome Gemini Nano, WebLLM) with GenUI auto-fallback and sandboxed HTML/SVG live preview",
-      "Hardened OS security with strict iframe sandboxing, browser postMessage origin validation, salted SHA-256 PIN hashing, and pre-save backend reachability checks",
-      "Rebuilt GlassBlox as a zero-cookie Official Web Play launcher with automatic cleanup of legacy saved sessions",
-      "Improved Music official track matching, synced/unsynced lyric separation, OS-resident Cast with ack handoff, and Entertainment search & playback diagnostics",
-      "Fixed Chat login, real GitHub Contents API push in GlassiumStudio, scannable QR generation, Browser/Files/GameHub/Weather/Calculator/Paint issues, and window/mobile UX",
-      "Unified backend URL migration with strict Service Worker validation and optimized production build speed and output size"
-    ]
-  }
+  "version": "6.3.0",
+  "build": 630,
+  "codename": "GlassiumOS 6 U1",
+  "releasedAt": "2026-12-23",
+  "releaseNotes": [
+    "GLSL FBMノイズ＋メタボール融合による立体クラウド / フォグ凝結タスクバー（全4辺対応・最大9ピン留め＆ウィジェット連動）を実装",
+    "Glasispect UI 2: Material を背景透過クリスタル＋八角形ベベルへ刷新し、13種物理マテリアル（宝石6種＋自然素材7種）の共有 WebGL 光学シェーダー、0%〜100%乱反射スライダー、Web Audio 素材サウンドを搭載",
+    "Glasispect UI 2: Glass の視認性向上（スモークティント＋1px上端ハイライト）と外周限定屈折による上部歪みバグ修正を実施",
+    "初代 Glasispect UI 復活、Samsung DeX / ChromeOS 分離、Windows 8/8.1 タスクバー追加、Windows 10/11・macOS・Ubuntu の意匠と Z-index 階層を統一",
+    "タスクバー・ドック背面への自由ウィンドウドラッグ（画面外消失防止付き）と設定ヘッダーのタイトル重なり修正を実装"
+  ],
+  "releaseNotesEn": [
+    "Rebuilt the Cloud / Fog special taskbar with a volumetric GLSL FBM + metaball condensation shader across all 4 edges with up to 9 pinned apps and Search/AI/News widgets",
+    "Upgraded Glasispect UI 2: Material to translucent octagonal crystal surfaces with a shared WebGL optical engine rendering 13 physical materials (6 Voronoi gemstones + 7 natural materials), a 0–100% diffuse light slider, and Web Audio material acoustics",
+    "Improved Glasispect UI 2: Glass legibility with refined smoke tinting, crisp 1px rim highlights, and outer-edge-only refraction to eliminate top distortion",
+    "Revived classic Gen 1 Glasispect UI, separated Samsung DeX from ChromeOS, added Windows 8/8.1 flat taskbar, and refined Windows 10/11, macOS, and Ubuntu shells with unified Z-index layering",
+    "Enabled free window dragging behind taskbars/docks while preventing off-screen loss and fixed sticky Settings header title overlaps"
+  ]
 }

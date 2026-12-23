@@ -14,6 +14,7 @@ import {
   ACCENT_COLOR_PRESETS,
   ThemeMode,
   NebulaPreset,
+  MOBILE_OS_MODES,
 } from '../types';
 import {
   DynamicWorldWallpaperConfig,
@@ -778,6 +779,30 @@ interface OSUpdateRelease {
 
 const OS_UPDATE_HISTORY: OSUpdateRelease[] = [
   {
+    version: '6 U1',
+    tagColor: 'bg-fuchsia-500/30 border-fuchsia-300/60 text-fuchsia-100',
+    titleJa: 'GlassiumOS 6 U1 — GLSL 雲凝結タスクバー・13種 WebGL 光学マテリアル・Glass 2 視認性改善 ＆ マルチOSスキン刷新',
+    titleEn: 'GlassiumOS 6 U1 — GLSL Cloud/Fog Taskbar, 13-Material WebGL Optics, Glass 2 Legibility & Multi-OS Shell Refresh',
+    summaryJa:
+      'Glasispect UI 世代（初代 / Glass 2 / Material 2）、クラウド/フォグ特殊タスクバー、マルチOSスキンとウィンドウ操作性を抜本刷新した大型ビジュアル・光学アップデートです。',
+    summaryEn:
+      'Major visual and optical desktop refresh upgrading Glasispect UI (Gen 1, Glass 2, Material 2), the volumetric GLSL Cloud/Fog taskbar, multi-OS shell fidelity, and window layering.',
+    changesJa: [
+      'GLSL クラウド / フォグ凝結タスクバー：FBM ノイズ＋メタボール融合 Fragment Shader により、上下左右の配置辺へカーソルが近づくと周囲の霧・雲の渦が凝結して立体タスクバーを形成し、離れると滑らかに霧散（最大9個のピン留めアプリ・検索/AI/ニュースウィジェット連動）',
+      'Glasispect UI 2: Material 光学・音響エンジン：背景透過クリスタル質感＋八角形面取りベベルカットへ刷新し、単一共有 WebGL コンテキストで宝石6種（ルビー・サファイア・エメラルド・アメジスト・ダイヤモンド・アンバーのボロノイ多面体・屈折率 n・RGB色収差・マウス連動十字スパークル）と自然素材7種（鉄・革・石材・水・氷・葉・木）を全ウィンドウ＋タスクバーへリアルタイム描画（0%〜100%乱反射スライダー＆Web Audio素材クリック/擦過音対応）',
+      'Glasispect UI 2: Glass 視認性・光学改善：スモークティントと 1px 上端ハイライトで文字コントラストを強化し、屈折歪みを外周ベゼルのみへ限定してタイトルバー上部の伸びバグを解消',
+      '初代 Glasispect UI 復活 ＆ マルチOSスキン刷新：初代クラシックタスクバー/スタートメニュー復活、Samsung DeX と ChromeOS の分離、Windows 8/8.1 フラットタスクバー追加、Windows 10/11・macOS・Ubuntu の意匠と Z-index（タスクバー z-600 / メニュー z-690〜760）を全面統一',
+      'ウィンドウ自由移動 ＆ 設定UI修正：ウィンドウ Z-index（100〜499）整理によりタスクバー・ドック背面への自由ドラッグ（画面外消失防止付き）に対応し、設定スティッキーヘッダーの「←」戻るボタンとタイトル重なりを解消',
+    ],
+    changesEn: [
+      'Volumetric GLSL Cloud / Fog Taskbar: Real-time FBM noise & metaball condensation shader on all 4 edges with smooth smoke dissipation, up to 9 pinned apps, and Search/AI/News widgets emerging with condensation',
+      'Glasispect UI 2: Material WebGL Optics & Acoustics: Translucent crystal blur with octagonal bevel cuts rendering 6 Voronoi gemstones (IOR, RGB prism dispersion, mouse-reactive cross sparkles) and 7 natural physical materials across all windows and taskbar via a shared WebGL context, with 0–100% diffuse light slider and Web Audio click/drag sounds',
+      'Glasispect UI 2: Glass Legibility & Refraction Fix: Added high-legibility smoke tinting and crisp 1px top rim highlights while restricting optical distortion to outer edges to eliminate titlebar stretching',
+      'Gen 1 Revival & Multi-OS Shell Refresh: Revived classic Gen 1 taskbar/Start Menu, split Samsung DeX and ChromeOS, added Windows 8/8.1 flat taskbar, refined Windows 10/11, macOS, and Ubuntu shells, and unified taskbar/menu Z-index layers',
+      'Free Window Drag & Settings Header Fix: Allowed windows to drag freely behind taskbars/docks while preventing off-screen loss, and fixed sticky Settings headers so back arrows never overlap sub-view titles',
+    ],
+  },
+  {
     version: '6 FIX 2',
     tagColor: 'bg-cyan-500/30 border-cyan-300/60 text-cyan-100',
     titleJa: 'GlassiumOS 6 FIX 2 — 9段AIチェーン・セキュリティ強化・音楽/Cast・GlassBlox刷新 ＆ 全面安定化',
@@ -1367,6 +1392,13 @@ export function SettingsApp() {
     setAutoLockMinutes,
     otaStatus,
     refreshOtaStatus,
+    isMobileUI,
+    isRealMobileDevice,
+    mobilePreviewEnabled,
+    setMobilePreviewEnabled,
+    mobileOsMode,
+    setMobileOsMode,
+    setMobileOobeOpen,
   } = useOS();
 
   const isLight = theme === 'light';
@@ -1383,7 +1415,7 @@ export function SettingsApp() {
   const [systemSubView, setSystemSubView] = useState<SystemSubView>('main');
   const [personalSubView, setPersonalSubView] = useState<PersonalizationSubView>('main');
   const [accountsSubView, setAccountsSubView] = useState<AccountsSubView>('main');
-  const [expandedReleaseVersion, setExpandedReleaseVersion] = useState<string>('6 FIX 2');
+  const [expandedReleaseVersion, setExpandedReleaseVersion] = useState<string>('6 U1');
   const [checkingOta, setCheckingOta] = useState(false);
   const [applyingOta, setApplyingOta] = useState(false);
   const [stealthCfg, setStealthCfg] = useState<StealthCloakConfig>(() => loadStealthCloakConfig());
@@ -2181,23 +2213,23 @@ export function SettingsApp() {
   };
 
   const renderBreadcrumbHeader = (titleJa: string, titleEn: string, onBack: () => void) => (
-    <div className={`flex items-center gap-2.5 mb-6 pb-3 border-b ${isLight ? 'border-slate-300/80' : 'border-white/[0.08]'}`}>
+    <div className={`flex items-center gap-3.5 mb-6 pb-3.5 border-b ${isLight ? 'border-slate-300/80' : 'border-white/[0.1]'}`}>
       <button
         type="button"
         onClick={() => {
           playSound('click');
           onBack();
         }}
-        className={`w-8 h-8 rounded-xl flex items-center justify-center border transition ${
+        className={`w-8 h-8 rounded-xl flex items-center justify-center border transition shrink-0 cursor-pointer ${
           isLight
             ? 'bg-white border-slate-200 hover:bg-slate-100 text-slate-800 shadow-xs'
-            : 'bg-white/[0.05] border-white/[0.1] hover:bg-white/[0.1] text-white/90'
+            : 'bg-white/[0.06] border-white/[0.12] hover:bg-white/[0.14] text-white/95'
         }`}
         title={isJa ? '戻る' : 'Back'}
       >
         <Icon name="ArrowLeft" size={15} />
       </button>
-      <h2 className="text-base font-bold tracking-tight">{isJa ? titleJa : titleEn}</h2>
+      <h2 className="text-base font-bold tracking-tight min-w-0 truncate">{isJa ? titleJa : titleEn}</h2>
     </div>
   );
 
@@ -2713,7 +2745,7 @@ export function SettingsApp() {
           {/* Mouse Light Diffuse Intensity & Material Sound Toggle */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 items-center">
             <CustomSlider
-              min={15}
+              min={0}
               max={100}
               value={betaCfg.diffuseLightIntensity}
               onChange={(val) => updateBetaCfg({ diffuseLightIntensity: val })}
@@ -3012,7 +3044,7 @@ export function SettingsApp() {
     );
   };
 
-  const isSideNav = navDockMode === 'side';
+  const isSideNav = !isMobileUI && navDockMode === 'side';
   const settingsSpring = { type: 'spring' as const, stiffness: 390, damping: 32, mass: 0.85 };
   const currentNavMeta = SIDEBAR_NAV.find((n) => n.id === activeCategory) || SIDEBAR_NAV[0];
   const isInSubView = systemSubView !== 'main' || personalSubView !== 'main' || accountsSubView !== 'main';
@@ -3202,7 +3234,7 @@ export function SettingsApp() {
                     : 'bg-cyan-500/20 hover:bg-cyan-500/35 text-cyan-200'
                 }`}
               >
-                6 FIX 2
+                6 U1
               </button>
             </div>
           </motion.div>
@@ -3210,9 +3242,15 @@ export function SettingsApp() {
 
         {/* Main Content View Container */}
         <div className="flex-1 overflow-y-auto px-6 py-4 custom-scrollbar relative">
-          {/* Clean Non-Glass Context Header Strip */}
-          <div className="sticky top-0 z-20 mb-5 os-floating-glass-bar rounded-[16px] px-4 py-2 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5 min-w-0">
+          {/* Clean Context Header Strip with opaque backdrop so scrolled text never overlaps back button */}
+          <div
+            className={`sticky top-0 z-20 mb-6 rounded-[16px] px-4 py-2.5 flex items-center justify-between gap-4 border shadow-md backdrop-blur-2xl ${
+              isLight
+                ? 'bg-white/92 border-slate-300/80 text-slate-900'
+                : 'bg-slate-900/92 border-white/15 text-white'
+            }`}
+          >
+            <div className="flex items-center gap-3 min-w-0">
               {isInSubView && (
                 <button
                   type="button"
@@ -3222,7 +3260,7 @@ export function SettingsApp() {
                     setPersonalSubView('main');
                     setAccountsSubView('main');
                   }}
-                  className="w-7 h-7 rounded-xl os-glass-btn flex items-center justify-center cursor-pointer shrink-0"
+                  className="w-8 h-8 rounded-xl os-glass-btn flex items-center justify-center cursor-pointer shrink-0 mr-0.5"
                   title={isJa ? 'トップへ戻る' : 'Back to Category'}
                 >
                   <Icon name="ArrowLeft" size={14} />
@@ -3237,35 +3275,71 @@ export function SettingsApp() {
                 {isJa ? currentNavMeta.labelJa : currentNavMeta.labelEn}
               </span>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                playSound('click');
-                setNavDockMode((m) => (m === 'side' ? 'bottom' : 'side'));
-              }}
-              className="px-2.5 py-1 rounded-xl os-glass-btn text-[11px] font-medium flex items-center gap-1.5 cursor-pointer shrink-0"
-              title={
-                isSideNav
-                  ? isJa
-                    ? '左サイドバーを折りたたむ'
-                    : 'Collapse Left Sidebar'
-                  : isJa
-                  ? '左サイドバーを表示'
-                  : 'Show Left Sidebar'
-              }
-            >
-              <Icon name="PanelLeft" size={13} />
-              <span className="hidden sm:inline">
-                {isSideNav
-                  ? isJa
-                    ? 'サイドバーを隠す'
-                    : 'Hide Sidebar'
-                  : isJa
-                  ? '左サイドバー'
-                  : 'Left Sidebar'}
-              </span>
-            </button>
+            {!isMobileUI && (
+              <button
+                type="button"
+                onClick={() => {
+                  playSound('click');
+                  setNavDockMode((m) => (m === 'side' ? 'bottom' : 'side'));
+                }}
+                className="px-2.5 py-1 rounded-xl os-glass-btn text-[11px] font-medium flex items-center gap-1.5 cursor-pointer shrink-0"
+                title={
+                  isSideNav
+                    ? isJa
+                      ? '左サイドバーを折りたたむ'
+                      : 'Collapse Left Sidebar'
+                    : isJa
+                    ? '左サイドバーを表示'
+                    : 'Show Left Sidebar'
+                }
+              >
+                <Icon name="PanelLeft" size={13} />
+                <span className="hidden sm:inline">
+                  {isSideNav
+                    ? isJa
+                      ? 'サイドバーを隠す'
+                      : 'Hide Sidebar'
+                    : isJa
+                    ? '左サイドバー'
+                    : 'Left Sidebar'}
+                </span>
+              </button>
+            )}
           </div>
+
+          {/* Mobile Touch Category Tab Strip */}
+          {isMobileUI && (
+            <div className="mb-3 flex items-center gap-1.5 overflow-x-auto pb-1">
+              {SIDEBAR_NAV.map((nav) => {
+                const active = activeCategory === nav.id;
+                return (
+                  <button
+                    key={nav.id}
+                    type="button"
+                    onClick={() => {
+                      playSound('click');
+                      setActiveCategory(nav.id);
+                      setSystemSubView('main');
+                      setPersonalSubView('main');
+                      setAccountsSubView('main');
+                    }}
+                    className={`min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition cursor-pointer border ${
+                      active
+                        ? isLight
+                          ? 'bg-slate-900 text-white border-slate-900'
+                          : 'bg-white text-slate-950 border-white'
+                        : isLight
+                        ? 'bg-white/75 text-slate-700 border-slate-300/70'
+                        : 'bg-white/[0.06] text-white/80 border-white/12'
+                    }`}
+                  >
+                    <Icon name={nav.icon} size={14} />
+                    <span>{isJa ? nav.labelJa : nav.labelEn}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           <AnimatePresence mode="wait">
           {/* ==================== 1. SYSTEM CATEGORY ==================== */}
@@ -3318,12 +3392,126 @@ export function SettingsApp() {
                     </div>
                   </div>
 
+                  {/* Mobile UI & 4 Mobile OS Modes (Manual Preview on PC; Native on Smartphones) */}
+                  <div className={`${cardSurfaceClass} p-4 space-y-3.5`}>
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <Icon name="Smartphone" size={16} className="text-sky-400 shrink-0" />
+                          <span className="text-sm font-bold">
+                            {isJa ? 'モバイル UI & プレビュー' : 'Mobile UI & Preview'}
+                          </span>
+                        </div>
+                        <p className="text-[11px] opacity-65 mt-0.5 leading-relaxed">
+                          {isRealMobileDevice
+                            ? isJa
+                              ? 'スマートフォン端末としてモバイル UI で動作中です。4つのモバイル OS モードを切り替えられます。'
+                              : 'Running natively in Mobile UI on your smartphone. Switch between 4 Mobile OS modes below.'
+                            : isJa
+                            ? 'PCブラウザでは画面幅によって自動切替されません。下のトグルでのみモバイル UI を手動プレビューできます。'
+                            : 'Desktop PC browsers never auto-switch to Mobile UI. Use this toggle to manually preview Mobile UI.'}
+                        </p>
+                      </div>
+
+                      {!isRealMobileDevice && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playSound('click');
+                            setMobilePreviewEnabled(!mobilePreviewEnabled);
+                          }}
+                          className={`min-h-[40px] px-4 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 transition cursor-pointer shrink-0 border ${
+                            mobilePreviewEnabled
+                              ? 'bg-sky-500 text-white border-sky-400 shadow-md'
+                              : isLight
+                              ? 'bg-slate-900 text-white border-slate-900 hover:bg-slate-800'
+                              : 'bg-white/12 text-white border-white/20 hover:bg-white/20'
+                          }`}
+                        >
+                          <Icon name={mobilePreviewEnabled ? 'Monitor' : 'Smartphone'} size={14} />
+                          <span>
+                            {mobilePreviewEnabled
+                              ? isJa
+                                ? 'プレビューを終了 (PCへ戻る)'
+                                : 'Exit Mobile Preview'
+                              : isJa
+                              ? 'モバイル UI をプレビュー'
+                              : 'Preview Mobile UI'}
+                          </span>
+                        </button>
+                      )}
+                    </div>
+
+                    {/* 4 Mobile OS Modes Grid */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {MOBILE_OS_MODES.map((mode) => {
+                        const active = mobileOsMode === mode.id;
+                        return (
+                          <button
+                            key={mode.id}
+                            type="button"
+                            onClick={() => {
+                              playSound('click');
+                              setMobileOsMode(mode.id);
+                            }}
+                            className={`rounded-xl border p-3 text-left transition cursor-pointer flex items-center gap-3 ${
+                              active
+                                ? isLight
+                                  ? 'bg-sky-500/12 border-sky-500 ring-1 ring-sky-500/40'
+                                  : 'bg-sky-500/18 border-sky-400/70 ring-1 ring-sky-400/30'
+                                : isLight
+                                ? 'bg-white/60 border-slate-300/70 hover:bg-white'
+                                : 'bg-white/[0.04] border-white/12 hover:bg-white/[0.08]'
+                            }`}
+                          >
+                            <div
+                              className="h-9 w-9 shrink-0 rounded-xl border border-white/25 shadow-inner"
+                              style={{ background: mode.cardGradient }}
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-xs font-bold truncate">{mode.name}</span>
+                                {active && <Icon name="Check" size={14} className="text-sky-400 shrink-0" />}
+                              </div>
+                              <div className="text-[10.5px] opacity-65 truncate mt-0.5">
+                                {isJa ? mode.taglineJa : mode.taglineEn}
+                              </div>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-white/10">
+                      <span className="text-[11px] opacity-60">
+                        {isJa ? 'モバイル専用の初期設定 (Mobile OOBE) を確認' : 'Replay dedicated Mobile OOBE setup'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playSound('click');
+                          if (!isRealMobileDevice) {
+                            setMobilePreviewEnabled(true);
+                          }
+                          setMobileOobeOpen(true);
+                        }}
+                        className={`min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer border ${
+                          isLight
+                            ? 'bg-white border-slate-300 text-slate-800 hover:bg-slate-100'
+                            : 'bg-white/10 border-white/15 text-white hover:bg-white/18'
+                        }`}
+                      >
+                        {isJa ? 'モバイル OOBE を起動' : 'Launch Mobile OOBE'}
+                      </button>
+                    </div>
+                  </div>
+
                   {/* Complete GlassiumOS 5 Update History Card (u5 -> u1) */}
                   <div className={`${cardSurfaceClass} p-4 space-y-3`}>
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2.5 border-white/10">
                       <div className="flex items-center gap-2">
                         <span className="px-2 py-0.5 rounded bg-cyan-500/20 border border-cyan-400/40 text-cyan-300 text-[10px] font-mono font-bold">
-                          6 FIX 2
+                          6 U1
                         </span>
                         <span className="text-xs font-bold">
                           {isJa ? 'これまでのアップデート履歴' : 'System Update History'}
@@ -7355,13 +7543,13 @@ export function SettingsApp() {
                   {renderBreadcrumbHeader('デスクトップシェル・UIスタイル', 'Desktop Shell & UI Style', () => setPersonalSubView('main'))}
 
                   {/* Quick Glasispect UI 2 Model Switcher inside UI Style subview */}
-                  <div className={`${cardSurfaceClass} p-4 space-y-3`}>
-                    <div className="flex items-center justify-between gap-2">
-                      <div>
-                        <div className="text-[13px] font-bold tracking-tight">
+                  <div className={`${cardSurfaceClass} p-4 sm:p-5 space-y-3.5`}>
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0 space-y-1">
+                        <div className="text-[13px] font-bold tracking-tight leading-snug">
                           {isJa ? 'Glasispect UI 世代・光学モデル' : 'Glasispect UI Optical Model'}
                         </div>
-                        <div className="text-[11px] opacity-55">
+                        <div className="text-[11px] opacity-65 leading-relaxed">
                           {isJa
                             ? 'ボタンを押した地点から液体ウェーブで切り替え'
                             : 'Switches with a button-origin luminous liquid wave'}

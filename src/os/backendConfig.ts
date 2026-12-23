@@ -853,6 +853,22 @@ export function installBackendFetchInterceptor(): void {
     // Environment has non-configurable window.fetch; direct backendFetch handles routing.
   }
 
+  const isAiStudioPreview =
+    typeof window !== 'undefined' && /^ais-(dev|pre)-.*\.run\.app$/i.test(window.location.hostname);
+
+  if (isAiStudioPreview) {
+    localServerVerified = true;
+    currentConnectionState = {
+      status: 'connected',
+      url: window.location.origin,
+      engines: DEFAULT_ENGINES,
+      latencyMs: 1,
+      lastChecked: Date.now(),
+    };
+    emitBackendStatus(currentConnectionState);
+    return;
+  }
+
   void wakeupBackendOnStartup();
   if (healthCheckIntervalId !== null) {
     window.clearInterval(healthCheckIntervalId);

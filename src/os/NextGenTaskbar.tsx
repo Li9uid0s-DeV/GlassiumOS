@@ -16,6 +16,7 @@ import {
   saveGlassium6BetaConfig,
 } from './glasispectMaterialEngine';
 import { PINNABLE_APPS_CATALOG } from './Glassium6BetaOverlay';
+import { MaterialPhysicsSurface } from './MaterialPhysicsEngine';
 
 export type TaskbarEdgePosition = 'bottom' | 'top' | 'left' | 'right';
 export type TaskbarHideMode = 'always' | 'auto-hide' | 'smart-hide';
@@ -651,22 +652,22 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
   const containerPosClass = useMemo(() => {
     if (effectiveEdge === 'bottom') {
       return effectiveFloating
-        ? 'fixed bottom-3 left-1/2 -translate-x-1/2 z-[5000] max-w-[calc(100vw-24px)]'
-        : 'fixed bottom-0 inset-x-0 z-[5000] w-screen';
+        ? 'fixed bottom-3 left-1/2 -translate-x-1/2 z-[600] max-w-[calc(100vw-24px)]'
+        : 'fixed bottom-0 inset-x-0 z-[600] w-screen';
     }
     if (effectiveEdge === 'top') {
       return effectiveFloating
-        ? 'fixed top-3 left-1/2 -translate-x-1/2 z-[5000] max-w-[calc(100vw-24px)]'
-        : 'fixed top-0 inset-x-0 z-[5000] w-screen';
+        ? 'fixed top-3 left-1/2 -translate-x-1/2 z-[600] max-w-[calc(100vw-24px)]'
+        : 'fixed top-0 inset-x-0 z-[600] w-screen';
     }
     if (effectiveEdge === 'left') {
       return effectiveFloating
-        ? 'fixed left-3 top-1/2 -translate-y-1/2 z-[5000] max-h-[calc(100vh-24px)]'
-        : 'fixed left-0 inset-y-0 z-[5000] h-screen';
+        ? 'fixed left-3 top-1/2 -translate-y-1/2 z-[600] max-h-[calc(100vh-24px)]'
+        : 'fixed left-0 inset-y-0 z-[600] h-screen';
     }
     return effectiveFloating
-      ? 'fixed right-3 top-1/2 -translate-y-1/2 z-[5000] max-h-[calc(100vh-24px)]'
-      : 'fixed right-0 inset-y-0 z-[5000] h-screen';
+      ? 'fixed right-3 top-1/2 -translate-y-1/2 z-[600] max-h-[calc(100vh-24px)]'
+      : 'fixed right-0 inset-y-0 z-[600] h-screen';
   }, [effectiveEdge, effectiveFloating]);
 
   const hiddenTransform = useMemo(() => {
@@ -863,7 +864,7 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.94 }}
               transition={{ duration: 0.14 }}
-              className={`liquid-glass-menu absolute z-[5600] flex gap-2 p-2 ${
+              className={`liquid-glass-menu absolute z-[780] flex gap-2 p-2 ${
                 isLight ? 'text-slate-900' : 'text-white'
               } ${
                 effectiveEdge === 'top'
@@ -1079,7 +1080,7 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.95 }}
             transition={{ duration: 0.16 }}
-            className={`liquid-glass-menu ${popoverAnchorClass} z-[5460] w-[min(92vw,420px)] p-4 ${
+            className={`liquid-glass-menu ${popoverAnchorClass} z-[760] w-[min(92vw,420px)] p-4 ${
               isLight ? 'text-slate-900' : 'text-white'
             }`}
           >
@@ -1175,12 +1176,12 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
           onMouseEnter={() => setEdgeHovered(true)}
           className={
             effectiveEdge === 'bottom'
-              ? 'fixed bottom-0 inset-x-0 h-2.5 z-[5001]'
+              ? 'fixed bottom-0 inset-x-0 h-2.5 z-[601]'
               : effectiveEdge === 'top'
-              ? 'fixed top-0 inset-x-0 h-2.5 z-[5001]'
+              ? 'fixed top-0 inset-x-0 h-2.5 z-[601]'
               : effectiveEdge === 'left'
-              ? 'fixed left-0 inset-y-0 w-2.5 z-[5001]'
-              : 'fixed right-0 inset-y-0 w-2.5 z-[5001]'
+              ? 'fixed left-0 inset-y-0 w-2.5 z-[601]'
+              : 'fixed right-0 inset-y-0 w-2.5 z-[601]'
           }
         />
       )}
@@ -1194,7 +1195,7 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.96 }}
             transition={{ duration: 0.16 }}
-            className={`liquid-glass-menu ${popoverAnchorClass} z-[5400] w-[min(92vw,440px)] p-4 ${
+            className={`liquid-glass-menu ${popoverAnchorClass} z-[750] w-[min(92vw,440px)] p-4 ${
               isLight ? 'text-slate-900' : 'text-white'
             }`}
           >
@@ -1289,7 +1290,7 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
             initial={{ opacity: 0, y: 12, scale: 0.96 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 8, scale: 0.96 }}
-            className={`liquid-glass-menu ${popoverAnchorClass} z-[5450] w-[min(92vw,420px)] p-4 ${
+            className={`liquid-glass-menu ${popoverAnchorClass} z-[755] w-[min(92vw,420px)] p-4 ${
               isLight ? 'text-slate-900' : 'text-white'
             }`}
           >
@@ -1320,7 +1321,7 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
             initial={{ opacity: 0, y: 12, scale: 0.96 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 8, scale: 0.96 }}
-            className={`liquid-glass-menu ${popoverAnchorClass} z-[5450] w-[min(92vw,380px)] p-4 ${
+            className={`liquid-glass-menu ${popoverAnchorClass} z-[755] w-[min(92vw,380px)] p-4 ${
               isLight ? 'text-slate-900' : 'text-white'
             }`}
           >
@@ -1399,11 +1400,11 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
           }
           style={{
             ...barSurfaceStyle,
-            borderRadius: effectiveFloating ? 22 : 0,
+            borderRadius: isMaterial2 && effectiveFloating ? 0 : effectiveFloating ? 22 : 0,
           }}
-          className={`relative flex items-center select-none ${
+          className={`relative flex items-center select-none overflow-hidden ${
             isGlass2 ? 'glass2-liquid-surface' : ''
-          } ${
+          } ${isMaterial2 && effectiveFloating ? 'material2-bevel-bar' : ''} ${
             isVertical
               ? `flex-col py-2.5 px-1.5 gap-2 ${
                   effectiveFloating ? 'rounded-[22px] w-[64px] max-h-[calc(100vh-24px)]' : 'w-[64px] h-full'
@@ -1413,59 +1414,19 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
                 }`
           } ${isLight ? 'text-slate-900' : 'text-white'}`}
         >
-          {/* Gemstone Internal Total Reflection (TIR) + Spectral Prism Fire & 4-Point Starburst */}
-          {isActiveGemstone && (
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 overflow-hidden"
-              style={{ borderRadius: effectiveFloating ? 22 : 0 }}
-            >
-              {/* Subtle SVG #gem-refraction backdrop depth */}
-              <div
-                className="absolute inset-0 opacity-45"
-                style={{
-                  backdropFilter: 'blur(6px)',
-                  WebkitBackdropFilter: 'blur(6px)',
-                  filter: 'url(#gem-refraction)',
-                  WebkitFilter: 'url(#gem-refraction)',
-                }}
-              />
-              {/* Cursor-tracked spectral caustic ribbon */}
-              <div
-                className="absolute inset-0 transition-opacity duration-300"
-                style={{
-                  opacity: barHovered ? 0.92 : 0.42,
-                  background:
-                    activeMaterial.id === 'diamond'
-                      ? `radial-gradient(circle 120px at ${barMouse.x}% ${barMouse.y}%, rgba(255,255,255,0.68), rgba(125,211,252,0.28) 28%, rgba(244,114,182,0.18) 52%, transparent 74%)`
-                      : `radial-gradient(circle 115px at ${barMouse.x}% ${barMouse.y}%, rgba(255,255,255,0.48), rgba(${activeMaterial.secondaryRgb.join(',')},0.32) 32%, rgba(56,189,248,0.14) 56%, transparent 76%)`,
-                  mixBlendMode: 'screen',
-                }}
-              />
-              {/* 4-Point Diamond / Ruby Starburst Glint at Pointer */}
-              {barHovered && (
-                <div
-                  className="absolute -translate-x-1/2 -translate-y-1/2"
-                  style={{
-                    left: `${barMouse.x}%`,
-                    top: `${barMouse.y}%`,
-                    width: activeMaterial.id === 'diamond' ? 46 : 36,
-                    height: activeMaterial.id === 'diamond' ? 46 : 36,
-                    background:
-                      'linear-gradient(90deg, transparent 43%, rgba(255,255,255,0.92) 50%, transparent 57%), linear-gradient(0deg, transparent 43%, rgba(255,255,255,0.92) 50%, transparent 57%)',
-                    filter:
-                      activeMaterial.id === 'diamond'
-                        ? 'drop-shadow(0 0 6px rgba(186,230,253,0.95)) drop-shadow(0 0 10px rgba(244,114,182,0.6))'
-                        : `drop-shadow(0 0 6px rgba(${activeMaterial.secondaryRgb.join(',')},0.9))`,
-                    opacity: Math.min(1, 0.55 + (betaCfg.diffuseLightIntensity / 100) * 0.45),
-                  }}
-                />
-              )}
-            </div>
+          {/* Glasispect UI 2: Material Real-Time WebGL 13-Material Shader Layer on Taskbar/Dock */}
+          {isMaterial2 && (
+            <MaterialPhysicsSurface
+              materialId={activeMaterial.id}
+              focused={barHovered || startOpen || trayOpen}
+              isLight={isLight}
+              bevelPx={effectiveFloating ? 6 : 4}
+              className="z-[0]"
+            />
           )}
 
           {/* Left / Top Section: Start + Search + TaskView */}
-          <div className={`flex items-center gap-1.5 shrink-0 ${isVertical ? 'flex-col' : 'flex-row'}`}>
+          <div className={`relative z-[2] flex items-center gap-1.5 shrink-0 ${isVertical ? 'flex-col' : 'flex-row'}`}>
             <button
               ref={startBtnRef}
               type="button"
