@@ -188,7 +188,9 @@ export function BrowserApp({ payload }: Props) {
   const [wispServer, setWispServer] = useState<string>(() => getDefaultWispUrl());
   const [customWispInput, setCustomWispInput] = useState<string>('');
   const [wispModeLabel, setWispModeLabel] = useState<string>('BareMux + Service Worker');
-  const [activeNodeLabel, setActiveNodeLabel] = useState<string>('Service Worker Proxy');
+  const [activeNodeLabel, setActiveNodeLabel] = useState<string>(() =>
+    isJa ? '隔離プロキシ（サンドボックス）' : 'Isolated Proxy (Sandbox)'
+  );
   const [showSettingsDrawer, setShowSettingsDrawer] = useState(false);
 
   const [history, setHistory] = useState<string[]>([initialUrl]);
@@ -203,11 +205,28 @@ export function BrowserApp({ payload }: Props) {
   const [swIframeSrc, setSwIframeSrc] = useState<string>('');
   const [proxiedSrcDoc, setProxiedSrcDoc] = useState<string>('');
   // Security: Service Worker interception requires same-origin iframe (allow-same-origin),
-  // which exposes parent localStorage. Keep it strictly opt-in behind an explicit warning gate.
-  const [allowUnsafeSameOriginSw, setAllowUnsafeSameOriginSw] = useState<boolean>(false);
+  // which exposes parent localStorage. Consent is strictly per-hostname (never sticky across sites)
+  // and auto-resets whenever navigating to another host or internal about: view.
+  const [confirmedSwHost, setConfirmedSwHost] = useState<string | null>(null);
   const [pendingSwConfirmUrl, setPendingSwConfirmUrl] = useState<string>('');
+  const [pendingSwConfirmNode, setPendingSwConfirmNode] = useState<ProxyRelayNodeId>('wisp-mux');
   const loadGenRef = useRef<number>(0);
+  const activeRenderGenRef = useRef<number>(0);
   const loadAbortRef = useRef<AbortController | null>(null);
+
+  const extractHostname = useCallback((rawUrl: string): string | null => {
+    try {
+      const parsed = new URL(rawUrl.trim());
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+      return parsed.hostname.toLowerCase();
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const isValidSwProxyRoute = useCallback((src: string): boolean => {
+    return src.startsWith('/scramjet/') || src.startsWith('/uv/service/');
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -606,14 +625,20 @@ export function BrowserApp({ payload }: Props) {
     async (
       targetUrl: string,
       nodeToUse: ProxyRelayNodeId = relayNode,
-      engineToUse: ProxyEngine = engine
+      engineToUse: ProxyEngine = engine,
+      opts?: { expectedGen?: number; confirmedHostOverride?: string | null }
     ) => {
       if (!targetUrl || targetUrl === 'about:start' || targetUrl.startsWith('about:')) return;
-      const gen = ++loadGenRef.current;
+      const gen = opts?.expectedGen ?? ++loadGenRef.current;
       loadAbortRef.current?.abort();
       const controller = new AbortController();
       loadAbortRef.current = controller;
       const isStale = () => gen !== loadGenRef.current || controller.signal.aborted;
+
+      const targetHost = extractHostname(targetUrl);
+      const effectiveConfirmedHost =
+        opts?.confirmedHostOverride !== undefined ? opts.confirmedHostOverride : confirmedSwHost;
+      const isSwHostConfirmed = Boolean(targetHost && effectiveConfirmedHost === targetHost);
 
       setIsLoading(true);
       setFrameError(false);
@@ -623,19 +648,20 @@ export function BrowserApp({ payload }: Props) {
 
       const explicitSwRequested = nodeToUse === 'wisp-mux' || nodeToUse === 'sw-tunnel';
 
-      if (explicitSwRequested && !allowUnsafeSameOriginSw) {
+      if (explicitSwRequested && !isSwHostConfirmed) {
         setSwIframeSrc('');
         setProxiedSrcDoc('');
         setPendingSwConfirmUrl(targetUrl);
+        setPendingSwConfirmNode(nodeToUse);
         setActiveNodeLabel(
           isJa ? 'SWプロキシ（同一オリジン確認待ち）' : 'SW Proxy (Awaiting Same-Origin Confirmation)'
         );
         setIsLoading(false);
-        addLog(`[Security Gate] SW proxy paused pending explicit same-origin confirmation for ${targetUrl}`);
+        addLog(`[Security Gate] SW proxy paused pending per-host same-origin confirmation for ${targetUrl}`);
         return;
       }
 
-      if (explicitSwRequested && allowUnsafeSameOriginSw) {
+      if (explicitSwRequested && isSwHostConfirmed) {
         let swReady = false;
         let muxStatus: {
           transport: 'epoxy-wisp' | 'bare-fallback' | 'sw-fallback';
@@ -671,6 +697,7 @@ export function BrowserApp({ payload }: Props) {
           try {
             const swRoute = getServiceWorkerProxyUrl(targetUrl, engineToUse);
             if (isStale()) return;
+            activeRenderGenRef.current = gen;
             setProxiedSrcDoc('');
             setSwIframeSrc(swRoute);
             const transportTag =
@@ -681,8 +708,8 @@ export function BrowserApp({ payload }: Props) {
                 : `SW Bare Tunnel (${muxStatus.endpoint})`;
             setActiveNodeLabel(`${engineToUse.toUpperCase()} · ${transportTag}`);
             setLatency(Math.max(5, Math.round(performance.now() - t0)));
-            addLog(`[SW Route - Same-Origin Opt-In] ${engineToUse} -> ${swRoute}`);
-            setTimeout(() => {
+            addLog(`[SW Route - Per-Host Same-Origin Opt-In] ${engineToUse} -> ${swRoute}`);
+            window.setTimeout(() => {
               if (gen === loadGenRef.current) setIsLoading(false);
             }, 450);
             return;
@@ -696,11 +723,12 @@ export function BrowserApp({ payload }: Props) {
 
       addLog(`[Isolated Proxy Cascade] Fetching ${targetUrl} via ${nodeToUse}`);
       try {
-        const result = await fetchHtmlViaProxyCascade(targetUrl, nodeToUse);
+        const result = await fetchHtmlViaProxyCascade(targetUrl, nodeToUse, controller.signal);
         if (isStale()) return;
+        activeRenderGenRef.current = gen;
         setSwIframeSrc('');
         setProxiedSrcDoc(result.html);
-        setActiveNodeLabel(`${result.usedNode} · Isolated`);
+        setActiveNodeLabel(`${result.usedNode} · ${isJa ? '隔離サンドボックス' : 'Isolated Sandbox'}`);
         setLatency(Math.max(8, Math.round(performance.now() - t0)));
         addLog(`[200 OK · Isolated] Rendered ${result.finalUrl} via ${result.usedNode}`);
       } catch (err) {
@@ -715,7 +743,7 @@ export function BrowserApp({ payload }: Props) {
         }
       }
     },
-    [addLog, allowUnsafeSameOriginSw, engine, isJa, relayNode, runBackendDiagnostics, wispServer]
+    [addLog, confirmedSwHost, engine, extractHostname, isJa, relayNode, runBackendDiagnostics, wispServer]
   );
 
   // Search YouTube via full backend URL (never relative /api/youtube/search on custom domain)
@@ -769,12 +797,31 @@ export function BrowserApp({ payload }: Props) {
   }, []);
 
   const navigateTo = useCallback(
-    (url: string, overrideForceRaw = true, options?: { pushHistory?: boolean }) => {
+    (
+      url: string,
+      overrideForceRaw = true,
+      options?: { pushHistory?: boolean; nodeOverride?: ProxyRelayNodeId; engineOverride?: ProxyEngine }
+    ) => {
       const norm = normalizeUrl(url);
       // Invalidate any in-flight proxied page load or view fetch before switching views
       const gen = ++loadGenRef.current;
       loadAbortRef.current?.abort();
       loadAbortRef.current = null;
+
+      const effectiveNode = options?.nodeOverride ?? relayNode;
+      const effectiveEngine = options?.engineOverride ?? engine;
+      if (options?.nodeOverride && options.nodeOverride !== relayNode) {
+        setRelayNode(options.nodeOverride);
+      }
+      if (options?.engineOverride && options.engineOverride !== engine) {
+        setEngine(options.engineOverride);
+      }
+
+      // Security: revoke same-origin SW consent whenever leaving the confirmed host
+      const nextHost = extractHostname(norm);
+      if (!nextHost || (confirmedSwHost && confirmedSwHost !== nextHost)) {
+        setConfirmedSwHost(null);
+      }
 
       const isYtUrl = /(?:youtube\.com|youtu\.be)/i.test(norm) || norm === 'about:youtube';
       const willUseSmartSearch = norm.startsWith('about:search?q=');
@@ -803,6 +850,7 @@ export function BrowserApp({ payload }: Props) {
 
       if (!willLoadProxiedWebpage) {
         // Clear any buffered proxied content so a previous web page can never overlay internal views
+        activeRenderGenRef.current = gen;
         setProxiedSrcDoc('');
         setSwIframeSrc('');
       }
@@ -845,7 +893,10 @@ export function BrowserApp({ payload }: Props) {
         void runSmartSearch(q, gen);
         setIsLoading(false);
       } else if (willLoadProxiedWebpage) {
-        void loadProxiedWebpage(norm, relayNode, engine);
+        void loadProxiedWebpage(norm, effectiveNode, effectiveEngine, {
+          expectedGen: gen,
+          confirmedHostOverride: nextHost && confirmedSwHost === nextHost ? confirmedSwHost : null,
+        });
       } else {
         setIsLoading(false);
       }
@@ -855,7 +906,19 @@ export function BrowserApp({ payload }: Props) {
         setHistoryIdx((prev) => prev + 1);
       }
     },
-    [engine, ghQuery, historyIdx, loadProxiedWebpage, openGitHubRepoDetail, relayNode, runSmartSearch, searchGitHubRepos, searchYouTubeProxy]
+    [
+      confirmedSwHost,
+      engine,
+      extractHostname,
+      ghQuery,
+      historyIdx,
+      loadProxiedWebpage,
+      openGitHubRepoDetail,
+      relayNode,
+      runSmartSearch,
+      searchGitHubRepos,
+      searchYouTubeProxy,
+    ]
   );
 
   useEffect(() => {
@@ -873,9 +936,13 @@ export function BrowserApp({ payload }: Props) {
       const frameWin = iframeRef.current?.contentWindow;
       if (!frameWin || e.source !== frameWin) return;
 
-      // Same-origin SW proxy iframe is accepted ONLY when explicitly opted-in and matching window.location.origin;
-      // opaque sandboxed srcDoc iframe (without allow-same-origin) emits origin === 'null'.
-      const isSwMode = Boolean(swIframeSrc) && allowUnsafeSameOriginSw;
+      // Same-origin SW proxy iframe is accepted ONLY when per-host opted-in, matching window.location.origin,
+      // and loaded from a verified SW route; opaque sandboxed srcDoc iframe emits origin === 'null'.
+      const currentHost = extractHostname(loadedUrl);
+      const isSwMode =
+        Boolean(swIframeSrc) &&
+        isValidSwProxyRoute(swIframeSrc) &&
+        Boolean(currentHost && confirmedSwHost === currentHost);
       const isSrcDocMode = !swIframeSrc && Boolean(proxiedSrcDoc);
       const originValid =
         (isSwMode && e.origin === window.location.origin) ||
@@ -886,7 +953,7 @@ export function BrowserApp({ payload }: Props) {
         if (!isSafeNavUrl(e.data.url)) return;
         navigateTo(e.data.url, true);
       } else if (e.data.type === 'LIQUID_BROWSER_URL_SYNC' && typeof e.data.url === 'string') {
-        if (!isSafeNavUrl(e.data.url)) return;
+        if (loadedUrl.startsWith('about:') || !isSafeNavUrl(e.data.url)) return;
         setAddress(e.data.url);
         setInputVal(e.data.url);
         setLoadedUrl(e.data.url);
@@ -894,21 +961,21 @@ export function BrowserApp({ payload }: Props) {
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [allowUnsafeSameOriginSw, navigateTo, proxiedSrcDoc, swIframeSrc]);
+  }, [confirmedSwHost, extractHostname, isValidSwProxyRoute, loadedUrl, navigateTo, proxiedSrcDoc, swIframeSrc]);
 
   useEffect(() => {
     if (payload?.url && payload.url !== 'about:start') {
-      navigateTo(payload.url, true);
+      navigateTo(payload.url, true, { engineOverride: payload.engine });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [payload?.url]);
+  }, [payload?.url, payload?.engine]);
 
   const goBack = () => {
     if (historyIdx > 0) {
       const prevIdx = historyIdx - 1;
       const url = history[prevIdx];
       setHistoryIdx(prevIdx);
-      const shouldForceRaw = url.startsWith('about:search?q=') ? false : forceRawIframe;
+      const shouldForceRaw = !url.startsWith('about:search?q=');
       navigateTo(url, shouldForceRaw, { pushHistory: false });
     }
   };
@@ -918,7 +985,7 @@ export function BrowserApp({ payload }: Props) {
       const nextIdx = historyIdx + 1;
       const url = history[nextIdx];
       setHistoryIdx(nextIdx);
-      const shouldForceRaw = url.startsWith('about:search?q=') ? false : forceRawIframe;
+      const shouldForceRaw = !url.startsWith('about:search?q=');
       navigateTo(url, shouldForceRaw, { pushHistory: false });
     }
   };
@@ -939,7 +1006,7 @@ export function BrowserApp({ payload }: Props) {
     } else if (loadedUrl.startsWith('about:search?q=')) {
       void runSmartSearch(decodeURIComponent(loadedUrl.replace('about:search?q=', '')), gen);
     } else if (!loadedUrl.startsWith('about:')) {
-      void loadProxiedWebpage(loadedUrl, relayNode, engine);
+      void loadProxiedWebpage(loadedUrl, relayNode, engine, { expectedGen: gen });
     }
   };
 
@@ -1922,8 +1989,7 @@ export function BrowserApp({ payload }: Props) {
                   <button
                     type="button"
                     onClick={() => {
-                      setRelayNode('gcs-gateway');
-                      navigateTo(gcsBucketInput, true);
+                      navigateTo(gcsBucketInput, true, { nodeOverride: 'gcs-gateway' });
                     }}
                     className="px-4 py-2 rounded-xl bg-cyan-400 text-slate-950 font-bold text-xs shrink-0 hover:bg-cyan-300 transition cursor-pointer"
                   >
@@ -1934,7 +2000,9 @@ export function BrowserApp({ payload }: Props) {
 
               <div className="p-5 rounded-2xl bg-white/[0.03] border border-white/10 space-y-3">
                 <div className="text-xs font-bold text-amber-300">
-                  {isJa ? '任意サイトをサンドボックス / Wisp SW で起動' : 'Launch custom site in Sandbox / Wisp SW'}
+                  {isJa
+                    ? '任意サイトを隔離サンドボックス / 非隔離 SW プロキシで起動'
+                    : 'Launch custom site in Isolated Sandbox / Non-Isolated SW Proxy'}
                 </div>
                 <div className="flex gap-2">
                   <input
@@ -1948,13 +2016,12 @@ export function BrowserApp({ payload }: Props) {
                     onClick={() => handleCreateGcsSandbox(gcsCustomTargetUrl)}
                     className="px-4 py-2 rounded-xl bg-amber-400 text-slate-950 font-bold text-xs shrink-0 hover:bg-amber-300 transition cursor-pointer"
                   >
-                    {isJa ? 'サンドボックス起動' : 'Launch Sandbox'}
+                    {isJa ? '隔離サンドボックス起動' : 'Launch Isolated Sandbox'}
                   </button>
                   <button
                     type="button"
                     onClick={() => {
-                      setRelayNode('wisp-mux');
-                      navigateTo(gcsCustomTargetUrl, true);
+                      navigateTo(gcsCustomTargetUrl, true, { nodeOverride: 'wisp-mux' });
                     }}
                     className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs shrink-0 transition cursor-pointer"
                   >
@@ -1978,6 +2045,7 @@ export function BrowserApp({ payload }: Props) {
                       src={gcsBlobSandboxUrl}
                       className="flex-1 w-full border-0 bg-white"
                       title="gcs-sandbox"
+                      referrerPolicy="no-referrer"
                       sandbox="allow-scripts allow-forms allow-popups"
                     />
                   </div>
@@ -1995,7 +2063,7 @@ export function BrowserApp({ payload }: Props) {
                 </div>
                 <h1 className="text-2xl font-bold tracking-tight text-white">Glassium Browser</h1>
                 <p className="text-xs text-white/55">
-                  Scramjet &amp; Ultraviolet Service Worker · Render Proxy Relay
+                  Isolated Proxy Sandbox · Render Relay (SW Mode Opt-In)
                 </p>
               </div>
 
@@ -2083,8 +2151,7 @@ export function BrowserApp({ payload }: Props) {
                   <button
                     type="button"
                     onClick={() => {
-                      setForceRawIframe(true);
-                      void loadProxiedWebpage(selectedRepoReadme.url, relayNode, engine);
+                      navigateTo(selectedRepoReadme.url, true);
                     }}
                     className="px-3 py-1.5 rounded-xl bg-cyan-500/20 text-cyan-300 text-xs cursor-pointer"
                   >
@@ -2131,9 +2198,8 @@ export function BrowserApp({ payload }: Props) {
               <button
                 type="button"
                 onClick={() => {
-                  setForceRawIframe(true);
                   const q = loadedUrl.replace(/^about:search\?q=/, '');
-                  void loadProxiedWebpage(`https://html.duckduckgo.com/html/?q=${q}`, relayNode, engine);
+                  navigateTo(`https://html.duckduckgo.com/html/?q=${q}`, true);
                 }}
                 className="px-3 py-1.5 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/35 text-cyan-300 text-xs font-semibold cursor-pointer"
               >
@@ -2180,7 +2246,7 @@ export function BrowserApp({ payload }: Props) {
                   onClick={() => {
                     const nextEng: ProxyEngine = engine === 'scramjet' ? 'ultraviolet' : 'scramjet';
                     setEngine(nextEng);
-                    void loadProxiedWebpage(loadedUrl, 'wisp-mux', nextEng);
+                    void loadProxiedWebpage(loadedUrl, relayNode, nextEng);
                   }}
                   className="px-2.5 py-0.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-[11px] cursor-pointer"
                 >
@@ -2223,8 +2289,8 @@ export function BrowserApp({ payload }: Props) {
                         </h3>
                         <p className="text-xs text-white/75 leading-relaxed">
                           {isJa
-                            ? 'Service Worker 制御のため allow-same-origin が必須となり、開いたサイトのスクリプトから GlassiumOS の localStorage に到達可能になります。通常は隔離モード（srcDoc・不透明オリジン）での閲覧を推奨します。'
-                            : 'Browser Service Worker interception requires allow-same-origin, which lets loaded scripts access GlassiumOS localStorage. Use the isolated srcDoc proxy mode unless you explicitly trust the destination.'}
+                            ? 'Service Worker 制御のため allow-same-origin が必須となり、開いたサイトのスクリプトから GlassiumOS の localStorage に到達可能になります。この許可は対象ホスト限りで、別ホストへ遷移すると自動解除されます。通常は隔離モード（srcDoc・不透明オリジン）での閲覧を推奨します。'
+                            : 'Browser Service Worker interception requires allow-same-origin, which lets loaded scripts access GlassiumOS localStorage. This approval applies only to the current host and resets on navigation. Use the isolated srcDoc proxy mode unless you explicitly trust the destination.'}
                         </p>
                         <div className="text-[11px] font-mono text-white/55 truncate pt-1">
                           {pendingSwConfirmUrl}
@@ -2237,8 +2303,9 @@ export function BrowserApp({ payload }: Props) {
                         onClick={() => {
                           const target = pendingSwConfirmUrl;
                           setRelayNode('auto');
+                          setConfirmedSwHost(null);
                           setPendingSwConfirmUrl('');
-                          void loadProxiedWebpage(target, 'auto', engine);
+                          void loadProxiedWebpage(target, 'auto', engine, { confirmedHostOverride: null });
                         }}
                         className="px-3.5 py-2 rounded-xl bg-emerald-500 text-slate-950 font-bold text-xs hover:bg-emerald-400 transition cursor-pointer"
                       >
@@ -2248,50 +2315,37 @@ export function BrowserApp({ payload }: Props) {
                         type="button"
                         onClick={() => {
                           const target = pendingSwConfirmUrl;
-                          setAllowUnsafeSameOriginSw(true);
+                          const targetHost = extractHostname(target);
+                          if (!targetHost) return;
+                          setConfirmedSwHost(targetHost);
                           setPendingSwConfirmUrl('');
-                          void (async () => {
-                            setIsLoading(true);
-                            try {
-                              await ensureProxyRuntimesReady();
-                              configureServiceWorkerWisp(wispServer, engine, relayNode, getDefaultBareUrl());
-                              const ready = await ensureServiceWorkerReady();
-                              if (ready) {
-                                setProxiedSrcDoc('');
-                                setSwIframeSrc(getServiceWorkerProxyUrl(target, engine));
-                                setActiveNodeLabel(`${engine.toUpperCase()} · SW Same-Origin (Non-Sandboxed)`);
-                                setIsLoading(false);
-                                return;
-                              }
-                            } catch {
-                              // fall back to isolated cascade below
-                            }
-                            void loadProxiedWebpage(target, 'auto', engine);
-                          })();
+                          void loadProxiedWebpage(target, pendingSwConfirmNode, engine, {
+                            confirmedHostOverride: targetHost,
+                          });
                         }}
                         className="px-3.5 py-2 rounded-xl border border-amber-400/40 bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 font-semibold text-xs transition cursor-pointer"
                       >
-                        {isJa ? 'リスクを理解して SW プロキシで開く' : 'Proceed with Same-Origin SW Proxy'}
+                        {isJa ? 'リスクを理解してこのホストのみ SW 起動' : 'Proceed with Same-Origin SW (This Host Only)'}
                       </button>
                     </div>
                   </div>
                 </div>
-              ) : swIframeSrc && allowUnsafeSameOriginSw ? (
+              ) : swIframeSrc && confirmedSwHost && extractHostname(loadedUrl) === confirmedSwHost ? (
                 <div className="h-full w-full flex flex-col">
                   <div className="px-3 py-1.5 bg-amber-950/90 border-b border-amber-400/30 flex items-center justify-between gap-2 text-[11px] text-amber-100 shrink-0">
                     <span className="truncate">
                       {isJa
-                        ? '非隔離 SW プロキシ実行中（同一オリジン）: 機密操作を行う場合は隔離モードへ切り替えてください'
-                        : 'Non-Isolated SW Proxy Active (Same-Origin): Switch to Isolated Mode for untrusted sites'}
+                        ? `非隔離 SW プロキシ実行中（同一オリジン · ${confirmedSwHost}）: 機密操作を行う場合は隔離モードへ切り替えてください`
+                        : `Non-Isolated SW Proxy Active (Same-Origin · ${confirmedSwHost}): Switch to Isolated Mode for untrusted sites`}
                     </span>
                     <button
                       type="button"
                       onClick={() => {
-                        setAllowUnsafeSameOriginSw(false);
+                        setConfirmedSwHost(null);
                         setSwIframeSrc('');
                         setRelayNode('auto');
                         if (loadedUrl && !loadedUrl.startsWith('about:')) {
-                          void loadProxiedWebpage(loadedUrl, 'auto', engine);
+                          void loadProxiedWebpage(loadedUrl, 'auto', engine, { confirmedHostOverride: null });
                         }
                       }}
                       className="px-2 py-0.5 rounded bg-emerald-500 text-slate-950 font-bold text-[10px] whitespace-nowrap shrink-0 cursor-pointer"
@@ -2302,24 +2356,32 @@ export function BrowserApp({ payload }: Props) {
                   <iframe
                     ref={iframeRef}
                     src={swIframeSrc}
-                    onLoad={() => setIsLoading(false)}
+                    referrerPolicy="no-referrer"
+                    onLoad={() => {
+                      if (activeRenderGenRef.current === loadGenRef.current) setIsLoading(false);
+                    }}
                     onError={() => {
-                      setFrameError(true);
-                      void runBackendDiagnostics();
+                      if (activeRenderGenRef.current === loadGenRef.current) {
+                        setFrameError(true);
+                        void runBackendDiagnostics(loadGenRef.current);
+                      }
                     }}
                     className="flex-1 w-full border-0 bg-white"
                     title="wisp-sw-proxy-browser"
-                    sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals"
+                    sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
                   />
                 </div>
               ) : (
                 <iframe
                   ref={iframeRef}
                   srcDoc={proxiedSrcDoc}
-                  onLoad={() => setIsLoading(false)}
+                  referrerPolicy="no-referrer"
+                  onLoad={() => {
+                    if (activeRenderGenRef.current === loadGenRef.current) setIsLoading(false);
+                  }}
                   className="h-full w-full border-0 bg-white"
                   title="proxy-browser-srcdoc"
-                  sandbox="allow-scripts allow-forms allow-popups allow-modals"
+                  sandbox="allow-scripts allow-forms allow-popups"
                 />
               )}
 
@@ -2366,19 +2428,24 @@ export function BrowserApp({ payload }: Props) {
                     </button>
                     <button
                       type="button"
-                      onClick={() => void loadProxiedWebpage(loadedUrl, 'wisp-mux', engine)}
+                      onClick={() => {
+                        setRelayNode('local-api');
+                        void loadProxiedWebpage(loadedUrl, 'local-api', engine);
+                      }}
                       className="px-4 py-2 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-bold text-xs cursor-pointer whitespace-nowrap"
                     >
-                      {isJa ? 'Render バックエンド中継で再試行' : 'Retry via Render Backend'}
+                      {isJa ? 'Render 隔離中継で再試行' : 'Retry via Render Isolated Relay'}
                     </button>
                     <button
                       type="button"
-                      onClick={() =>
-                        void loadProxiedWebpage(loadedUrl, relayNode, engine === 'scramjet' ? 'ultraviolet' : 'scramjet')
-                      }
+                      onClick={() => {
+                        const nextEng: ProxyEngine = engine === 'scramjet' ? 'ultraviolet' : 'scramjet';
+                        setEngine(nextEng);
+                        void loadProxiedWebpage(loadedUrl, relayNode, nextEng);
+                      }}
                       className="px-4 py-2 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white font-semibold text-xs cursor-pointer"
                     >
-                      {isJa ? 'SWエンジン切替して再試行' : 'Switch SW Engine & Retry'}
+                      {isJa ? 'エンジン切替して再試行' : 'Switch Engine & Retry'}
                     </button>
                     <button
                       type="button"

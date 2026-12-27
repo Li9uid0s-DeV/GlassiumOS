@@ -908,16 +908,43 @@ export function GlassiumGameHub({
             signal: controller.signal,
           });
           if (gen !== launchGenRef.current || controller.signal.aborted) return;
-          setProbingMirror(false);
 
           if (resolved.kind === 'error') {
+            setProbingMirror(false);
             if (tryNextSourceMirror()) return;
             setLaunchError(isJa ? resolved.reasonJa : resolved.reason);
             setLaunchErrorExternalUrl(resolved.openExternalUrl || entry.embedUrl || null);
           } else if (resolved.kind === 'srcdoc') {
+            setProbingMirror(false);
             setAdapterSrcDoc(resolved.html);
             setIframeKey((k) => k + 1);
           } else if (resolved.kind === 'iframe-url') {
+            // Probe external URL for X-Frame-Options / CSP frame-ancestors / JS frame-busters / HTTP 404 before mounting
+            const probeOutcome = await probeMirrorUrl(resolved.url, controller.signal);
+            if (gen !== launchGenRef.current || controller.signal.aborted) return;
+            setProbingMirror(false);
+
+            if (probeOutcome.status === 'frame-blocked') {
+              if (tryNextSourceMirror()) return;
+              setLaunchError(
+                isJa
+                  ? `配信先が埋め込みを拒否しました（${probeOutcome.reason}）。別ミラーを選ぶか、新しいタブで開いてください。`
+                  : `Game host blocked iframe embedding (${probeOutcome.reason}). Try another mirror or open in a new tab.`
+              );
+              setLaunchErrorExternalUrl(probeOutcome.finalUrl || resolved.url);
+              return;
+            }
+            if (probeOutcome.status === 'http-error') {
+              if (tryNextSourceMirror()) return;
+              setLaunchError(
+                isJa
+                  ? `配信先からエラー応答が返りました（${probeOutcome.reason}）。別ミラーを選ぶか、新しいタブで開いてください。`
+                  : `Game host returned an error (${probeOutcome.reason}). Try another mirror or open in a new tab.`
+              );
+              setLaunchErrorExternalUrl(resolved.url);
+              return;
+            }
+
             const matchedMirrorIdx = entry.mirrorUrls
               ? entry.mirrorUrls.indexOf(resolved.url)
               : -1;
@@ -925,23 +952,42 @@ export function GlassiumGameHub({
               setMirrorIdx(matchedMirrorIdx);
             }
             directMountAtRef.current = performance.now();
-            setDirectFrameNeedsConfirm(!resolved.reachabilityChecked);
+            setDirectFrameNeedsConfirm(
+              probeOutcome.status !== 'embeddable' || !resolved.reachabilityChecked
+            );
             setVerifiedExternalUrl(resolved.url);
             setIframeKey((k) => k + 1);
           }
         } else {
-          setProbingMirror(false);
           if (entry.embedUrl && isSafeCrossOriginGameUrl(entry.embedUrl)) {
+            const probeOutcome = await probeMirrorUrl(entry.embedUrl, controller.signal);
+            if (gen !== launchGenRef.current || controller.signal.aborted) return;
+            setProbingMirror(false);
+
+            if (probeOutcome.status === 'frame-blocked' || probeOutcome.status === 'http-error') {
+              if (tryNextSourceMirror()) return;
+              setLaunchError(
+                isJa
+                  ? `配信先の埋め込みまたは取得に失敗しました（${probeOutcome.reason}）。別ミラーまたは新しいタブで開いてください。`
+                  : `Failed to embed or reach game host (${probeOutcome.reason}). Try another mirror or open in a new tab.`
+              );
+              setLaunchErrorExternalUrl(entry.embedUrl);
+              return;
+            }
+
             directMountAtRef.current = performance.now();
-            setDirectFrameNeedsConfirm(true);
+            setDirectFrameNeedsConfirm(probeOutcome.status !== 'embeddable');
             setVerifiedExternalUrl(entry.embedUrl);
             setIframeKey((k) => k + 1);
-          } else if (!tryNextSourceMirror()) {
-            setLaunchError(
-              isJa
-                ? 'この外部ゲームの配信URLが無効です。'
-                : 'This external game does not have a valid HTTPS embed URL.'
-            );
+          } else {
+            setProbingMirror(false);
+            if (!tryNextSourceMirror()) {
+              setLaunchError(
+                isJa
+                  ? 'この外部ゲームの配信URLが無効です。'
+                  : 'This external game does not have a valid HTTPS embed URL.'
+              );
+            }
           }
         }
       } else {
@@ -968,6 +1014,7 @@ export function GlassiumGameHub({
       isSafeCrossOriginGameUrl,
       onLaunchNativeMode,
       probeAndMountMirror,
+      probeMirrorUrl,
       showMirrorSwitchToast,
       sourceConfig,
     ]

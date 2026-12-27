@@ -1956,7 +1956,8 @@ export function rewriteHtmlForSrcDoc(rawHtml: string, targetUrlStr: string): str
 
 export async function fetchHtmlViaProxyCascade(
   rawTargetUrl: string,
-  preferredNode: ProxyRelayNodeId = 'auto'
+  preferredNode: ProxyRelayNodeId = 'auto',
+  signal?: AbortSignal
 ): Promise<{ html: string; usedNode: string; finalUrl: string }> {
   let cleanTarget = rawTargetUrl.trim();
   if (/^gcs:\/\//i.test(cleanTarget)) {
@@ -1965,27 +1966,44 @@ export async function fetchHtmlViaProxyCascade(
     cleanTarget = 'https://' + cleanTarget;
   }
 
+  const buildStepSignal = (timeoutMs: number): AbortSignal => {
+    const timeoutSig = AbortSignal.timeout(timeoutMs);
+    if (!signal) return timeoutSig;
+    if (typeof AbortSignal.any === 'function') {
+      return AbortSignal.any([signal, timeoutSig]);
+    }
+    return signal;
+  };
+
+  const throwIfAborted = () => {
+    if (signal?.aborted) {
+      throw new DOMException('Navigation aborted', 'AbortError');
+    }
+  };
+
   const tryWispMux = async (): Promise<string | null> => {
+    throwIfAborted();
     try {
       const res = await backendFetch(`/api/wisp?url=${encodeURIComponent(cleanTarget)}`, {
         headers: { 'X-Wisp-Target': cleanTarget },
-        signal: AbortSignal.timeout(12000),
+        signal: buildStepSignal(12000),
       });
       if (res.ok) {
         const text = await res.text();
         if (!isGitHubPages404OrInvalid(text)) return text;
       }
     } catch {
-      // ignore
+      throwIfAborted();
     }
     return null;
   };
 
   const tryAllOrigins = async (): Promise<string | null> => {
+    throwIfAborted();
     try {
       const res = await fetch(
         `https://api.allorigins.win/get?url=${encodeURIComponent(cleanTarget)}`,
-        { signal: AbortSignal.timeout(7000) }
+        { signal: buildStepSignal(7000) }
       );
       if (res.ok) {
         const data = await res.json();
@@ -1994,83 +2012,88 @@ export async function fetchHtmlViaProxyCascade(
         }
       }
     } catch {
-      // ignore
+      throwIfAborted();
     }
     return null;
   };
 
   const tryCodeTabs = async (): Promise<string | null> => {
+    throwIfAborted();
     try {
       const res = await fetch(
         `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(cleanTarget)}`,
-        { signal: AbortSignal.timeout(7000) }
+        { signal: buildStepSignal(7000) }
       );
       if (res.ok) {
         const text = await res.text();
         if (!isGitHubPages404OrInvalid(text)) return text;
       }
     } catch {
-      // ignore
+      throwIfAborted();
     }
     return null;
   };
 
   const tryCorsProxyIo = async (): Promise<string | null> => {
+    throwIfAborted();
     try {
       const res = await fetch(
         `https://corsproxy.io/?url=${encodeURIComponent(cleanTarget)}`,
-        { signal: AbortSignal.timeout(7000) }
+        { signal: buildStepSignal(7000) }
       );
       if (res.ok) {
         const text = await res.text();
         if (!isGitHubPages404OrInvalid(text)) return text;
       }
     } catch {
-      // ignore
+      throwIfAborted();
     }
     return null;
   };
 
   const trySwTunnel = async (): Promise<string | null> => {
+    throwIfAborted();
     try {
       const res = await fetch(getServiceWorkerProxyUrl(cleanTarget, 'scramjet'), {
-        signal: AbortSignal.timeout(6500),
+        signal: buildStepSignal(6500),
       });
       if (res.ok) {
         const text = await res.text();
         if (!isGitHubPages404OrInvalid(text)) return text;
       }
     } catch {
-      // ignore
+      throwIfAborted();
     }
     return null;
   };
 
   const tryLocalApi = async (): Promise<string | null> => {
+    throwIfAborted();
     try {
       const res = await backendFetch(`/api/proxy?url=${encodeURIComponent(cleanTarget)}`, {
-        signal: AbortSignal.timeout(12000),
+        signal: buildStepSignal(12000),
       });
       if (res.ok) {
         const text = await res.text();
         if (!isGitHubPages404OrInvalid(text)) return text;
       }
     } catch {
-      // ignore
+      throwIfAborted();
     }
     return null;
   };
 
   const tryDirectGcs = async (): Promise<string | null> => {
+    throwIfAborted();
     if (!cleanTarget.includes('storage.googleapis.com')) return null;
     try {
-      const res = await fetch(cleanTarget, { signal: AbortSignal.timeout(5500) });
+      const res = await fetch(cleanTarget, { signal: buildStepSignal(5500) });
       if (res.ok) {
         const text = await res.text();
         if (text && text.trim().length > 0) return text;
       }
     } catch {
-      // ignore
+      throwIfAborted();
     }
     return null;
   };
@@ -2098,7 +2121,9 @@ export async function fetchHtmlViaProxyCascade(
   );
 
   for (const step of pipeline) {
+    throwIfAborted();
     const raw = await step.fn();
+    throwIfAborted();
     if (raw) {
       return {
         html: rewriteHtmlForSrcDoc(raw, cleanTarget),
