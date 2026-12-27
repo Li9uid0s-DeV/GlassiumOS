@@ -1,20 +1,20 @@
 {
-  "version": "6.3.0",
-  "build": 630,
-  "codename": "GlassiumOS 6 U1",
-  "releasedAt": "2026-12-23",
+  "version": "6.3.1",
+  "build": 631,
+  "codename": "GlassiumOS 6 U1 FIX 1",
+  "releasedAt": "2026-12-26",
   "releaseNotes": [
-    "GLSL FBMノイズ＋メタボール融合による立体クラウド / フォグ凝結タスクバー（全4辺対応・最大9ピン留め＆ウィジェット連動）を実装",
-    "Glasispect UI 2: Material を背景透過クリスタル＋八角形ベベルへ刷新し、13種物理マテリアル（宝石6種＋自然素材7種）の共有 WebGL 光学シェーダー、0%〜100%乱反射スライダー、Web Audio 素材サウンドを搭載",
-    "Glasispect UI 2: Glass の視認性向上（スモークティント＋1px上端ハイライト）と外周限定屈折による上部歪みバグ修正を実施",
-    "初代 Glasispect UI 復活、Samsung DeX / ChromeOS 分離、Windows 8/8.1 タスクバー追加、Windows 10/11・macOS・Ubuntu の意匠と Z-index 階層を統一",
-    "タスクバー・ドック背面への自由ウィンドウドラッグ（画面外消失防止付き）と設定ヘッダーのタイトル重なり修正を実装"
+    "GameHub 大規模統合・実画像強化：全7ソースを統合（4,858 → 3,836 カード・642 グループ・最大6ミラー自動切替／手動選択）、内蔵ゲーム実画像 93/95 (97.9%) を適用し、高速フィルタ・モバイル2段ヘッダーへ改善",
+    "Flash / Ruffle 0.8.0 隔離プレイヤー：バージョン固定 jsDelivr CDN による遅延読込・検証済み直接 SWF 14本（AVM1 10本・SWF9〜10 4本）対応、allow-same-origin 無効の隔離 sandbox・Click-to-Play・HTML5 優先ルールを実装",
+    "GlassBlox 起動方式拡張：公式 Web Play の OS 内蔵 Proxy（Scramjet / Ultraviolet）経由起動（＋直接開く逃げ道）へ対応。TGLSC プロキシ隔離モード切替・ToS グレーゾーン自己責任同意モーダル・メモリ既定 / AES-GCM 256bit 暗号化セッション管理・完全消去（ログアウト）を実装",
+    "Material Symbols 3 インライン SVG 刷新：残存していた 30 件の生リガチャ文字列（Browser 29件・WindowFrame 1件）を src/os/materialSymbolMap.tsx 経由のインライン SVG へ置換し、不要な Google Fonts 読込を削除してオフライン漏れゼロを実現（Stitch 差し替え枠を整備）",
+    "安定性・品質修正：LiveClipTrayModal の isSideDock 未定義エラーを解消し、プロジェクト全体の TypeScript チェック・ビルド・Lint をエラー 0 件化"
   ],
   "releaseNotesEn": [
-    "Rebuilt the Cloud / Fog special taskbar with a volumetric GLSL FBM + metaball condensation shader across all 4 edges with up to 9 pinned apps and Search/AI/News widgets",
-    "Upgraded Glasispect UI 2: Material to translucent octagonal crystal surfaces with a shared WebGL optical engine rendering 13 physical materials (6 Voronoi gemstones + 7 natural materials), a 0–100% diffuse light slider, and Web Audio material acoustics",
-    "Improved Glasispect UI 2: Glass legibility with refined smoke tinting, crisp 1px rim highlights, and outer-edge-only refraction to eliminate top distortion",
-    "Revived classic Gen 1 Glasispect UI, separated Samsung DeX from ChromeOS, added Windows 8/8.1 flat taskbar, and refined Windows 10/11, macOS, and Ubuntu shells with unified Z-index layering",
-    "Enabled free window dragging behind taskbars/docks while preventing off-screen loss and fixed sticky Settings header title overlaps"
+    "GameHub Unification & Real Artwork: Unified all 7 sources (4,858 → 3,836 cards, 642 groups, up to 6 mirrors with auto/manual failover), upgraded built-in real artwork to 93/95 (97.9%), and added single-pass source counts with a responsive mobile header",
+    "Flash / Ruffle 0.8.0 Isolated Player: Added version-pinned lazy-loaded jsDelivr CDN playback for 14 verified direct SWF titles inside an opaque sandbox (no allow-same-origin) with Click-to-Play and HTML5-outranks-Flash unification",
+    "GlassBlox Proxy Launch & TGLSC Mode: Routed Official Web Play through the built-in OS Proxy Browser (Scramjet / Ultraviolet) with a Direct fallback link, plus opt-in TGLSC isolated sandbox mode, ToS gray-area risk consent modal, memory-default / AES-GCM 256-bit session vault, and complete logout purge",
+    "Material Symbols 3 Inline SVG Refresh: Replaced all 30 remaining raw ligature spans (Browser & WindowFrame) via src/os/materialSymbolMap.tsx, removed the unused Material Symbols webfont link for zero offline text leaks, and prepared Stitch SVG override slots",
+    "Stability & Quality Fixes: Fixed the undefined isSideDock error in LiveClipTrayModal and brought the entire project to 0 TypeScript, build, and lint errors"
   ]
 }

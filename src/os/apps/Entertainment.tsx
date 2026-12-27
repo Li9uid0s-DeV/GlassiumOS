@@ -583,8 +583,14 @@ const CURATED_YOUTUBE_VIDEOS: YouTubeVideoItem[] = [
 ];
 
 // Lightweight module-level caches for instant tab switching & search
+interface SearchCacheEntry {
+  items: MediaItem[];
+  cachedAt: number;
+}
+const SEARCH_CACHE_TTL_MS = 5 * 60 * 1000;
+const SEARCH_EMPTY_CACHE_TTL_MS = 30 * 1000;
 let cachedPopularMappleMovies: MediaItem[] = [];
-const cachedSearchQueries = new Map<string, MediaItem[]>();
+const cachedSearchQueries = new Map<string, SearchCacheEntry>();
 const cachedTvEpisodeCounts = new Map<number, number>();
 
 function normalizeMediaImageUrl(url?: string, kind: 'poster' | 'backdrop' = 'poster'): string {
@@ -700,6 +706,7 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
   // Cinema playback verification / error overlay state (prevents silent black screen on 404)
   const [playbackStatus, setPlaybackStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
   const [playbackErrorMsg, setPlaybackErrorMsg] = useState<string | null>(null);
+  const [playbackNotice, setPlaybackNotice] = useState<string | null>(null);
   const [playbackRetryNonce, setPlaybackRetryNonce] = useState(0);
 
   // Persist current Entertainment browsing progress (excluding isPlayingCinema and stale selectedGenre)
@@ -839,11 +846,16 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
 
     const cacheKey = q.toLowerCase();
     const cached = cachedSearchQueries.get(cacheKey);
-    if (cached && searchRetryNonce === 0) {
-      setOnlineSearchResults(cached);
+    const cacheTtl = cached && cached.items.length === 0 ? SEARCH_EMPTY_CACHE_TTL_MS : SEARCH_CACHE_TTL_MS;
+    const isCacheFresh = Boolean(cached && Date.now() - cached.cachedAt < cacheTtl);
+    if (cached && isCacheFresh && searchRetryNonce === 0) {
+      setOnlineSearchResults(cached.items);
       setSearchError(null);
       setIsSearchingOnline(false);
       return;
+    }
+    if (cached && (!isCacheFresh || searchRetryNonce > 0)) {
+      cachedSearchQueries.delete(cacheKey);
     }
 
     const controller = new AbortController();
@@ -867,7 +879,7 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
         const data = (await res.json()) as { results?: MediaItem[] };
         if (controller.signal.aborted) return;
         const normalized = Array.isArray(data.results) ? data.results.map(normalizeMediaItem) : [];
-        cachedSearchQueries.set(cacheKey, normalized);
+        cachedSearchQueries.set(cacheKey, { items: normalized, cachedAt: Date.now() });
         setOnlineSearchResults(normalized);
         setSearchError(null);
       } catch (err: unknown) {
@@ -1018,16 +1030,19 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
     };
   }, [selectedMedia, selectedMediaPlayable, provider, currentEpisode]);
 
-  // Preflight check for backend-dependent player/video-proxy endpoints so 404 never produces a silent black screen
+  // Non-blocking preflight check: catches confirmed 404/5xx without blocking CORS-restricted playable
+  // streams or double-downloading full stream bodies on GET fallback.
   useEffect(() => {
     if (!isPlayingCinema) {
       setPlaybackStatus('idle');
       setPlaybackErrorMsg(null);
+      setPlaybackNotice(null);
       return;
     }
 
     if (!selectedMedia || !selectedMediaPlayable || currentEmbedInfo.kind === 'none') {
       setPlaybackStatus('error');
+      setPlaybackNotice(null);
       setPlaybackErrorMsg(
         isJa
           ? 'この作品には再生用ID（TMDB / IMDb / YouTube）が登録されていないため再生できません。'
@@ -1039,27 +1054,79 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
     if (currentEmbedInfo.kind === 'direct-youtube') {
       setPlaybackStatus('ready');
       setPlaybackErrorMsg(null);
+      setPlaybackNotice(null);
       return;
     }
 
-    const controller = new AbortController();
+    const effectController = new AbortController();
+    const bodyAbortController = new AbortController();
+    const onEffectAbort = () => bodyAbortController.abort();
+    effectController.signal.addEventListener('abort', onEffectAbort);
+
     setPlaybackStatus('loading');
     setPlaybackErrorMsg(null);
+    setPlaybackNotice(null);
 
     (async () => {
       try {
+        const timeoutSignal = AbortSignal.timeout(4500);
+        const headSignal =
+          typeof AbortSignal.any === 'function'
+            ? AbortSignal.any([effectController.signal, timeoutSignal])
+            : effectController.signal;
+
         let res = await fetch(currentEmbedInfo.url, {
           method: 'HEAD',
-          signal: controller.signal,
+          signal: headSignal,
         });
+        if (effectController.signal.aborted) return;
+
         if (res.status === 405) {
+          // For direct video streams, avoid double-downloading via GET; let <video> handle playback & onError
+          if (currentEmbedInfo.kind === 'video') {
+            setPlaybackStatus('ready');
+            setPlaybackErrorMsg(null);
+            return;
+          }
+          const getTimeout = AbortSignal.timeout(4500);
+          const getSignal =
+            typeof AbortSignal.any === 'function'
+              ? AbortSignal.any([bodyAbortController.signal, getTimeout])
+              : bodyAbortController.signal;
           res = await fetch(currentEmbedInfo.url, {
             method: 'GET',
-            signal: controller.signal,
+            headers: { Range: 'bytes=0-0' },
+            signal: getSignal,
           });
+          // Capture status then immediately abort/cancel response body so the stream is never downloaded twice
+          const getOk = res.ok || res.status === 206;
+          const getStatus = res.status;
+          try {
+            await res.body?.cancel();
+          } catch {
+            // ignore cancel error
+          }
+          bodyAbortController.abort();
+          if (effectController.signal.aborted) return;
+          if (!getOk && (getStatus === 404 || getStatus >= 500)) {
+            setPlaybackStatus('error');
+            setPlaybackErrorMsg(
+              getStatus === 404
+                ? isJa
+                  ? '再生できませんでした（バックエンドのプレイヤーAPIが未対応 / 404）。YouTube公式予告編または別のサーバーをお試しください。'
+                  : 'Playback failed (backend player endpoint returned 404 / not available). Try the YouTube trailer or switch server.'
+                : isJa
+                ? `再生ストリームの取得に失敗しました (HTTP ${getStatus})。サーバー切替または再試行してください。`
+                : `Failed to load playback stream (HTTP ${getStatus}). Try switching servers or retrying.`
+            );
+            return;
+          }
+          setPlaybackStatus('ready');
+          setPlaybackErrorMsg(null);
+          return;
         }
-        if (controller.signal.aborted) return;
-        if (!res.ok) {
+
+        if (!res.ok && (res.status === 404 || res.status >= 500)) {
           setPlaybackStatus('error');
           setPlaybackErrorMsg(
             res.status === 404
@@ -1072,20 +1139,28 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
           );
           return;
         }
+
         setPlaybackStatus('ready');
         setPlaybackErrorMsg(null);
-      } catch (err: unknown) {
-        if ((err as Error)?.name === 'AbortError' || controller.signal.aborted) return;
-        setPlaybackStatus('error');
-        setPlaybackErrorMsg(
+      } catch {
+        if (effectController.signal.aborted) return;
+        // Preflight fetch can fail due to CORS even when iframe/<video> playback works.
+        // Proceed directly to player mount instead of blocking playable titles.
+        setPlaybackStatus('ready');
+        setPlaybackErrorMsg(null);
+        setPlaybackNotice(
           isJa
-            ? '再生サーバーへ接続できませんでした（通信エラーまたはCORS制限）。再試行するか YouTube 予告編をご利用ください。'
-            : 'Could not reach the playback server (network/CORS error). Retry or watch the YouTube trailer.'
+            ? '事前確認がCORS等で制限されたため、プレイヤーを直接試行しています。映らない場合は上部からサーバー切替またはYouTube予告編をお試しください。'
+            : 'Preflight skipped due to CORS/network policy — attempting direct playback. Switch servers above or try the YouTube trailer if it does not load.'
         );
       }
     })();
 
-    return () => controller.abort();
+    return () => {
+      effectController.signal.removeEventListener('abort', onEffectAbort);
+      effectController.abort();
+      bodyAbortController.abort();
+    };
   }, [isPlayingCinema, selectedMedia, selectedMediaPlayable, currentEmbedInfo, playbackRetryNonce, isJa]);
 
   const parseYoutubeInput = (raw: string): string | null => {
@@ -1442,6 +1517,22 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
                         allowFullScreen
                       />
                     )}
+                    {playbackStatus === 'ready' && playbackNotice && (
+                      <div className="pointer-events-none absolute inset-x-3 bottom-3 z-20 flex justify-center">
+                        <div className="pointer-events-auto flex items-center gap-2 rounded-xl bg-black/80 backdrop-blur-md border border-amber-400/35 px-3 py-1.5 text-[11px] text-amber-100 max-w-xl shadow-lg">
+                          <Icon name="Info" size={13} fluent={false} className="text-amber-300 shrink-0" />
+                          <span className="truncate">{playbackNotice}</span>
+                          <button
+                            type="button"
+                            onClick={() => setPlaybackNotice(null)}
+                            className="p-0.5 rounded text-white/65 hover:text-white cursor-pointer shrink-0"
+                            aria-label={isJa ? '閉じる' : 'Dismiss'}
+                          >
+                            <Icon name="X" size={12} fluent={false} />
+                          </button>
+                        </div>
+                      </div>
+                    )}
                     {/* Floating Controls & 1-Click Server Switcher over video */}
                     <div className="absolute top-3 left-3 right-3 flex flex-wrap items-center justify-between gap-2 z-10 pointer-events-none">
                       <div className="flex items-center gap-1 bg-black/80 backdrop-blur-md p-1 rounded-full border border-white/20 pointer-events-auto overflow-x-auto max-w-full">
@@ -1780,13 +1871,26 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
                       : 'Try another keyword or clear your filter.'}
                   </p>
                   {searchQuery.trim() ? (
-                    <button
-                      type="button"
-                      onClick={() => setSearchQuery('')}
-                      className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold text-white transition cursor-pointer"
-                    >
-                      {isJa ? '検索をクリア' : 'Clear search'}
-                    </button>
+                    <div className="flex flex-wrap items-center justify-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          cachedSearchQueries.delete(searchQuery.trim().toLowerCase());
+                          setSearchRetryNonce((n) => n + 1);
+                        }}
+                        className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-xs font-bold text-white transition cursor-pointer inline-flex items-center gap-1.5"
+                      >
+                        <Icon name="RefreshCw" size={13} fluent={false} />
+                        <span>{isJa ? '再検索' : 'Retry Search'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSearchQuery('')}
+                        className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold text-white transition cursor-pointer"
+                      >
+                        {isJa ? '検索をクリア' : 'Clear search'}
+                      </button>
+                    </div>
                   ) : selectedGenre !== 'All' ? (
                     <button
                       type="button"

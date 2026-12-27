@@ -621,26 +621,106 @@ export function FileExplorerApp({ payload }: Props) {
         }
       }
 
+      const resolveFolderStrict = (
+        root: VirtualFolder,
+        segments: string[]
+      ): VirtualFolder | null => {
+        let current: VirtualFolder = root;
+        for (const seg of segments) {
+          const found = current.children.find((c) => c.kind === 'folder' && c.name === seg) as
+            | VirtualFolder
+            | undefined;
+          if (!found) return null;
+          current = found;
+        }
+        return current;
+      };
+
+      const buildUniqueNodeName = (
+        originalName: string,
+        existingLowerNames: Set<string>,
+        kind: VirtualNode['kind']
+      ): string => {
+        if (!existingLowerNames.has(originalName.toLowerCase())) {
+          return originalName;
+        }
+        let stem = originalName;
+        let ext = '';
+        if (kind === 'file') {
+          const dotIdx = originalName.lastIndexOf('.');
+          if (dotIdx > 0) {
+            stem = originalName.slice(0, dotIdx);
+            ext = originalName.slice(dotIdx);
+          }
+        }
+        let suffix = 2;
+        let candidate = `${stem} (${suffix})${ext}`;
+        while (existingLowerNames.has(candidate.toLowerCase())) {
+          suffix += 1;
+          candidate = `${stem} (${suffix})${ext}`;
+        }
+        return candidate;
+      };
+
+      // Validate source path, destination path, and source node existence strictly before mutating state
+      const preSrcFolder = resolveFolderStrict(fileSystem, cleanSource);
+      const preDstFolder = resolveFolderStrict(fileSystem, cleanTarget);
+      if (!preSrcFolder || !preDstFolder) {
+        playSound('notify');
+        triggerDynamicIsland(
+          isJa ? '移動エラー' : 'Move Failed',
+          isJa
+            ? '移動元または移動先フォルダが見つかりません'
+            : 'Source or destination folder was not found',
+          'AlertTriangle'
+        );
+        return;
+      }
+
+      const sourceItem = preSrcFolder.children.find((c) => c.id === node.id);
+      if (!sourceItem) {
+        playSound('notify');
+        triggerDynamicIsland(
+          isJa ? '移動エラー' : 'Move Failed',
+          isJa
+            ? '移動対象の項目が移動元フォルダに見つかりません'
+            : 'Item to move was not found in the source folder',
+          'AlertTriangle'
+        );
+        return;
+      }
+
+      const preExistingLower = new Set(
+        preDstFolder.children
+          .filter((c) => c.id !== node.id)
+          .map((c) => c.name.toLowerCase())
+      );
+      const resolvedName = buildUniqueNodeName(sourceItem.name, preExistingLower, sourceItem.kind);
+      const wasRenamed = resolvedName !== sourceItem.name;
+
       setFileSystem((prev) => {
         const next: VirtualFolder = JSON.parse(JSON.stringify(prev));
-        let srcFolder: VirtualFolder = next;
-        for (const seg of cleanSource) {
-          const found = srcFolder.children.find((c) => c.kind === 'folder' && c.name === seg) as
-            | VirtualFolder
-            | undefined;
-          if (found) srcFolder = found;
+        const srcFolder = resolveFolderStrict(next, cleanSource);
+        const dstFolder = resolveFolderStrict(next, cleanTarget);
+        if (!srcFolder || !dstFolder) {
+          return prev;
         }
-        srcFolder.children = srcFolder.children.filter((c) => c.id !== node.id);
+        const existingIdx = srcFolder.children.findIndex((c) => c.id === node.id);
+        if (existingIdx === -1) {
+          return prev;
+        }
 
-        let dstFolder: VirtualFolder = next;
-        for (const seg of cleanTarget) {
-          const found = dstFolder.children.find((c) => c.kind === 'folder' && c.name === seg) as
-            | VirtualFolder
-            | undefined;
-          if (found) dstFolder = found;
-        }
-        if (!dstFolder.children.some((c) => c.id === node.id)) {
-          dstFolder.children.push(node);
+        const [movedNode] = srcFolder.children.splice(existingIdx, 1);
+        const dstLowerNames = new Set(
+          dstFolder.children
+            .filter((c) => c.id !== movedNode.id)
+            .map((c) => c.name.toLowerCase())
+        );
+        const finalName = buildUniqueNodeName(movedNode.name, dstLowerNames, movedNode.kind);
+        const nodeToInsert: VirtualNode = { ...movedNode, name: finalName };
+
+        if (!dstFolder.children.some((c) => c.id === nodeToInsert.id)) {
+          dstFolder.children.push(nodeToInsert);
         }
         return next;
       });
@@ -648,7 +728,7 @@ export function FileExplorerApp({ payload }: Props) {
       if (node.kind === 'file') {
         syncFileMetaToCloud({
           id: node.id,
-          name: node.name,
+          name: resolvedName,
           folderPath: cleanTarget.join('/') || 'This PC',
           fileType: node.type,
           sizeBytes: node.sizeBytes,
@@ -660,16 +740,25 @@ export function FileExplorerApp({ payload }: Props) {
         }).catch(() => {});
       }
 
+      const dstLabel = cleanTarget[cleanTarget.length - 1] || 'This PC';
       playSound('notify');
-      triggerDynamicIsland(
-        node.name,
-        isJa
-          ? `${cleanTarget[cleanTarget.length - 1] || 'This PC'} へ移動しました`
-          : `Moved to ${cleanTarget[cleanTarget.length - 1] || 'This PC'}`,
-        'Check'
-      );
+      if (wasRenamed) {
+        triggerDynamicIsland(
+          `${node.name} → ${resolvedName}`,
+          isJa
+            ? `同名の項目があるため「${resolvedName}」にリネームして ${dstLabel} へ移動しました`
+            : `Renamed to "${resolvedName}" to avoid collision and moved to ${dstLabel}`,
+          'Check'
+        );
+      } else {
+        triggerDynamicIsland(
+          resolvedName,
+          isJa ? `${dstLabel} へ移動しました` : `Moved to ${dstLabel}`,
+          'Check'
+        );
+      }
     },
-    [setFileSystem, recycleFile, playSound, triggerDynamicIsland, isJa]
+    [fileSystem, setFileSystem, recycleFile, playSound, triggerDynamicIsland, isJa]
   );
 
   // Navigate helper

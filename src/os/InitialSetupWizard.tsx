@@ -42,6 +42,7 @@ export interface InitialSetupResult {
   shellMode?: ShellMode;
   theme: Theme;
   accentColor: AccentColor;
+  liteMode: boolean;
 }
 
 interface InitialSetupWizardProps {
@@ -1013,8 +1014,17 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
   onComplete,
   onCancel,
 }) => {
-  const { language, setLanguage } = useOS();
+  const { language, setLanguage, liteMode, setLiteMode, devicePerformance } = useOS();
   const isJa = language === 'ja';
+  const [selectedLiteMode, setSelectedLiteMode] = useState<boolean>(liteMode);
+
+  const handleChooseLiteMode = useCallback(
+    (nextLite: boolean) => {
+      setSelectedLiteMode(nextLite);
+      setLiteMode(nextLite);
+    },
+    [setLiteMode]
+  );
 
   const stageRef = useRef<OpticalStageHandle | null>(null);
   const cardRefs = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -1046,7 +1056,8 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
   const [showPassword, setShowPassword] = useState(false);
   const [avatar, setAvatar] = useState(initialUser?.avatar || '💎');
   const [existingPinRecord, setExistingPinRecord] = useState(initialUser?.pin || '');
-  const [pin, setPin] = useState(initialUser?.pin && !isHashedPin(initialUser.pin) ? initialUser.pin : '');
+  // Never restore an existing plaintext PIN into the input field; input is only for setting a new PIN
+  const [pin, setPin] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -1060,11 +1071,11 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
   const [hoveredPresetId, setHoveredPresetId] = useState<string | null>(null);
   const [morphedPreset, setMorphedPreset] = useState<OobeStylePreset | null>(null);
 
-  // Enable PS5-grade GPU golden micro-particles across the entire OOBE experience
+  // Enable GPU golden micro-particles during OOBE only when Lite Mode is off
   useEffect(() => {
-    setOobeGoldenAmbient(true);
+    setOobeGoldenAmbient(!selectedLiteMode);
     return () => setOobeGoldenAmbient(false);
-  }, []);
+  }, [selectedLiteMode]);
 
   // Step 3 — Theme & Accent
   const [theme, setTheme] = useState<Theme>(initialTheme);
@@ -1220,7 +1231,6 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
             if (data.profile?.avatar) setAvatar(data.profile.avatar);
             if (data.profile?.pin) {
               setExistingPinRecord(data.profile.pin);
-              if (!isHashedPin(data.profile.pin)) setPin(data.profile.pin);
             }
             const prefs = data.settings || data.preferences;
             if (prefs?.theme) setTheme(prefs.theme);
@@ -1486,7 +1496,7 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
       void syncProfileToCloud(emailVerifiedUid, userProfile);
     }
 
-    // 680ms hyper-light radial warp before handing off to Desktop staged boot
+    // Hand off to Desktop staged boot (instant in Lite Mode)
     window.setTimeout(() => {
       onComplete({
         user: userProfile,
@@ -1495,8 +1505,9 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
         shellMode: preset.shellMode,
         theme,
         accentColor,
+        liteMode: selectedLiteMode,
       });
-    }, 680);
+    }, selectedLiteMode ? 120 : 680);
   };
 
   const stepLabels = isJa
@@ -1519,13 +1530,15 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
       }}
       className="fixed inset-0 z-[99998] flex items-center justify-center p-3 sm:p-6 overflow-hidden transition-all duration-700 select-none bg-black"
     >
-      {/* 60fps Atmospheric Backdrop & Step 4 Warp Stage Canvas */}
-      <OobeOpticalStageCanvas
-        ref={stageRef}
-        accentHex={canvasAccentHex}
-        warpActive={isLaunching}
-        intensity={step === 0 ? 1.0 : isMorphed ? 1.05 : 0.82}
-      />
+      {/* 60fps Atmospheric Backdrop & Step 4 Warp Stage Canvas (skipped in Lite Mode) */}
+      {!selectedLiteMode && (
+        <OobeOpticalStageCanvas
+          ref={stageRef}
+          accentHex={canvasAccentHex}
+          warpActive={isLaunching}
+          intensity={step === 0 ? 1.0 : isMorphed ? 1.05 : 0.82}
+        />
+      )}
 
       {/* Hyper-Light Ignition Lens Flash Overlay (Step 4 Launch) */}
       <AnimatePresence>
@@ -1671,18 +1684,84 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
               )}
             </motion.p>
 
+            {/* Performance Mode Selection (Suggested when low-spec, never forced) */}
+            <div className="mt-7 w-full max-w-md rounded-2xl border border-white/15 bg-slate-950/75 p-3.5 text-left">
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <span className="text-[11px] font-bold tracking-wide text-white/90">
+                  {isJa ? '描画・パフォーマンスモード' : 'Performance & Visual Mode'}
+                </span>
+                <span
+                  className={`rounded-md px-2 py-0.5 text-[10px] font-semibold ${
+                    devicePerformance.recommendLite
+                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/35'
+                      : 'bg-sky-500/20 text-sky-200 border border-sky-400/30'
+                  }`}
+                >
+                  {devicePerformance.recommendLite
+                    ? isJa
+                      ? 'Liteモード推奨'
+                      : 'Lite Recommended'
+                    : isJa
+                    ? '通常モード対応'
+                    : 'Standard Ready'}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleChooseLiteMode(false)}
+                  className={`rounded-xl border px-3 py-2 text-left transition cursor-pointer ${
+                    !selectedLiteMode
+                      ? 'border-sky-400 bg-sky-500/20 text-white'
+                      : 'border-white/12 bg-white/[0.04] text-white/75 hover:bg-white/[0.08]'
+                  }`}
+                >
+                  <div className="text-xs font-bold">
+                    {isJa ? '通常モード' : 'Standard'}
+                  </div>
+                  <div className="text-[10px] text-white/65 mt-0.5">
+                    {isJa ? 'ブラー・WebGL・フル演出' : 'Full blur, shaders & motion'}
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleChooseLiteMode(true)}
+                  className={`rounded-xl border px-3 py-2 text-left transition cursor-pointer ${
+                    selectedLiteMode
+                      ? 'border-emerald-400 bg-emerald-500/20 text-white'
+                      : 'border-white/12 bg-white/[0.04] text-white/75 hover:bg-white/[0.08]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1 text-xs font-bold">
+                    <span>{isJa ? 'Liteモード' : 'Lite Mode'}</span>
+                    {devicePerformance.recommendLite && (
+                      <span className="text-[9px] font-bold text-emerald-300">
+                        {isJa ? '推奨' : 'Rec'}
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-[10px] text-white/65 mt-0.5">
+                    {isJa ? '機能そのまま・低負荷＆省電力' : 'Same features, low GPU load'}
+                  </div>
+                </button>
+              </div>
+              <p className="mt-2 text-[10.5px] leading-relaxed text-white/60">
+                {isJa ? devicePerformance.summaryJa : devicePerformance.summaryEn}
+              </p>
+            </div>
+
             {/* Tactile Primary Awakening CTA */}
             <motion.div
               initial={{ opacity: 0, y: 20 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: 0.55, duration: 0.7, ease: CINEMATIC_EASE }}
-              className="mt-10"
+              className="mt-7"
             >
               <motion.button
                 type="button"
                 onClick={handleBeginSetup}
-                whileHover={{ scale: 1.035 }}
-                whileTap={{ scale: 0.97 }}
+                whileHover={selectedLiteMode ? undefined : { scale: 1.035 }}
+                whileTap={selectedLiteMode ? undefined : { scale: 0.97 }}
                 className="group relative overflow-hidden inline-flex items-center gap-3 px-9 py-4 rounded-2xl bg-white text-slate-950 font-bold text-sm sm:text-base shadow-[0_0_50px_rgba(56,189,248,0.35),0_16px_36px_rgba(0,0,0,0.65)] transition-shadow hover:shadow-[0_0_68px_rgba(56,189,248,0.55),0_20px_42px_rgba(0,0,0,0.75)]"
               >
                 <span className="pointer-events-none absolute inset-0 -translate-x-full group-hover:translate-x-full transition-transform duration-700 bg-gradient-to-r from-transparent via-sky-300/40 to-transparent" />
@@ -2481,7 +2560,7 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
                       initial={{ opacity: 0, y: 14 }}
                       animate={{ opacity: 1, y: 0 }}
                       transition={{ delay: 0.24, duration: 0.48, ease: CINEMATIC_EASE }}
-                      className="mt-6 w-full max-w-lg grid grid-cols-3 gap-2.5 text-left"
+                      className="mt-6 w-full max-w-lg grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-left"
                     >
                       <div className="p-3 rounded-2xl bg-white/[0.06] border border-white/14">
                         <span className="text-[10px] text-white/50 block">
@@ -2519,6 +2598,29 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
                           </span>
                         </div>
                       </div>
+                      <button
+                        type="button"
+                        onClick={() => handleChooseLiteMode(!selectedLiteMode)}
+                        className="p-3 rounded-2xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/14 text-left transition cursor-pointer"
+                        title={isJa ? 'クリックして通常⇄Liteを切替' : 'Click to toggle Standard / Lite'}
+                      >
+                        <span className="text-[10px] text-white/50 block">
+                          {isJa ? '動作モード' : 'Mode'}
+                        </span>
+                        <span
+                          className={`text-xs font-bold truncate block mt-0.5 ${
+                            selectedLiteMode ? 'text-emerald-300' : 'text-sky-200'
+                          }`}
+                        >
+                          {selectedLiteMode
+                            ? isJa
+                              ? 'Lite（省負荷）'
+                              : 'Lite Mode'
+                            : isJa
+                            ? '通常（フル）'
+                            : 'Standard'}
+                        </span>
+                      </button>
                     </motion.div>
 
                     {/* Ignition Launch Button */}

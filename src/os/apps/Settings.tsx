@@ -69,6 +69,7 @@ import {
 } from '../proxyService';
 import {
   hashSecurityPin,
+  hashSecurityPassword,
   verifySecurityPin,
   getStoredSecurityPinRecord,
   saveHashedSecurityPinToStorage,
@@ -99,12 +100,7 @@ import {
   materialAcousticSynth,
 } from '../glasispectMaterialEngine';
 import { PINNABLE_APPS_CATALOG } from '../Glassium6BetaOverlay';
-import {
-  NEXTGEN_BAR_EVENT,
-  NextGenTaskbarLayoutConfig,
-  loadNextGenTaskbarConfig,
-  saveNextGenTaskbarConfig,
-} from '../NextGenTaskbar';
+import type { NextGenTaskbarLayoutConfig } from '../NextGenTaskbar';
 import {
   CURRENT_OS_VERSION,
   CURRENT_OS_BUILD,
@@ -216,10 +212,10 @@ const SYSTEM_CARDS: SystemCard[] = [
   },
   {
     id: 'power',
-    titleJa: '電源とスリープ',
-    titleEn: 'Power & Sleep',
-    descJa: '画面スリープ、ロック画面スタイル、スリープ時計の配置',
-    descEn: 'Screen sleep, lock screen style, sleep clock layout',
+    titleJa: '電源・パフォーマンス（Liteモード）',
+    titleEn: 'Power, Performance & Lite Mode',
+    descJa: 'Liteモード切替、端末性能のローカル判定、画面スリープ・自動ロック',
+    descEn: 'Lite Mode toggle, local device profiler, sleep & auto-lock',
     icon: 'BatteryCharging',
     badgeGradient: 'from-amber-500/25 via-orange-500/15 to-yellow-600/10 border-amber-400/30',
     iconColor: 'text-amber-300',
@@ -778,6 +774,30 @@ interface OSUpdateRelease {
 }
 
 const OS_UPDATE_HISTORY: OSUpdateRelease[] = [
+  {
+    version: '6 U1 FIX 1',
+    tagColor: 'bg-emerald-500/30 border-emerald-300/60 text-emerald-100',
+    titleJa: 'GlassiumOS 6 U1 FIX 1 — GameHub統合・Flash/Ruffle 0.8.0・GlassBlox Proxy/TGLSC・SVGアイコン刷新',
+    titleEn: 'GlassiumOS 6 U1 FIX 1 — GameHub Unification, Flash/Ruffle 0.8.0, GlassBlox Proxy/TGLSC & SVG Icon Refresh',
+    summaryJa:
+      'GameHub 全7ソース統合と内蔵実画像97.9%化、Ruffle 0.8.0 隔離 Flash プレイヤー、GlassBlox 公式 Web Play の Proxy 経由起動・TGLSC モード・暗号化セッション管理、Material Symbols 生リガチャ完全ゼロ化、LiveClipTrayModal 修正を収録した機能・安定化アップデートです。',
+    summaryEn:
+      'Feature and stabilization release adding 7-source GameHub unification & 97.9% built-in artwork, isolated Ruffle 0.8.0 Flash playback, GlassBlox Official Web Play Proxy routing with opt-in TGLSC mode & encrypted session vault, zero-leak inline SVG Material Symbols, and LiveClipTrayModal crash fix.',
+    changesJa: [
+      'GameHub 大規模統合・実画像強化：全7ソースを統合（4,858 → 3,836 カード・642 グループ・最大6ミラー自動切替／手動選択）、内蔵ゲーム実画像 93/95 (97.9%) 適用、高速フィルタ・モバイル2段ヘッダーへ改善',
+      'Flash / Ruffle 0.8.0 隔離プレイヤー：バージョン固定 jsDelivr CDN 遅延読込・検証済み直接 SWF 14本（AVM1 10本・SWF9〜10 4本）対応、allow-same-origin 無効 sandbox・Click-to-Play・HTML5 優先ルール実装（セーブはセッション限定）',
+      'GlassBlox Proxy 起動 ＆ TGLSC モード：公式 Web Play の OS 内蔵 Proxy（Scramjet / Ultraviolet）経由起動（＋直接開く逃げ道）へ対応。TGLSC 隔離モード切替・ToS グレーゾーン同意モーダル・メモリ既定 / AES-GCM 256bit 暗号化セッション管理・完全消去（ログアウト）を実装',
+      'Material Symbols 3 インライン SVG 刷新：残存 30 件の生リガチャ文字列（Browser 29件・WindowFrame 1件）を src/os/materialSymbolMap.tsx 経由のインライン SVG へ置換し、不要な Google Fonts 読込を削除（Stitch 差し替え枠を整備、既存 MaterialSymbols.tsx 60種も維持）',
+      '安定性・品質修正：LiveClipTrayModal の isSideDock 未定義エラーを解消し、全プロジェクトの TypeScript・ビルド・Lint をエラー 0 件化',
+    ],
+    changesEn: [
+      'GameHub Unification & Real Artwork: Unified all 7 sources (4,858 → 3,836 cards, 642 groups, up to 6 mirrors with auto/manual failover), upgraded built-in artwork to 93/95 (97.9%), and added single-pass source counts with a responsive mobile header',
+      'Flash / Ruffle 0.8.0 Isolated Player: Version-pinned lazy-loaded jsDelivr CDN playback for 14 verified direct SWF titles inside an opaque sandbox (no allow-same-origin) with Click-to-Play and HTML5-outranks-Flash rules (session-only saves)',
+      'GlassBlox Proxy Launch & TGLSC Mode: Routed Official Web Play through the built-in OS Proxy Browser (Scramjet / Ultraviolet) with a Direct fallback link, plus opt-in TGLSC isolated sandbox mode, ToS gray-area consent modal, memory-default / AES-GCM 256-bit session vault, and complete logout purge',
+      'Material Symbols 3 Inline SVG Refresh: Replaced all 30 remaining raw ligature spans (Browser & WindowFrame) via src/os/materialSymbolMap.tsx, removed the unused Material Symbols webfont link for zero offline leaks, and prepared Stitch SVG override slots',
+      'Stability & Quality Fixes: Fixed the undefined isSideDock error in LiveClipTrayModal and brought the entire project to 0 TypeScript, build, and lint errors',
+    ],
+  },
   {
     version: '6 U1',
     tagColor: 'bg-fuchsia-500/30 border-fuchsia-300/60 text-fuchsia-100',
@@ -1383,6 +1403,17 @@ export function SettingsApp() {
     setTaskbarAlign,
     autoHideTaskbar,
     setAutoHideTaskbar,
+    shellLayout,
+    setDockEdge,
+    setDockHideMode,
+    setDockFloating,
+    shellSyncStatus,
+    shellSyncEnabled,
+    setShellSyncEnabled,
+    shellLastSyncedAt,
+    shellSyncAccountEmail,
+    shellSyncErrorCode,
+    syncShellSettingsNow,
     desktopIconSize,
     setDesktopIconSize,
     gridSnapEnabled,
@@ -1392,6 +1423,10 @@ export function SettingsApp() {
     setAutoLockMinutes,
     otaStatus,
     refreshOtaStatus,
+    liteMode,
+    setLiteMode,
+    devicePerformance,
+    refreshDevicePerformance,
     isMobileUI,
     isRealMobileDevice,
     mobilePreviewEnabled,
@@ -1415,7 +1450,7 @@ export function SettingsApp() {
   const [systemSubView, setSystemSubView] = useState<SystemSubView>('main');
   const [personalSubView, setPersonalSubView] = useState<PersonalizationSubView>('main');
   const [accountsSubView, setAccountsSubView] = useState<AccountsSubView>('main');
-  const [expandedReleaseVersion, setExpandedReleaseVersion] = useState<string>('6 U1');
+  const [expandedReleaseVersion, setExpandedReleaseVersion] = useState<string>('6 U1 FIX 1');
   const [checkingOta, setCheckingOta] = useState(false);
   const [applyingOta, setApplyingOta] = useState(false);
   const [stealthCfg, setStealthCfg] = useState<StealthCloakConfig>(() => loadStealthCloakConfig());
@@ -1475,11 +1510,13 @@ export function SettingsApp() {
     saveLockWallpaperConfig(next);
   };
 
-  // Glasispect UI 2: Material, Icon Styles & Next-Gen Taskbar/Dock unified state
+  // Glasispect UI 2: Material, Icon Styles & unified shellLayout taskbar/dock state
   const [betaCfg, setBetaCfg] = useState<Glassium6BetaConfig>(() => loadGlassium6BetaConfig());
-  const [nextGenBarCfg, setNextGenBarCfg] = useState<NextGenTaskbarLayoutConfig>(() =>
-    loadNextGenTaskbarConfig()
-  );
+  const nextGenBarCfg: NextGenTaskbarLayoutConfig = {
+    position: shellLayout.dockEdge,
+    hideMode: shellLayout.hideMode,
+    floating: shellLayout.floating,
+  };
   const [matPreviewPos, setMatPreviewPos] = useState<{ x: number; y: number; active: boolean }>({
     x: 180,
     y: 44,
@@ -1488,19 +1525,16 @@ export function SettingsApp() {
 
   useEffect(() => {
     const onBetaChanged = () => setBetaCfg(loadGlassium6BetaConfig());
-    const onBarChanged = () => setNextGenBarCfg(loadNextGenTaskbarConfig());
     window.addEventListener('glassium6-beta-config-changed', onBetaChanged);
-    window.addEventListener(NEXTGEN_BAR_EVENT, onBarChanged);
     return () => {
       window.removeEventListener('glassium6-beta-config-changed', onBetaChanged);
-      window.removeEventListener(NEXTGEN_BAR_EVENT, onBarChanged);
     };
   }, []);
 
   const updateNextGenBarCfg = (patch: Partial<NextGenTaskbarLayoutConfig>) => {
-    const next: NextGenTaskbarLayoutConfig = { ...nextGenBarCfg, ...patch };
-    setNextGenBarCfg(next);
-    saveNextGenTaskbarConfig(next);
+    if (patch.position !== undefined) setDockEdge(patch.position);
+    if (patch.hideMode !== undefined) setDockHideMode(patch.hideMode);
+    if (patch.floating !== undefined) setDockFloating(patch.floating);
   };
 
   const updateBetaCfg = (patch: Partial<Glassium6BetaConfig>) => {
@@ -1697,7 +1731,8 @@ export function SettingsApp() {
 
   // Accounts state
   const [profileName, setProfileName] = useState(user?.name || 'Administrator');
-  const [profilePassword, setProfilePassword] = useState(user?.password || '');
+  // Never pre-fill the input with stored plaintext/hash; input accepts a new password to set/update
+  const [profilePassword, setProfilePassword] = useState('');
   const [profileEmail, setProfileEmail] = useState('user@glassium.os');
   const [profileRole, setProfileRole] = useState<'Administrator' | 'Developer' | 'Guest'>('Administrator');
   const [selectedAvatarIcon, setSelectedAvatarIcon] = useState(user?.avatar || 'User');
@@ -1712,6 +1747,7 @@ export function SettingsApp() {
 
   const getConfiguredPinRecord = (): string => getStoredSecurityPinRecord(user?.pin);
   const configuredPin = Boolean(getConfiguredPinRecord() || pinVersion < 0);
+  const configuredPassword = Boolean(user?.password?.trim());
 
   // App search
   const [appSearch, setAppSearch] = useState('');
@@ -1965,14 +2001,19 @@ export function SettingsApp() {
     }
   };
 
-  const handleSaveAccount = (e: React.FormEvent) => {
+  const handleSaveAccount = async (e: React.FormEvent) => {
     e.preventDefault();
     const activePinRecord = getConfiguredPinRecord();
+    const typedPassword = profilePassword.trim();
+    const nextPasswordHash = typedPassword
+      ? await hashSecurityPassword(typedPassword)
+      : user?.password || undefined;
+    if (typedPassword) setProfilePassword('');
     setUser({
       name: profileName.trim() || 'Administrator',
       email: user?.email,
       avatar: customAvatarUrl || selectedAvatarIcon,
-      password: profilePassword.trim() || undefined,
+      password: nextPasswordHash,
       pin: activePinRecord || undefined,
       createdAt: user?.createdAt || Date.now(),
     });
@@ -1983,6 +2024,32 @@ export function SettingsApp() {
       message: isJa ? 'アカウントプロファイルを更新しました。' : 'Account profile updated.',
     });
     setTimeout(() => setAccountSaved(false), 3000);
+  };
+
+  const handleSaveLoginPassword = async (nextPasswordRaw?: string) => {
+    const cleanPassword = (nextPasswordRaw !== undefined ? nextPasswordRaw : profilePassword).trim();
+    const activePinRecord = getConfiguredPinRecord();
+    const hashedPassword = cleanPassword ? await hashSecurityPassword(cleanPassword) : undefined;
+    setProfilePassword('');
+    setUser({
+      name: profileName.trim() || user?.name || 'Administrator',
+      email: user?.email,
+      avatar: customAvatarUrl || selectedAvatarIcon || user?.avatar || 'User',
+      password: hashedPassword,
+      pin: activePinRecord || undefined,
+      createdAt: user?.createdAt || Date.now(),
+    });
+    playSound('notify');
+    addNotification({
+      title: isJa ? 'セキュリティ' : 'Security',
+      message: hashedPassword
+        ? isJa
+          ? 'ログインパスワードをハッシュ化して保存しました。'
+          : 'Login password hashed and updated.'
+        : isJa
+        ? 'ログインパスワードを解除しました。'
+        : 'Login password removed.',
+    });
   };
 
   const handleSaveSecurityPin = async (nextPinRaw?: string) => {
@@ -1996,6 +2063,11 @@ export function SettingsApp() {
     }
 
     const hashedPin = cleanPin ? await hashSecurityPin(cleanPin) : '';
+    const typedPassword = profilePassword.trim();
+    const nextPasswordHash = typedPassword
+      ? await hashSecurityPassword(typedPassword)
+      : user?.password || undefined;
+    if (typedPassword) setProfilePassword('');
     saveHashedSecurityPinToStorage(hashedPin || null);
     setSecurityPin('');
     setPinVersion((v) => v + 1);
@@ -2003,7 +2075,7 @@ export function SettingsApp() {
       name: profileName.trim() || user?.name || 'Administrator',
       email: user?.email,
       avatar: customAvatarUrl || selectedAvatarIcon || user?.avatar || 'User',
-      password: profilePassword.trim() || undefined,
+      password: nextPasswordHash,
       pin: hashedPin || undefined,
       createdAt: user?.createdAt || Date.now(),
     });
@@ -2344,126 +2416,167 @@ export function SettingsApp() {
   };
 
   // Next-Gen 4-Edge & Auto-Hide / Smart Hide Taskbar Controls (shared between Material 2 Studio & Taskbar Settings)
-  const renderNextGenBarControls = () => (
-    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-      <div className="p-3 rounded-xl bg-black/20 border border-white/10 space-y-2">
-        <div className="text-[11px] font-bold opacity-85">
-          {isJa ? 'バー配置位置（上下左右 4辺）' : '4-Edge Placement'}
-        </div>
-        <div className="grid grid-cols-2 gap-1.5">
-          {(
-            [
-              { id: 'bottom', ja: '下 (Bottom)', en: 'Bottom' },
-              { id: 'top', ja: '上 (Top)', en: 'Top' },
-              { id: 'left', ja: '左 (Left)', en: 'Left' },
-              { id: 'right', ja: '右 (Right)', en: 'Right' },
-            ] as const
-          ).map((edge) => {
-            const active = nextGenBarCfg.position === edge.id;
-            return (
+  const renderNextGenBarControls = () => {
+    const isBottomLockedMode = isMobileUI || shellMode === 'android' || shellMode === 'ios';
+    const subCardCls = isLight
+      ? 'p-3.5 rounded-2xl bg-slate-200/65 border border-slate-300/80 space-y-2.5'
+      : 'p-3.5 rounded-2xl bg-black/20 border border-white/10 space-y-2.5';
+    const idleBtnCls = isLight
+      ? 'bg-white/80 hover:bg-white text-slate-800 border border-slate-300/70'
+      : 'bg-white/10 hover:bg-white/15 border border-transparent';
+
+    return (
+      <div className="space-y-2.5">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+          <div className={subCardCls}>
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-[11px] font-bold opacity-85">
+                {isJa ? 'バー配置位置（上下左右 4辺）' : '4-Edge Placement'}
+              </div>
+              <span className="text-[10px] font-semibold opacity-60 uppercase">
+                {shellMode}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              {(
+                [
+                  { id: 'bottom', ja: '下 (Bottom)', en: 'Bottom' },
+                  { id: 'top', ja: '上 (Top)', en: 'Top' },
+                  { id: 'left', ja: '左 (Left)', en: 'Left' },
+                  { id: 'right', ja: '右 (Right)', en: 'Right' },
+                ] as const
+              ).map((edge) => {
+                const active = nextGenBarCfg.position === edge.id;
+                const disabled = isBottomLockedMode && edge.id !== 'bottom';
+                return (
+                  <button
+                    key={edge.id}
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => {
+                      if (disabled) return;
+                      playSound('click');
+                      updateNextGenBarCfg({ position: edge.id });
+                    }}
+                    className={`min-h-[40px] py-2 px-2.5 rounded-xl text-[11px] font-bold transition whitespace-nowrap ${
+                      active
+                        ? 'bg-[var(--os-accent)] text-black shadow-sm cursor-pointer'
+                        : disabled
+                        ? 'opacity-35 cursor-not-allowed bg-white/5 border border-transparent'
+                        : `${idleBtnCls} cursor-pointer`
+                    }`}
+                  >
+                    {isJa ? edge.ja : edge.en}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="text-[10px] opacity-60 leading-snug">
+              {isBottomLockedMode
+                ? isJa
+                  ? 'モバイル／Android／iOS シェルでは下部ドック固定です。'
+                  : 'Mobile / Android / iOS shells keep the dock anchored to the bottom.'
+                : isJa
+                ? 'シェルモードごとに配置を記憶し、ウィンドウ領域・Start Menu・通知センターが連動します。'
+                : 'Saved per shell mode; work area, Start Menu, and Notification Center follow automatically.'}
+            </div>
+          </div>
+
+          <div className={subCardCls}>
+            <div className="text-[11px] font-bold opacity-85">
+              {isJa ? '自動非表示 / Smart Hide' : 'Auto-Hide & Smart Hide'}
+            </div>
+            <div className="text-[10px] opacity-65 leading-snug">
+              {isJa
+                ? '最大化時は常に全画面表示のためバーが自動退避します（画面端へ移動・タップまたは Alt+Shift+B で再表示）。'
+                : 'Maximized windows always fill the full screen and auto-hide the bar (hover/tap edge or press Alt+Shift+B to reveal).'}
+            </div>
+            <div className="grid grid-cols-1 gap-1.5">
+              {(
+                [
+                  {
+                    id: 'always',
+                    ja: '常に表示（最大化時は自動退避）',
+                    en: 'Always Visible (Auto-hide on Maximize)',
+                  },
+                  {
+                    id: 'auto-hide',
+                    ja: '常に自動非表示（画面端で表示）',
+                    en: 'Auto-Hide (Edge Reveal)',
+                  },
+                  {
+                    id: 'smart-hide',
+                    ja: 'Smart Hide（重なり・最大化時に非表示）',
+                    en: 'Smart Hide (On Overlap & Maximize)',
+                  },
+                ] as const
+              ).map((opt) => {
+                const active = nextGenBarCfg.hideMode === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      playSound('click');
+                      updateNextGenBarCfg({ hideMode: opt.id });
+                    }}
+                    className={`min-h-[40px] py-2 px-2.5 rounded-xl text-[11px] font-bold text-left transition cursor-pointer ${
+                      active
+                        ? 'bg-[var(--os-accent)] text-black shadow-sm'
+                        : idleBtnCls
+                    }`}
+                  >
+                    {isJa ? opt.ja : opt.en}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className={subCardCls}>
+            <div className="text-[11px] font-bold opacity-85">
+              {isJa ? 'バー形状' : 'Bar Geometry'}
+            </div>
+            <div className="grid grid-cols-1 gap-1.5">
               <button
-                key={edge.id}
                 type="button"
                 onClick={() => {
                   playSound('click');
-                  updateNextGenBarCfg({ position: edge.id });
-                  updateBetaCfg({
-                    barPosition: edge.id,
-                    sidePosition:
-                      edge.id === 'left' || edge.id === 'right' ? edge.id : betaCfg.sidePosition,
-                  });
+                  updateNextGenBarCfg({ floating: true });
                 }}
-                className={`py-1.5 px-2 rounded-lg text-[11px] font-bold transition cursor-pointer whitespace-nowrap ${
-                  active
+                className={`min-h-[42px] py-2 px-2.5 rounded-xl text-[11px] font-bold text-left transition cursor-pointer ${
+                  nextGenBarCfg.floating
                     ? 'bg-[var(--os-accent)] text-black shadow-sm'
-                    : 'bg-white/10 hover:bg-white/15'
+                    : idleBtnCls
                 }`}
               >
-                {isJa ? edge.ja : edge.en}
+                {isJa ? 'フローティングカプセル（推奨）' : 'Floating Capsule (Recommended)'}
               </button>
-            );
-          })}
-        </div>
-      </div>
-
-      <div className="p-3 rounded-xl bg-black/20 border border-white/10 space-y-2">
-        <div className="text-[11px] font-bold opacity-85">
-          {isJa ? '自動非表示 / Smart Hide' : 'Auto-Hide & Smart Hide'}
-        </div>
-        <div className="grid grid-cols-1 gap-1.5">
-          {(
-            [
-              { id: 'always', betaId: 'always', ja: '常に表示', en: 'Always Visible' },
-              { id: 'auto-hide', betaId: 'mouse-bottom', ja: '画面端へ移動で表示', en: 'Auto-Hide (Edge Reveal)' },
-              {
-                id: 'smart-hide',
-                betaId: 'smart-overlap',
-                ja: 'Smart Hide（ウィンドウ重なり時非表示）',
-                en: 'Smart Hide (Window Overlap)',
-              },
-            ] as const
-          ).map((opt) => {
-            const active = nextGenBarCfg.hideMode === opt.id;
-            return (
               <button
-                key={opt.id}
                 type="button"
                 onClick={() => {
                   playSound('click');
-                  updateNextGenBarCfg({ hideMode: opt.id });
-                  setAutoHideTaskbar(opt.id === 'auto-hide');
-                  updateBetaCfg({ autoHideMode: opt.betaId });
+                  updateNextGenBarCfg({ floating: false });
                 }}
-                className={`py-1.5 px-2.5 rounded-lg text-[11px] font-bold text-left transition cursor-pointer ${
-                  active
+                className={`min-h-[42px] py-2 px-2.5 rounded-xl text-[11px] font-bold text-left transition cursor-pointer ${
+                  !nextGenBarCfg.floating
                     ? 'bg-[var(--os-accent)] text-black shadow-sm'
-                    : 'bg-white/10 hover:bg-white/15'
+                    : idleBtnCls
                 }`}
               >
-                {isJa ? opt.ja : opt.en}
+                {isJa ? 'エッジ密着フルワイドバー' : 'Edge-to-Edge Full Bar'}
               </button>
-            );
-          })}
+            </div>
+            <div className="text-[10px] opacity-60 leading-snug">
+              {isJa
+                ? 'タッチ端末ではタスクバーの空白部分を長押ししても 4 辺へ移動できます。'
+                : 'On touch screens, long-press empty taskbar space to drag it to any edge.'}
+            </div>
+          </div>
         </div>
       </div>
-
-      <div className="p-3 rounded-xl bg-black/20 border border-white/10 space-y-2">
-        <div className="text-[11px] font-bold opacity-85">
-          {isJa ? 'バー形状' : 'Bar Geometry'}
-        </div>
-        <div className="grid grid-cols-1 gap-1.5">
-          <button
-            type="button"
-            onClick={() => {
-              playSound('click');
-              updateNextGenBarCfg({ floating: true });
-            }}
-            className={`py-2 px-2.5 rounded-lg text-[11px] font-bold text-left transition cursor-pointer ${
-              nextGenBarCfg.floating
-                ? 'bg-[var(--os-accent)] text-black shadow-sm'
-                : 'bg-white/10 hover:bg-white/15'
-            }`}
-          >
-            {isJa ? 'フローティングカプセル（推奨）' : 'Floating Capsule (Recommended)'}
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              playSound('click');
-              updateNextGenBarCfg({ floating: false });
-            }}
-            className={`py-2 px-2.5 rounded-lg text-[11px] font-bold text-left transition cursor-pointer ${
-              !nextGenBarCfg.floating
-                ? 'bg-[var(--os-accent)] text-black shadow-sm'
-                : 'bg-white/10 hover:bg-white/15'
-            }`}
-          >
-            {isJa ? 'エッジ密着フルワイドバー' : 'Edge-to-Edge Full Bar'}
-          </button>
-        </div>
-      </div>
-    </div>
-  );
+    );
+  };
 
   // Unified Glasispect UI 2: Material Customization Studio (all former GlassiumOS 6 future features consolidated here)
   const renderGlassium6BetaStudio = () => {
@@ -3234,7 +3347,7 @@ export function SettingsApp() {
                     : 'bg-cyan-500/20 hover:bg-cyan-500/35 text-cyan-200'
                 }`}
               >
-                6 U1
+                6 U1 FIX 1
               </button>
             </div>
           </motion.div>
@@ -3510,8 +3623,8 @@ export function SettingsApp() {
                   <div className={`${cardSurfaceClass} p-4 space-y-3`}>
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2.5 border-white/10">
                       <div className="flex items-center gap-2">
-                        <span className="px-2 py-0.5 rounded bg-cyan-500/20 border border-cyan-400/40 text-cyan-300 text-[10px] font-mono font-bold">
-                          6 U1
+                        <span className="px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[10px] font-mono font-bold">
+                          6 U1 FIX 1
                         </span>
                         <span className="text-xs font-bold">
                           {isJa ? 'これまでのアップデート履歴' : 'System Update History'}
@@ -5431,9 +5544,181 @@ export function SettingsApp() {
                   </div>
                 </div>
               ) : systemSubView === 'power' ? (
-                /* ---------------- POWER & SLEEP ---------------- */
+                /* ---------------- POWER, PERFORMANCE & LITE MODE ---------------- */
                 <div className="space-y-6">
-                  {renderBreadcrumbHeader('電源とスリープ・自動ロック', 'Power, Sleep & Auto-Lock', () => setSystemSubView('main'))}
+                  {renderBreadcrumbHeader(
+                    '電源・パフォーマンス（Liteモード）',
+                    'Power, Performance & Lite Mode',
+                    () => setSystemSubView('main')
+                  )}
+
+                  {/* Lite Mode Master Card & Local Device Profiler */}
+                  <div
+                    className={`rounded-2xl border p-4 sm:p-5 space-y-4 ${
+                      isLight
+                        ? 'bg-white/90 border-slate-300 text-slate-900'
+                        : 'bg-white/[0.04] border-white/12 text-white'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="space-y-1 max-w-xl">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className="text-[14px] font-bold tracking-tight">
+                            {isJa ? 'Liteモード（省負荷・軽量描画）' : 'Lite Mode (Low-Overhead Rendering)'}
+                          </h3>
+                          <span
+                            className={`rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                              liteMode
+                                ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-400/35'
+                                : isLight
+                                ? 'bg-slate-200 text-slate-700'
+                                : 'bg-white/10 text-white/75'
+                            }`}
+                          >
+                            {liteMode
+                              ? isJa
+                                ? '有効（Lite）'
+                                : 'Active (Lite)'
+                              : isJa
+                              ? '通常（フル演出）'
+                              : 'Standard (Full)'}
+                          </span>
+                        </div>
+                        <p className={`text-[11.5px] leading-relaxed ${isLight ? 'text-slate-600' : 'text-white/65'}`}>
+                          {isJa
+                            ? 'ブラー（backdrop-filter）・WebGLシェーダー・波紋・パーティクル・多重影・歌詞演出上限を削減し、すべての機能を維持したまま動作を軽快にします。端末ごとの性能差があるため、この設定はアカウント同期せず端末ローカルに保存されます。'
+                            : 'Reduces backdrop-filter blur, WebGL shaders, wave ripples, wallpaper particles, multi-layer shadows, and caps lyrics effects without removing any OS features. Stored locally per device (excluded from cloud sync since hardware differs across devices).'}
+                        </p>
+                      </div>
+                      <ToggleSwitch
+                        checked={liteMode}
+                        onChange={(next) => {
+                          playSound('click');
+                          setLiteMode(next);
+                          addNotification({
+                            title: isJa ? 'Liteモード設定' : 'Lite Mode',
+                            message: isJa
+                              ? next
+                                ? 'Liteモードを有効にしました（省負荷・機能制限なし）。'
+                                : '通常モード（フル演出）に戻しました。'
+                              : next
+                              ? 'Lite Mode enabled (reduced GPU load, full features preserved).'
+                              : 'Switched back to Standard visual mode.',
+                          });
+                        }}
+                      />
+                    </div>
+
+                    {/* Local Device Performance Assessment Report */}
+                    <div
+                      className={`rounded-xl border p-3.5 space-y-3 ${
+                        isLight
+                          ? 'bg-slate-50 border-slate-200'
+                          : 'bg-black/35 border-white/10'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-xs font-bold">
+                              {isJa ? '端末性能のローカル判定結果' : 'Local Device Performance Assessment'}
+                            </span>
+                            <span
+                              className={`rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                                devicePerformance.recommendLite
+                                  ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-400/35'
+                                  : devicePerformance.tier === 'unknown'
+                                  ? 'bg-amber-500/20 text-amber-400 border border-amber-400/35'
+                                  : 'bg-sky-500/20 text-sky-400 border border-sky-400/35'
+                              }`}
+                            >
+                              {devicePerformance.recommendLite
+                                ? isJa
+                                  ? 'Liteモード推奨'
+                                  : 'Lite Recommended'
+                                : devicePerformance.tier === 'unknown'
+                                ? isJa
+                                  ? '判定不可（通常既定）'
+                                  : 'Unknown (Standard Default)'
+                                : devicePerformance.tier === 'moderate'
+                                ? isJa
+                                  ? '標準性能'
+                                  : 'Moderate'
+                                : isJa
+                                ? '高性能'
+                                : 'High Performance'}
+                            </span>
+                            <span className="text-[10px] font-mono opacity-65">
+                              {isJa
+                                ? `負荷スコア ${devicePerformance.totalScore}（推奨閾値 ${devicePerformance.thresholdForLite}+）`
+                                : `Load score ${devicePerformance.totalScore} (Lite threshold ${devicePerformance.thresholdForLite}+)`}
+                            </span>
+                          </div>
+                          <p className={`text-[11px] ${isLight ? 'text-slate-600' : 'text-white/65'}`}>
+                            {isJa ? devicePerformance.summaryJa : devicePerformance.summaryEn}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playSound('click');
+                            refreshDevicePerformance();
+                          }}
+                          className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold border transition cursor-pointer ${
+                            isLight
+                              ? 'bg-white hover:bg-slate-100 border-slate-300 text-slate-800'
+                              : 'bg-white/5 hover:bg-white/10 border-white/15 text-white/85'
+                          }`}
+                        >
+                          {isJa ? '再計測' : 'Re-measure'}
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {devicePerformance.signals.map((sig) => (
+                          <div
+                            key={sig.id}
+                            className={`rounded-lg border px-3 py-2 text-[11px] ${
+                              isLight
+                                ? 'bg-white border-slate-200'
+                                : 'bg-white/[0.03] border-white/10'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-semibold opacity-80">
+                                {isJa ? sig.labelJa : sig.labelEn}
+                              </span>
+                              <span
+                                className={`font-mono text-[10px] px-1.5 py-0.5 rounded ${
+                                  sig.score >= 2
+                                    ? 'bg-amber-500/20 text-amber-400'
+                                    : sig.score > 0
+                                    ? 'bg-sky-500/15 text-sky-400'
+                                    : 'opacity-50'
+                                }`}
+                              >
+                                +{sig.score}
+                              </span>
+                            </div>
+                            <div className="mt-0.5 font-mono text-[10.5px] opacity-90 break-all">
+                              {isJa ? sig.valueJa : sig.valueEn}
+                            </div>
+                            {(isJa ? sig.reasonJa : sig.reasonEn) && (
+                              <div className="mt-1 text-[10px] text-emerald-400/90">
+                                {isJa ? sig.reasonJa : sig.reasonEn}
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+
+                      <p className={`text-[10.5px] ${isLight ? 'text-slate-500' : 'text-white/50'}`}>
+                        {isJa
+                          ? '※ 端末性能の判定はブラウザ内ローカルのみで実行され、外部サーバーへ送信されることはありません。音楽アプリの歌詞プリセット（Brick〜Ultra）は保持されたまま、Lite有効中のみ実行時に Low 上限へ自動調整されます。'
+                          : '* Hardware profiling runs strictly locally in your browser and is never transmitted externally. Music lyrics presets (Brick–Ultra) are preserved and non-destructively capped to Low while Lite Mode is active.'}
+                      </p>
+                    </div>
+                  </div>
 
                   <div className="space-y-5">
                     <div className="flex items-center justify-between">
@@ -5751,8 +6036,8 @@ export function SettingsApp() {
                         </h3>
                         <p className="text-[11px] opacity-50 mt-0.5">
                           {isJa
-                            ? 'カーソルを画面下部に移動した際のみ表示します'
-                            : 'Reveal the taskbar only when hovering near the bottom edge'}
+                            ? '通常時もタスクバーを自動非表示にします（オフでも最大化時は全画面表示のため自動退避します）'
+                            : 'Auto-hide the taskbar even on normal desktops (maximized windows always auto-retract the bar for fullscreen)'}
                         </p>
                       </div>
                       <ToggleSwitch checked={autoHideTaskbar} onChange={setAutoHideTaskbar} />
@@ -7991,6 +8276,123 @@ export function SettingsApp() {
                     </button>
                   </div>
 
+                  {/* Shell Settings Account Sync Card (Step 11-5: Non-secret allowlist) */}
+                  <div className={`${cardSurfaceClass} divide-y ${dividerClass}`}>
+                    <div className="py-4 px-4 space-y-3.5">
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="flex items-start gap-3.5">
+                          <div className="w-10 h-10 rounded-xl bg-[var(--os-accent)]/15 border border-[var(--os-accent)]/30 text-[var(--os-accent)] flex items-center justify-center shrink-0">
+                            <Icon name="RefreshCw" size={19} />
+                          </div>
+                          <div>
+                            <div className="text-[13px] font-bold tracking-tight">
+                              {isJa ? 'シェル設定のアカウント同期' : 'Shell Settings Account Sync'}
+                            </div>
+                            <div className="text-[11px] opacity-60 mt-0.5 leading-snug">
+                              {shellSyncStatus === 'signed-out'
+                                ? isJa
+                                  ? '未ログインのため端末ローカルのみに保存されます。Firebase アカウントでログインすると複数端末間で自動同期します。'
+                                  : 'Signed out — settings stay local to this device. Sign in with Firebase to sync across devices.'
+                                : shellSyncStatus === 'disabled'
+                                ? isJa
+                                  ? 'クラウド同期はオフです。設定はこの端末のローカルストレージのみに保存されます。'
+                                  : 'Cloud sync is paused. Preferences are stored locally on this device only.'
+                                : shellSyncStatus === 'syncing'
+                                ? isJa
+                                  ? 'Firestore アカウント設定と同期しています…'
+                                  : 'Syncing allowlisted preferences with your account…'
+                                : shellSyncStatus === 'offline'
+                                ? isJa
+                                  ? 'オフラインのためローカル保存で動作中です。再接続時に自動で最新設定を同期します。'
+                                  : 'Offline — running on local storage and will converge automatically once online.'
+                                : shellSyncStatus === 'error'
+                                ? isJa
+                                  ? `クラウド同期を一時スキップしローカル動作を継続中（${shellSyncErrorCode || 'sync-error'}）`
+                                  : `Cloud sync fallback active — continuing locally (${shellSyncErrorCode || 'sync-error'})`
+                                : isJa
+                                ? `アカウント同期が有効です${shellSyncAccountEmail ? `（${shellSyncAccountEmail}）` : ''}`
+                                : `Account sync active${shellSyncAccountEmail ? ` (${shellSyncAccountEmail})` : ''}`}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2.5 shrink-0">
+                          <button
+                            type="button"
+                            disabled={
+                              shellSyncStatus === 'signed-out' ||
+                              !shellSyncEnabled ||
+                              shellSyncStatus === 'syncing'
+                            }
+                            onClick={() => {
+                              playSound('click');
+                              void syncShellSettingsNow();
+                            }}
+                            className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-bold transition ${
+                              shellSyncStatus === 'signed-out' ||
+                              !shellSyncEnabled ||
+                              shellSyncStatus === 'syncing'
+                                ? 'opacity-40 cursor-not-allowed bg-white/10'
+                                : 'bg-[var(--os-accent)] text-black hover:opacity-90 cursor-pointer'
+                            }`}
+                          >
+                            {shellSyncStatus === 'syncing'
+                              ? isJa
+                                ? '同期中…'
+                                : 'Syncing…'
+                              : isJa
+                              ? '今すぐ同期'
+                              : 'Sync Now'}
+                          </button>
+                          <ToggleSwitch
+                            checked={shellSyncEnabled}
+                            onChange={(next) => {
+                              playSound('click');
+                              setShellSyncEnabled(next);
+                            }}
+                          />
+                        </div>
+                      </div>
+
+                      <div
+                        className={`grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-[11px] p-3 rounded-xl border ${
+                          isLight
+                            ? 'bg-slate-200/55 border-slate-300/70'
+                            : 'bg-black/20 border-white/10'
+                        }`}
+                      >
+                        <div className="space-y-1">
+                          <div className="font-bold opacity-85">
+                            {isJa ? '同期対象（非機密 Allowlist）' : 'Synced (Non-Secret Allowlist)'}
+                          </div>
+                          <p className="opacity-65 leading-relaxed">
+                            {isJa
+                              ? 'シェルモード・UIスタイル・テーマ・アクセント色・表示言語・タスクバー配置/自動非表示/形状（モード別）・ピン留めアプリ・オプトイン時のMusic嗜好設定'
+                              : 'Shell mode, UI style, theme, accent color, language, 4-edge dock & hide layout (per mode), pinned dock apps, and opt-in Music taste settings.'}
+                          </p>
+                        </div>
+                        <div className="space-y-1">
+                          <div className="font-bold opacity-85">
+                            {isJa ? '端末ローカル専用（同期しない）' : 'Local-Only (Never Synced)'}
+                          </div>
+                          <p className="opacity-65 leading-relaxed">
+                            {isJa
+                              ? 'Lite Mode（端末性能差のため除外）・PIN／パスワード・APIキー・GitHub PAT・OAuthトークン・Roblox Cookie・カスタムプロキシURL・カスタム壁紙データ'
+                              : 'Lite Mode (device-specific), PIN/passwords, API keys, GitHub PAT, OAuth tokens, Roblox cookies, custom proxy URLs, and custom wallpaper data.'}
+                          </p>
+                        </div>
+                      </div>
+
+                      {shellLastSyncedAt ? (
+                        <div className="text-[10px] opacity-55">
+                          {isJa
+                            ? `最終同期: ${new Date(shellLastSyncedAt).toLocaleString('ja-JP')}`
+                            : `Last synced: ${new Date(shellLastSyncedAt).toLocaleString('en-US')}`}
+                        </div>
+                      ) : null}
+                    </div>
+                  </div>
+
                   {/* Data Reset / Erase Data Card */}
                   <div className={`${cardSurfaceClass} divide-y ${dividerClass}`}>
                     <div className="py-4 px-4 flex flex-wrap items-center justify-between gap-4">
@@ -8183,11 +8585,49 @@ export function SettingsApp() {
                         type="password"
                         value={profilePassword}
                         onChange={(e) => setProfilePassword(e.target.value)}
-                        placeholder={isJa ? 'パスワードを入力' : 'Enter password'}
+                        placeholder={
+                          configuredPassword
+                            ? isJa
+                              ? '設定済み（変更する場合のみ新しいパスワードを入力）'
+                              : 'Configured (enter a new password to change)'
+                            : isJa
+                            ? 'パスワードを入力'
+                            : 'Enter password'
+                        }
                         className={`w-full p-2.5 text-xs rounded-xl border outline-none ${
                           isLight ? 'bg-white border-slate-300 text-slate-900' : 'bg-black/40 border-white/15 text-white'
                         }`}
                       />
+                      <div className="text-[11px] opacity-55 mt-1">
+                        {configuredPassword
+                          ? isJa
+                            ? '現在ログインパスワードがハッシュ化して保護されています'
+                            : 'Login password is active and stored as a salted hash.'
+                          : isJa
+                          ? 'パスワードを設定すると、ロック解除時にパスワード認証が利用できます'
+                          : 'Set a password to protect unlock with salted hash verification.'}
+                      </div>
+                      <div className="pt-2 flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => void handleSaveLoginPassword()}
+                          disabled={!profilePassword.trim()}
+                          className="px-4 py-2 rounded-xl bg-[var(--os-accent)] text-black text-xs font-bold shadow cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                        >
+                          {isJa ? 'パスワードを更新' : 'Update Password'}
+                        </button>
+                        {configuredPassword && (
+                          <button
+                            type="button"
+                            onClick={() => void handleSaveLoginPassword('')}
+                            className={`px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer ${
+                              isLight ? 'bg-slate-200 hover:bg-slate-300 text-slate-800' : 'bg-white/10 hover:bg-white/15 text-white'
+                            }`}
+                          >
+                            {isJa ? 'パスワードを解除' : 'Remove Password'}
+                          </button>
+                        )}
+                      </div>
                     </div>
 
                     <div>

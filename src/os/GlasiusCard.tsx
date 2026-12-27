@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Icon } from './Icon';
+import { DesktopUniqueIcon, type DesktopUniqueIconId } from './DesktopUniqueIcons';
 import { requestAIChat, AIAction } from './aiClient';
 import { useOS, Wallpaper, AuroraColor } from './OSContext';
 import { AppId, ShellMode } from './types';
@@ -39,7 +40,9 @@ export function GlasiusCard({ onClose }: { onClose?: () => void }) {
     snapAllWindows5050,
     closeAllWindows,
     language,
+    shellLayout,
   } = useOS();
+  const hudInsets = shellLayout.snapWorkArea.insets;
   const isJa = language === 'ja';
   const [time, setTime] = useState(new Date());
 
@@ -273,7 +276,13 @@ export function GlasiusCard({ onClose }: { onClose?: () => void }) {
       {/* =================================================================
           1. TOP-LEFT (左上): CUSTOMIZABLE WEATHER FORECAST & USER INFO
       ================================================================= */}
-      <div className="fixed top-4 left-28 sm:left-32 z-20 pointer-events-auto max-w-xs sm:max-w-sm">
+      <div
+        style={{
+          top: Math.max(16, hudInsets.top + 14),
+          left: Math.max(112, hudInsets.left + 16),
+        }}
+        className="fixed z-20 pointer-events-auto max-w-xs sm:max-w-sm transition-[top,left] duration-200"
+      >
         <div className="p-3.5 rounded-3xl bg-white/[0.08] backdrop-blur-3xl border border-white/20 shadow-[0_16px_40px_rgba(0,0,0,0.45)] text-white space-y-2">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
@@ -363,7 +372,13 @@ export function GlasiusCard({ onClose }: { onClose?: () => void }) {
       {/* =================================================================
           2. BOTTOM-LEFT: LIQUID GLASS CLOCK + QUICK VOLUME SLIDER
       ================================================================= */}
-      <div className="fixed bottom-16 left-5 z-20 pointer-events-auto flex flex-col items-start select-none">
+      <div
+        style={{
+          bottom: Math.max(20, hudInsets.bottom + 14),
+          left: Math.max(20, hudInsets.left + 16),
+        }}
+        className="fixed z-20 pointer-events-auto flex flex-col items-start select-none transition-[bottom,left] duration-200"
+      >
         {/* Date & Font Switcher Pill */}
         <div className="relative z-30 flex items-center gap-1.5 mb-1.5">
           <span className="px-2.5 py-0.5 rounded-xl bg-white/10 backdrop-blur-xl border border-white/20 text-[11px] font-bold text-white/95">
@@ -475,7 +490,13 @@ export function GlasiusCard({ onClose }: { onClose?: () => void }) {
       {/* =================================================================
           3. RIGHT SIDE: NOTIFICATIONS + DESKTOP AI COPILOT
       ================================================================= */}
-      <div className="fixed top-4 right-5 z-20 pointer-events-auto hidden xl:flex flex-col gap-2.5 w-80">
+      <div
+        style={{
+          top: Math.max(16, hudInsets.top + 14),
+          right: Math.max(20, hudInsets.right + 16),
+        }}
+        className="fixed z-20 pointer-events-auto hidden xl:flex flex-col gap-2.5 w-80 transition-[top,right] duration-200"
+      >
         <div className="flex items-center justify-between px-3.5 py-2 rounded-2xl bg-black/45 backdrop-blur-2xl border border-white/20 text-white text-xs">
           <div className="flex items-center gap-2 font-bold">
             <span className="ios27-liquid-circle-dot scale-75" />
@@ -520,8 +541,9 @@ export function GlasiusCard({ onClose }: { onClose?: () => void }) {
             {/* Desktop OS Control AI Box */}
             <div className="rounded-3xl bg-white/[0.08] backdrop-blur-3xl border border-white/20 shadow-2xl overflow-hidden flex flex-col h-80 text-white">
               <div className="px-3.5 py-2 bg-black/35 border-b border-white/15 flex items-center justify-between text-[11px]">
-                <span className="font-black text-cyan-200">
-                  {isJa ? '🤖 デスクトップ AI' : '🤖 Desktop AI'}
+                <span className="font-black text-cyan-200 inline-flex items-center gap-1.5">
+                  <DesktopUniqueIcon id="glasius-ai-core" size={14} />
+                  <span>{isJa ? 'デスクトップ AI' : 'Desktop AI'}</span>
                 </span>
                 <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-200 border border-cyan-400/30">
                   OS CONTROL
@@ -532,18 +554,18 @@ export function GlasiusCard({ onClose }: { onClose?: () => void }) {
               <div className="px-2.5 py-1.5 bg-black/25 border-b border-white/10 flex items-center gap-1 overflow-x-auto no-scrollbar text-[10px]">
                 {(isJa
                   ? [
-                      { label: '🎬 映画を開く', cmd: '映画を開いて' },
-                      { label: '🎵 音楽を開く', cmd: '音楽を開いて' },
-                      { label: '🎮 ゲーム起動', cmd: 'ゲームを開いて' },
-                      { label: '🌙 ダーク/ライト', cmd: 'ライトモードにして' },
-                      { label: '🍎 macOS化', cmd: 'macOSモードにして' },
+                      { iconId: 'glasius-chip-cinema' as DesktopUniqueIconId, label: '映画を開く', cmd: '映画を開いて' },
+                      { iconId: 'glasius-chip-music' as DesktopUniqueIconId, label: '音楽を開く', cmd: '音楽を開いて' },
+                      { iconId: 'glasius-chip-games' as DesktopUniqueIconId, label: 'ゲーム起動', cmd: 'ゲームを開いて' },
+                      { iconId: 'glasius-chip-theme' as DesktopUniqueIconId, label: 'ダーク/ライト', cmd: 'ライトモードにして' },
+                      { iconId: 'glasius-chip-macos' as DesktopUniqueIconId, label: 'macOS化', cmd: 'macOSモードにして' },
                     ]
                   : [
-                      { label: '🎬 Movies', cmd: 'Open Entertainment' },
-                      { label: '🎵 Music', cmd: 'Open Music' },
-                      { label: '🎮 Games', cmd: 'Open Games' },
-                      { label: '🌙 Light Mode', cmd: 'Switch to light mode' },
-                      { label: '🍎 macOS', cmd: 'Switch to macOS mode' },
+                      { iconId: 'glasius-chip-cinema' as DesktopUniqueIconId, label: 'Movies', cmd: 'Open Entertainment' },
+                      { iconId: 'glasius-chip-music' as DesktopUniqueIconId, label: 'Music', cmd: 'Open Music' },
+                      { iconId: 'glasius-chip-games' as DesktopUniqueIconId, label: 'Games', cmd: 'Open Games' },
+                      { iconId: 'glasius-chip-theme' as DesktopUniqueIconId, label: 'Light Mode', cmd: 'Switch to light mode' },
+                      { iconId: 'glasius-chip-macos' as DesktopUniqueIconId, label: 'macOS', cmd: 'Switch to macOS mode' },
                     ]
                 ).map((chip) => (
                   <button
@@ -552,9 +574,10 @@ export function GlasiusCard({ onClose }: { onClose?: () => void }) {
                     onClick={() => {
                       setChatInput(chip.cmd);
                     }}
-                    className="px-2 py-0.5 rounded-lg bg-white/10 hover:bg-cyan-400 hover:text-slate-950 text-white/85 whitespace-nowrap transition shrink-0"
+                    className="px-2 py-0.5 rounded-lg bg-white/10 hover:bg-cyan-400 hover:text-slate-950 text-white/85 whitespace-nowrap transition shrink-0 inline-flex items-center gap-1"
                   >
-                    {chip.label}
+                    <DesktopUniqueIcon id={chip.iconId} size={12} />
+                    <span>{chip.label}</span>
                   </button>
                 ))}
               </div>
@@ -575,8 +598,9 @@ export function GlasiusCard({ onClose }: { onClose?: () => void }) {
                       {m.text}
                     </div>
                     {m.actionLabel && (
-                      <span className="mt-1 px-2 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[10px] font-mono">
-                        {isJa ? `⚡ 実行済: ${m.actionLabel}` : `⚡ Executed: ${m.actionLabel}`}
+                      <span className="mt-1 px-2 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[10px] font-mono inline-flex items-center gap-1">
+                        <DesktopUniqueIcon id="glasius-chip-executed" size={12} />
+                        <span>{isJa ? `実行済: ${m.actionLabel}` : `Executed: ${m.actionLabel}`}</span>
                       </span>
                     )}
                   </div>

@@ -110,6 +110,9 @@ export default function GlassiumChatApp() {
   const handledSignalIdsRef = useRef<Set<string>>(new Set());
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const lastLatestIdRef = useRef<string | null>(null);
+  const latestMessagesRef = useRef<ChatMessage[]>([]);
+  const hasPagedOlderRef = useRef<boolean>(false);
+  const channelSessionRef = useRef<number>(0);
 
   const hydrateSignedInUser = async (fbUser: FirebaseUser) => {
     setAuthUid(fbUser.uid);
@@ -253,6 +256,9 @@ export default function GlassiumChatApp() {
     }
     try {
       await signOut(auth);
+      channelSessionRef.current += 1;
+      latestMessagesRef.current = [];
+      hasPagedOlderRef.current = false;
       setLatestMessages([]);
       setOlderMessages([]);
       setOldestDoc(null);
@@ -275,6 +281,9 @@ export default function GlassiumChatApp() {
 
   // Firestore Text Chat Sync (desc + limit(50) -> reversed to ascending chronological order)
   useEffect(() => {
+    const session = ++channelSessionRef.current;
+    latestMessagesRef.current = [];
+    hasPagedOlderRef.current = false;
     setOlderMessages([]);
     setOldestDoc(null);
     setHasMoreOlder(false);
@@ -296,18 +305,82 @@ export default function GlassiumChatApp() {
     const unsubscribe = onSnapshot(
       q,
       (snapshot) => {
+        if (session !== channelSessionRef.current) return;
         setChatError('');
         const descMsgs: ChatMessage[] = [];
         snapshot.docs.forEach((d) => {
           descMsgs.push({ id: d.id, ...d.data() } as ChatMessage);
         });
         const ascMsgs = descMsgs.reverse();
+        const prevLatest = latestMessagesRef.current;
+        const lastSnapDoc = snapshot.docs.length > 0 ? snapshot.docs[snapshot.docs.length - 1] : null;
+
+        if (prevLatest.length > 0 && ascMsgs.length > 0) {
+          const incomingIds = new Set(ascMsgs.map((m) => m.id));
+          const hasOverlap = prevLatest.some((m) => incomingIds.has(m.id));
+          const oldestIncomingTs = ascMsgs[0].timestamp || 0;
+
+          if (hasOverlap) {
+            // Preserve messages that slid off the tail of the live 50-item window so no gap opens
+            // between latestMessages and olderMessages / oldestDoc.
+            const slidOff = prevLatest.filter(
+              (m) => !incomingIds.has(m.id) && (m.timestamp || 0) <= oldestIncomingTs
+            );
+            if (slidOff.length > 0) {
+              setOlderMessages((prev) => {
+                const map = new Map<string, ChatMessage>();
+                for (const m of prev) map.set(m.id, m);
+                for (const m of slidOff) map.set(m.id, m);
+                return Array.from(map.values()).sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
+              });
+            }
+          } else if (!hasPagedOlderRef.current) {
+            // Burst of >PAGE_SIZE new messages before user ever paged older:
+            // re-anchor oldestDoc to the current window tail so Load Older fetches intermediate messages.
+            setOlderMessages([]);
+            setOldestDoc(lastSnapDoc);
+          } else if (lastSnapDoc) {
+            // Burst of >PAGE_SIZE messages while user already paged older:
+            // preserve previous window and fetch one bounded bridge batch right after the new tail.
+            setOlderMessages((prev) => {
+              const map = new Map<string, ChatMessage>();
+              for (const m of prev) map.set(m.id, m);
+              for (const m of prevLatest) map.set(m.id, m);
+              return Array.from(map.values()).sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
+            });
+            const bridgeQuery = query(
+              collection(db, 'channels', activeChannel, 'messages'),
+              orderBy('timestamp', 'desc'),
+              startAfter(lastSnapDoc),
+              limit(PAGE_SIZE)
+            );
+            void getDocs(bridgeQuery)
+              .then((bridgeSnap) => {
+                if (session !== channelSessionRef.current || bridgeSnap.empty) return;
+                const bridged: ChatMessage[] = [];
+                bridgeSnap.docs.forEach((d) => {
+                  bridged.push({ id: d.id, ...d.data() } as ChatMessage);
+                });
+                setOlderMessages((prev) => {
+                  const map = new Map<string, ChatMessage>();
+                  for (const m of prev) map.set(m.id, m);
+                  for (const m of bridged) map.set(m.id, m);
+                  return Array.from(map.values()).sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
+                });
+              })
+              .catch((err) => {
+                logFirestoreError(err, OperationType.LIST, path);
+              });
+          }
+        }
+
+        latestMessagesRef.current = ascMsgs;
         setLatestMessages(ascMsgs);
 
-        // Update pagination cursor only before user loads older pages
-        setOldestDoc((prev) => prev ?? (snapshot.docs.length > 0 ? snapshot.docs[snapshot.docs.length - 1] : null));
+        // Anchor initial pagination cursor when none is set yet
+        setOldestDoc((prev) => prev ?? lastSnapDoc);
         if (snapshot.docs.length >= PAGE_SIZE) {
-          setHasMoreOlder((prev) => prev || true);
+          setHasMoreOlder(true);
         }
 
         const newestId = ascMsgs.length > 0 ? ascMsgs[ascMsgs.length - 1].id : null;
@@ -330,6 +403,8 @@ export default function GlassiumChatApp() {
 
   const handleLoadOlderMessages = async () => {
     if (!authUid || !isTextChannel || !oldestDoc || loadingOlder) return;
+    const session = channelSessionRef.current;
+    hasPagedOlderRef.current = true;
     setLoadingOlder(true);
     const path = `channels/${activeChannel}/messages`;
     try {
@@ -340,6 +415,7 @@ export default function GlassiumChatApp() {
         limit(PAGE_SIZE)
       );
       const snap = await getDocs(olderQuery);
+      if (session !== channelSessionRef.current) return;
       if (snap.empty) {
         setHasMoreOlder(false);
         return;
@@ -348,22 +424,31 @@ export default function GlassiumChatApp() {
       snap.docs.forEach((d) => {
         batch.push({ id: d.id, ...d.data() } as ChatMessage);
       });
-      setOlderMessages((prev) => [...batch.reverse(), ...prev]);
+      setOlderMessages((prev) => {
+        const map = new Map<string, ChatMessage>();
+        for (const m of batch) map.set(m.id, m);
+        for (const m of prev) map.set(m.id, m);
+        return Array.from(map.values()).sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
+      });
       setOldestDoc(snap.docs[snap.docs.length - 1]);
       setHasMoreOlder(snap.docs.length >= PAGE_SIZE);
     } catch (err) {
+      if (session !== channelSessionRef.current) return;
       logFirestoreError(err, OperationType.LIST, path);
       setChatError(
         isJa ? '過去のメッセージの読み込みに失敗しました。' : 'Failed to load older messages.'
       );
     } finally {
-      setLoadingOlder(false);
+      if (session === channelSessionRef.current) {
+        setLoadingOlder(false);
+      }
     }
   };
 
   const sendMessageNow = async () => {
-    if (!inputText.trim() || !auth.currentUser || !isTextChannel || isSending) return;
-    const text = inputText.trim().slice(0, 2000);
+    const rawDraftAtSend = inputText;
+    if (!rawDraftAtSend.trim() || !auth.currentUser || !isTextChannel || isSending) return;
+    const text = rawDraftAtSend.trim().slice(0, 2000);
     setIsSending(true);
     setSendError('');
     soundService.playClick();
@@ -386,8 +471,14 @@ export default function GlassiumChatApp() {
         ...newMsg,
         serverTime: serverTimestamp(),
       });
-      // Clear input ONLY after Firestore write succeeds
-      setInputText('');
+      // Remove only the sent portion; preserve any text the user typed or edited while sending
+      setInputText((current) => {
+        if (current === rawDraftAtSend) return '';
+        if (current.startsWith(rawDraftAtSend)) {
+          return current.slice(rawDraftAtSend.length).replace(/^\s+/, '');
+        }
+        return current;
+      });
       setSendError('');
     } catch (err) {
       const info = logFirestoreError(err, OperationType.CREATE, path);
@@ -1087,8 +1178,7 @@ export default function GlassiumChatApp() {
                   value={inputText}
                   onChange={(e) => setInputText(e.target.value)}
                   placeholder={isJa ? `#${activeChannel} へメッセージを送信...` : `Message #${activeChannel}...`}
-                  disabled={isSending}
-                  className="flex-1 bg-transparent text-xs text-white outline-none placeholder:text-white/40 disabled:opacity-60"
+                  className="flex-1 bg-transparent text-xs text-white outline-none placeholder:text-white/40"
                 />
                 <button
                   type="submit"

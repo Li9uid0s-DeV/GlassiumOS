@@ -15,11 +15,7 @@ import {
 import { Icon } from './Icon';
 import { soundService } from './soundService';
 import { useOS } from './OSContext';
-import {
-  NEXTGEN_BAR_EVENT,
-  TaskbarEdgePosition,
-  loadNextGenTaskbarConfig,
-} from './NextGenTaskbar';
+import type { TaskbarEdgePosition } from './NextGenTaskbar';
 import {
   db,
   auth,
@@ -78,13 +74,12 @@ export const LiveClipTrayModal: React.FC<{
   onClose: () => void;
   edge?: TaskbarEdgePosition;
 }> = ({ isOpen, onClose, edge }) => {
-  const { openApp, triggerDynamicIsland, addNotification, language, theme } = useOS();
+  const { openApp, triggerDynamicIsland, addNotification, language, theme, shellLayout } = useOS();
   const isJa = language === 'ja';
   const isLight = theme === 'light';
 
-  const [barEdge, setBarEdge] = useState<TaskbarEdgePosition>(
-    () => edge ?? loadNextGenTaskbarConfig().position
-  );
+  const barEdge: TaskbarEdgePosition = edge ?? shellLayout.dockEdge;
+  const isSideDock = barEdge === 'left' || barEdge === 'right';
   const [authUid, setAuthUid] = useState<string | null>(() => auth.currentUser?.uid || null);
   const [clips, setClips] = useState<ClipItem[]>(() => loadLocalClips());
   const [inputText, setInputText] = useState('');
@@ -92,16 +87,6 @@ export const LiveClipTrayModal: React.FC<{
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const lastSeenTopIdRef = useRef<string | null>(null);
   const initializedRef = useRef(false);
-
-  useEffect(() => {
-    if (edge) setBarEdge(edge);
-  }, [edge]);
-
-  useEffect(() => {
-    const onBarChange = () => setBarEdge(loadNextGenTaskbarConfig().position);
-    window.addEventListener(NEXTGEN_BAR_EVENT, onBarChange);
-    return () => window.removeEventListener(NEXTGEN_BAR_EVENT, onBarChange);
-  }, []);
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (u) => {
@@ -253,13 +238,19 @@ export const LiveClipTrayModal: React.FC<{
     });
   }, [clips, filterText]);
 
-  const isSideDock = barEdge === 'left' || barEdge === 'right';
+  const insets = shellLayout.snapWorkArea.insets;
 
-  // Edge-adaptive container geometry & animation
+  // Edge-adaptive container geometry & animation driven by live shellLayout insets
   const layoutPreset = useMemo(() => {
     if (barEdge === 'left') {
       return {
-        className: 'fixed left-[80px] top-4 bottom-4 w-[min(86vw,340px)] flex flex-col',
+        className:
+          'fixed w-[min(86vw,340px)] flex flex-col transition-[left,right,top,bottom] duration-200',
+        style: {
+          left: Math.max(16, insets.left + 12),
+          top: Math.max(16, insets.top + 12),
+          bottom: Math.max(16, insets.bottom + 12),
+        } as React.CSSProperties,
         initial: { opacity: 0, x: -20, scale: 0.97 },
         animate: { opacity: 1, x: 0, scale: 1 },
         exit: { opacity: 0, x: -20, scale: 0.97 },
@@ -267,7 +258,13 @@ export const LiveClipTrayModal: React.FC<{
     }
     if (barEdge === 'right') {
       return {
-        className: 'fixed right-[80px] top-4 bottom-4 w-[min(86vw,340px)] flex flex-col',
+        className:
+          'fixed w-[min(86vw,340px)] flex flex-col transition-[left,right,top,bottom] duration-200',
+        style: {
+          right: Math.max(16, insets.right + 12),
+          top: Math.max(16, insets.top + 12),
+          bottom: Math.max(16, insets.bottom + 12),
+        } as React.CSSProperties,
         initial: { opacity: 0, x: 20, scale: 0.97 },
         animate: { opacity: 1, x: 0, scale: 1 },
         exit: { opacity: 0, x: 20, scale: 0.97 },
@@ -275,19 +272,31 @@ export const LiveClipTrayModal: React.FC<{
     }
     if (barEdge === 'top') {
       return {
-        className: 'fixed top-[76px] right-4 w-[min(94vw,430px)] max-h-[min(520px,calc(100vh-100px))] flex flex-col',
+        className:
+          'fixed w-[min(94vw,430px)] flex flex-col transition-[left,right,top,bottom] duration-200',
+        style: {
+          top: Math.max(16, insets.top + 12),
+          right: Math.max(16, insets.right + 16),
+          maxHeight: `min(520px, calc(100dvh - ${Math.max(100, insets.top + insets.bottom + 32)}px))`,
+        } as React.CSSProperties,
         initial: { opacity: 0, y: -14, scale: 0.96 },
         animate: { opacity: 1, y: 0, scale: 1 },
         exit: { opacity: 0, y: -14, scale: 0.96 },
       };
     }
     return {
-      className: 'fixed bottom-[76px] right-4 w-[min(94vw,430px)] max-h-[min(520px,calc(100vh-100px))] flex flex-col',
+      className:
+        'fixed w-[min(94vw,430px)] flex flex-col transition-[left,right,top,bottom] duration-200',
+      style: {
+        bottom: Math.max(16, insets.bottom + 12),
+        right: Math.max(16, insets.right + 16),
+        maxHeight: `min(520px, calc(100dvh - ${Math.max(100, insets.top + insets.bottom + 32)}px))`,
+      } as React.CSSProperties,
       initial: { opacity: 0, y: 14, scale: 0.96 },
       animate: { opacity: 1, y: 0, scale: 1 },
       exit: { opacity: 0, y: 14, scale: 0.96 },
     };
-  }, [barEdge]);
+  }, [barEdge, insets.left, insets.right, insets.top, insets.bottom]);
 
   const surfaceCls = isLight
     ? 'bg-white/75 border border-slate-900/12 text-slate-900'
@@ -305,6 +314,7 @@ export const LiveClipTrayModal: React.FC<{
             animate={layoutPreset.animate}
             exit={layoutPreset.exit}
             transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+            style={layoutPreset.style}
             className={`liquid-glass-menu ${layoutPreset.className} z-[5400] p-4 gap-3 select-none overflow-hidden ${
               isLight ? 'text-slate-900' : 'text-slate-100'
             }`}

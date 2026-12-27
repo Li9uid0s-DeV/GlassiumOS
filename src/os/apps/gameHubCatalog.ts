@@ -1,6 +1,7 @@
 import slopeCover from '../../assets/images/game_slope_3d_1797591745048.jpg';
 import glasiaCover from '../../assets/images/game_glasia_dungeons_1797591748051.jpg';
 import { CustomRegisteredGame, loadCustomRegisteredGames } from '../cloudSyncService';
+import { getVerifiedBuiltinArtwork } from '../gamehub/builtinArtworkMap';
 
 export type GameCategory =
   | 'FPS'
@@ -145,25 +146,8 @@ function create3kh0Game(seed: External3kh0Seed): GameHubItem {
   const theme = CATEGORY_THEME[seed.category];
   const accent = seed.accent || theme.c3;
   const mirrors = [...(seed.extraMirrors || []), ...build3kh0Mirrors(seed.slug)];
-  const badge = `3KH0 · ${seed.category.toUpperCase()}`;
-  const cover = makeSvgArtwork(
-    seed.title,
-    `${seed.category} · ${seed.engine || 'HTML5'} · Multi-Mirror`,
-    theme.c1,
-    theme.c2,
-    accent,
-    theme.motif,
-    badge
-  );
-  const shot2 = makeSvgArtwork(
-    `${seed.title.toUpperCase()} · STAGE`,
-    seed.desc.slice(0, 44),
-    theme.c2,
-    theme.c1,
-    accent,
-    theme.motif === 'grid' ? 'wave' : 'grid',
-    '3KH0-ASSETS'
-  );
+  const gameId = `3kh0-${seed.slug.toLowerCase()}`;
+  const verifiedCover = getVerifiedBuiltinArtwork(gameId) || '';
   const defaultControls =
     seed.category === 'FPS'
       ? 'WASD Move · Mouse Aim & Shoot · Space Jump · Shift+Tab Overlay'
@@ -186,7 +170,7 @@ function create3kh0Game(seed: External3kh0Seed): GameHubItem {
             : 'WASD / 矢印キー 移動 · マウス / Space アクション';
 
   return {
-    id: `3kh0-${seed.slug.toLowerCase()}`,
+    id: gameId,
     title: seed.title,
     titleJa: seed.titleJa || seed.title,
     shortDescription: seed.desc,
@@ -195,8 +179,8 @@ function create3kh0Game(seed: External3kh0Seed): GameHubItem {
     fullDescriptionJa: `${seed.descJa} 複数の検証済み 3kh0-Assets ミラーCDNおよび GlassiumOS 自動プロキシフォールバックに対応しています。`,
     controls: seed.controls || defaultControls,
     controlsJa: seed.controlsJa || defaultControlsJa,
-    coverImage: cover,
-    screenshots: [cover, shot2],
+    coverImage: verifiedCover,
+    screenshots: verifiedCover ? [verifiedCover] : [],
     icon: seed.icon || theme.icon,
     category: seed.category,
     engineType: seed.engine || 'HTML5',
@@ -229,27 +213,11 @@ interface FancadeSeed {
 function createFancadeGame(seed: FancadeSeed): GameHubItem {
   const directUrl = `https://play.fancade.com/${seed.fancadeHash}`;
   const mirrors = [directUrl, ...(seed.extraMirrors || [])];
-  const cover = makeSvgArtwork(
-    seed.title,
-    `Fancade Official Web · ${seed.category}`,
-    '#0d152b',
-    '#1b234a',
-    seed.accent,
-    'blocks',
-    'FANCADE'
-  );
-  const shot2 = makeSvgArtwork(
-    `${seed.title.toUpperCase()} · VOXEL`,
-    'Play directly on play.fancade.com',
-    '#141c38',
-    '#0b1024',
-    seed.accent,
-    'grid',
-    'FANCADE WEB'
-  );
+  const gameId = `fancade-${seed.id}`;
+  const verifiedCover = getVerifiedBuiltinArtwork(gameId) || '';
 
   return {
-    id: `fancade-${seed.id}`,
+    id: gameId,
     title: seed.title,
     titleJa: seed.titleJa,
     shortDescription: seed.desc,
@@ -258,8 +226,8 @@ function createFancadeGame(seed: FancadeSeed): GameHubItem {
     fullDescriptionJa: `${seed.descJa} Fancade 公式 Web ランタイム（play.fancade.com）で直接プレイでき、環境に応じてミラー・プロキシ自動切替にも対応します。`,
     controls: seed.controls,
     controlsJa: seed.controlsJa,
-    coverImage: cover,
-    screenshots: [cover, shot2],
+    coverImage: verifiedCover,
+    screenshots: verifiedCover ? [verifiedCover] : [],
     icon: seed.icon,
     category: seed.category,
     engineType: 'HTML5',
@@ -287,10 +255,7 @@ const ORIGINAL_GLASSIUM_GAMES: GameHubItem[] = [
     controls: 'A / D or ← / → to steer · Touch/Drag left & right on screen · Shift+Tab for Overlay',
     controlsJa: 'A / D または ← / → キーで左右操作 · 画面ドラッグ操作対応 · Shift+Tab でオーバーレイ',
     coverImage: slopeCover,
-    screenshots: [
-      slopeCover,
-      makeSvgArtwork('SLOPE 3D · TURBO', '320 km/h Downhill Grid Telemetry', '#041226', '#06263d', '#22d3ee', 'grid', 'ORIGINAL'),
-    ],
+    screenshots: [slopeCover],
     icon: 'speed',
     category: 'Racing',
     engineType: 'HTML5',
@@ -312,10 +277,7 @@ const ORIGINAL_GLASSIUM_GAMES: GameHubItem[] = [
     controls: 'WASD Move · Mouse Look & Left-Click Attack · E Skill · Q/Tab Inventory · 1-4 Quick Slots',
     controlsJa: 'WASD 移動 · マウス視点＆左クリック攻撃 · E 属性スキル · 1〜4 装備切替 · Shift+Tab オーバーレイ',
     coverImage: glasiaCover,
-    screenshots: [
-      glasiaCover,
-      makeSvgArtwork('GLASIA DUNGEONS · VOID', 'Floor 30F+ Torch & Portal Biome', '#110a24', '#1e1142', '#a855f7', 'rings', 'ORIGINAL'),
-    ],
+    screenshots: [glasiaCover],
     icon: 'explore',
     category: 'RPG',
     engineType: 'HTML5',
@@ -336,10 +298,8 @@ const ORIGINAL_GLASSIUM_GAMES: GameHubItem[] = [
     fullDescriptionJa: '4×4 の盤面で同じ数字のガラスタイルを結合して 2048 を目指す内蔵ロジックパズル。',
     controls: 'Arrow Keys or WASD to Slide Tiles',
     controlsJa: '矢印キー または WASD でタイルをスライド',
-    coverImage: makeSvgArtwork('2048 GLASS', 'Original Built-in Number Puzzle', '#0c1528', '#162544', '#38bdf8', 'blocks', 'ORIGINAL'),
-    screenshots: [
-      makeSvgArtwork('2048 GLASS', '4×4 Luminous Tile Grid', '#0c1528', '#162544', '#38bdf8', 'blocks', 'ORIGINAL'),
-    ],
+    coverImage: '',
+    screenshots: [],
     icon: 'grid_view',
     category: 'Puzzle',
     engineType: 'HTML5',
@@ -360,10 +320,8 @@ const ORIGINAL_GLASSIUM_GAMES: GameHubItem[] = [
     fullDescriptionJa: 'マインスイーパー、数独、メモリーマッチ、三目並べ、スピードタイピングの5種を遊べるオリジナル内蔵コレクション。',
     controls: 'Mouse Click & Keyboard Input per Puzzle',
     controlsJa: 'マウスクリック ＆ キーボード入力（各パズル対応）',
-    coverImage: makeSvgArtwork('PUZZLE SUITE', 'Minesweeper · Sudoku · Memory · Typing', '#0e1326', '#1e1b4b', '#818cf8', 'hex', 'ORIGINAL'),
-    screenshots: [
-      makeSvgArtwork('PUZZLE SUITE', '5 Classic Mind Games Built In', '#0e1326', '#1e1b4b', '#818cf8', 'hex', 'ORIGINAL'),
-    ],
+    coverImage: '',
+    screenshots: [],
     icon: 'extension',
     category: 'Puzzle',
     engineType: 'HTML5',

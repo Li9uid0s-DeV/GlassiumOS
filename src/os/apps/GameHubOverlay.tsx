@@ -269,8 +269,23 @@ export function GameHubOverlay({
     }
   };
 
-  // Tabbed Mini Browser helpers
+  // Tabbed Mini Browser helpers (strictly isolated opaque sandbox, blocks same-origin & unsafe schemes)
+  const [miniBrowserNotice, setMiniBrowserNotice] = useState<string | null>(null);
   const activeTab = tabs.find((t) => t.id === activeTabId) || tabs[0];
+
+  const sanitizeExternalMiniUrl = (input: string): string | null => {
+    try {
+      const parsed = new URL(input);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+      if (typeof window !== 'undefined' && parsed.origin === window.location.origin) return null;
+      return parsed.href;
+    } catch {
+      return null;
+    }
+  };
+
+  const safeActiveMiniUrl = activeTab ? sanitizeExternalMiniUrl(activeTab.url) : null;
+
   const navigateMiniTab = (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeTab) return;
@@ -281,8 +296,18 @@ export function GameHubOverlay({
         ? `https://${raw}`
         : `https://www.bing.com/search?q=${encodeURIComponent(raw)}`;
     }
-    const label = raw.replace(/^https?:\/\//, '').split('/')[0].slice(0, 18) || 'Page';
-    setTabs((prev) => prev.map((t) => (t.id === activeTab.id ? { ...t, url: raw, inputUrl: raw, title: label } : t)));
+    const safeUrl = sanitizeExternalMiniUrl(raw);
+    if (!safeUrl) {
+      setMiniBrowserNotice(
+        isJa
+          ? 'セキュリティ保護のため、GlassiumOS と同一オリジンまたは http(s) 以外の URL はミニブラウザで開けません。'
+          : 'Blocked: same-origin and non-http(s) URLs are not allowed in the isolated mini-browser.'
+      );
+      return;
+    }
+    setMiniBrowserNotice(null);
+    const label = safeUrl.replace(/^https?:\/\//, '').split('/')[0].slice(0, 18) || 'Page';
+    setTabs((prev) => prev.map((t) => (t.id === activeTab.id ? { ...t, url: safeUrl, inputUrl: safeUrl, title: label } : t)));
   };
 
   const addMiniTab = () => {
@@ -584,12 +609,25 @@ export function GameHubOverlay({
                       Go
                     </button>
                   </form>
-                  <iframe
-                    src={activeTab.url}
-                    title={activeTab.title}
-                    className="flex-1 w-full rounded-xl bg-white"
-                    sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
-                  />
+                  {miniBrowserNotice && (
+                    <div className="mb-1.5 px-2.5 py-1.5 rounded-lg border border-amber-400/35 bg-amber-500/15 text-[10px] text-amber-200 leading-snug">
+                      {miniBrowserNotice}
+                    </div>
+                  )}
+                  {safeActiveMiniUrl ? (
+                    <iframe
+                      src={safeActiveMiniUrl}
+                      title={activeTab.title}
+                      className="flex-1 w-full rounded-xl bg-white"
+                      sandbox="allow-scripts allow-forms allow-popups"
+                    />
+                  ) : (
+                    <div className="flex-1 w-full rounded-xl bg-black/50 border border-white/10 flex items-center justify-center p-4 text-center text-[11px] text-white/65">
+                      {isJa
+                        ? '外部の http(s) URL を入力してください。'
+                        : 'Enter an external http(s) URL to browse in isolation.'}
+                    </div>
+                  )}
                 </div>
               )}
             </div>

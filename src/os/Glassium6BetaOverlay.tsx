@@ -13,6 +13,7 @@ import {
   buildGlasispectSurfaceStyle,
 } from './glasispectMaterialEngine';
 import { CloudFogTaskbarCanvas, CloudEdge } from './CloudFogTaskbarCanvas';
+import { useShellEdgeReveal, getEdgeSensorPositionClass } from './useShellEdgeReveal';
 
 export const PINNABLE_APPS_CATALOG: { appId: AppId; labelJa: string; labelEn: string; icon: string }[] = [
   { appId: 'browser', labelJa: 'ブラウザ', labelEn: 'Browser', icon: 'browser' },
@@ -326,6 +327,10 @@ export const Glassium6TaskbarRenderer: React.FC<Glassium6TaskbarRendererProps> =
     soundEnabled,
     quickSettings,
     language,
+    shellLayout,
+    setDockEdge,
+    setShellBarHidden,
+    reportShellBarThickness,
   } = useOS();
 
   const isJa = language === 'ja';
@@ -350,6 +355,7 @@ export const Glassium6TaskbarRenderer: React.FC<Glassium6TaskbarRendererProps> =
           ? 'top'
           : 'bottom';
       const isSide = targetEdge === 'left' || targetEdge === 'right';
+      setDockEdge(targetEdge);
       saveGlassium6BetaConfig({
         ...cfg,
         barPosition: targetEdge,
@@ -367,7 +373,6 @@ export const Glassium6TaskbarRenderer: React.FC<Glassium6TaskbarRendererProps> =
   });
   const [condenseProgress, setCondenseProgress] = useState<number>(0);
   const [cloudBarRect, setCloudBarRect] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
-  const [isMouseRevealed, setIsMouseRevealed] = useState<boolean>(cfg.autoHideMode === 'always');
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchText, setSearchText] = useState('');
   const [newsOpen, setNewsOpen] = useState(false);
@@ -376,9 +381,7 @@ export const Glassium6TaskbarRenderer: React.FC<Glassium6TaskbarRendererProps> =
   const startBtnRef = useRef<HTMLButtonElement>(null);
 
   const variant = cfg.taskbarVariant;
-  const resolvedEdge: CloudEdge =
-    cfg.barPosition ||
-    (variant === 'side-dock' || variant === 'sidebar' ? cfg.sidePosition : 'bottom');
+  const resolvedEdge: CloudEdge = shellLayout.dockEdge;
   const isVertical =
     variant === 'side-dock' ||
     variant === 'sidebar' ||
@@ -386,6 +389,22 @@ export const Glassium6TaskbarRenderer: React.FC<Glassium6TaskbarRendererProps> =
     resolvedEdge === 'right';
   const isTopEdge = !isVertical && resolvedEdge === 'top';
   const isCloudFog = variant === 'cloud-fog';
+
+  // Report live measured thickness to single-source shellLayout
+  useEffect(() => {
+    const el = barRef.current;
+    if (!el) return;
+    const measure = () => {
+      const r = el.getBoundingClientRect();
+      const t = isVertical ? r.width : r.height;
+      if (t >= 24 && t <= 140) reportShellBarThickness(t);
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [isVertical, reportShellBarThickness]);
 
   // Measure cloud capsule bounds for accurate GLSL metaball condensation target
   useEffect(() => {
@@ -409,14 +428,14 @@ export const Glassium6TaskbarRenderer: React.FC<Glassium6TaskbarRendererProps> =
 
   // Smart Hide: detect whether any visible window overlaps the bar's edge zone
   const hasWindowOverlap = (() => {
-    if (cfg.autoHideMode !== 'smart-overlap') return false;
+    if (shellLayout.hideMode !== 'smart-hide') return false;
     const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
     const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
     return currentDesktopWindows.some((w) => {
       if (w.minimized || w.closed) return false;
       if (w.maximized) return true;
       if (isVertical) {
-        const edge = resolvedEdge === 'right' || cfg.sidePosition === 'right' ? 'right' : 'left';
+        const edge = resolvedEdge === 'right' ? 'right' : 'left';
         return edge === 'left' ? w.x < 76 : w.x + w.width > vw - 76;
       }
       if (isTopEdge) return w.y < 66;
@@ -424,7 +443,7 @@ export const Glassium6TaskbarRenderer: React.FC<Glassium6TaskbarRendererProps> =
     });
   })();
 
-  // Track mouse movement for Cloud/Fog gathering, auto-hide revealing, Smart Hide, and diffuse light
+  // Track mouse movement for Cloud/Fog shader cursor & diffuse specular light
   useEffect(() => {
     const handleMove = (e: MouseEvent) => {
       setViewportCursor({ x: e.clientX, y: e.clientY });
@@ -437,90 +456,31 @@ export const Glassium6TaskbarRenderer: React.FC<Glassium6TaskbarRendererProps> =
       } else {
         setMousePos({ x: e.clientX, y: e.clientY });
       }
-
-      if (isCloudFog) {
-        const vw = window.innerWidth;
-        const vh = window.innerHeight;
-        const activeEdge = resolvedEdge;
-        const nearEdge =
-          activeEdge === 'top'
-            ? e.clientY <= 92
-            : activeEdge === 'left'
-            ? e.clientX <= 92
-            : activeEdge === 'right'
-            ? e.clientX >= vw - 92
-            : e.clientY >= vh - 96;
-        const farEdge =
-          activeEdge === 'top'
-            ? e.clientY > 152
-            : activeEdge === 'left'
-            ? e.clientX > 152
-            : activeEdge === 'right'
-            ? e.clientX < vw - 152
-            : e.clientY < vh - 156;
-
-        if (nearEdge || startOpen || trayOpen || newsOpen || searchOpen) {
-          setIsMouseRevealed(true);
-        } else if (farEdge) {
-          setIsMouseRevealed(false);
-        }
-        return;
-      }
-
-      if (cfg.autoHideMode === 'always') {
-        setIsMouseRevealed(true);
-        return;
-      }
-
-      const activeSide = resolvedEdge === 'right' || cfg.sidePosition === 'right' ? 'right' : 'left';
-      const nearTop = isTopEdge && e.clientY <= 48;
-      const nearBottom = !isVertical && !isTopEdge && e.clientY >= window.innerHeight - 48;
-      const nearLeft = isVertical && activeSide === 'left' && e.clientX <= 48;
-      const nearRight = isVertical && activeSide === 'right' && e.clientX >= window.innerWidth - 48;
-
-      if (cfg.autoHideMode === 'smart-overlap' && !hasWindowOverlap) {
-        setIsMouseRevealed(true);
-        return;
-      }
-
-      if (nearTop || nearBottom || nearLeft || nearRight || startOpen || trayOpen || newsOpen || searchOpen) {
-        setIsMouseRevealed(true);
-      } else {
-        const farFromActiveEdge = isVertical
-          ? activeSide === 'left'
-            ? e.clientX > 110
-            : e.clientX < window.innerWidth - 110
-          : isTopEdge
-          ? e.clientY > 110
-          : e.clientY < window.innerHeight - 110;
-        if (farFromActiveEdge) {
-          setIsMouseRevealed(false);
-        }
-      }
     };
-
     window.addEventListener('mousemove', handleMove, { passive: true });
     return () => window.removeEventListener('mousemove', handleMove);
-  }, [
-    isCloudFog,
-    cfg.autoHideMode,
-    hasWindowOverlap,
-    isVertical,
-    isTopEdge,
-    resolvedEdge,
-    cfg.sidePosition,
-    startOpen,
-    trayOpen,
-    newsOpen,
-    searchOpen,
-  ]);
+  }, []);
 
-  const effectiveBarVisible =
-    isCloudFog || cfg.autoHideMode === 'mouse-bottom'
-      ? isMouseRevealed
-      : cfg.autoHideMode === 'smart-overlap'
-      ? !hasWindowOverlap || isMouseRevealed
-      : true;
+  const anyOverlayFlyoutOpen = startOpen || trayOpen || newsOpen || searchOpen;
+  const shouldAutoHide =
+    isCloudFog ||
+    shellLayout.hasMaximizedWindow ||
+    shellLayout.hideMode === 'auto-hide' ||
+    (shellLayout.hideMode === 'smart-hide' && hasWindowOverlap);
+
+  const edgeReveal = useShellEdgeReveal({
+    edge: resolvedEdge,
+    shouldAutoHide,
+    lockVisible: anyOverlayFlyoutOpen,
+    barThickness: shellLayout.barThickness,
+  });
+
+  const effectiveBarVisible = edgeReveal.isVisible;
+
+  useEffect(() => {
+    setShellBarHidden(!effectiveBarVisible);
+    return () => setShellBarHidden(false);
+  }, [effectiveBarVisible, setShellBarHidden]);
 
   const handleAppLaunchOrToggle = (appId: AppId) => {
     if (soundEnabled && cfg.materialSoundEnabled && cfg.dockSurfaceStyle === 'glasispect-material') {
@@ -567,7 +527,7 @@ export const Glassium6TaskbarRenderer: React.FC<Glassium6TaskbarRendererProps> =
     const opacityVal = cfg.cloudOpacity / 100;
     const cloudHex = cfg.cloudColor || '#38bdf8';
     const cloudVertical = resolvedEdge === 'left' || resolvedEdge === 'right';
-    const condenseActive = isMouseRevealed || startOpen || trayOpen || newsOpen || searchOpen;
+    const condenseActive = effectiveBarVisible;
     const emerge = Math.max(0, Math.min(1, condenseProgress));
     const interactive = condenseActive || emerge > 0.35;
 
@@ -579,15 +539,6 @@ export const Glassium6TaskbarRenderer: React.FC<Glassium6TaskbarRendererProps> =
         : resolvedEdge === 'right'
         ? 'fixed right-0 inset-y-0 w-22 z-[600] flex items-center justify-end pr-3 pointer-events-none select-none'
         : 'fixed bottom-0 inset-x-0 h-22 z-[600] flex items-end justify-center pb-3 pointer-events-none select-none';
-
-    const sensorEdgeClass =
-      resolvedEdge === 'top'
-        ? 'fixed top-0 inset-x-0 h-6 z-[599]'
-        : resolvedEdge === 'left'
-        ? 'fixed left-0 inset-y-0 w-6 z-[599]'
-        : resolvedEdge === 'right'
-        ? 'fixed right-0 inset-y-0 w-6 z-[599]'
-        : 'fixed bottom-0 inset-x-0 h-6 z-[599]';
 
     const popoverPosClass =
       resolvedEdge === 'top'
@@ -622,11 +573,14 @@ export const Glassium6TaskbarRenderer: React.FC<Glassium6TaskbarRendererProps> =
           onCondenseProgress={setCondenseProgress}
         />
 
-        {/* Edge hover sensor strip */}
-        <div
-          className={sensorEdgeClass}
-          onMouseEnter={() => setIsMouseRevealed(true)}
-        />
+        {/* Non-intrusive centered edge sensor when hidden */}
+        {!effectiveBarVisible && (
+          <div
+            aria-label={isJa ? 'タスクバーを表示' : 'Reveal taskbar'}
+            className={getEdgeSensorPositionClass(resolvedEdge)}
+            {...edgeReveal.sensorProps}
+          />
+        )}
 
         {/* Cloud Search Popover */}
         <AnimatePresence>
@@ -735,7 +689,7 @@ export const Glassium6TaskbarRenderer: React.FC<Glassium6TaskbarRendererProps> =
         {/* Condensed Cloud Capsule Container */}
         <div
           ref={barRef}
-          onMouseEnter={() => setIsMouseRevealed(true)}
+          {...edgeReveal.barProps}
           className={wrapperEdgeClass}
         >
           <div
@@ -950,17 +904,12 @@ export const Glassium6TaskbarRenderer: React.FC<Glassium6TaskbarRendererProps> =
 
   return (
     <>
-      {/* Edge Hover Sensor when autoHideMode === 'mouse-bottom' or 'smart-overlap' */}
-      {(cfg.autoHideMode === 'mouse-bottom' || cfg.autoHideMode === 'smart-overlap') && (
+      {/* Non-intrusive centered edge sensor when hidden */}
+      {shouldAutoHide && !effectiveBarVisible && (
         <div
-          onMouseEnter={() => setIsMouseRevealed(true)}
-          className={
-            isVertical
-              ? `fixed inset-y-0 ${activeSide === 'left' ? 'left-0' : 'right-0'} w-3 z-[599]`
-              : isTopEdge
-              ? 'fixed top-0 inset-x-0 h-3 z-[599]'
-              : 'fixed bottom-0 inset-x-0 h-3 z-[599]'
-          }
+          aria-label={isJa ? 'タスクバーを表示' : 'Reveal taskbar'}
+          {...edgeReveal.sensorProps}
+          className={getEdgeSensorPositionClass(resolvedEdge)}
         />
       )}
 
@@ -1074,7 +1023,7 @@ export const Glassium6TaskbarRenderer: React.FC<Glassium6TaskbarRendererProps> =
       <div
         ref={barRef}
         onPointerDown={handleBetaCtrlDrag}
-        onMouseEnter={() => setIsMouseRevealed(true)}
+        {...edgeReveal.barProps}
         style={
           useGlasispectSurface && glasispectStyle
             ? {

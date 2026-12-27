@@ -368,7 +368,7 @@ export const MobileShell: React.FC<MobileShellProps> = ({ renderApp, musicState 
                   <div className="text-xs font-semibold truncate">
                     {musicState?.isPlaying
                       ? musicState.title || (isJa ? '音楽を再生中' : 'Now Playing')
-                      : dynamicIslandEvent?.title || 'GlassiumOS 6 U1'}
+                      : dynamicIslandEvent?.title || 'GlassiumOS 6 U1 FIX 1'}
                   </div>
                   <div className="text-[11px] text-white/60 truncate">
                     {musicState?.isPlaying
@@ -1119,6 +1119,9 @@ export const MobileShell: React.FC<MobileShellProps> = ({ renderApp, musicState 
             expectedPin={user?.pin}
             onMigratePinHash={(hashedPin) => {
               if (user) setUser({ ...user, pin: hashedPin });
+            }}
+            onMigratePasswordHash={(hashedPassword) => {
+              if (user) setUser({ ...user, password: hashedPassword });
             }}
             userName={user?.name}
             userEmail={user?.email}

@@ -9,6 +9,8 @@ export const LEGACY_SECURITY_PIN_STORAGE_KEY = 'glassium_security_pin';
 
 const HASH_PREFIX = 'gpin_v1$';
 const HASH_PATTERN = /^gpin_v1\$([0-9a-f]{16,64})\$([0-9a-f]{64})$/i;
+const PASSWORD_HASH_PREFIX = 'gpwd_v1$';
+const PASSWORD_HASH_PATTERN = /^gpwd_v1\$([0-9a-f]{16,64})\$([0-9a-f]{64})$/i;
 const HASH_ITERATIONS = 12000;
 
 function bytesToHex(bytes: Uint8Array): string {
@@ -136,15 +138,19 @@ function sha256FallbackBytes(message: Uint8Array): Uint8Array {
   return out;
 }
 
-async function deriveSaltedSha256Hex(plainPin: string, saltHex: string): Promise<string> {
+async function deriveSaltedSecretHex(
+  secret: string,
+  saltHex: string,
+  domain: 'glassium-pin-v1' | 'glassium-pwd-v1'
+): Promise<string> {
   const encoder = new TextEncoder();
-  const payload = encoder.encode(`glassium-pin-v1:${saltHex}:${plainPin}`);
+  const payload = encoder.encode(`${domain}:${saltHex}:${secret}`);
 
   if (typeof crypto !== 'undefined' && crypto.subtle) {
     try {
       const keyMaterial = await crypto.subtle.importKey(
         'raw',
-        encoder.encode(`glassium-pin-v1:${plainPin}`),
+        encoder.encode(`${domain}:${secret}`),
         { name: 'PBKDF2' },
         false,
         ['deriveBits']
@@ -181,13 +187,27 @@ export function isHashedPin(value?: string | null): boolean {
   return HASH_PATTERN.test(value.trim());
 }
 
+export function isHashedPassword(value?: string | null): boolean {
+  if (!value || typeof value !== 'string') return false;
+  return PASSWORD_HASH_PATTERN.test(value.trim());
+}
+
 export async function hashSecurityPin(plainPin: string): Promise<string> {
   const clean = plainPin.trim();
   if (!clean) return '';
   if (isHashedPin(clean)) return clean;
   const saltHex = generateSaltHex(16);
-  const digestHex = await deriveSaltedSha256Hex(clean, saltHex);
+  const digestHex = await deriveSaltedSecretHex(clean, saltHex, 'glassium-pin-v1');
   return `${HASH_PREFIX}${saltHex}$${digestHex}`;
+}
+
+export async function hashSecurityPassword(plainPassword: string): Promise<string> {
+  const clean = plainPassword.trim();
+  if (!clean) return '';
+  if (isHashedPassword(clean)) return clean;
+  const saltHex = generateSaltHex(16);
+  const digestHex = await deriveSaltedSecretHex(clean, saltHex, 'glassium-pwd-v1');
+  return `${PASSWORD_HASH_PREFIX}${saltHex}$${digestHex}`;
 }
 
 export interface PinVerificationResult {
@@ -211,7 +231,7 @@ export async function verifySecurityPin(
   const match = stored.match(HASH_PATTERN);
   if (match) {
     const [, saltHex, expectedDigest] = match;
-    const computed = await deriveSaltedSha256Hex(candidate, saltHex);
+    const computed = await deriveSaltedSecretHex(candidate, saltHex, 'glassium-pin-v1');
     if (constantTimeEqual(computed.toLowerCase(), expectedDigest.toLowerCase())) {
       return { matched: true };
     }
@@ -240,6 +260,55 @@ export async function verifySecurityPin(
   // Legacy plaintext PIN support: verify and return migrated salted hash on success
   if (constantTimeEqual(candidate, stored)) {
     const migratedHash = await hashSecurityPin(candidate);
+    return { matched: true, migratedHash };
+  }
+
+  return { matched: false };
+}
+
+/**
+ * Verifies a user-supplied login password against a stored salted SHA-256 hash (`gpwd_v1$...`)
+ * or a legacy plaintext password (returning `migratedHash` when matched).
+ */
+export async function verifySecurityPassword(
+  inputPassword: string,
+  storedValue?: string | null
+): Promise<PinVerificationResult> {
+  const candidate = inputPassword.trim();
+  const stored = (storedValue || '').trim();
+  if (!candidate || !stored) return { matched: false };
+
+  const match = stored.match(PASSWORD_HASH_PATTERN);
+  if (match) {
+    const [, saltHex, expectedDigest] = match;
+    const computed = await deriveSaltedSecretHex(candidate, saltHex, 'glassium-pwd-v1');
+    if (constantTimeEqual(computed.toLowerCase(), expectedDigest.toLowerCase())) {
+      return { matched: true };
+    }
+    if (typeof crypto !== 'undefined' && crypto.subtle) {
+      try {
+        const encoder = new TextEncoder();
+        const fallbackDigest = bytesToHex(
+          new Uint8Array(
+            await crypto.subtle.digest(
+              'SHA-256',
+              encoder.encode(`glassium-pwd-v1:${saltHex}:${candidate}`)
+            )
+          )
+        );
+        if (constantTimeEqual(fallbackDigest.toLowerCase(), expectedDigest.toLowerCase())) {
+          return { matched: true };
+        }
+      } catch {
+        // ignore
+      }
+    }
+    return { matched: false };
+  }
+
+  // Legacy plaintext password support: verify and return migrated salted hash on success
+  if (constantTimeEqual(candidate, stored)) {
+    const migratedHash = await hashSecurityPassword(candidate);
     return { matched: true, migratedHash };
   }
 
@@ -275,4 +344,160 @@ export function saveHashedSecurityPinToStorage(hashedPin: string | null): void {
   } catch {
     // ignore storage quota errors
   }
+}
+
+export interface BootCredentialMigrationResult<T extends { pin?: string; password?: string }> {
+  changed: boolean;
+  nextUser: T | null;
+  migratedLegacyStoragePin: boolean;
+  migratedUserPin: boolean;
+  migratedUserPassword: boolean;
+}
+
+/**
+ * Proactively hashes any legacy plaintext PIN (in `user.pin` or `glassium_security_pin`)
+ * and plaintext `user.password` on OS startup, purging legacy plaintext keys immediately
+ * without waiting for the user to unlock the screen.
+ */
+export async function migrateLegacyCredentialsOnBoot<T extends { pin?: string; password?: string }>(
+  user: T | null
+): Promise<BootCredentialMigrationResult<T>> {
+  let migratedLegacyStoragePin = false;
+  let migratedUserPin = false;
+  let migratedUserPassword = false;
+  let resolvedStoragePinHash = '';
+
+  try {
+    const existingHash = (localStorage.getItem(SECURITY_PIN_HASH_STORAGE_KEY) || '').trim();
+    const legacyPlainPin = (localStorage.getItem(LEGACY_SECURITY_PIN_STORAGE_KEY) || '').trim();
+    if (isHashedPin(existingHash)) {
+      resolvedStoragePinHash = existingHash;
+      if (legacyPlainPin) {
+        localStorage.removeItem(LEGACY_SECURITY_PIN_STORAGE_KEY);
+        migratedLegacyStoragePin = true;
+      }
+    } else if (legacyPlainPin) {
+      resolvedStoragePinHash = await hashSecurityPin(legacyPlainPin);
+      saveHashedSecurityPinToStorage(resolvedStoragePinHash);
+      migratedLegacyStoragePin = true;
+    } else if (existingHash) {
+      // Corrupt/plaintext value inside hash slot -> upgrade in place
+      resolvedStoragePinHash = await hashSecurityPin(existingHash);
+      saveHashedSecurityPinToStorage(resolvedStoragePinHash);
+      migratedLegacyStoragePin = true;
+    }
+  } catch {
+    // ignore storage errors
+  }
+
+  if (!user) {
+    return {
+      changed: false,
+      nextUser: null,
+      migratedLegacyStoragePin,
+      migratedUserPin,
+      migratedUserPassword,
+    };
+  }
+
+  const nextUser: T = { ...user };
+  let changed = false;
+
+  const rawUserPin = (user.pin || '').trim();
+  if (rawUserPin && !isHashedPin(rawUserPin)) {
+    const hashedPin = await hashSecurityPin(rawUserPin);
+    nextUser.pin = hashedPin;
+    saveHashedSecurityPinToStorage(hashedPin);
+    migratedUserPin = true;
+    changed = true;
+  } else if (rawUserPin && isHashedPin(rawUserPin) && !resolvedStoragePinHash) {
+    saveHashedSecurityPinToStorage(rawUserPin);
+  } else if (!rawUserPin && resolvedStoragePinHash) {
+    nextUser.pin = resolvedStoragePinHash;
+    changed = true;
+  }
+
+  const rawUserPassword = (user.password || '').trim();
+  if (rawUserPassword && !isHashedPassword(rawUserPassword)) {
+    const hashedPassword = await hashSecurityPassword(rawUserPassword);
+    nextUser.password = hashedPassword;
+    migratedUserPassword = true;
+    changed = true;
+  }
+
+  return {
+    changed,
+    nextUser: changed ? nextUser : user,
+    migratedLegacyStoragePin,
+    migratedUserPin,
+    migratedUserPassword,
+  };
+}
+
+// -------------------------------------------------------------------------
+// OS-Boot Legacy GlassBlox Session & Raw Cookie Cleanup
+// Shared between OSContext (runs on OS startup for all users) and GlassbloxApp
+// so stale plaintext cookies/sessions are purged even if GlassBlox is never opened.
+// -------------------------------------------------------------------------
+export const GLASSBLOX_FAVORITES_STORAGE_KEY = 'glassblox_favorites_v1';
+export const GLASSBLOX_RECENT_STORAGE_KEY = 'glassblox_recent_v1';
+
+const LEGACY_GLASSBLOX_STORAGE_KEYS = [
+  'glassblox_roblox_wasm_session_v1',
+  'glassblox_wasm_graphics_v1',
+] as const;
+
+const LEGACY_GLASSBLOX_KEY_PATTERN =
+  /roblox.*(session|cookie)|roblosecurity|glassblox.*(session|cookie|auth)/i;
+
+let legacyGlassbloxPurgedInSession = false;
+
+export function wasLegacyGlassbloxPurgedThisSession(): boolean {
+  return legacyGlassbloxPurgedInSession;
+}
+
+export function purgeLegacyGlassbloxSessions(): boolean {
+  let removedAny = false;
+  const stores: Storage[] = [];
+  try {
+    if (typeof localStorage !== 'undefined') stores.push(localStorage);
+  } catch {
+    // ignore restricted storage
+  }
+  try {
+    if (typeof sessionStorage !== 'undefined') stores.push(sessionStorage);
+  } catch {
+    // ignore restricted storage
+  }
+
+  for (const store of stores) {
+    try {
+      for (const key of LEGACY_GLASSBLOX_STORAGE_KEYS) {
+        if (store.getItem(key) !== null) {
+          store.removeItem(key);
+          removedAny = true;
+        }
+      }
+      const keysToRemove: string[] = [];
+      for (let i = 0; i < store.length; i += 1) {
+        const k = store.key(i);
+        if (!k) continue;
+        if (k === GLASSBLOX_FAVORITES_STORAGE_KEY || k === GLASSBLOX_RECENT_STORAGE_KEY) continue;
+        if (LEGACY_GLASSBLOX_KEY_PATTERN.test(k)) {
+          keysToRemove.push(k);
+        }
+      }
+      for (const k of keysToRemove) {
+        store.removeItem(k);
+        removedAny = true;
+      }
+    } catch {
+      // ignore storage access errors
+    }
+  }
+
+  if (removedAny) {
+    legacyGlassbloxPurgedInSession = true;
+  }
+  return removedAny;
 }

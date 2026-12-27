@@ -43,12 +43,62 @@ import { VirtualFolder, getInitialFileSystem, VirtualNode } from './fileSystem';
 import { WALLPAPERS } from './wallpapers';
 import { soundService } from './soundService';
 import { getCachedBingWallpapers, getDesktopBingIndex } from './bingWallpaperService';
+
+export interface StartMenuAnchor {
+  x: number;
+  y?: number;
+  width: number;
+  height?: number;
+  top?: number;
+  bottom?: number;
+  left?: number;
+  right?: number;
+}
+import {
+  DevicePerformanceReport,
+  evaluateDevicePerformance,
+  getSavedLiteModeDecision,
+  saveLiteModeDecision,
+} from './devicePerformance';
+import {
+  DockEdge,
+  DockHideMode,
+  ShellLayoutPersisted,
+  ShellLayoutState,
+  SHELL_LAYOUT_EVENT,
+  buildShellLayoutState,
+  loadAndMigrateShellLayout,
+  readCurrentShellInsetsFromDom,
+  sanitizeShellMode,
+  saveShellLayoutPersisted,
+  syncShellLayoutCssVars,
+  updateShellLayoutForMode,
+} from './shellLayout';
+import { migrateLegacyCredentialsOnBoot, purgeLegacyGlassbloxSessions } from './pinSecurity';
+import { loadAIProviderConfig } from './aiClient';
 import {
   checkForOtaUpdate,
   CURRENT_OS_VERSION,
   LS_OTA_UPDATED_FLAG_KEY,
   OtaCheckResult,
 } from './otaUpdateService';
+import { auth, onAuthStateChanged, type FirebaseUser } from './firebaseService';
+import { getMusicSettings, saveMusicSettings } from './proxyService';
+import {
+  DOCK_PINNED_APPS_EVENT_NAME,
+  MUSIC_SETTINGS_CHANGED_EVENT,
+  SHELL_SYNC_DEBOUNCE_MS,
+  type ShellSyncStatus,
+  type SyncedShellSettings,
+  buildSyncedShellSettingsPayload,
+  getShellSettingsFingerprint,
+  loadShellSyncMeta,
+  pushShellSettingsToCloud,
+  readDockPinnedAppsLocal,
+  saveShellSyncMeta,
+  subscribeShellSettingsSync,
+  writeDockPinnedAppsLocal,
+} from './shellSettingsSync';
 
 export interface DeskStickyNote {
   id: string;
@@ -237,14 +287,37 @@ export interface OSContextValue {
 
   liteMode: boolean;
   setLiteMode: (v: boolean) => void;
+  devicePerformance: DevicePerformanceReport;
+  refreshDevicePerformance: () => DevicePerformanceReport;
   taskbarAlign: TaskbarAlign;
   setTaskbarAlign: (a: TaskbarAlign) => void;
+  /** Unified single-source shell layout state (Step 11-1) */
+  shellLayout: ShellLayoutState;
+  setDockEdge: (edge: DockEdge) => void;
+  setDockHideMode: (mode: DockHideMode) => void;
+  setDockFloating: (floating: boolean) => void;
+  setShellBarHidden: (hidden: boolean) => void;
+  setTopSystemBarHidden: (hidden: boolean) => void;
+  reportShellBarThickness: (thicknessPx: number | null) => void;
+  reportTopBarHeight: (heightPx: number | null) => void;
+  /** Compatibility view derived from shellLayout.hideMode !== 'always' */
   autoHideTaskbar: boolean;
   setAutoHideTaskbar: (v: boolean) => void;
+
+  /** Non-secret shell settings account sync (Step 11-5) */
+  shellSyncStatus: ShellSyncStatus;
+  shellSyncEnabled: boolean;
+  setShellSyncEnabled: (enabled: boolean) => void;
+  shellLastSyncedAt: number | null;
+  shellSyncAccountEmail: string | null;
+  shellSyncErrorCode: string | null;
+  syncShellSettingsNow: () => Promise<boolean>;
 
   startOpen: boolean;
   setStartOpen: (v: boolean) => void;
   toggleStart: () => void;
+  startMenuAnchor: StartMenuAnchor | null;
+  setStartMenuAnchor: (anchor: StartMenuAnchor | null) => void;
 
   // App Store & Installed Apps
   installedApps: InstalledApp[];
@@ -488,24 +561,46 @@ function loadPersisted<T>(key: string, fallback: T): T {
 function clampWindowRect(
   rect: { x?: number; y?: number; width?: number; height?: number },
   fallbackW = 760,
-  fallbackH = 520
+  fallbackH = 520,
+  options?: { allowPartialOffscreenX?: boolean }
 ): { x: number; y: number; width: number; height: number } {
   const vw = typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : 1280;
   const vh = typeof window !== 'undefined' && window.innerHeight > 0 ? window.innerHeight : 800;
-  const maxW = Math.max(300, vw - 16);
-  const maxH = Math.max(220, vh - 56);
+  const isCompactViewport = vw <= 640;
+  const insets = readCurrentShellInsetsFromDom();
+  const minLeft = isCompactViewport ? 0 : insets.left;
+  const minTop = insets.top;
+  const maxRight = isCompactViewport ? vw : Math.max(minLeft + 240, vw - insets.right);
+  const maxBottom = isCompactViewport ? vh : Math.max(minTop + 200, vh - insets.bottom);
+  const allowPartialOffscreenX = options?.allowPartialOffscreenX ?? false;
+
+  const maxW = Math.max(240, isCompactViewport ? vw - 8 : maxRight - minLeft);
+  const maxH = Math.max(200, allowPartialOffscreenX ? vh - minTop : maxBottom - minTop);
+  const minW = Math.min(320, maxW);
+  const minH = Math.min(220, maxH);
+
   const rawW = typeof rect.width === 'number' && Number.isFinite(rect.width) ? rect.width : fallbackW;
   const rawH = typeof rect.height === 'number' && Number.isFinite(rect.height) ? rect.height : fallbackH;
-  const width = Math.max(Math.min(320, maxW), Math.min(maxW, Math.round(rawW)));
-  const height = Math.max(Math.min(220, maxH), Math.min(maxH, Math.round(rawH)));
-  const minVisibleX = Math.min(140, Math.round(width * 0.5));
-  const minX = -(width - minVisibleX);
-  const maxX = Math.max(8, vw - minVisibleX);
-  const maxY = Math.max(0, vh - 36);
-  const rawX = typeof rect.x === 'number' && Number.isFinite(rect.x) ? rect.x : 72;
-  const rawY = typeof rect.y === 'number' && Number.isFinite(rect.y) ? rect.y : 36;
+  const width = Math.max(minW, Math.min(maxW, Math.round(rawW)));
+  const height = Math.max(minH, Math.min(maxH, Math.round(rawH)));
+
+  let minX: number;
+  let maxX: number;
+  if (allowPartialOffscreenX && !isCompactViewport) {
+    const minVisibleX = Math.min(160, Math.max(96, Math.round(width * 0.4)));
+    minX = -(width - minVisibleX);
+    maxX = Math.max(minLeft, vw - minVisibleX);
+  } else {
+    minX = minLeft;
+    maxX = Math.max(minLeft, maxRight - width);
+  }
+  const maxY = allowPartialOffscreenX
+    ? Math.max(minTop, vh - 44)
+    : Math.max(minTop, maxBottom - height);
+  const rawX = typeof rect.x === 'number' && Number.isFinite(rect.x) ? rect.x : Math.min(minLeft + 72, maxX);
+  const rawY = typeof rect.y === 'number' && Number.isFinite(rect.y) ? rect.y : Math.min(minTop + 36, maxY);
   const x = Math.max(minX, Math.min(maxX, Math.round(rawX)));
-  const y = Math.max(0, Math.min(maxY, Math.round(rawY)));
+  const y = Math.max(minTop, Math.min(maxY, Math.round(rawY)));
   return { x, y, width, height };
 }
 
@@ -590,33 +685,39 @@ export function OSProvider({ children }: { children: ReactNode }) {
   const [activeDesktopId, setActiveDesktopId] = useState<string>(() => desktops[0]?.id || 'desk-1');
   const [taskViewOpen, setTaskViewOpen] = useState<boolean>(false);
 
-  // Keep all open non-maximized windows inside the visible viewport on browser resize
+  // Keep all open non-maximized windows (including titlebar & controls) inside the visible viewport on resize/rotation
   useEffect(() => {
     if (typeof window === 'undefined') return;
     let timer: ReturnType<typeof setTimeout> | null = null;
+    const reclampAll = () => {
+      setWindows((ws) =>
+        ws.map((w) => {
+          if (w.maximized) return w;
+          const nextRect = clampWindowRect(w, w.width, w.height, { allowPartialOffscreenX: false });
+          if (
+            nextRect.x === w.x &&
+            nextRect.y === w.y &&
+            nextRect.width === w.width &&
+            nextRect.height === w.height
+          ) {
+            return w;
+          }
+          return { ...w, ...nextRect };
+        })
+      );
+    };
     const handleResize = () => {
       if (timer) clearTimeout(timer);
-      timer = setTimeout(() => {
-        setWindows((ws) =>
-          ws.map((w) => {
-            if (w.maximized) return w;
-            const nextRect = clampWindowRect(w);
-            if (
-              nextRect.x === w.x &&
-              nextRect.y === w.y &&
-              nextRect.width === w.width &&
-              nextRect.height === w.height
-            ) {
-              return w;
-            }
-            return { ...w, ...nextRect };
-          })
-        );
-      }, 140);
+      timer = setTimeout(reclampAll, 100);
     };
     window.addEventListener('resize', handleResize);
+    window.addEventListener('orientationchange', handleResize);
+    const vv = window.visualViewport;
+    vv?.addEventListener('resize', handleResize);
     return () => {
       window.removeEventListener('resize', handleResize);
+      window.removeEventListener('orientationchange', handleResize);
+      vv?.removeEventListener('resize', handleResize);
       if (timer) clearTimeout(timer);
     };
   }, []);
@@ -861,10 +962,12 @@ export function OSProvider({ children }: { children: ReactNode }) {
   const isMobileClient = isMobileUI;
 
   // Shell & Design Engines — Always default to 'windows' on desktop PC browsers (never auto-flip by width)
-  const [shellMode, setShellMode] = useState<ShellMode>(() => {
-    if (persistedSettings.shellMode) return persistedSettings.shellMode as ShellMode;
-    return 'windows';
-  });
+  const [shellMode, setShellModeState] = useState<ShellMode>(() =>
+    sanitizeShellMode(persistedSettings.shellMode, 'windows')
+  );
+  const setShellMode = useCallback((mode: ShellMode) => {
+    setShellModeState(sanitizeShellMode(mode, 'windows'));
+  }, []);
   const [taskbarStyle, setTaskbarStyle] = useState<WindowsTaskbarStyle>(persistedSettings.taskbarStyle ?? 'modern');
   const [designEngine, setDesignEngine] = useState<DesignEngine>(persistedSettings.designEngine ?? 'liquid-glass');
   const [nebulaPreset, setNebulaPreset] = useState<NebulaPreset>(persistedSettings.nebulaPreset ?? 'gargantua');
@@ -903,6 +1006,11 @@ export function OSProvider({ children }: { children: ReactNode }) {
   const [auroraIntensity, setAuroraIntensity] = useState<number>(persistedSettings.auroraIntensity ?? 78);
   const [auroraParticles, setAuroraParticles] = useState<boolean>(persistedSettings.auroraParticles ?? true);
 
+  const initialLiteMode =
+    typeof persistedSettings.liteMode === 'boolean'
+      ? persistedSettings.liteMode
+      : getSavedLiteModeDecision() === 'lite';
+
   const [quickSettings, setQuickSettings] = useState<{
     wifi: boolean;
     bluetooth: boolean;
@@ -910,20 +1018,214 @@ export function OSProvider({ children }: { children: ReactNode }) {
     dnd?: boolean;
     liteMode?: boolean;
     batterySaver?: boolean;
-  }>(
-    persistedSettings.quickSettings ?? {
-      wifi: true,
-      bluetooth: false,
-      darkMode: true,
-      dnd: false,
-      liteMode: false,
-      batterySaver: false,
-    }
+  }>(() => ({
+    wifi: true,
+    bluetooth: false,
+    darkMode: true,
+    dnd: false,
+    batterySaver: false,
+    ...(persistedSettings.quickSettings || {}),
+    liteMode: initialLiteMode,
+  }));
+  const [liteMode, setLiteModeState] = useState<boolean>(initialLiteMode);
+  const [devicePerformance, setDevicePerformance] = useState<DevicePerformanceReport>(() =>
+    evaluateDevicePerformance()
   );
-  const [liteMode, setLiteMode] = useState<boolean>(persistedSettings.liteMode ?? false);
+  const refreshDevicePerformance = useCallback(() => {
+    const next = evaluateDevicePerformance(true);
+    setDevicePerformance(next);
+    return next;
+  }, []);
+  const setLiteMode = useCallback((next: boolean) => {
+    setLiteModeState(next);
+    setQuickSettings((q) => (q.liteMode === next ? q : { ...q, liteMode: next }));
+    saveLiteModeDecision(next ? 'lite' : 'standard');
+  }, []);
   const [taskbarAlign, setTaskbarAlign] = useState<TaskbarAlign>(persistedSettings.taskbarAlign ?? 'center');
-  const [autoHideTaskbar, setAutoHideTaskbar] = useState<boolean>(persistedSettings.autoHideTaskbar ?? false);
+  const [shellLayoutPersisted, setShellLayoutPersisted] = useState<ShellLayoutPersisted>(() =>
+    loadAndMigrateShellLayout(Boolean(persistedSettings.autoHideTaskbar))
+  );
+  const [isShellBarHidden, setIsShellBarHiddenState] = useState<boolean>(false);
+  const [isTopSystemBarHidden, setIsTopSystemBarHiddenState] = useState<boolean>(false);
+  const [measuredBarThickness, setMeasuredBarThickness] = useState<number | null>(null);
+  const [measuredTopBarHeight, setMeasuredTopBarHeight] = useState<number | null>(null);
+  const [viewportDims, setViewportDims] = useState<{ w: number; h: number }>(() => ({
+    w: typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : 1280,
+    h: typeof window !== 'undefined' && window.innerHeight > 0 ? window.innerHeight : 800,
+  }));
+
+  useEffect(() => {
+    const syncViewport = () => {
+      const nextW = window.innerWidth || 1280;
+      const nextH = window.innerHeight || 800;
+      setViewportDims((prev) => (prev.w === nextW && prev.h === nextH ? prev : { w: nextW, h: nextH }));
+    };
+    window.addEventListener('resize', syncViewport);
+    window.addEventListener('orientationchange', syncViewport);
+    return () => {
+      window.removeEventListener('resize', syncViewport);
+      window.removeEventListener('orientationchange', syncViewport);
+    };
+  }, []);
+
+  useEffect(() => {
+    const onShellLayoutEvent = (ev: Event) => {
+      const detail = (ev as CustomEvent<ShellLayoutPersisted>).detail;
+      if (!detail) return;
+      setShellLayoutPersisted((prev) =>
+        prev.dockEdge === detail.dockEdge &&
+        prev.hideMode === detail.hideMode &&
+        prev.floating === detail.floating &&
+        JSON.stringify(prev.byMode ?? null) === JSON.stringify(detail.byMode ?? null)
+          ? prev
+          : { ...detail, migratedFromLegacy: true }
+      );
+    };
+    window.addEventListener(SHELL_LAYOUT_EVENT, onShellLayoutEvent);
+    return () => window.removeEventListener(SHELL_LAYOUT_EVENT, onShellLayoutEvent);
+  }, []);
+
+  const shellModeRef = useRef<ShellMode>(shellMode);
+  shellModeRef.current = shellMode;
+
+  const updateShellLayoutPersisted = useCallback(
+    (patch: Partial<Pick<ShellLayoutPersisted, 'dockEdge' | 'hideMode' | 'floating'>>) => {
+      setShellLayoutPersisted((prev) => {
+        const next = updateShellLayoutForMode(prev, shellModeRef.current, patch);
+        saveShellLayoutPersisted(next);
+        return next;
+      });
+    },
+    []
+  );
+
+  const setDockEdge = useCallback(
+    (dockEdge: DockEdge) => updateShellLayoutPersisted({ dockEdge }),
+    [updateShellLayoutPersisted]
+  );
+  const setDockHideMode = useCallback(
+    (hideMode: DockHideMode) => updateShellLayoutPersisted({ hideMode }),
+    [updateShellLayoutPersisted]
+  );
+  const setDockFloating = useCallback(
+    (floating: boolean) => updateShellLayoutPersisted({ floating }),
+    [updateShellLayoutPersisted]
+  );
+  const setShellBarHidden = useCallback((hidden: boolean) => {
+    setIsShellBarHiddenState((prev) => (prev === hidden ? prev : hidden));
+  }, []);
+  const setTopSystemBarHidden = useCallback((hidden: boolean) => {
+    setIsTopSystemBarHiddenState((prev) => (prev === hidden ? prev : hidden));
+  }, []);
+  const reportShellBarThickness = useCallback((thicknessPx: number | null) => {
+    setMeasuredBarThickness((prev) => {
+      const normalized =
+        typeof thicknessPx === 'number' && Number.isFinite(thicknessPx) ? Math.round(thicknessPx) : null;
+      return prev === normalized ? prev : normalized;
+    });
+  }, []);
+  const reportTopBarHeight = useCallback((heightPx: number | null) => {
+    setMeasuredTopBarHeight((prev) => {
+      const normalized =
+        typeof heightPx === 'number' && Number.isFinite(heightPx) ? Math.round(heightPx) : null;
+      return prev === normalized ? prev : normalized;
+    });
+  }, []);
+
+  // Compatibility alias derived strictly from unified shellLayout (zero double management)
+  const autoHideTaskbar = shellLayoutPersisted.hideMode !== 'always';
+  const setAutoHideTaskbar = useCallback(
+    (v: boolean) => {
+      updateShellLayoutPersisted({ hideMode: v ? 'auto-hide' : 'always' });
+    },
+    [updateShellLayoutPersisted]
+  );
+
+  const hasMaximizedWindow = useMemo(
+    () =>
+      windows.some(
+        (w) =>
+          !w.closed &&
+          !w.minimized &&
+          w.maximized &&
+          (!w.desktopId || w.desktopId === activeDesktopId)
+      ),
+    [windows, activeDesktopId]
+  );
+
+  const shellLayout = useMemo<ShellLayoutState>(
+    () =>
+      buildShellLayoutState({
+        shellMode,
+        uiStyle,
+        isMobileClient,
+        persisted: shellLayoutPersisted,
+        measuredBarThickness,
+        measuredTopBarHeight,
+        isBarHidden: isShellBarHidden,
+        isTopBarHidden: isTopSystemBarHidden,
+        hasMaximizedWindow,
+        viewportWidth: viewportDims.w,
+        viewportHeight: viewportDims.h,
+      }),
+    [
+      shellMode,
+      uiStyle,
+      isMobileClient,
+      shellLayoutPersisted,
+      measuredBarThickness,
+      measuredTopBarHeight,
+      isShellBarHidden,
+      isTopSystemBarHidden,
+      hasMaximizedWindow,
+      viewportDims.w,
+      viewportDims.h,
+    ]
+  );
+
+  const shellLayoutRef = useRef(shellLayout);
+  shellLayoutRef.current = shellLayout;
+
+  useEffect(() => {
+    syncShellLayoutCssVars(shellLayout);
+  }, [shellLayout]);
+
+  // Keep open non-maximized windows clear of the active dock/top bar whenever dockEdge, floating, or shellMode changes
+  useEffect(() => {
+    const wa = shellLayout.snapWorkArea;
+    setWindows((ws) => {
+      let changed = false;
+      const next = ws.map((w) => {
+        if (w.maximized || w.closed) return w;
+        const clampedW = Math.max(Math.min(320, wa.width), Math.min(wa.width, Math.round(w.width)));
+        const clampedH = Math.max(Math.min(220, wa.height), Math.min(wa.height, Math.round(w.height)));
+        const maxX = Math.max(wa.x, wa.x + wa.width - clampedW);
+        const maxY = Math.max(wa.y, wa.y + wa.height - clampedH);
+        const nextX = Math.max(wa.x, Math.min(maxX, Math.round(w.x)));
+        const nextY = Math.max(wa.y, Math.min(maxY, Math.round(w.y)));
+        if (
+          nextX === w.x &&
+          nextY === w.y &&
+          clampedW === w.width &&
+          clampedH === w.height
+        ) {
+          return w;
+        }
+        changed = true;
+        return { ...w, x: nextX, y: nextY, width: clampedW, height: clampedH };
+      });
+      return changed ? next : ws;
+    });
+  }, [shellLayout.dockEdge, shellLayout.floating, shellMode, shellLayout.snapWorkArea]);
+
   const [startOpen, setStartOpen] = useState(false);
+  const [startMenuAnchor, setStartMenuAnchor] = useState<StartMenuAnchor | null>(null);
+
+  // Step 11-4: Reset open Start/Launcher state & stale anchor immediately when switching shellMode
+  useEffect(() => {
+    setStartOpen(false);
+    setStartMenuAnchor(null);
+  }, [shellMode]);
 
   const [installedApps, setInstalledApps] = useState<InstalledApp[]>(() => {
     const loaded = loadPersisted<InstalledApp[]>(LS_APPS_KEY, []);
@@ -990,6 +1292,30 @@ export function OSProvider({ children }: { children: ReactNode }) {
   const [touchMode, setTouchMode] = useState<boolean>(persistedSettings.touchMode === true);
   const [user, setUserState] = useState<UserProfile | null>(persistedSettings.user ?? null);
   const [showWelcome, setWelcome] = useState(false);
+
+  // Proactive boot-time secret hygiene:
+  // 1. Migrate & purge legacy plaintext AI keys (gemini_api_key / glassium_ai_key) immediately on boot.
+  // 2. Purge legacy GlassBlox raw session cookies / deprecated WASM session keys on OS boot
+  //    even if the user never opens GlassBlox.
+  useEffect(() => {
+    loadAIProviderConfig();
+    purgeLegacyGlassbloxSessions();
+  }, []);
+
+  // 2. Proactively hash any legacy plaintext PIN (glassium_security_pin or user.pin) and user.password on boot / profile restore.
+  useEffect(() => {
+    let cancelled = false;
+    void migrateLegacyCredentialsOnBoot(user).then((res) => {
+      if (cancelled) return;
+      if (res.changed && res.nextUser) {
+        setUserState(res.nextUser);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
+
   const [setupWizardActive, setSetupWizardActive] = useState<boolean>(() => {
     try {
       return !localStorage.getItem('glassium_setup_completed') || !persistedSettings.user;
@@ -1684,6 +2010,7 @@ export function OSProvider({ children }: { children: ReactNode }) {
     root.setAttribute('data-shell-mode', shellMode);
     root.setAttribute('data-design-engine', designEngine);
     root.setAttribute('data-wallpaper-tone', isWallpaperBright ? 'bright' : 'dark');
+    root.setAttribute('data-lite-mode', liteMode ? 'true' : 'false');
     root.lang = language;
     root.style.setProperty('--os-accent', resolvedAccentHex);
     root.style.setProperty('--os-accent-rgb', resolvedAccentRgb);
@@ -1692,15 +2019,15 @@ export function OSProvider({ children }: { children: ReactNode }) {
     const [tr, tg, tb] = activeThemeRgb;
     root.style.setProperty('--os-theme-rgb', `${tr}, ${tg}, ${tb}`);
 
-    root.style.setProperty('--theme-blur', `${blurAmount}px`);
-    root.style.setProperty('--theme-opacity', `${(100 - transparency) / 100}`);
+    root.style.setProperty('--theme-blur', liteMode ? '0px' : `${blurAmount}px`);
+    root.style.setProperty('--theme-opacity', liteMode ? '0.96' : `${(100 - transparency) / 100}`);
     root.style.setProperty('--theme-radius', `${cornerRadius}px`);
-    root.style.setProperty('--glass-curvature', `${glassCurvature}px`);
-    root.style.setProperty('--glass-specular', `${glassSpecular / 100}`);
-    root.style.setProperty('--glass-wobble', `${glassWobble / 100}`);
+    root.style.setProperty('--glass-curvature', liteMode ? '0px' : `${glassCurvature}px`);
+    root.style.setProperty('--glass-specular', liteMode ? '0' : `${glassSpecular / 100}`);
+    root.style.setProperty('--glass-wobble', liteMode ? '0' : `${glassWobble / 100}`);
 
     // Compute translucent alpha for genuine Liquid Glass windows (scaled by transparency slider)
-    const glassScale = Math.max(0.28, Math.min(0.92, transparency / 100));
+    const glassScale = liteMode ? 0.96 : Math.max(0.28, Math.min(0.92, transparency / 100));
 
     if (!isDynamicSurface) {
       // Standard Dark Mode & Light Mode (including OS連動 and 時間連動):
@@ -1855,7 +2182,7 @@ export function OSProvider({ children }: { children: ReactNode }) {
       root.style.setProperty('--os-glass-border', `rgba(${tr}, ${tg}, ${tb}, 0.30)`);
       root.style.setProperty('--os-glass-specular', `rgba(255, 255, 255, 0.90)`);
     }
-  }, [theme, themeMode, accentColor, customThemeHex, darkModeColorHex, lightModeColorHex, activeThemeRgb, resolvedAccentHex, resolvedAccentRgb, wallpaperBaseRgb, language, uiStyle, shellMode, designEngine, isWallpaperBright, blurAmount, transparency, cornerRadius, glassCurvature, glassSpecular, glassWobble]);
+  }, [theme, themeMode, accentColor, customThemeHex, darkModeColorHex, lightModeColorHex, activeThemeRgb, resolvedAccentHex, resolvedAccentRgb, wallpaperBaseRgb, language, uiStyle, shellMode, designEngine, isWallpaperBright, blurAmount, transparency, cornerRadius, glassCurvature, glassSpecular, glassWobble, liteMode]);
 
   // Persist Settings
   useEffect(() => {
@@ -1952,6 +2279,343 @@ export function OSProvider({ children }: { children: ReactNode }) {
     soundEnabled,
     autoLockMinutes,
   ]);
+
+  // -------------------------------------------------------------------------
+  // Step 11-5: Non-Secret Allowlist Shell Settings Account Sync (Firestore)
+  // Syncs ONLY allowlisted non-secret UI/shell settings to `users/{uid}.settings`.
+  // Explicitly NEVER syncs `liteMode`, PIN/passwords, API keys, tokens, or proxies.
+  // -------------------------------------------------------------------------
+  const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(() => auth.currentUser);
+  const [shellSyncEnabled, setShellSyncEnabledState] = useState<boolean>(
+    () => loadShellSyncMeta().enabled
+  );
+  const [shellSyncStatus, setShellSyncStatus] = useState<ShellSyncStatus>(() =>
+    auth.currentUser
+      ? loadShellSyncMeta().enabled
+        ? 'syncing'
+        : 'disabled'
+      : 'signed-out'
+  );
+  const [shellLastSyncedAt, setShellLastSyncedAt] = useState<number | null>(
+    () => loadShellSyncMeta().lastSyncedAt
+  );
+  const [shellSyncErrorCode, setShellSyncErrorCode] = useState<string | null>(null);
+  const [externalSyncTick, setExternalSyncTick] = useState<number>(0);
+
+  const applyingRemoteRef = useRef<boolean>(false);
+  const initialRemoteHydratedRef = useRef<boolean>(false);
+  const lastSyncedFingerprintRef = useRef<string | null>(null);
+  const lastObservedLocalFpRef = useRef<string | null>(null);
+  const localUpdatedAtRef = useRef<number>(loadShellSyncMeta().localUpdatedAt);
+  const syncDebounceTimerRef = useRef<number | null>(null);
+
+  const setShellSyncEnabled = useCallback((enabled: boolean) => {
+    setShellSyncEnabledState(enabled);
+    saveShellSyncMeta({ enabled });
+    if (!enabled) {
+      if (syncDebounceTimerRef.current !== null) {
+        window.clearTimeout(syncDebounceTimerRef.current);
+        syncDebounceTimerRef.current = null;
+      }
+      setShellSyncStatus(auth.currentUser ? 'disabled' : 'signed-out');
+      setShellSyncErrorCode(null);
+    } else if (!auth.currentUser) {
+      setShellSyncStatus('signed-out');
+    } else {
+      setShellSyncStatus('syncing');
+    }
+  }, []);
+
+  // Track Firebase Auth session state
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (fbUser) => {
+      setFirebaseUser(fbUser);
+      initialRemoteHydratedRef.current = false;
+      lastSyncedFingerprintRef.current = null;
+      setShellSyncErrorCode(null);
+      if (!fbUser) {
+        if (syncDebounceTimerRef.current !== null) {
+          window.clearTimeout(syncDebounceTimerRef.current);
+          syncDebounceTimerRef.current = null;
+        }
+        setShellSyncStatus('signed-out');
+      } else {
+        setShellSyncStatus(loadShellSyncMeta().enabled ? 'syncing' : 'disabled');
+      }
+    });
+    return () => unsub();
+  }, []);
+
+  // Listen to dock pin changes & opt-in music taste changes outside React state
+  useEffect(() => {
+    const onExternalSettingChanged = () => {
+      if (applyingRemoteRef.current) return;
+      setExternalSyncTick((t) => t + 1);
+    };
+    window.addEventListener(DOCK_PINNED_APPS_EVENT_NAME, onExternalSettingChanged);
+    window.addEventListener(MUSIC_SETTINGS_CHANGED_EVENT, onExternalSettingChanged);
+    return () => {
+      window.removeEventListener(DOCK_PINNED_APPS_EVENT_NAME, onExternalSettingChanged);
+      window.removeEventListener(MUSIC_SETTINGS_CHANGED_EVENT, onExternalSettingChanged);
+    };
+  }, []);
+
+  const buildCurrentSyncPayload = useCallback(
+    (updatedAt: number): SyncedShellSettings => {
+      const musicCfg = getMusicSettings();
+      return buildSyncedShellSettingsPayload({
+        updatedAt,
+        shellMode,
+        uiStyle,
+        theme,
+        accentColor,
+        language,
+        taskbarAlign,
+        shellLayoutPersisted,
+        dockPinnedApps: readDockPinnedAppsLocal(),
+        musicTasteOptIn: musicCfg.tasteCloudSyncOptIn
+          ? {
+              tasteCloudSyncOptIn: true,
+              tasteRerankEnabled: musicCfg.tasteRerankEnabled,
+            }
+          : undefined,
+      });
+    },
+    [shellMode, uiStyle, theme, accentColor, language, taskbarAlign, shellLayoutPersisted]
+  );
+
+  const latestBuildPayloadRef = useRef(buildCurrentSyncPayload);
+  latestBuildPayloadRef.current = buildCurrentSyncPayload;
+
+  const latestUserRef = useRef(user);
+  latestUserRef.current = user;
+
+  const applyRemoteShellSettings = useCallback(
+    (remote: SyncedShellSettings) => {
+      applyingRemoteRef.current = true;
+      try {
+        setShellModeState(sanitizeShellMode(remote.shellMode, 'windows'));
+        setUiStyleState(remote.uiStyle);
+        try {
+          localStorage.setItem('glassium-ui-style', JSON.stringify(remote.uiStyle));
+        } catch {
+          // ignore storage errors
+        }
+        setTheme(remote.theme);
+        setAccentColor(remote.accentColor);
+        setLanguage(remote.language);
+        setTaskbarAlign(remote.taskbarAlign);
+
+        const nextLayout: ShellLayoutPersisted = {
+          dockEdge: remote.shellLayout.dockEdge,
+          hideMode: remote.shellLayout.hideMode,
+          floating: remote.shellLayout.floating,
+          byMode: remote.shellLayout.byMode,
+          migratedFromLegacy: true,
+        };
+        setShellLayoutPersisted(nextLayout);
+        saveShellLayoutPersisted(nextLayout);
+
+        if (remote.dockPinnedApps.length > 0) {
+          writeDockPinnedAppsLocal(remote.dockPinnedApps);
+        }
+
+        if (remote.musicTaste?.tasteCloudSyncOptIn === true) {
+          saveMusicSettings({
+            tasteCloudSyncOptIn: true,
+            tasteRerankEnabled: remote.musicTaste.tasteRerankEnabled,
+          });
+        }
+      } finally {
+        window.setTimeout(() => {
+          applyingRemoteRef.current = false;
+        }, 0);
+      }
+    },
+    [setTheme, setLanguage]
+  );
+
+  const executePushToCloud = useCallback(
+    async (targetUser: FirebaseUser, payload: SyncedShellSettings): Promise<boolean> => {
+      const fp = getShellSettingsFingerprint(payload);
+      setShellSyncStatus('syncing');
+      const fallbackProfile = latestUserRef.current
+        ? {
+            name: latestUserRef.current.name,
+            avatar: latestUserRef.current.avatar,
+            email: latestUserRef.current.email,
+          }
+        : undefined;
+      const res = await pushShellSettingsToCloud(targetUser, payload, fallbackProfile);
+      if (res.ok) {
+        lastSyncedFingerprintRef.current = fp;
+        localUpdatedAtRef.current = payload.updatedAt;
+        setShellLastSyncedAt(Date.now());
+        setShellSyncErrorCode(null);
+        setShellSyncStatus('synced');
+        return true;
+      }
+      setShellSyncErrorCode(res.errorCode || 'sync-failed');
+      setShellSyncStatus(res.offline ? 'offline' : 'error');
+      return false;
+    },
+    []
+  );
+
+  // Subscribe to live Firestore `users/{uid}` updates when signed in & sync enabled
+  useEffect(() => {
+    if (!firebaseUser) {
+      setShellSyncStatus('signed-out');
+      return;
+    }
+    if (!shellSyncEnabled) {
+      setShellSyncStatus('disabled');
+      return;
+    }
+
+    let cancelled = false;
+    setShellSyncStatus('syncing');
+
+    const unsub = subscribeShellSettingsSync(
+      firebaseUser.uid,
+      (remote) => {
+        if (cancelled) return;
+        const localPayload = latestBuildPayloadRef.current(localUpdatedAtRef.current);
+        const localFp = getShellSettingsFingerprint(localPayload);
+
+        if (remote) {
+          const remoteFp = getShellSettingsFingerprint(remote);
+          if (remoteFp === localFp) {
+            lastSyncedFingerprintRef.current = remoteFp;
+            lastObservedLocalFpRef.current = localFp;
+            initialRemoteHydratedRef.current = true;
+            const syncedTs = Date.now();
+            saveShellSyncMeta({ lastSyncedAt: syncedTs });
+            setShellLastSyncedAt(syncedTs);
+            setShellSyncErrorCode(null);
+            setShellSyncStatus('synced');
+            return;
+          }
+
+          if (remote.updatedAt >= localUpdatedAtRef.current) {
+            // Remote wins (LWW) or fresh sign-in on device with no newer local edits
+            applyRemoteShellSettings(remote);
+            localUpdatedAtRef.current = remote.updatedAt;
+            lastSyncedFingerprintRef.current = remoteFp;
+            lastObservedLocalFpRef.current = remoteFp;
+            initialRemoteHydratedRef.current = true;
+            const syncedTs = Date.now();
+            saveShellSyncMeta({
+              localUpdatedAt: remote.updatedAt,
+              lastSyncedAt: syncedTs,
+            });
+            setShellLastSyncedAt(syncedTs);
+            setShellSyncErrorCode(null);
+            setShellSyncStatus('synced');
+            return;
+          }
+
+          // Local edits are strictly newer than remote -> push once to converge cloud
+          initialRemoteHydratedRef.current = true;
+          lastObservedLocalFpRef.current = localFp;
+          void executePushToCloud(firebaseUser, localPayload);
+          return;
+        }
+
+        // No remote shell settings stored yet -> seed Firestore once with current allowlist
+        initialRemoteHydratedRef.current = true;
+        const seedTs = localUpdatedAtRef.current > 0 ? localUpdatedAtRef.current : Date.now();
+        const seedPayload = latestBuildPayloadRef.current(seedTs);
+        lastObservedLocalFpRef.current = getShellSettingsFingerprint(seedPayload);
+        void executePushToCloud(firebaseUser, seedPayload);
+      },
+      ({ offline, code }) => {
+        if (cancelled) return;
+        // Graceful fallback: local OS remains 100% functional
+        setShellSyncErrorCode(code);
+        setShellSyncStatus(offline ? 'offline' : 'error');
+      }
+    );
+
+    return () => {
+      cancelled = true;
+      unsub();
+    };
+  }, [firebaseUser, shellSyncEnabled, applyRemoteShellSettings, executePushToCloud]);
+
+  // Debounced push (1500ms) on allowlisted local changes with structural no-op guard
+  useEffect(() => {
+    if (applyingRemoteRef.current) return;
+
+    const candidatePayload = buildCurrentSyncPayload(localUpdatedAtRef.current || Date.now());
+    const currentFp = getShellSettingsFingerprint(candidatePayload);
+
+    // First mount observation: record baseline fingerprint without marking dirty or writing
+    if (lastObservedLocalFpRef.current === null) {
+      lastObservedLocalFpRef.current = currentFp;
+      return;
+    }
+
+    if (currentFp === lastObservedLocalFpRef.current) {
+      return;
+    }
+
+    // Genuine local change detected
+    const changeTs = Date.now();
+    lastObservedLocalFpRef.current = currentFp;
+    localUpdatedAtRef.current = changeTs;
+    saveShellSyncMeta({ localUpdatedAt: changeTs });
+
+    if (!firebaseUser || !shellSyncEnabled || !initialRemoteHydratedRef.current) {
+      return;
+    }
+    if (currentFp === lastSyncedFingerprintRef.current) {
+      return;
+    }
+
+    if (syncDebounceTimerRef.current !== null) {
+      window.clearTimeout(syncDebounceTimerRef.current);
+    }
+
+    const payloadToPush: SyncedShellSettings = {
+      ...candidatePayload,
+      updatedAt: changeTs,
+    };
+
+    syncDebounceTimerRef.current = window.setTimeout(() => {
+      syncDebounceTimerRef.current = null;
+      if (!auth.currentUser || auth.currentUser.uid !== firebaseUser.uid) return;
+      if (getShellSettingsFingerprint(payloadToPush) === lastSyncedFingerprintRef.current) return;
+      void executePushToCloud(firebaseUser, payloadToPush);
+    }, SHELL_SYNC_DEBOUNCE_MS);
+
+    return () => {
+      if (syncDebounceTimerRef.current !== null) {
+        window.clearTimeout(syncDebounceTimerRef.current);
+        syncDebounceTimerRef.current = null;
+      }
+    };
+  }, [
+    buildCurrentSyncPayload,
+    externalSyncTick,
+    firebaseUser,
+    shellSyncEnabled,
+    executePushToCloud,
+  ]);
+
+  const syncShellSettingsNow = useCallback(async (): Promise<boolean> => {
+    if (!firebaseUser || !shellSyncEnabled) return false;
+    if (syncDebounceTimerRef.current !== null) {
+      window.clearTimeout(syncDebounceTimerRef.current);
+      syncDebounceTimerRef.current = null;
+    }
+    const now = Date.now();
+    const payload = latestBuildPayloadRef.current(now);
+    lastObservedLocalFpRef.current = getShellSettingsFingerprint(payload);
+    localUpdatedAtRef.current = now;
+    saveShellSyncMeta({ localUpdatedAt: now });
+    return executePushToCloud(firebaseUser, payload);
+  }, [firebaseUser, shellSyncEnabled, executePushToCloud]);
 
   // Persist Windows State (including closed/minimized windows so progress is retained)
   useEffect(() => {
@@ -2346,15 +3010,14 @@ export function OSProvider({ children }: { children: ReactNode }) {
         idCounter.current += 1;
         const id = `win-${idCounter.current}`;
         const count = ws.filter((w) => !w.closed && (!w.desktopId || w.desktopId === activeDesktopId)).length;
-        const vw = typeof window !== 'undefined' ? window.innerWidth : 1200;
-        const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
-        const width = Math.min(vw - 20, opts?.width ?? def.width);
-        const height = Math.min(vh - 70, opts?.height ?? def.height);
-        const maxX = Math.max(16, vw - width - 24);
-        const maxY = Math.max(16, vh - height - 64);
-        const x = Math.max(16, Math.min(maxX, 72 + (count % 8) * 36));
-        const y = Math.max(16, Math.min(maxY, 36 + (count % 8) * 30));
-        const clamped = clampWindowRect({ x, y, width, height }, def.width, def.height);
+        const wa = shellLayoutRef.current.snapWorkArea;
+        const width = Math.max(Math.min(320, wa.width), Math.min(wa.width - 16, opts?.width ?? def.width));
+        const height = Math.max(Math.min(220, wa.height), Math.min(wa.height - 16, opts?.height ?? def.height));
+        const maxX = Math.max(wa.x, wa.x + wa.width - width);
+        const maxY = Math.max(wa.y, wa.y + wa.height - height);
+        const x = Math.max(wa.x, Math.min(maxX, wa.x + 28 + (count % 8) * 32));
+        const y = Math.max(wa.y, Math.min(maxY, wa.y + 24 + (count % 8) * 26));
+        const clamped = { x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) };
         const win: WindowState = {
           id,
           appId,
@@ -2482,11 +3145,28 @@ export function OSProvider({ children }: { children: ReactNode }) {
     playSound('click');
     setWindows((ws) => {
       const { baseWindows, nextZ } = allocateWindowZ(ws, zCounter);
+      const wa = shellLayoutRef.current.snapWorkArea;
       return baseWindows.map((w) => {
         if (w.id !== id) return w;
         if (w.maximized) {
-          const fallbackRect = { x: 80, y: 50, width: 820, height: 540 };
-          const safeRect = clampWindowRect(w.prevRect ?? fallbackRect);
+          const fallbackRect = {
+            x: wa.x + 64,
+            y: wa.y + 42,
+            width: Math.min(820, wa.width),
+            height: Math.min(540, wa.height),
+          };
+          const target = w.prevRect ?? fallbackRect;
+          // Ensure restored window never lands off-screen or trapped behind a moved dock/shellMode
+          const clampedW = Math.max(Math.min(320, wa.width), Math.min(wa.width, Math.round(target.width)));
+          const clampedH = Math.max(Math.min(220, wa.height), Math.min(wa.height, Math.round(target.height)));
+          const maxX = Math.max(wa.x, wa.x + wa.width - clampedW);
+          const maxY = Math.max(wa.y, wa.y + wa.height - 44);
+          const safeRect = {
+            x: Math.max(wa.x, Math.min(maxX, Math.round(target.x))),
+            y: Math.max(wa.y, Math.min(maxY, Math.round(target.y))),
+            width: clampedW,
+            height: clampedH,
+          };
           return { ...w, maximized: false, zIndex: nextZ, ...safeRect, prevRect: undefined };
         }
         return {
@@ -2502,7 +3182,17 @@ export function OSProvider({ children }: { children: ReactNode }) {
   const updateWindowRect = useCallback(
     (id: string, rect: Partial<Pick<WindowState, 'x' | 'y' | 'width' | 'height'>>) => {
       setWindows((ws) =>
-        ws.map((w) => (w.id === id ? { ...w, ...rect } : w))
+        ws.map((w) => {
+          if (w.id !== id) return w;
+          const merged = {
+            x: rect.x ?? w.x,
+            y: rect.y ?? w.y,
+            width: rect.width ?? w.width,
+            height: rect.height ?? w.height,
+          };
+          const clamped = clampWindowRect(merged, w.width, w.height, { allowPartialOffscreenX: true });
+          return { ...w, ...clamped };
+        })
       );
     },
     []
@@ -2667,13 +3357,15 @@ export function OSProvider({ children }: { children: ReactNode }) {
 
   const toggleQuick = useCallback((key: 'wifi' | 'bluetooth' | 'darkMode' | 'dnd' | 'liteMode' | 'batterySaver') => {
     const nextVal = !quickSettingsRef.current[key];
+    if (key === 'liteMode') {
+      setLiteMode(nextVal);
+      return;
+    }
     setQuickSettings((q) => ({ ...q, [key]: nextVal }));
     if (key === 'darkMode') {
       setTheme(nextVal ? 'dark' : 'light');
-    } else if (key === 'liteMode') {
-      setLiteMode(nextVal);
     }
-  }, [setTheme]);
+  }, [setTheme, setLiteMode]);
 
   const addCustomWallpaper = useCallback((name: string, dataUrl: string) => {
     const id = `custom-${Date.now()}`;
@@ -2853,24 +3545,28 @@ export function OSProvider({ children }: { children: ReactNode }) {
   }, [lockSystem]);
 
   const snapAllWindows5050 = useCallback(() => {
-    const vw = typeof window !== 'undefined' ? window.innerWidth : 1200;
-    const vh = typeof window !== 'undefined' ? window.innerHeight - 48 : 750;
+    const wa = shellLayoutRef.current.snapWorkArea;
+    const gap = 12;
+    const usableW = Math.max(320, wa.width - gap * 2);
+    const usableH = Math.max(220, wa.height - gap * 2);
     setWindows((ws) => {
       const visible = ws.filter((w) => !w.minimized && !w.closed);
       if (visible.length === 0) return ws;
       if (visible.length === 1) {
         return ws.map((w) =>
-          w.id === visible[0].id ? { ...w, maximized: false, x: 12, y: 12, width: vw - 24, height: vh - 24 } : w
+          w.id === visible[0].id
+            ? { ...w, maximized: false, x: wa.x + gap, y: wa.y + gap, width: usableW, height: usableH }
+            : w
         );
       }
-      const halfW = Math.floor((vw - 36) / 2);
+      const halfW = Math.floor((usableW - gap) / 2);
       return ws.map((w) => {
         const idx = visible.findIndex((v) => v.id === w.id);
         if (idx === 0) {
-          return { ...w, maximized: false, x: 12, y: 12, width: halfW, height: vh - 24 };
+          return { ...w, maximized: false, x: wa.x + gap, y: wa.y + gap, width: halfW, height: usableH };
         }
         if (idx === 1) {
-          return { ...w, maximized: false, x: 24 + halfW, y: 12, width: halfW, height: vh - 24 };
+          return { ...w, maximized: false, x: wa.x + gap * 2 + halfW, y: wa.y + gap, width: halfW, height: usableH };
         }
         return w;
       });
@@ -2978,13 +3674,32 @@ export function OSProvider({ children }: { children: ReactNode }) {
     refreshOtaStatus,
     liteMode,
     setLiteMode,
+    devicePerformance,
+    refreshDevicePerformance,
     taskbarAlign,
     setTaskbarAlign,
+    shellLayout,
+    setDockEdge,
+    setDockHideMode,
+    setDockFloating,
+    setShellBarHidden,
+    setTopSystemBarHidden,
+    reportShellBarThickness,
+    reportTopBarHeight,
     autoHideTaskbar,
     setAutoHideTaskbar,
+    shellSyncStatus,
+    shellSyncEnabled,
+    setShellSyncEnabled,
+    shellLastSyncedAt,
+    shellSyncAccountEmail: firebaseUser?.email ?? null,
+    shellSyncErrorCode,
+    syncShellSettingsNow,
     startOpen,
     setStartOpen,
     toggleStart,
+    startMenuAnchor,
+    setStartMenuAnchor,
     installedApps,
     installApp,
     uninstallApp,

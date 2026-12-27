@@ -1171,29 +1171,6 @@ input[type='range'].glass-slider::-moz-range-thumb {
   box-shadow: 0 0 10px rgba(251, 191, 36, 0.85);
 }
 
-/* Google Material Symbols Rounded font definition */
-.material-symbols-rounded {
-  font-family: 'Material Symbols Rounded', sans-serif;
-  font-weight: normal;
-  font-style: normal;
-  line-height: 1;
-  letter-spacing: normal;
-  text-transform: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  white-space: nowrap;
-  word-wrap: normal;
-  direction: ltr;
-  -webkit-font-smoothing: antialiased;
-  text-rendering: optimizeLegibility;
-  -moz-osx-font-smoothing: grayscale;
-  font-feature-settings: 'liga';
-  font-variation-settings: 'FILL' 1, 'wght' 400, 'GRAD' 0, 'opsz' 24;
-  user-select: none;
-  flex-shrink: 0;
-}
-
 /* ============================================================
    GLASSIUM LIQUID GLASS DOCK & ARTWORK-ADAPTIVE FLUID GRADIENT
    ============================================================ */
@@ -1824,7 +1801,6 @@ input[type='range'].glass-slider::-moz-range-thumb {
 [data-ui-style='glasispect2-glass'] .liquid-glass-card,
 [data-ui-style='glasispect2-glass'] .glass2-liquid-surface,
 .liquid-glass-preview-card {
-  position: relative;
   isolation: isolate;
   background: rgba(15, 20, 35, 0.68) !important;
   backdrop-filter: blur(max(28px, var(--glass2-blur, 28px))) saturate(180%) !important;
@@ -1838,6 +1814,14 @@ input[type='range'].glass-slider::-moz-range-thumb {
     -1.2px 0 0 rgba(56, 189, 248, calc(0.45 * var(--glass2-prism-opacity, 0.80))),
     1.2px 0 0 rgba(244, 114, 182, calc(0.40 * var(--glass2-prism-opacity, 0.80))) !important;
   transition: box-shadow 0.22s cubic-bezier(0.22, 1, 0.36, 1), border-radius 0.2s ease;
+}
+
+/* Provide a containing block for ::before/::after ONLY on non-fixed/non-absolute elements (keeps .liquid-glass-window.fixed intact) */
+[data-ui-style='glasispect2-glass'] .liquid-glass-window:not(.fixed):not(.absolute),
+[data-ui-style='glasispect2-glass'] .liquid-glass-card:not(.fixed):not(.absolute),
+[data-ui-style='glasispect2-glass'] .glass2-liquid-surface:not(.fixed):not(.absolute),
+.liquid-glass-preview-card:not(.fixed):not(.absolute) {
+  position: relative;
 }
 
 /* Crisp subtle text drop-shadow for crystal-clear legibility on bright wallpapers */
@@ -1905,9 +1889,9 @@ input[type='range'].glass-slider::-moz-range-thumb {
   pointer-events: none;
 }
 
-[data-ui-style='glasispect2-glass'] .liquid-glass-window > *,
-[data-ui-style='glasispect2-glass'] .liquid-glass-card > *,
-[data-ui-style='glasispect2-glass'] .glass2-liquid-surface > * {
+[data-ui-style='glasispect2-glass'] .liquid-glass-window > :not(.absolute):not(.fixed),
+[data-ui-style='glasispect2-glass'] .liquid-glass-card > :not(.absolute):not(.fixed),
+[data-ui-style='glasispect2-glass'] .glass2-liquid-surface > :not(.absolute):not(.fixed) {
   position: relative;
   z-index: 2;
 }
@@ -3076,6 +3060,87 @@ input[type='range'].glass-slider::-moz-range-thumb {
 [data-mobile-ui='true'] ::-webkit-scrollbar-thumb {
   background: rgba(255, 255, 255, 0.22);
   border-radius: 9999px;
+}
+
+/* ============================================================
+   STEP 10: LITE MODE — ZERO BACKDROP BLUR, FLAT SHADOWS, REDUCED MOTION
+   Preserves 100% of app & OS functionality and dark/light legibility.
+   ============================================================ */
+html[data-lite-mode='true'] *,
+html[data-lite-mode='true'] *::before,
+html[data-lite-mode='true'] *::after,
+.lite-mode *,
+.lite-mode *::before,
+.lite-mode *::after {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html[data-lite-mode='true'] .liquid-glass-window,
+html[data-lite-mode='true'] .liquid-glass-card,
+html[data-lite-mode='true'] .os-glass-sidebar,
+html[data-lite-mode='true'] .os-morph-pill-glass,
+html[data-lite-mode='true'] .glasispect2-glass-surface,
+.lite-mode .liquid-glass-window,
+.lite-mode .liquid-glass-card,
+.lite-mode .os-glass-sidebar,
+.lite-mode .os-morph-pill-glass {
+  filter: none !important;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28) !important;
+  background-image: none !important;
+}
+
+html[data-lite-mode='true'][data-theme='dark'] .liquid-glass-window,
+html[data-lite-mode='true'][data-theme='dark'] .liquid-glass-card,
+html[data-lite-mode='true'][data-theme='dark'] .os-glass-sidebar {
+  background-color: rgba(15, 20, 32, 0.96) !important;
+  border-color: rgba(255, 255, 255, 0.14) !important;
+}
+
+html[data-lite-mode='true'][data-theme='light'] .liquid-glass-window,
+html[data-lite-mode='true'][data-theme='light'] .liquid-glass-card,
+html[data-lite-mode='true'][data-theme='light'] .os-glass-sidebar {
+  background-color: rgba(248, 250, 252, 0.97) !important;
+  border-color: rgba(15, 23, 42, 0.14) !important;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.12) !important;
+}
+
+html[data-lite-mode='true'] .liquid-glass-window::before,
+html[data-lite-mode='true'] .liquid-glass-window::after,
+html[data-lite-mode='true'] .os-morph-pill-glass::before,
+html[data-lite-mode='true'] .os-morph-pill-glass::after {
+  display: none !important;
+}
+
+/* Collapse heavy transitions and continuous decorative animations in Lite Mode */
+html[data-lite-mode='true'] .liquid-glass-window,
+html[data-lite-mode='true'] .animate-pulse,
+html[data-lite-mode='true'] .animate-bounce,
+html[data-lite-mode='true'] .animate-ping,
+html[data-lite-mode='true'] .animate-float,
+html[data-lite-mode='true'] .animate-aurora {
+  animation: none !important;
+}
+
+html[data-lite-mode='true'] .liquid-glass-window,
+html[data-lite-mode='true'] .os-glass-sidebar,
+html[data-lite-mode='true'] .os-morph-pill-glass {
+  transition-duration: 0.01ms !important;
+}
+
+html[data-lite-mode='true'] .lg-seg-pill {
+  transform: translate3d(var(--lg-tx, 3px), 0, 0) !important;
+  transition: transform 80ms ease !important;
+}
+
+html[data-lite-mode='true'] .lg-seg-pill-lens,
+html[data-lite-mode='true'] .lg-seg-pill-glow,
+html[data-lite-mode='true'] .lg-seg-pill-specular {
+  opacity: 0 !important;
+}
+
+html[data-lite-mode='true'] .lg-seg-pill-rest {
+  opacity: 1 !important;
 }
 
 

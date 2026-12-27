@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useOS } from './OSContext';
 import { Icon } from './Icon';
+import { DesktopUniqueIcon } from './DesktopUniqueIcons';
 import { AppId } from './types';
 
 interface SavedTileWindowItem {
@@ -152,7 +153,7 @@ export function DesktopOverlaySuite() {
       list.push({
         id: `cmd-timer-${parsedTimerSeconds}`,
         category: isJa ? 'タイマー即時開始' : 'Quick Timer',
-        title: isJa ? `⏱ ${label}タイマーを開始` : `⏱ Start ${label} Timer`,
+        title: isJa ? `${label}タイマーを開始` : `Start ${label} Timer`,
         subtitle: isJa
           ? '時計アプリのカウントダウンと上部タイマーピルを即時起動します'
           : 'Starts countdown in Clock and the top timer pill',
@@ -338,8 +339,8 @@ export function DesktopOverlaySuite() {
         id: `play-song-query-${q}`,
         category: isJa ? '楽曲検索・即時再生' : 'Music Search',
         title: isJa
-          ? `🎵 「${spotlightQuery.trim()}」をミュージックで検索して再生`
-          : `🎵 Search & Play "${spotlightQuery.trim()}" in Music`,
+          ? `「${spotlightQuery.trim()}」をミュージックで検索して再生`
+          : `Search & Play "${spotlightQuery.trim()}" in Music`,
         subtitle: isJa
           ? 'ミュージックアプリを開いて該当楽曲を再生します'
           : 'Opens Glassium Music and streams matching track',
@@ -587,9 +588,10 @@ export function DesktopOverlaySuite() {
                   <button
                     type="button"
                     onClick={() => setSpotlightQuery(isJa ? '3分タイマー' : '3m timer')}
-                    className="px-2 py-0.5 rounded-md bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/30 text-cyan-200 font-semibold cursor-pointer"
+                    className="px-2 py-0.5 rounded-md bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/30 text-cyan-200 font-semibold cursor-pointer inline-flex items-center gap-1"
                   >
-                    {isJa ? '⏱ 3分タイマー' : '⏱ 3m Timer'}
+                    <DesktopUniqueIcon id="spotlight-timer-preset" size={13} />
+                    <span>{isJa ? '3分タイマー' : '3m Timer'}</span>
                   </button>
                   <button
                     type="button"
@@ -598,9 +600,10 @@ export function DesktopOverlaySuite() {
                       setThemeMode('dynamic-dark');
                       setSpotlightOpen(false);
                     }}
-                    className="px-2 py-0.5 rounded-md bg-violet-500/20 hover:bg-violet-500/35 border border-violet-400/30 text-violet-200 font-semibold cursor-pointer"
+                    className="px-2 py-0.5 rounded-md bg-violet-500/20 hover:bg-violet-500/35 border border-violet-400/30 text-violet-200 font-semibold cursor-pointer inline-flex items-center gap-1"
                   >
-                    {isJa ? '🎨 動的ダーク' : '🎨 Dynamic Dark'}
+                    <DesktopUniqueIcon id="spotlight-dynamic-dark" size={13} />
+                    <span>{isJa ? '動的ダーク' : 'Dynamic Dark'}</span>
                   </button>
                   <button
                     type="button"
@@ -609,9 +612,10 @@ export function DesktopOverlaySuite() {
                       setThemeMode('dynamic-light');
                       setSpotlightOpen(false);
                     }}
-                    className="px-2 py-0.5 rounded-md bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/30 text-amber-200 font-semibold cursor-pointer"
+                    className="px-2 py-0.5 rounded-md bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/30 text-amber-200 font-semibold cursor-pointer inline-flex items-center gap-1"
                   >
-                    {isJa ? '☀️ 動的ライト' : '☀️ Dynamic Light'}
+                    <DesktopUniqueIcon id="spotlight-dynamic-light" size={13} />
+                    <span>{isJa ? '動的ライト' : 'Dynamic Light'}</span>
                   </button>
                   <button
                     type="button"
@@ -619,9 +623,10 @@ export function DesktopOverlaySuite() {
                       setPipMedia((prev) => prev || DEFAULT_PIP_PRESETS[0]);
                       setSpotlightOpen(false);
                     }}
-                    className="px-2 py-0.5 rounded-md bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/30 text-rose-200 font-semibold cursor-pointer"
+                    className="px-2 py-0.5 rounded-md bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/30 text-rose-200 font-semibold cursor-pointer inline-flex items-center gap-1"
                   >
-                    {isJa ? '📺 小窓動画' : '📺 Mini Video'}
+                    <DesktopUniqueIcon id="spotlight-pip-video" size={13} />
+                    <span>{isJa ? '小窓動画' : 'Mini Video'}</span>
                   </button>
                 </div>
                 <span className="text-[10px] text-white/45 font-mono">

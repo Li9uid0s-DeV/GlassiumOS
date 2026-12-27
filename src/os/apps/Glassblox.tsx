@@ -4,6 +4,22 @@ import { useOS } from '../OSContext';
 import { FluentAppIcon } from '../FluentAppIcon';
 import { Icon } from '../Icon';
 import { backendFetch, resolveBackendUrl } from '../backendConfig';
+import {
+  GLASSBLOX_FAVORITES_STORAGE_KEY,
+  GLASSBLOX_RECENT_STORAGE_KEY,
+  purgeLegacyGlassbloxSessions,
+  wasLegacyGlassbloxPurgedThisSession,
+} from '../pinSecurity';
+import { GlassBloxTglscModal } from '../glassblox/GlassBloxTglscModal';
+import { type GlassBloxLaunchMode } from '../glassblox/tglscLauncher';
+import {
+  type SessionMetadata,
+  type SessionPersistMode,
+  SESSION_SECURITY_NOTICES,
+  getRobloxSessionMetadata,
+  storeRobloxSession,
+  purgeAllRobloxSessions,
+} from '../glassblox/sessionVault';
 
 interface RobloxGameItem {
   universeId: number;
@@ -44,15 +60,41 @@ interface EnvCompatibilityInfo {
   isLikelyUnsupported: boolean;
 }
 
-const FAVORITES_STORAGE_KEY = 'glassblox_favorites_v1';
-const RECENT_STORAGE_KEY = 'glassblox_recent_v1';
+const FAVORITES_STORAGE_KEY = GLASSBLOX_FAVORITES_STORAGE_KEY;
+const RECENT_STORAGE_KEY = GLASSBLOX_RECENT_STORAGE_KEY;
+const LAUNCH_MODE_STORAGE_KEY = 'glassblox_launch_mode_v1';
+const TGLSC_RISK_ACK_STORAGE_KEY = 'glassblox_tglsc_risk_ack_v1';
+const SESSION_PERSIST_PREF_KEY = 'glassblox_vault_mode_v1';
 const MAX_RECENT_ITEMS = 12;
 
-// Legacy storage keys from earlier versions that stored raw session cookies or fake WASM settings.
-const LEGACY_STORAGE_KEYS = [
-  'glassblox_roblox_wasm_session_v1',
-  'glassblox_wasm_graphics_v1',
-];
+function readRiskAck(): boolean {
+  try {
+    return localStorage.getItem(TGLSC_RISK_ACK_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+function readLaunchMode(): GlassBloxLaunchMode {
+  try {
+    if (localStorage.getItem(LAUNCH_MODE_STORAGE_KEY) === 'tglsc-proxy' && readRiskAck()) {
+      return 'tglsc-proxy';
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return 'official';
+}
+
+function readSessionPersistPref(): SessionPersistMode {
+  try {
+    return localStorage.getItem(SESSION_PERSIST_PREF_KEY) === 'encrypted-local'
+      ? 'encrypted-local'
+      : 'memory';
+  } catch {
+    return 'memory';
+  }
+}
 
 const CURATED_ROBLOX_EXPERIENCES: RobloxGameItem[] = [
   {
@@ -164,37 +206,8 @@ const CATEGORIES: { id: string; labelJa: string; labelEn: string; query: string 
   { id: 'Favorites', labelJa: 'お気に入り', labelEn: 'Favorites', query: '__favorites__' },
 ];
 
-/**
- * Migration helper: purges any legacy plaintext Roblox session cookie or deprecated
- * WASM settings left over in localStorage by previous builds.
- */
-function purgeLegacyRobloxSessions(): boolean {
-  let removedAny = false;
-  try {
-    for (const key of LEGACY_STORAGE_KEYS) {
-      if (localStorage.getItem(key) !== null) {
-        localStorage.removeItem(key);
-        removedAny = true;
-      }
-    }
-    const keysToRemove: string[] = [];
-    for (let i = 0; i < localStorage.length; i++) {
-      const k = localStorage.key(i);
-      if (!k) continue;
-      if (k === FAVORITES_STORAGE_KEY || k === RECENT_STORAGE_KEY) continue;
-      if (/roblox.*(session|cookie)|roblosecurity|glassblox.*(session|cookie|auth)/i.test(k)) {
-        keysToRemove.push(k);
-      }
-    }
-    for (const k of keysToRemove) {
-      localStorage.removeItem(k);
-      removedAny = true;
-    }
-  } catch {
-    // Ignore storage access errors in restricted contexts
-  }
-  return removedAny;
-}
+// Legacy session/cookie cleanup is performed on OS startup in OSContext via
+// `purgeLegacyGlassbloxSessions()` from `../pinSecurity` and re-checked on mount.
 
 function sanitizeSavedGameRef(item: unknown): SavedGameRef | null {
   if (!item || typeof item !== 'object') return null;
@@ -433,12 +446,12 @@ function GameArtwork({
 }
 
 export function GlassbloxApp() {
-  const { triggerDynamicIsland, language } = useOS();
+  const { triggerDynamicIsland, language, openApp } = useOS();
   const isJa = language === 'ja';
 
-  // Run legacy session cookie cleanup synchronously during initial state creation
-  const [legacySessionPurged, setLegacySessionPurged] = useState<boolean>(() =>
-    purgeLegacyRobloxSessions()
+  // Reflect OS boot-time legacy session purge and re-run synchronously as a safety net
+  const [legacySessionPurged, setLegacySessionPurged] = useState<boolean>(
+    () => wasLegacyGlassbloxPurgedThisSession() || purgeLegacyGlassbloxSessions()
   );
 
   const envCompatibility = useMemo(() => detectWebPlayEnvironment(), []);
@@ -462,6 +475,25 @@ export function GlassbloxApp() {
   const [copiedPlaceId, setCopiedPlaceId] = useState<number | null>(null);
   const [showBetaDetails, setShowBetaDetails] = useState<boolean>(false);
 
+  // Step 14-4: Launch mode switch, ToS gray-area risk confirmation & encrypted session vault UI
+  const [riskAccepted, setRiskAccepted] = useState<boolean>(() => readRiskAck());
+  const [launchMode, setLaunchMode] = useState<GlassBloxLaunchMode>(() => readLaunchMode());
+  const [showRiskModal, setShowRiskModal] = useState<boolean>(false);
+  const [riskCheckConfirmed, setRiskCheckConfirmed] = useState<boolean>(false);
+  const [showSessionSettings, setShowSessionSettings] = useState<boolean>(false);
+  const [tglscModalGame, setTglscModalGame] = useState<RobloxGameItem | null>(null);
+  const [sessionPersistMode, setSessionPersistMode] = useState<SessionPersistMode>(() =>
+    readSessionPersistPref()
+  );
+  const [sessionMeta, setSessionMeta] = useState<SessionMetadata>(() =>
+    getRobloxSessionMetadata()
+  );
+  const [cookieDraft, setCookieDraft] = useState<string>('');
+  const [sessionBusy, setSessionBusy] = useState<boolean>(false);
+  const [sessionFeedback, setSessionFeedback] = useState<{ ok: boolean; text: string } | null>(
+    null
+  );
+
   // In-memory index of known live/curated game metadata keyed by placeId
   const knownGamesRef = useRef<Map<number, RobloxGameItem>>(
     new Map(CURATED_ROBLOX_EXPERIENCES.map((g) => [g.placeId, g]))
@@ -470,7 +502,7 @@ export function GlassbloxApp() {
 
   // Re-verify legacy cleanup on mount as a safety net
   useEffect(() => {
-    if (purgeLegacyRobloxSessions()) {
+    if (wasLegacyGlassbloxPurgedThisSession() || purgeLegacyGlassbloxSessions()) {
       setLegacySessionPurged(true);
     }
   }, []);
@@ -494,6 +526,23 @@ export function GlassbloxApp() {
       // Ignore quota errors
     }
   }, [recentRefs]);
+
+  // Persist non-sensitive launch mode & session persistence preference (never cookie text)
+  useEffect(() => {
+    try {
+      localStorage.setItem(LAUNCH_MODE_STORAGE_KEY, launchMode);
+    } catch {
+      // Ignore quota errors
+    }
+  }, [launchMode]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SESSION_PERSIST_PREF_KEY, sessionPersistMode);
+    } catch {
+      // Ignore quota errors
+    }
+  }, [sessionPersistMode]);
 
   const registerKnownGames = useCallback((items: RobloxGameItem[]) => {
     for (const item of items) {
@@ -713,11 +762,24 @@ export function GlassbloxApp() {
       ].slice(0, MAX_RECENT_ITEMS));
       triggerDynamicIsland(
         'Glassblox',
-        isJa ? `公式ページを開く: ${saved.name}` : `Opening official page: ${saved.name}`,
-        'ExternalLink'
+        isJa ? `Proxy 経由で公式を開く: ${saved.name}` : `Opening official page via Proxy: ${saved.name}`,
+        'Globe'
       );
     },
     [isJa, triggerDynamicIsland]
+  );
+
+  const handleOpenOfficialViaProxy = useCallback(
+    (game: Pick<RobloxGameItem, 'placeId' | 'name' | 'thumbnailUrl'>) => {
+      recordRecentLaunch(game);
+      openApp('browser', {
+        payload: {
+          url: getOfficialRobloxGameUrl(game.placeId),
+          engine: 'scramjet',
+        },
+      });
+    },
+    [openApp, recordRecentLaunch]
   );
 
   const handleDirectPlaceSelect = (e: React.FormEvent) => {
@@ -745,17 +807,142 @@ export function GlassbloxApp() {
         : `Open the official Roblox game page for Place ID ${cleaned}.`,
     };
     setSelectedGame(customGame);
-    recordRecentLaunch(customGame);
 
-    // Open official game page in a new tab via a synthetic anchor click
-    const link = document.createElement('a');
-    link.href = getOfficialRobloxGameUrl(customGame.placeId);
-    link.target = '_blank';
-    link.rel = 'noopener noreferrer';
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    if (launchMode === 'tglsc-proxy' && riskAccepted) {
+      recordRecentLaunch(customGame);
+      setTglscModalGame(customGame);
+      return;
+    }
+
+    handleOpenOfficialViaProxy(customGame);
   };
+
+  const handleRequestLaunchMode = useCallback(
+    (nextMode: GlassBloxLaunchMode) => {
+      soundService.playClick();
+      if (nextMode === 'official') {
+        setLaunchMode('official');
+        setTglscModalGame(null);
+        return;
+      }
+      if (riskAccepted) {
+        setLaunchMode('tglsc-proxy');
+        return;
+      }
+      setRiskCheckConfirmed(false);
+      setShowRiskModal(true);
+    },
+    [riskAccepted]
+  );
+
+  const handleAcceptRiskAndSwitch = useCallback(() => {
+    if (!riskCheckConfirmed) return;
+    soundService.playClick();
+    try {
+      localStorage.setItem(TGLSC_RISK_ACK_STORAGE_KEY, 'true');
+    } catch {
+      // Ignore storage errors
+    }
+    setRiskAccepted(true);
+    setLaunchMode('tglsc-proxy');
+    setShowRiskModal(false);
+    setRiskCheckConfirmed(false);
+  }, [riskCheckConfirmed]);
+
+  const handleOpenTglscLauncher = useCallback(
+    (game: RobloxGameItem) => {
+      soundService.playClick();
+      recordRecentLaunch(game);
+      if (!riskAccepted) {
+        setRiskCheckConfirmed(false);
+        setShowRiskModal(true);
+        return;
+      }
+      setTglscModalGame(game);
+    },
+    [recordRecentLaunch, riskAccepted]
+  );
+
+  const handleOpenSessionSettings = useCallback(() => {
+    soundService.playClick();
+    setSessionMeta(getRobloxSessionMetadata());
+    setSessionFeedback(null);
+    setCookieDraft('');
+    setShowSessionSettings(true);
+  }, []);
+
+  const handleCloseSessionSettings = useCallback(() => {
+    setCookieDraft('');
+    setSessionFeedback(null);
+    setShowSessionSettings(false);
+  }, []);
+
+  const handleSaveSession = useCallback(
+    async (e: React.FormEvent) => {
+      e.preventDefault();
+      if (sessionBusy) return;
+      const draft = cookieDraft;
+      setCookieDraft(''); // Immediately clear input state regardless of result
+      if (!draft.trim()) {
+        setSessionFeedback({
+          ok: false,
+          text: isJa
+            ? 'セッション値を入力してください。'
+            : 'Please enter a session cookie value.',
+        });
+        return;
+      }
+      setSessionBusy(true);
+      setSessionFeedback(null);
+      try {
+        const res = await storeRobloxSession(draft, sessionPersistMode);
+        setSessionMeta(getRobloxSessionMetadata());
+        if (res.ok) {
+          setSessionFeedback({
+            ok: true,
+            text:
+              res.mode === 'encrypted-local'
+                ? isJa
+                  ? 'AES-GCM 暗号化ボルトに保存しました（入力欄は消去済み）。'
+                  : 'Saved to AES-GCM encrypted vault (input cleared).'
+                : isJa
+                ? 'メモリのみに一時保持しました（再読み込みで消去されます）。'
+                : 'Stored in memory only (cleared on page reload).',
+          });
+        } else {
+          setSessionFeedback({
+            ok: false,
+            text: isJa
+              ? '保存に失敗しました。形式を確認してください。'
+              : res.reason || 'Failed to save session. Check the format.',
+          });
+        }
+      } finally {
+        setSessionBusy(false);
+      }
+    },
+    [cookieDraft, isJa, sessionBusy, sessionPersistMode]
+  );
+
+  const handlePurgeAllSessions = useCallback(async () => {
+    soundService.playClick();
+    if (sessionBusy) return;
+    setSessionBusy(true);
+    setCookieDraft('');
+    setSessionFeedback(null);
+    try {
+      await purgeAllRobloxSessions();
+      setSessionMeta(getRobloxSessionMetadata());
+      setSessionFeedback({
+        ok: true,
+        text: isJa
+          ? 'すべてのセッション情報と暗号鍵を完全に削除しました。'
+          : 'All saved sessions and the encryption key have been completely purged.',
+      });
+    } finally {
+      setSessionBusy(false);
+    }
+  }, [isJa, sessionBusy]);
 
   const handleCopyOfficialLink = async (placeId: number) => {
     soundService.playClick();
@@ -797,14 +984,59 @@ export function GlassbloxApp() {
               <h1 className="font-bold text-base tracking-tight text-white truncate">
                 Glassblox
               </h1>
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-400/25 whitespace-nowrap">
-                {isJa ? '公式 Web Play ランチャー' : 'Official Web Play Launcher'}
-              </span>
+              <div
+                className="inline-flex items-center rounded-lg bg-white/[0.06] border border-white/15 p-0.5 shrink-0"
+                role="group"
+                aria-label={isJa ? '起動モード切替' : 'Launch mode'}
+              >
+                <button
+                  type="button"
+                  onClick={() => handleRequestLaunchMode('official')}
+                  className={`px-2 py-0.5 rounded-md text-[10px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                    launchMode === 'official'
+                      ? 'bg-emerald-500/25 text-emerald-200 border border-emerald-400/35'
+                      : 'text-slate-400 hover:text-white border border-transparent'
+                  }`}
+                >
+                  {isJa ? '公式 Web Play' : 'Official'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleRequestLaunchMode('tglsc-proxy')}
+                  className={`px-2 py-0.5 rounded-md text-[10px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                    launchMode === 'tglsc-proxy'
+                      ? 'bg-amber-500/25 text-amber-200 border border-amber-400/40'
+                      : 'text-slate-400 hover:text-white border border-transparent'
+                  }`}
+                >
+                  {isJa ? 'TGLSC プロキシ' : 'TGLSC Proxy'}
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={handleOpenSessionSettings}
+                title={isJa ? 'セッション・セキュリティ設定' : 'Session & Security Settings'}
+                aria-label={isJa ? 'セッション・セキュリティ設定' : 'Session & Security Settings'}
+                className="relative inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-[10px] font-semibold text-slate-200 transition-colors cursor-pointer shrink-0"
+              >
+                <Icon name="Settings" size={12} fluent={false} />
+                <span className="hidden sm:inline">{isJa ? '設定' : 'Settings'}</span>
+                {sessionMeta.exists && (
+                  <span
+                    className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0"
+                    aria-hidden="true"
+                  />
+                )}
+              </button>
             </div>
             <p className="text-[11px] text-slate-400 truncate">
-              {isJa
-                ? '公式 Roblox ゲームページを新規タブで開きます'
-                : 'Launches official Roblox game pages in a new tab'}
+              {launchMode === 'tglsc-proxy'
+                ? isJa
+                  ? '非公式 TGLSC 隔離ランチャー（利用規約グレーゾーン・自己責任）'
+                  : 'Unofficial TGLSC isolated launcher (ToS gray-area · use at own risk)'
+                : isJa
+                ? '公式 Roblox Web Play を OS 内蔵 Proxy（Scramjet / UV）で開きます'
+                : 'Opens official Roblox Web Play via the built-in OS Proxy (Scramjet / UV)'}
             </p>
           </div>
         </div>
@@ -874,42 +1106,79 @@ export function GlassbloxApp() {
         <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
           {/* Security & Web Play Compatibility Notices */}
           <div className="shrink-0 px-3 sm:px-4 pt-3 space-y-2">
-            {/* Zero-credential guarantee banner */}
-            <div className="rounded-xl bg-sky-500/10 border border-sky-400/25 px-3 py-2 flex items-start gap-2.5">
-              <Icon
-                name="ShieldCheck"
-                size={16}
-                fluent={false}
-                className="text-sky-300 shrink-0 mt-0.5"
-              />
-              <div className="flex-1 min-w-0 text-[11px] sm:text-xs text-sky-100/95 leading-relaxed">
-                <span className="font-semibold text-white">
-                  {isJa
-                    ? 'ログインは公式サイト側で行います。GlassiumOS がパスワードやセッションCookieを預かることはありません。'
-                    : 'Sign-in happens directly on the official Roblox site. GlassiumOS never stores your password or session cookies.'}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setShowBetaDetails((v) => !v)}
-                  className="ml-2 inline-flex items-center gap-0.5 text-sky-300 hover:text-sky-200 underline underline-offset-2 font-medium cursor-pointer"
-                >
-                  {showBetaDetails
-                    ? isJa
-                      ? 'Web Play の案内を閉じる'
-                      : 'Hide Web Play notes'
-                    : isJa
-                    ? '公式 Web Play について'
-                    : 'About Official Web Play'}
-                </button>
-                {showBetaDetails && (
-                  <p className="mt-1.5 text-[11px] text-slate-300 leading-relaxed">
+            {/* Security / ToS Banner */}
+            {launchMode === 'tglsc-proxy' ? (
+              <div className="rounded-xl bg-amber-500/12 border border-amber-400/35 px-3 py-2 flex items-start gap-2.5">
+                <Icon
+                  name="AlertTriangle"
+                  size={16}
+                  fluent={false}
+                  className="text-amber-300 shrink-0 mt-0.5"
+                />
+                <div className="flex-1 min-w-0 text-[11px] sm:text-xs text-amber-100 leading-relaxed">
+                  <span className="font-semibold text-amber-200">
                     {isJa
-                      ? '公式 Roblox Web Play（2026年12月パブリックベータ開始）は Windows / macOS / Android の Chrome で動作し、公式ゲームページの「Play in browser」から起動します。段階展開中のためアカウントによってはまだ表示されない場合があります。またベータ中はメモリ上限 2GB・ボイスチャット無効などの制限があります。'
-                      : 'Official Roblox Web Play (public beta launched Dec 2026) runs in Chrome on Windows, macOS, and Android via "Play in browser" on the official game page. Because rollout is gradual, it may not appear for every account yet. Beta limits include a 2GB memory cap and disabled voice chat.'}
-                  </p>
-                )}
+                      ? 'TGLSC プロキシモードは利用規約（ToS）グレーゾーンです。'
+                      : 'TGLSC Proxy Mode is a Roblox ToS gray-area.'}
+                  </span>{' '}
+                  {isJa
+                    ? '非公式の起動経路・設定改変・セッション取り扱いを含み、アカウント停止等のリスクは利用者本人の責任となります。'
+                    : 'It involves unofficial launch routing, client settings inspection/patching, and optional session handling. Account action risk rests solely with you.'}
+                  <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleOpenSessionSettings}
+                      className="text-amber-200 hover:text-white underline underline-offset-2 font-semibold cursor-pointer"
+                    >
+                      {isJa ? 'セッション・リスク設定を開く' : 'Open Session & Risk Settings'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleRequestLaunchMode('official')}
+                      className="text-emerald-300 hover:text-emerald-200 underline underline-offset-2 font-semibold cursor-pointer"
+                    >
+                      {isJa ? '公式 Web Play に戻す' : 'Switch back to Official'}
+                    </button>
+                  </div>
+                </div>
               </div>
-            </div>
+            ) : (
+              <div className="rounded-xl bg-sky-500/10 border border-sky-400/25 px-3 py-2 flex items-start gap-2.5">
+                <Icon
+                  name="ShieldCheck"
+                  size={16}
+                  fluent={false}
+                  className="text-sky-300 shrink-0 mt-0.5"
+                />
+                <div className="flex-1 min-w-0 text-[11px] sm:text-xs text-sky-100/95 leading-relaxed">
+                  <span className="font-semibold text-white">
+                    {isJa
+                      ? 'ログインは公式サイト側で行います。GlassiumOS がパスワードやセッションCookieを預かることはありません。'
+                      : 'Sign-in happens directly on the official Roblox site. GlassiumOS never stores your password or session cookies.'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowBetaDetails((v) => !v)}
+                    className="ml-2 inline-flex items-center gap-0.5 text-sky-300 hover:text-sky-200 underline underline-offset-2 font-medium cursor-pointer"
+                  >
+                    {showBetaDetails
+                      ? isJa
+                        ? 'Web Play の案内を閉じる'
+                        : 'Hide Web Play notes'
+                      : isJa
+                      ? '公式 Web Play について'
+                      : 'About Official Web Play'}
+                  </button>
+                  {showBetaDetails && (
+                    <p className="mt-1.5 text-[11px] text-slate-300 leading-relaxed">
+                      {isJa
+                        ? '公式 Roblox Web Play（2026年12月パブリックベータ開始）は Windows / macOS / Android の Chrome で動作し、公式ゲームページの「Play in browser」から起動します。段階展開中のためアカウントによってはまだ表示されない場合があります。またベータ中はメモリ上限 2GB・ボイスチャット無効などの制限があります。'
+                        : 'Official Roblox Web Play (public beta launched Dec 2026) runs in Chrome on Windows, macOS, and Android via "Play in browser" on the official game page. Because rollout is gradual, it may not appear for every account yet. Beta limits include a 2GB memory cap and disabled voice chat.'}
+                    </p>
+                  )}
+                </div>
+              </div>
+            )}
 
             {/* Legacy session cleanup notice (shown only if old data was actually removed) */}
             {legacySessionPurged && (
@@ -1118,16 +1387,25 @@ export function GlassbloxApp() {
                   <span className="text-slate-400">ID: {selectedGame.placeId}</span>
                 </div>
                 <div className="flex items-center gap-2">
-                  <a
-                    href={selectedOfficialUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    onClick={() => recordRecentLaunch(selectedGame)}
-                    className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm transition-colors shadow-md shadow-emerald-500/20"
-                  >
-                    <Icon name="ExternalLink" size={16} fluent={false} />
-                    <span>{isJa ? '公式 Web Play で開く' : 'Open in Official Web Play'}</span>
-                  </a>
+                  {launchMode === 'tglsc-proxy' ? (
+                    <button
+                      type="button"
+                      onClick={() => handleOpenTglscLauncher(selectedGame)}
+                      className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm transition-colors shadow-md shadow-amber-500/20 cursor-pointer"
+                    >
+                      <Icon name="Play" size={16} fluent={false} />
+                      <span>{isJa ? 'TGLSC 隔離起動' : 'Launch via TGLSC'}</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => handleOpenOfficialViaProxy(selectedGame)}
+                      className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm transition-colors shadow-md shadow-emerald-500/20 cursor-pointer"
+                    >
+                      <Icon name="Globe" size={16} fluent={false} />
+                      <span>{isJa ? 'Proxy で公式 Web Play を開く' : 'Open Official via Proxy'}</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => handleCopyOfficialLink(selectedGame.placeId)}
@@ -1140,7 +1418,27 @@ export function GlassbloxApp() {
                       fluent={false}
                     />
                   </button>
+                  <a
+                    href={selectedOfficialUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => recordRecentLaunch(selectedGame)}
+                    title={isJa ? 'プロキシなしで直接開く' : 'Open directly in new tab'}
+                    className="p-2.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-slate-200 transition-colors"
+                  >
+                    <Icon name="ExternalLink" size={16} fluent={false} />
+                  </a>
                 </div>
+                {launchMode === 'tglsc-proxy' && (
+                  <button
+                    type="button"
+                    onClick={() => handleOpenOfficialViaProxy(selectedGame)}
+                    className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/30 text-emerald-200 text-xs font-semibold transition-colors cursor-pointer"
+                  >
+                    <Icon name="Globe" size={13} fluent={false} />
+                    <span>{isJa ? 'Proxy で公式 Web Play を開く（フォールバック）' : 'Open Official via Proxy (Fallback)'}</span>
+                  </button>
+                )}
               </div>
             </div>
 
@@ -1236,19 +1534,31 @@ export function GlassbloxApp() {
                           <span>
                             {ratio !== null ? `★ ${ratio}%` : game.genre || `ID ${game.placeId}`}
                           </span>
-                          <a
-                            href={getOfficialRobloxGameUrl(game.placeId)}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              recordRecentLaunch(game);
-                            }}
-                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/20 hover:bg-emerald-500 text-emerald-300 hover:text-slate-950 font-semibold transition-colors"
-                          >
-                            <span>{isJa ? '開く' : 'Open'}</span>
-                            <Icon name="ExternalLink" size={11} fluent={false} />
-                          </a>
+                          {launchMode === 'tglsc-proxy' ? (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleOpenTglscLauncher(game);
+                              }}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/20 hover:bg-amber-500 text-amber-200 hover:text-slate-950 font-semibold transition-colors cursor-pointer"
+                            >
+                              <span>{isJa ? '起動' : 'Launch'}</span>
+                              <Icon name="Play" size={10} fluent={false} />
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleOpenOfficialViaProxy(game);
+                              }}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/20 hover:bg-emerald-500 text-emerald-300 hover:text-slate-950 font-semibold transition-colors cursor-pointer"
+                            >
+                              <span>{isJa ? '開く' : 'Open'}</span>
+                              <Icon name="Globe" size={11} fluent={false} />
+                            </button>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -1275,9 +1585,19 @@ export function GlassbloxApp() {
               />
               <button
                 type="submit"
-                className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold whitespace-nowrap cursor-pointer"
+                className={`px-3 py-1.5 rounded-lg text-slate-950 text-xs font-bold whitespace-nowrap cursor-pointer ${
+                  launchMode === 'tglsc-proxy'
+                    ? 'bg-amber-500 hover:bg-amber-400'
+                    : 'bg-emerald-500 hover:bg-emerald-400'
+                }`}
               >
-                {isJa ? '公式で開く' : 'Open'}
+                {launchMode === 'tglsc-proxy'
+                  ? isJa
+                    ? 'TGLSC起動'
+                    : 'TGLSC'
+                  : isJa
+                  ? '公式で開く'
+                  : 'Open'}
               </button>
             </form>
           </div>
@@ -1322,18 +1642,41 @@ export function GlassbloxApp() {
               </p>
             </div>
 
-            {/* Primary Official Web Play Launch CTA */}
+            {/* Primary Launch CTA (Official Web Play or TGLSC Proxy Mode + Fallback) */}
             <div className="space-y-2">
-              <a
-                href={selectedOfficialUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={() => recordRecentLaunch(selectedGame)}
-                className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 active:scale-[0.99] text-slate-950 font-bold text-sm transition-all shadow-lg shadow-emerald-500/20"
-              >
-                <Icon name="ExternalLink" size={17} fluent={false} />
-                <span>{isJa ? '公式 Web Play で開く' : 'Open in Official Web Play'}</span>
-              </a>
+              {launchMode === 'tglsc-proxy' ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => handleOpenTglscLauncher(selectedGame)}
+                    className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-[0.99] text-slate-950 font-bold text-sm transition-all shadow-lg shadow-amber-500/20 cursor-pointer"
+                  >
+                    <Icon name="Play" size={17} fluent={false} />
+                    <span>{isJa ? 'TGLSC 隔離ランチャーで起動' : 'Launch in TGLSC Sandbox'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleOpenOfficialViaProxy(selectedGame)}
+                    className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/30 text-emerald-200 text-xs font-semibold transition-colors cursor-pointer"
+                  >
+                    <Icon name="Globe" size={14} fluent={false} />
+                    <span>
+                      {isJa
+                        ? 'Proxy で公式 Web Play を開く（フォールバック）'
+                        : 'Open Official via Proxy (Fallback)'}
+                    </span>
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => handleOpenOfficialViaProxy(selectedGame)}
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 active:scale-[0.99] text-slate-950 font-bold text-sm transition-all shadow-lg shadow-emerald-500/20 cursor-pointer"
+                >
+                  <Icon name="Globe" size={17} fluent={false} />
+                  <span>{isJa ? 'Proxy で公式 Web Play を開く' : 'Open Official via Proxy'}</span>
+                </button>
+              )}
 
               <div className="flex items-center gap-2">
                 <button
@@ -1356,12 +1699,27 @@ export function GlassbloxApp() {
                       : 'Copy official URL'}
                   </span>
                 </button>
+                <a
+                  href={selectedOfficialUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => recordRecentLaunch(selectedGame)}
+                  title={isJa ? 'プロキシなしで直接開く' : 'Open directly in new tab'}
+                  className="inline-flex items-center justify-center gap-1 px-2.5 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-xs font-medium text-slate-300 hover:text-white transition-colors shrink-0"
+                >
+                  <Icon name="ExternalLink" size={13} fluent={false} />
+                  <span>{isJa ? '直接開く' : 'Direct'}</span>
+                </a>
               </div>
 
               <p className="text-[11px] text-slate-400 leading-relaxed">
-                {isJa
-                  ? '新規タブで公式 Roblox ゲームページを開きます。ページの「Play in browser」から起動してください。'
-                  : 'Opens the official Roblox game page in a new tab. Click "Play in browser" on the official page to start.'}
+                {launchMode === 'tglsc-proxy'
+                  ? isJa
+                    ? '公式 WebClientApp 設定と Wisp リレーを検証し、allow-same-origin なしの隔離フレームを開きます。'
+                    : 'Probes official WebClientApp settings and the Wisp relay inside an isolated sandbox without allow-same-origin.'
+                  : isJa
+                  ? 'OS 内蔵ブラウザの Proxy（Scramjet / Ultraviolet）で公式ページを開きます。X-Frame-Options やリレー未接続で表示できない場合は「直接開く」をご利用ください。'
+                  : 'Opens the official page through the OS Proxy Browser (Scramjet / Ultraviolet). Use "Direct" if blocked by X-Frame-Options or an offline relay.'}
               </p>
             </div>
 
@@ -1446,6 +1804,355 @@ export function GlassbloxApp() {
           </div>
         </aside>
       </div>
+
+      {/* Step 14-4: ToS Gray-Area & Risk Acceptance Modal */}
+      {showRiskModal && (
+        <div
+          className="fixed inset-0 z-[115] flex items-center justify-center p-4 bg-black/75 backdrop-blur-md"
+          role="dialog"
+          aria-modal="true"
+          aria-label={isJa ? '利用規約グレーゾーンの確認' : 'ToS Gray-Area Confirmation'}
+        >
+          <div className="w-full max-w-lg rounded-3xl overflow-hidden bg-slate-950/95 border border-amber-400/35 shadow-2xl text-slate-100">
+            <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between gap-3 bg-amber-500/10">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Icon name="AlertTriangle" size={20} fluent={false} className="text-amber-300 shrink-0" />
+                <h2 className="text-sm sm:text-base font-bold text-amber-100 truncate">
+                  {isJa
+                    ? 'TGLSC プロキシモード（利用規約グレーゾーン）の確認'
+                    : 'TGLSC Proxy Mode — ToS Gray-Area Notice'}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowRiskModal(false);
+                  setRiskCheckConfirmed(false);
+                }}
+                className="w-8 h-8 rounded-xl bg-white/[0.08] hover:bg-white/[0.16] flex items-center justify-center cursor-pointer shrink-0"
+                aria-label={isJa ? '閉じる' : 'Close'}
+              >
+                <Icon name="X" size={16} fluent={false} />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-3.5 text-xs leading-relaxed text-slate-200">
+              <p>
+                {isJa
+                  ? 'TGLSC プロキシモードは、非公式の起動経路・WebClientApp 設定検証/パッチ・任意のセッション保持機能を含む、Roblox 利用規約（ToS）上のグレーゾーンです。'
+                  : 'TGLSC Proxy Mode is a Roblox ToS gray-area involving unofficial launch routing, WebClientApp settings inspection/patching, and optional session handling.'}
+              </p>
+              <ul className="space-y-1.5 text-[11px] text-slate-300 list-disc pl-5">
+                <li>
+                  {isJa
+                    ? 'アカウント制限・停止などのリスクはすべて利用者本人の責任となります。'
+                    : 'Any risk of account restriction or suspension rests strictly with you.'}
+                </li>
+                <li>
+                  {isJa ? SESSION_SECURITY_NOTICES.xssJa : SESSION_SECURITY_NOTICES.xssEn}
+                </li>
+                <li>
+                  {isJa ? SESSION_SECURITY_NOTICES.proxyJa : SESSION_SECURITY_NOTICES.proxyEn}
+                </li>
+              </ul>
+
+              <label className="flex items-start gap-2.5 p-3 rounded-xl bg-white/[0.05] border border-white/15 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={riskCheckConfirmed}
+                  onChange={(e) => setRiskCheckConfirmed(e.target.checked)}
+                  className="mt-0.5 accent-amber-400 cursor-pointer"
+                />
+                <span className="text-[11px] text-slate-100">
+                  {isJa
+                    ? '上記の利用規約グレーゾーンと自己責任リスク、およびクライアント側セッション保存の限界を理解した上で TGLSC プロキシモードへ切り替えます。'
+                    : 'I understand the ToS gray-area, personal account risk, and client-side session limitations, and choose to enable TGLSC Proxy Mode.'}
+                </span>
+              </label>
+            </div>
+
+            <div className="px-5 py-3.5 border-t border-white/10 bg-slate-950 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowRiskModal(false);
+                  setRiskCheckConfirmed(false);
+                }}
+                className="px-3.5 py-2 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] text-xs font-semibold text-slate-200 cursor-pointer"
+              >
+                {isJa ? '公式モードのままにする' : 'Stay on Official'}
+              </button>
+              <button
+                type="button"
+                disabled={!riskCheckConfirmed}
+                onClick={handleAcceptRiskAndSwitch}
+                className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-40 disabled:cursor-not-allowed text-slate-950 text-xs font-bold cursor-pointer"
+              >
+                {isJa ? '同意して TGLSC へ切替' : 'Accept & Switch to TGLSC'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Step 14-4: GlassBlox Settings & Encrypted Session Vault Modal */}
+      {showSessionSettings && (
+        <div
+          className="fixed inset-0 z-[114] flex items-center justify-center p-4 bg-black/75 backdrop-blur-md"
+          role="dialog"
+          aria-modal="true"
+          aria-label={isJa ? 'GlassBlox 設定とセッション管理' : 'GlassBlox Settings & Session Vault'}
+        >
+          <div className="w-full max-w-xl max-h-[90vh] rounded-3xl overflow-hidden bg-slate-950/95 border border-white/15 shadow-2xl text-slate-100 flex flex-col">
+            <div className="px-5 py-3.5 border-b border-white/10 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 min-w-0">
+                <Icon name="ShieldCheck" size={18} fluent={false} className="text-sky-300 shrink-0" />
+                <h2 className="text-sm sm:text-base font-bold text-white truncate">
+                  {isJa ? 'GlassBlox 起動・セッション設定' : 'GlassBlox Launch & Session Settings'}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={handleCloseSessionSettings}
+                className="w-8 h-8 rounded-xl bg-white/[0.08] hover:bg-white/[0.16] flex items-center justify-center cursor-pointer shrink-0"
+                aria-label={isJa ? '閉じる' : 'Close'}
+              >
+                <Icon name="X" size={16} fluent={false} />
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto custom-scrollbar space-y-4 text-xs">
+              {/* Launch Mode Selection */}
+              <div className="space-y-2">
+                <h3 className="text-xs font-semibold text-slate-200">
+                  {isJa ? '起動モード' : 'Launch Mode'}
+                </h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleRequestLaunchMode('official')}
+                    className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
+                      launchMode === 'official'
+                        ? 'bg-emerald-500/15 border-emerald-400/50 text-emerald-100'
+                        : 'bg-white/[0.04] border-white/10 text-slate-300 hover:bg-white/[0.08]'
+                    }`}
+                  >
+                    <div className="font-bold text-xs">
+                      {isJa ? '公式 Web Play（既定）' : 'Official Web Play (Default)'}
+                    </div>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      {isJa
+                        ? 'Cookie を預からず公式サイトを新規タブで開きます。'
+                        : 'Zero cookies stored. Opens the official game page.'}
+                    </p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleRequestLaunchMode('tglsc-proxy')}
+                    className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
+                      launchMode === 'tglsc-proxy'
+                        ? 'bg-amber-500/15 border-amber-400/50 text-amber-100'
+                        : 'bg-white/[0.04] border-white/10 text-slate-300 hover:bg-white/[0.08]'
+                    }`}
+                  >
+                    <div className="font-bold text-xs">
+                      {isJa ? 'TGLSC プロキシ（任意）' : 'TGLSC Proxy (Opt-in)'}
+                    </div>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      {isJa
+                        ? '隔離フレーム・設定検証。ToS グレーゾーン／自己責任。'
+                        : 'Isolated sandbox & probe. ToS gray-area · own risk.'}
+                    </p>
+                  </button>
+                </div>
+              </div>
+
+              {/* Explicit ToS Gray-Area & Security Notices */}
+              <div className="rounded-xl bg-amber-500/10 border border-amber-400/30 p-3 space-y-2 text-[11px] text-amber-100/95 leading-relaxed">
+                <div className="font-bold text-amber-200 flex items-center gap-1.5">
+                  <Icon name="AlertTriangle" size={14} fluent={false} />
+                  <span>
+                    {isJa
+                      ? '利用規約グレーゾーンとセキュリティ上の制限'
+                      : 'ToS Gray-Area & Security Limitations'}
+                  </span>
+                </div>
+                <p>
+                  {isJa
+                    ? 'TGLSC プロキシモードの非公式起動・設定改変・セッション保持は Roblox 利用規約グレーゾーンであり、アカウント停止等のリスクは利用者本人の責任です。'
+                    : 'Unofficial launch routing, settings patching, and session storage are a Roblox ToS gray-area; account suspension risk is solely your responsibility.'}
+                </p>
+                <p className="text-slate-200">
+                  {isJa ? SESSION_SECURITY_NOTICES.xssJa : SESSION_SECURITY_NOTICES.xssEn}
+                </p>
+                <p className="text-slate-200">
+                  {isJa ? SESSION_SECURITY_NOTICES.proxyJa : SESSION_SECURITY_NOTICES.proxyEn}
+                </p>
+              </div>
+
+              {/* Session Persistence Mode + Status Metadata */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-xs font-semibold text-slate-200">
+                    {isJa ? 'セッション保持モード（任意）' : 'Session Persistence (Optional)'}
+                  </h3>
+                  <span
+                    className={`px-2 py-0.5 rounded-md text-[10px] font-semibold border ${
+                      sessionMeta.exists
+                        ? 'bg-amber-500/15 text-amber-200 border-amber-400/30'
+                        : 'bg-white/[0.06] text-slate-300 border-white/15'
+                    }`}
+                  >
+                    {sessionMeta.exists
+                      ? sessionMeta.mode === 'encrypted-local'
+                        ? isJa
+                          ? '暗号化保存中'
+                          : 'Encrypted Vault'
+                        : isJa
+                        ? 'メモリ保持中'
+                        : 'In Memory'
+                      : isJa
+                      ? '未保存'
+                      : 'Not Stored'}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <label
+                    className={`flex items-start gap-2 p-2.5 rounded-xl border cursor-pointer ${
+                      sessionPersistMode === 'memory'
+                        ? 'bg-sky-500/15 border-sky-400/45 text-sky-100'
+                        : 'bg-white/[0.04] border-white/10 text-slate-300'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="glassblox-persist-mode"
+                      checked={sessionPersistMode === 'memory'}
+                      onChange={() => setSessionPersistMode('memory')}
+                      className="mt-0.5 accent-sky-400"
+                    />
+                    <span className="text-[11px] leading-snug">
+                      <strong className="block text-white">
+                        {isJa ? 'メモリのみ（既定・推奨）' : 'Memory Only (Default)'}
+                      </strong>
+                      {isJa
+                        ? '再読み込み・終了時に消去されます。'
+                        : 'Cleared automatically on reload or close.'}
+                    </span>
+                  </label>
+                  <label
+                    className={`flex items-start gap-2 p-2.5 rounded-xl border cursor-pointer ${
+                      sessionPersistMode === 'encrypted-local'
+                        ? 'bg-amber-500/15 border-amber-400/45 text-amber-100'
+                        : 'bg-white/[0.04] border-white/10 text-slate-300'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="glassblox-persist-mode"
+                      checked={sessionPersistMode === 'encrypted-local'}
+                      onChange={() => setSessionPersistMode('encrypted-local')}
+                      className="mt-0.5 accent-amber-400"
+                    />
+                    <span className="text-[11px] leading-snug">
+                      <strong className="block text-white">
+                        {isJa ? '暗号化ローカル保存' : 'Encrypted Local Vault'}
+                      </strong>
+                      {isJa
+                        ? 'AES-GCM 256bit＋IndexedDB 抽出不可鍵。'
+                        : 'AES-GCM 256-bit + non-extractable IDB key.'}
+                    </span>
+                  </label>
+                </div>
+
+                {sessionMeta.exists && sessionMeta.storedAt && (
+                  <p className="text-[11px] text-slate-400">
+                    {isJa ? '最終保存時刻: ' : 'Stored at: '}
+                    <span className="font-mono text-slate-300">
+                      {new Date(sessionMeta.storedAt).toLocaleString()}
+                    </span>
+                  </p>
+                )}
+              </div>
+
+              {/* Optional .ROBLOSECURITY Entry Form */}
+              <form onSubmit={(e) => void handleSaveSession(e)} className="space-y-2">
+                <label
+                  htmlFor="glassblox-session-cookie-input"
+                  className="block text-[11px] font-semibold text-slate-300"
+                >
+                  {isJa
+                    ? '.ROBLOSECURITY（任意・パスワードは保存しません）'
+                    : '.ROBLOSECURITY (optional · passwords are never stored)'}
+                </label>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    id="glassblox-session-cookie-input"
+                    type="password"
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={cookieDraft}
+                    onChange={(e) => setCookieDraft(e.target.value)}
+                    placeholder={
+                      isJa ? '保存後に自動で入力欄を消去します' : 'Input is cleared immediately after save'
+                    }
+                    className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-black/40 border border-white/15 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-sky-400/70"
+                  />
+                  <button
+                    type="submit"
+                    disabled={sessionBusy}
+                    className="px-4 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-50 text-slate-950 text-xs font-bold whitespace-nowrap cursor-pointer"
+                  >
+                    {isJa ? '安全に保存' : 'Save Securely'}
+                  </button>
+                </div>
+                {sessionFeedback && (
+                  <p
+                    className={`text-[11px] ${
+                      sessionFeedback.ok ? 'text-emerald-300' : 'text-rose-300'
+                    }`}
+                  >
+                    {sessionFeedback.text}
+                  </p>
+                )}
+              </form>
+            </div>
+
+            {/* Footer with Prominent Complete Purge / Logout */}
+            <div className="px-5 py-3.5 border-t border-white/10 bg-slate-950 flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                disabled={sessionBusy}
+                onClick={() => void handlePurgeAllSessions()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/40 text-rose-200 text-xs font-bold cursor-pointer disabled:opacity-50"
+              >
+                <Icon name="Trash2" size={13} fluent={false} />
+                <span>{isJa ? 'ログアウト／完全消去' : 'Logout / Purge All'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleCloseSessionSettings}
+                className="px-4 py-2 rounded-xl bg-white/[0.1] hover:bg-white/[0.16] text-xs font-semibold text-white cursor-pointer"
+              >
+                {isJa ? '閉じる' : 'Done'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Step 14-4: TGLSC Isolated Launcher Modal */}
+      {tglscModalGame && (
+        <GlassBloxTglscModal
+          isOpen={!!tglscModalGame}
+          placeId={tglscModalGame.placeId}
+          gameTitle={tglscModalGame.name}
+          isJa={isJa}
+          onClose={() => setTglscModalGame(null)}
+          onOpenOfficialProxy={() => handleOpenOfficialViaProxy(tglscModalGame)}
+        />
+      )}
     </div>
   );
 }

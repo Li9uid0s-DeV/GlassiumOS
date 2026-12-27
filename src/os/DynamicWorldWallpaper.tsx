@@ -2,6 +2,11 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchMultiSourceWeatherConsensus } from './weatherConsensus';
 import { getRustCore, isRustWasmActive } from './rustWasmCore';
 import { useOS } from './OSContext';
+import {
+  DesktopUniqueIcon,
+  locationPresetToUniqueIconId,
+  weatherModeToUniqueIconId,
+} from './DesktopUniqueIcons';
 
 export type DynamicTimeOfDay = 'auto' | 'dawn' | 'day' | 'dusk' | 'night';
 export type DynamicWeatherMode =
@@ -36,8 +41,8 @@ export interface DynamicLocationPreset {
 export const DYNAMIC_LOCATION_PRESETS: DynamicLocationPreset[] = [
   {
     id: 'saitama',
-    labelJa: '🌾 埼玉・関東平野（郊外・原野）',
-    labelEn: '🌾 Saitama & Kanto Plain (Suburban Plains)',
+    labelJa: '埼玉・関東平野（郊外・原野）',
+    labelEn: 'Saitama & Kanto Plain (Suburban Plains)',
     query: 'Saitama',
     terrain: 'suburban-plains',
     descJa: '遠くに山並みが見え、手前に広い原っぱ・田園と家が点在する風景',
@@ -45,8 +50,8 @@ export const DYNAMIC_LOCATION_PRESETS: DynamicLocationPreset[] = [
   },
   {
     id: 'tokyo',
-    labelJa: '🏙️ 東京・都心（高層ビル・都市部）',
-    labelEn: '🏙️ Central Tokyo (Urban Skyline)',
+    labelJa: '東京・都心（高層ビル・都市部）',
+    labelEn: 'Central Tokyo (Urban Skyline)',
     query: 'Tokyo',
     terrain: 'urban',
     descJa: '高層ビル群とタワー、多くの住宅が立ち並ぶ大都市の風景',
@@ -54,8 +59,8 @@ export const DYNAMIC_LOCATION_PRESETS: DynamicLocationPreset[] = [
   },
   {
     id: 'yokohama',
-    labelJa: '🏙️ 横浜・みなとみらい（都市部）',
-    labelEn: '🏙️ Yokohama Minato Mirai (Urban)',
+    labelJa: '横浜・みなとみらい（都市部）',
+    labelEn: 'Yokohama Minato Mirai (Urban)',
     query: 'Yokohama',
     terrain: 'urban',
     descJa: '近代的なビル群と市街地が広がる都市風景',
@@ -63,8 +68,8 @@ export const DYNAMIC_LOCATION_PRESETS: DynamicLocationPreset[] = [
   },
   {
     id: 'osaka',
-    labelJa: '🏙️ 大阪・梅田（都市部・ビル街）',
-    labelEn: '🏙️ Osaka Umeda (Urban)',
+    labelJa: '大阪・梅田（都市部・ビル街）',
+    labelEn: 'Osaka Umeda (Urban)',
     query: 'Osaka',
     terrain: 'urban',
     descJa: '高層ビルと密集した街並みが広がる都市風景',
@@ -72,8 +77,8 @@ export const DYNAMIC_LOCATION_PRESETS: DynamicLocationPreset[] = [
   },
   {
     id: 'tsukuba',
-    labelJa: '🌾 茨城・つくば（遠い山と広い平原）',
-    labelEn: '🌾 Tsukuba (Plains & Distant Peaks)',
+    labelJa: '茨城・つくば（遠い山と広い平原）',
+    labelEn: 'Tsukuba (Plains & Distant Peaks)',
     query: 'Tsukuba',
     terrain: 'suburban-plains',
     descJa: '地平線に遠い山を望む広大な原野と郊外の街並み',
@@ -81,8 +86,8 @@ export const DYNAMIC_LOCATION_PRESETS: DynamicLocationPreset[] = [
   },
   {
     id: 'nagano',
-    labelJa: '⛰️ 長野・日本アルプス（山岳地帯）',
-    labelEn: '⛰️ Nagano Alps (Mountainous)',
+    labelJa: '長野・日本アルプス（山岳地帯）',
+    labelEn: 'Nagano Alps (Mountainous)',
     query: 'Nagano',
     terrain: 'mountain',
     descJa: '幾重にも連なる険しい山々と深い森・山里の風景',
@@ -90,8 +95,8 @@ export const DYNAMIC_LOCATION_PRESETS: DynamicLocationPreset[] = [
   },
   {
     id: 'fuji',
-    labelJa: '⛰️ 山梨・富士山麓（山岳・高原）',
-    labelEn: '⛰️ Mt. Fuji Foothills (Highlands)',
+    labelJa: '山梨・富士山麓（山岳・高原）',
+    labelEn: 'Mt. Fuji Foothills (Highlands)',
     query: 'Fujiyoshida',
     terrain: 'mountain',
     descJa: '雄大な山岳稜線と針葉樹林が広がる山の風景',
@@ -99,8 +104,8 @@ export const DYNAMIC_LOCATION_PRESETS: DynamicLocationPreset[] = [
   },
   {
     id: 'shirakawago',
-    labelJa: '⛰️ 岐阜・飛騨白川郷（深い山里）',
-    labelEn: '⛰️ Shirakawa-go (Alpine Valley)',
+    labelJa: '岐阜・飛騨白川郷（深い山里）',
+    labelEn: 'Shirakawa-go (Alpine Valley)',
     query: 'Takayama',
     terrain: 'mountain',
     descJa: '急峻な山々に囲まれた山里・豪雪地帯の風景',
@@ -108,8 +113,8 @@ export const DYNAMIC_LOCATION_PRESETS: DynamicLocationPreset[] = [
   },
   {
     id: 'sapporo',
-    labelJa: '🏙️ 北海道・札幌（北の都市）',
-    labelEn: '🏙️ Sapporo (Northern City)',
+    labelJa: '北海道・札幌（北の都市）',
+    labelEn: 'Sapporo (Northern City)',
     query: 'Sapporo',
     terrain: 'urban',
     descJa: '北国のビル街と住宅が並ぶ都市風景',
@@ -117,8 +122,8 @@ export const DYNAMIC_LOCATION_PRESETS: DynamicLocationPreset[] = [
   },
   {
     id: 'custom',
-    labelJa: '📍 カスタム場所指定',
-    labelEn: '📍 Custom Location',
+    labelJa: 'カスタム場所指定',
+    labelEn: 'Custom Location',
     query: 'Saitama',
     terrain: 'suburban-plains',
     descJa: '任意の都市名・地域名を入力して天候と地形を連動',
@@ -315,33 +320,33 @@ function getWindVector(
 }
 
 export const WEATHER_MODE_LABELS: Record<Exclude<DynamicWeatherMode, 'auto'>, string> = {
-  Sunny: '☀️ 快晴',
-  PartlyCloudy: '🌤️ 晴れ時々曇り',
-  Cloudy: '☁️ 曇天',
-  LightRain: '🌦️ 小雨・霧雨',
-  Rainy: '🌧️ 雨',
-  HeavyRain: '⛈️ 豪雨・暴風雨',
-  Thunderstorm: '⚡ 雷雨・稲妻',
-  Fog: '🌫️ 霧・濃霧',
-  Snow: '❄️ 雪',
-  HeavySnow: '🌨️ 大雪・吹雪',
-  Sunshower: '🌈 天気雨・虹',
-  Aurora: '🌌 オーロラ',
+  Sunny: '快晴',
+  PartlyCloudy: '晴れ時々曇り',
+  Cloudy: '曇天',
+  LightRain: '小雨・霧雨',
+  Rainy: '雨',
+  HeavyRain: '豪雨・暴風雨',
+  Thunderstorm: '雷雨・稲妻',
+  Fog: '霧・濃霧',
+  Snow: '雪',
+  HeavySnow: '大雪・吹雪',
+  Sunshower: '天気雨・虹',
+  Aurora: 'オーロラ',
 };
 
 export const WEATHER_MODE_LABELS_EN: Record<Exclude<DynamicWeatherMode, 'auto'>, string> = {
-  Sunny: '☀️ Clear Sky',
-  PartlyCloudy: '🌤️ Partly Cloudy',
-  Cloudy: '☁️ Cloudy',
-  LightRain: '🌦️ Light Rain',
-  Rainy: '🌧️ Rainy',
-  HeavyRain: '⛈️ Heavy Rain',
-  Thunderstorm: '⚡ Thunderstorm',
-  Fog: '🌫️ Dense Fog',
-  Snow: '❄️ Snow',
-  HeavySnow: '🌨️ Blizzard',
-  Sunshower: '🌈 Sunshower & Rainbow',
-  Aurora: '🌌 Aurora',
+  Sunny: 'Clear Sky',
+  PartlyCloudy: 'Partly Cloudy',
+  Cloudy: 'Cloudy',
+  LightRain: 'Light Rain',
+  Rainy: 'Rainy',
+  HeavyRain: 'Heavy Rain',
+  Thunderstorm: 'Thunderstorm',
+  Fog: 'Dense Fog',
+  Snow: 'Snow',
+  HeavySnow: 'Blizzard',
+  Sunshower: 'Sunshower & Rainbow',
+  Aurora: 'Aurora',
 };
 
 interface EnvParticle {
@@ -1905,15 +1910,23 @@ export function DynamicWorldWallpaper({
     : 'Winter';
   const terrainLabel = isJa
     ? effectiveTerrain === 'urban'
-      ? '🏙️ 都市部'
+      ? '都市部'
       : effectiveTerrain === 'mountain'
-      ? '⛰️ 山岳部'
-      : '🌾 郊外・平原'
+      ? '山岳部'
+      : '郊外・平原'
     : effectiveTerrain === 'urban'
-    ? '🏙️ Urban'
+    ? 'Urban'
     : effectiveTerrain === 'mountain'
-    ? '⛰️ Mountain'
-    : '🌾 Suburban Plains';
+    ? 'Mountain'
+    : 'Suburban Plains';
+  const activeLocIconId = locationPresetToUniqueIconId(config.locationId);
+  const activeWeatherIconId = weatherModeToUniqueIconId(effectiveWeather);
+  const activeTerrainIconId =
+    effectiveTerrain === 'urban'
+      ? 'terrain-urban'
+      : effectiveTerrain === 'mountain'
+      ? 'terrain-mountain'
+      : 'terrain-plains';
 
   return (
     <div className="absolute inset-0 overflow-hidden pointer-events-none z-0">
@@ -1933,7 +1946,8 @@ export function DynamicWorldWallpaper({
                   : 'Adjust live wallpaper location, terrain, weather, snow depth, season, and time'
               }
             >
-              <span className="material-symbols-rounded text-cyan-300 text-sm">landscape</span>
+              <DesktopUniqueIcon id={activeLocIconId} size={15} />
+              <DesktopUniqueIcon id={activeWeatherIconId} size={14} />
               <span className="font-semibold truncate">
                 {locInfo.displayLabel} ·{' '}
                 {isJa ? WEATHER_MODE_LABELS[effectiveWeather] : WEATHER_MODE_LABELS_EN[effectiveWeather]} ·{' '}
@@ -1947,14 +1961,15 @@ export function DynamicWorldWallpaper({
             <div className="p-4 rounded-2xl bg-slate-950/90 backdrop-blur-2xl border border-white/20 text-white shadow-2xl space-y-3 w-80 sm:w-96 max-h-[84vh] overflow-y-auto custom-scrollbar">
               <div className="flex items-center justify-between border-b border-white/10 pb-2">
                 <div className="flex items-center gap-2">
-                  <span className="material-symbols-rounded text-cyan-300 text-base">
-                    landscape
-                  </span>
+                  <DesktopUniqueIcon id={activeLocIconId} size={16} />
                   <span className="text-xs font-bold">
                     {isJa ? '季節・場所・天候ライブ壁紙スタジオ' : 'Dynamic World Wallpaper Studio'}
                   </span>
                   {wasmReady && (
-                    <span className="text-[9px] font-mono text-orange-300">· 🦀 Rust</span>
+                    <span className="inline-flex items-center gap-1 text-[9px] font-mono text-orange-300">
+                      <DesktopUniqueIcon id="env-rust-dsp" size={12} />
+                      <span>Rust</span>
+                    </span>
                   )}
                 </div>
                 <button
@@ -1967,16 +1982,23 @@ export function DynamicWorldWallpaper({
               </div>
 
               <div className="text-[10px] text-white/70 flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                <span>📍 {locInfo.displayLabel} ({liveTempC}°C)</span>
-                <span>· {terrainLabel}</span>
+                <span className="inline-flex items-center gap-1">
+                  <DesktopUniqueIcon id={activeLocIconId} size={12} />
+                  <span>{locInfo.displayLabel} ({liveTempC}°C)</span>
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <DesktopUniqueIcon id={activeTerrainIconId} size={12} />
+                  <span>{terrainLabel}</span>
+                </span>
                 <span>· {timeLabel}</span>
                 <span>· {seasonLabel}</span>
               </div>
 
               {/* 1. Location Preset Selector */}
               <div className="space-y-1.5">
-                <div className="text-[10px] font-bold text-cyan-300">
-                  {isJa ? '📍 場所設定:' : '📍 Location:'}
+                <div className="text-[10px] font-bold text-cyan-300 inline-flex items-center gap-1">
+                  <DesktopUniqueIcon id="loc-custom" size={12} />
+                  <span>{isJa ? '場所設定:' : 'Location:'}</span>
                 </div>
                 <select
                   value={config.locationId}
@@ -2021,23 +2043,24 @@ export function DynamicWorldWallpaper({
                 <div className="grid grid-cols-2 gap-1">
                   {(
                     [
-                      { id: 'auto', labelJa: '🔄 場所から自動判定', labelEn: '🔄 Auto by Location' },
-                      { id: 'suburban-plains', labelJa: '🌾 郊外・原野', labelEn: '🌾 Suburban Plains' },
-                      { id: 'urban', labelJa: '🏙️ 都市部', labelEn: '🏙️ Urban Skyline' },
-                      { id: 'mountain', labelJa: '⛰️ 山岳部', labelEn: '⛰️ Mountainous' },
+                      { id: 'auto', iconId: 'terrain-auto', labelJa: '場所から自動判定', labelEn: 'Auto by Location' },
+                      { id: 'suburban-plains', iconId: 'terrain-plains', labelJa: '郊外・原野', labelEn: 'Suburban Plains' },
+                      { id: 'urban', iconId: 'terrain-urban', labelJa: '都市部', labelEn: 'Urban Skyline' },
+                      { id: 'mountain', iconId: 'terrain-mountain', labelJa: '山岳部', labelEn: 'Mountainous' },
                     ] as const
                   ).map((tr) => (
                     <button
                       key={tr.id}
                       type="button"
                       onClick={() => updateConfig({ terrainType: tr.id })}
-                      className={`py-1 px-2 rounded-lg text-[10px] font-bold border transition cursor-pointer truncate ${
+                      className={`py-1 px-2 rounded-lg text-[10px] font-bold border transition cursor-pointer inline-flex items-center gap-1.5 truncate ${
                         config.terrainType === tr.id
                           ? 'bg-emerald-400 text-slate-950 border-emerald-200'
                           : 'bg-white/5 hover:bg-white/15 border-white/10 text-white/80'
                       }`}
                     >
-                      {isJa ? tr.labelJa : tr.labelEn}
+                      <DesktopUniqueIcon id={tr.iconId} size={13} />
+                      <span className="truncate">{isJa ? tr.labelJa : tr.labelEn}</span>
                     </button>
                   ))}
                 </div>
@@ -2051,19 +2074,19 @@ export function DynamicWorldWallpaper({
                 <div className="grid grid-cols-3 gap-1">
                   {(
                     [
-                      { id: 'auto', labelJa: '🔄 自動天候', labelEn: '🔄 Auto' },
-                      { id: 'Sunny', labelJa: '☀️ 快晴', labelEn: '☀️ Sunny' },
-                      { id: 'PartlyCloudy', labelJa: '🌤️ 晴時々曇', labelEn: '🌤️ Partly Cloudy' },
-                      { id: 'Cloudy', labelJa: '☁️ 曇天', labelEn: '☁️ Cloudy' },
-                      { id: 'LightRain', labelJa: '🌦️ 小雨', labelEn: '🌦️ Light Rain' },
-                      { id: 'Rainy', labelJa: '🌧️ 雨', labelEn: '🌧️ Rain' },
-                      { id: 'HeavyRain', labelJa: '⛈️ 豪雨', labelEn: '⛈️ Heavy Rain' },
-                      { id: 'Thunderstorm', labelJa: '⚡ 雷雨', labelEn: '⚡ Storm' },
-                      { id: 'Fog', labelJa: '🌫️ 濃霧', labelEn: '🌫️ Fog' },
-                      { id: 'Snow', labelJa: '❄️ 雪', labelEn: '❄️ Snow' },
-                      { id: 'HeavySnow', labelJa: '🌨️ 大雪・吹雪', labelEn: '🌨️ Blizzard' },
-                      { id: 'Sunshower', labelJa: '🌈 天気雨・虹', labelEn: '🌈 Rainbow' },
-                      { id: 'Aurora', labelJa: '🌌 オーロラ', labelEn: '🌌 Aurora' },
+                      { id: 'auto', labelJa: '自動天候', labelEn: 'Auto' },
+                      { id: 'Sunny', labelJa: '快晴', labelEn: 'Sunny' },
+                      { id: 'PartlyCloudy', labelJa: '晴時々曇', labelEn: 'Partly Cloudy' },
+                      { id: 'Cloudy', labelJa: '曇天', labelEn: 'Cloudy' },
+                      { id: 'LightRain', labelJa: '小雨', labelEn: 'Light Rain' },
+                      { id: 'Rainy', labelJa: '雨', labelEn: 'Rain' },
+                      { id: 'HeavyRain', labelJa: '豪雨', labelEn: 'Heavy Rain' },
+                      { id: 'Thunderstorm', labelJa: '雷雨', labelEn: 'Storm' },
+                      { id: 'Fog', labelJa: '濃霧', labelEn: 'Fog' },
+                      { id: 'Snow', labelJa: '雪', labelEn: 'Snow' },
+                      { id: 'HeavySnow', labelJa: '大雪・吹雪', labelEn: 'Blizzard' },
+                      { id: 'Sunshower', labelJa: '天気雨・虹', labelEn: 'Rainbow' },
+                      { id: 'Aurora', labelJa: 'オーロラ', labelEn: 'Aurora' },
                     ] as const
                   ).map((wt) => (
                     <button
@@ -2079,13 +2102,14 @@ export function DynamicWorldWallpaper({
                             : {}),
                         })
                       }
-                      className={`py-1 px-1.5 rounded-lg text-[10px] font-bold border transition cursor-pointer truncate ${
+                      className={`py-1 px-1.5 rounded-lg text-[10px] font-bold border transition cursor-pointer inline-flex items-center gap-1 truncate ${
                         config.weather === wt.id
                           ? 'bg-amber-400 text-slate-950 border-amber-200'
                           : 'bg-white/5 hover:bg-white/15 border-white/10 text-white/80'
                       }`}
                     >
-                      {isJa ? wt.labelJa : wt.labelEn}
+                      <DesktopUniqueIcon id={weatherModeToUniqueIconId(wt.id)} size={12} />
+                      <span className="truncate">{isJa ? wt.labelJa : wt.labelEn}</span>
                     </button>
                   ))}
                 </div>
@@ -2094,10 +2118,13 @@ export function DynamicWorldWallpaper({
               {/* 4. Snow Accumulation Depth Control */}
               <div className="space-y-1.5 pt-1 border-t border-white/10">
                 <div className="flex items-center justify-between text-[10px]">
-                  <span className="font-bold text-white/85">
-                    {isJa
-                      ? `❄️ 積雪量: ${Math.round(config.snowAccumulation)}%`
-                      : `❄️ Snow Depth: ${Math.round(config.snowAccumulation)}%`}
+                  <span className="font-bold text-white/85 inline-flex items-center gap-1">
+                    <DesktopUniqueIcon id="env-snow-gauge" size={13} />
+                    <span>
+                      {isJa
+                        ? `積雪量: ${Math.round(config.snowAccumulation)}%`
+                        : `Snow Depth: ${Math.round(config.snowAccumulation)}%`}
+                    </span>
                   </span>
                   <button
                     type="button"
@@ -2159,10 +2186,10 @@ export function DynamicWorldWallpaper({
                     className="w-full bg-black/60 border border-white/15 rounded-lg px-2 py-1 text-[11px] text-white outline-none"
                   >
                     <option value="auto">{isJa ? '自動（現在時刻）' : 'Auto (Current Time)'}</option>
-                    <option value="dawn">{isJa ? '🌅 朝焼け' : '🌅 Dawn'}</option>
-                    <option value="day">{isJa ? '☀️ 昼' : '☀️ Day'}</option>
-                    <option value="dusk">{isJa ? '🌇 夕暮れ' : '🌇 Dusk'}</option>
-                    <option value="night">{isJa ? '🌙 夜' : '🌙 Night'}</option>
+                    <option value="dawn">{isJa ? '朝焼け' : 'Dawn'}</option>
+                    <option value="day">{isJa ? '昼' : 'Day'}</option>
+                    <option value="dusk">{isJa ? '夕暮れ' : 'Dusk'}</option>
+                    <option value="night">{isJa ? '夜' : 'Night'}</option>
                   </select>
                 </div>
                 <div>
@@ -2177,20 +2204,23 @@ export function DynamicWorldWallpaper({
                     className="w-full bg-black/60 border border-white/15 rounded-lg px-2 py-1 text-[11px] text-white outline-none"
                   >
                     <option value="auto">{isJa ? '自動（現在の月）' : 'Auto (Current Month)'}</option>
-                    <option value="spring">{isJa ? '🌸 春（桜）' : '🌸 Spring'}</option>
-                    <option value="summer">{isJa ? '🌿 夏（新緑）' : '🌿 Summer'}</option>
-                    <option value="autumn">{isJa ? '🍁 秋（紅葉）' : '🍁 Autumn'}</option>
-                    <option value="winter">{isJa ? '❄️ 冬（銀世界）' : '❄️ Winter'}</option>
+                    <option value="spring">{isJa ? '春（桜）' : 'Spring'}</option>
+                    <option value="summer">{isJa ? '夏（新緑）' : 'Summer'}</option>
+                    <option value="autumn">{isJa ? '秋（紅葉）' : 'Autumn'}</option>
+                    <option value="winter">{isJa ? '冬（銀世界）' : 'Winter'}</option>
                   </select>
                 </div>
               </div>
 
               {/* 6. Audio-Reactive Beat Sync Toggle */}
               <div className="flex items-center justify-between pt-1.5 border-t border-white/10 text-[10px]">
-                <span className="text-white/80 font-bold">
-                  {isJa
-                    ? '🎵 音楽ビート連動（再生中に夜空・街明かりが脈動）'
-                    : '🎵 Audio-Reactive Skyline Pulse'}
+                <span className="text-white/80 font-bold inline-flex items-center gap-1.5">
+                  <DesktopUniqueIcon id="env-audio-skyline" size={13} />
+                  <span>
+                    {isJa
+                      ? '音楽ビート連動（再生中に夜空・街明かりが脈動）'
+                      : 'Audio-Reactive Skyline Pulse'}
+                  </span>
                 </span>
                 <button
                   type="button"

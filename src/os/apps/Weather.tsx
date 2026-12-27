@@ -306,8 +306,14 @@ export function WeatherApp() {
     [isJa, wmoCodeToCondition]
   );
 
+  const nextSyncAtRef = useRef<number>(Date.now() + FIVE_MINUTES_MS);
+  const fetchInFlightRef = useRef<boolean>(false);
+  const fetchGenRef = useRef<number>(0);
+
   const fetchWeatherForLocation = useCallback(
     async (loc: SavedWeatherLocation, force = false) => {
+      const gen = ++fetchGenRef.current;
+      fetchInFlightRef.current = true;
       setLoading(true);
       setErrorMsg(null);
       try {
@@ -331,6 +337,8 @@ export function WeatherApp() {
         if (!data) {
           data = await fetchWeatherDirectFallback(loc);
         }
+
+        if (fetchGenRef.current !== gen) return;
 
         // Ensure current slot ("現在") in hourly list matches the fetched current reading from the same response
         if (data && Array.isArray(data.hourly) && data.hourly.length > 0) {
@@ -356,43 +364,48 @@ export function WeatherApp() {
         if (data.radar?.frames && data.radar.frames.length > 0) {
           setRadarFrameIdx(data.radar.frames.length - 1);
         }
-        const remSec = Math.max(
-          10,
-          Math.round(((data.nextUpdateAt || Date.now() + FIVE_MINUTES_MS) - Date.now()) / 1000)
+        const nextAt = Math.max(
+          Date.now() + 10_000,
+          data.nextUpdateAt || Date.now() + FIVE_MINUTES_MS
         );
-        setCountdownSec(remSec);
+        nextSyncAtRef.current = nextAt;
+        setCountdownSec(Math.max(10, Math.ceil((nextAt - Date.now()) / 1000)));
       } catch {
+        if (fetchGenRef.current !== gen) return;
+        const retryAt = Date.now() + FIVE_MINUTES_MS;
+        nextSyncAtRef.current = retryAt;
+        setCountdownSec(Math.round(FIVE_MINUTES_MS / 1000));
         setErrorMsg(
           isJa
             ? '天気情報の取得に失敗しました。ネットワーク接続を確認してください。'
             : 'Failed to fetch weather data. Please check your network connection.'
         );
       } finally {
-        setLoading(false);
+        if (fetchGenRef.current === gen) {
+          fetchInFlightRef.current = false;
+          setLoading(false);
+        }
       }
     },
     [fetchWeatherDirectFallback, isJa]
   );
 
-  // Initial fetch & 5-minute automatic server sync
+  // Initial fetch whenever the selected location changes
   useEffect(() => {
+    nextSyncAtRef.current = Date.now() + FIVE_MINUTES_MS;
     fetchWeatherForLocation(activeLoc, false);
-    const interval = setInterval(() => {
-      fetchWeatherForLocation(activeLoc, true);
-    }, FIVE_MINUTES_MS);
-    return () => clearInterval(interval);
   }, [activeLoc, fetchWeatherForLocation]);
 
-  // 1-second countdown display for the 5-minute auto-update cycle
+  // Single 1-second scheduler driving both the countdown display and 5-minute refresh
   useEffect(() => {
     const t = setInterval(() => {
-      setCountdownSec((prev) => {
-        if (prev <= 1) {
-          fetchWeatherForLocation(activeLoc, true);
-          return 300;
-        }
-        return prev - 1;
-      });
+      const remaining = Math.max(0, Math.ceil((nextSyncAtRef.current - Date.now()) / 1000));
+      setCountdownSec(remaining);
+      if (remaining <= 0 && !fetchInFlightRef.current) {
+        nextSyncAtRef.current = Date.now() + FIVE_MINUTES_MS;
+        setCountdownSec(Math.round(FIVE_MINUTES_MS / 1000));
+        void fetchWeatherForLocation(activeLoc, true);
+      }
     }, 1000);
     return () => clearInterval(t);
   }, [activeLoc, fetchWeatherForLocation]);

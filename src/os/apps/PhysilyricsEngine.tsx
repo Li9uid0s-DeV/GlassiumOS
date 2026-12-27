@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import { motion } from 'framer-motion';
+import { MaterialSymbol } from '../MaterialSymbols';
 
 export type PhysilyricsMaterial =
   | 'standard'
@@ -31,6 +32,8 @@ export type PhysilyricsExitMode =
   | 'gravity-flip';
 
 export type PhysilyricsIntensity = 'minimal' | 'balanced' | 'cinematic';
+
+export type Luminous3DMode = 'off' | 'chorus-auto' | 'always';
 
 export type ResolvedParticleMode =
   | 'snow'
@@ -65,6 +68,7 @@ export interface PhysilyricsConfig {
   particles: PhysilyricsParticleMode;
   exitMode: PhysilyricsExitMode;
   intensity: PhysilyricsIntensity;
+  luminous3d?: Luminous3DMode;
 }
 
 const STORAGE_KEY = 'glassium_os6_physilyrics_cfg_v2';
@@ -75,6 +79,7 @@ export const DEFAULT_PHYSILYRICS_CONFIG: PhysilyricsConfig = {
   particles: 'auto',
   exitMode: 'auto',
   intensity: 'balanced',
+  luminous3d: 'chorus-auto',
 };
 
 const VALID_MATERIALS: ReadonlySet<string> = new Set([
@@ -115,6 +120,12 @@ const VALID_INTENSITIES: ReadonlySet<string> = new Set([
   'cinematic',
 ]);
 
+const VALID_LUMINOUS_3D: ReadonlySet<string> = new Set([
+  'off',
+  'chorus-auto',
+  'always',
+]);
+
 export function loadPhysilyricsConfig(): PhysilyricsConfig {
   try {
     const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(LEGACY_STORAGE_KEY);
@@ -137,6 +148,10 @@ export function loadPhysilyricsConfig(): PhysilyricsConfig {
         parsed.intensity && VALID_INTENSITIES.has(parsed.intensity)
           ? (parsed.intensity as PhysilyricsIntensity)
           : 'balanced',
+      luminous3d:
+        parsed.luminous3d && VALID_LUMINOUS_3D.has(parsed.luminous3d)
+          ? (parsed.luminous3d as Luminous3DMode)
+          : 'chorus-auto',
     };
   } catch {
     return DEFAULT_PHYSILYRICS_CONFIG;
@@ -308,7 +323,11 @@ interface SnowFlake {
   vy: number;
   alpha: number;
   wobble: number;
+  rot: number;
+  vRot: number;
   depth: number;
+  variant: number;
+  tier: number; // 0..1 threshold for dynamic chorus density scaling
 }
 
 interface RainDrop {
@@ -335,7 +354,19 @@ interface StardustOrb {
   vx: number;
   vy: number;
   phase: number;
+  twinkleSpeed: number;
   warm: boolean;
+  tier: number; // 0..1 threshold for chorus density surge
+}
+
+interface ShootingStar {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  len: number;
+  life: number;
+  maxLife: number;
 }
 
 interface SakuraPetal {
@@ -362,6 +393,70 @@ interface Firefly {
   phase: number;
   pulseSpeed: number;
   hue: number;
+  tier: number; // 0..1 threshold for chorus density surge
+}
+
+/**
+ * Pre-renders crisp 6-pointed dendritic snow crystal sprites onto offscreen canvases
+ * so 100+ rotating snow crystals draw at negligible GPU/CPU cost at 60fps.
+ */
+function createSnowCrystalSprites(): HTMLCanvasElement[] {
+  const variants = [0, 1, 2];
+  return variants.map((variant) => {
+    const size = 44;
+    const half = size / 2;
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    const g = c.getContext('2d');
+    if (!g) return c;
+
+    g.translate(half, half);
+    g.strokeStyle = 'rgba(248, 252, 255, 0.96)';
+    g.lineCap = 'round';
+    g.shadowColor = 'rgba(186, 230, 253, 0.85)';
+    g.shadowBlur = 4;
+
+    const armLen = variant === 0 ? 15 : variant === 1 ? 13.5 : 12;
+    g.lineWidth = variant === 2 ? 1.55 : 1.3;
+
+    for (let i = 0; i < 6; i++) {
+      g.save();
+      g.rotate((i * Math.PI) / 3);
+      // Primary hexagonal arm
+      g.beginPath();
+      g.moveTo(0, 0);
+      g.lineTo(0, -armLen);
+      g.stroke();
+
+      // Side dendritic twigs
+      const twig1 = armLen * 0.45;
+      const twig2 = armLen * 0.74;
+      const b1 = variant === 1 ? 5.2 : 4.4;
+      const b2 = variant === 0 ? 3.8 : 3.0;
+
+      g.beginPath();
+      g.moveTo(0, -twig1);
+      g.lineTo(-b1, -twig1 - b1 * 0.75);
+      g.moveTo(0, -twig1);
+      g.lineTo(b1, -twig1 - b1 * 0.75);
+
+      g.moveTo(0, -twig2);
+      g.lineTo(-b2, -twig2 - b2 * 0.75);
+      g.moveTo(0, -twig2);
+      g.lineTo(b2, -twig2 - b2 * 0.75);
+      g.stroke();
+      g.restore();
+    }
+
+    // Center crystal hex core
+    g.fillStyle = 'rgba(255,255,255,0.95)';
+    g.beginPath();
+    g.arc(0, 0, 1.9, 0, Math.PI * 2);
+    g.fill();
+
+    return c;
+  });
 }
 
 export const PhysilyricsAmbientCanvas: React.FC<AmbientCanvasProps> = ({
@@ -383,6 +478,11 @@ export const PhysilyricsAmbientCanvas: React.FC<AmbientCanvasProps> = ({
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
+
+    const liteDom =
+      typeof document !== 'undefined' &&
+      document.documentElement.getAttribute('data-lite-mode') === 'true';
+    if (liteDom) return;
 
     const reducedMotion =
       typeof window !== 'undefined' &&
@@ -416,19 +516,26 @@ export const PhysilyricsAmbientCanvas: React.FC<AmbientCanvasProps> = ({
     const ro = new ResizeObserver(resize);
     if (canvas.parentElement) ro.observe(canvas.parentElement);
 
+    const snowSprites = mode === 'snow' ? createSnowCrystalSprites() : [];
+
+    const snowCount = Math.max(1, Math.round(120 * densityMul));
     const flakes: SnowFlake[] =
       mode === 'snow'
-        ? Array.from({ length: Math.round(58 * densityMul) }, () => {
-            const depth = 0.25 + Math.random() * 1.15;
+        ? Array.from({ length: snowCount }, (_, idx) => {
+            const depth = 0.3 + Math.random() * 1.15;
             return {
               x: Math.random() * width,
               y: Math.random() * height,
-              r: 1.2 + depth * 3.2,
-              vx: (Math.random() - 0.5) * 0.45,
-              vy: 0.45 + depth * 1.15,
-              alpha: 0.2 + Math.min(0.68, depth * 0.52),
+              r: 4.5 + depth * 8.5,
+              vx: (Math.random() - 0.5) * 0.42,
+              vy: 0.42 + depth * 0.95,
+              alpha: 0.3 + Math.min(0.65, depth * 0.48),
               wobble: Math.random() * Math.PI * 2,
+              rot: Math.random() * Math.PI * 2,
+              vRot: (Math.random() - 0.5) * 0.018,
               depth,
+              variant: idx % 3,
+              tier: idx / snowCount,
             };
           })
         : [];
@@ -446,18 +553,24 @@ export const PhysilyricsAmbientCanvas: React.FC<AmbientCanvasProps> = ({
         : [];
     const splashes: SplashRing[] = [];
 
+    const stardustCount = Math.max(1, Math.round(135 * densityMul));
     const orbs: StardustOrb[] =
       mode === 'stardust'
-        ? Array.from({ length: Math.round(44 * densityMul) }, () => ({
+        ? Array.from({ length: stardustCount }, (_, idx) => ({
             x: Math.random() * width,
             y: Math.random() * height,
-            r: 1.6 + Math.random() * 5.2,
-            vx: (Math.random() - 0.5) * 0.28,
-            vy: -0.14 - Math.random() * 0.34,
+            r: 0.85 + Math.random() * 2.25,
+            vx: (Math.random() - 0.5) * 0.24,
+            // Fine golden particles gently falling from above
+            vy: 0.28 + Math.random() * 0.72,
             phase: Math.random() * Math.PI * 2,
-            warm: Math.random() > 0.38,
+            twinkleSpeed: 1.8 + Math.random() * 2.6,
+            warm: Math.random() > 0.14, // predominantly shimmering gold
+            tier: idx / stardustCount,
           }))
         : [];
+    const shootingStars: ShootingStar[] = [];
+    let nextMeteorAt = 2.8 + Math.random() * 4.5;
 
     const petals: SakuraPetal[] =
       mode === 'sakura'
@@ -477,22 +590,26 @@ export const PhysilyricsAmbientCanvas: React.FC<AmbientCanvasProps> = ({
           }))
         : [];
 
+    const fireflyCount = Math.max(1, Math.round(78 * densityMul));
     const fireflies: Firefly[] =
       mode === 'fireflies'
-        ? Array.from({ length: Math.round(32 * densityMul) }, () => ({
+        ? Array.from({ length: fireflyCount }, (_, idx) => ({
             x: Math.random() * width,
             y: Math.random() * height,
-            r: 2.2 + Math.random() * 3.6,
+            r: 2.0 + Math.random() * 3.4,
             angle: Math.random() * Math.PI * 2,
-            speed: 0.25 + Math.random() * 0.45,
+            speed: 0.22 + Math.random() * 0.44,
             phase: Math.random() * Math.PI * 2,
-            pulseSpeed: 1.1 + Math.random() * 1.6,
-            hue: 48 + Math.random() * 34,
+            pulseSpeed: 0.85 + Math.random() * 1.45,
+            hue: 48 + Math.random() * 32,
+            tier: idx / fireflyCount,
           }))
         : [];
 
     let t = 0;
     let smoothBeat = 0;
+    let baselineBeat = 0.22;
+    let chorusSurge = 0;
 
     const tick = () => {
       if (pausedRef.current) {
@@ -500,35 +617,49 @@ export const PhysilyricsAmbientCanvas: React.FC<AmbientCanvasProps> = ({
         return;
       }
       const rawBeat = getBeatEnergyRef.current ? getBeatEnergyRef.current() : 0;
-      smoothBeat = smoothBeat * 0.84 + Math.max(0, Math.min(1, rawBeat)) * 0.16;
-      const speedMul = 1 + smoothBeat * 0.55;
-      const beatGlow = glowMul * (1 + smoothBeat * 0.32);
+      const clampedBeat = Math.max(0, Math.min(1, rawBeat));
+      smoothBeat = smoothBeat * 0.86 + clampedBeat * 0.14;
+      // Slow baseline EMA (~9s) isolates chorus swells from calm verses
+      baselineBeat = baselineBeat * 0.994 + clampedBeat * 0.006;
+      const targetSurge = Math.max(
+        0,
+        Math.min(1, (smoothBeat - baselineBeat * 0.85) * 2.1 + smoothBeat * 0.55)
+      );
+      chorusSurge = chorusSurge * 0.94 + targetSurge * 0.06;
+
+      const speedMul = 1 + smoothBeat * 0.45 + chorusSurge * 0.25;
+      const beatGlow = glowMul * (1 + smoothBeat * 0.35 + chorusSurge * 0.25);
 
       t += 0.016 * speedMul;
       ctx.clearRect(0, 0, width, height);
 
       if (mode === 'snow') {
+        // Dynamic density: ~40% flakes in calm verses, surging smoothly up to 100% on chorus peaks
+        const activeTierLimit = 0.4 + chorusSurge * 0.6;
         for (const f of flakes) {
-          f.wobble += 0.018 * speedMul;
-          f.x += (f.vx + Math.sin(f.wobble) * (0.35 + f.depth * 0.25)) * speedMul;
-          f.y += f.vy * speedMul;
-          if (f.y > height + 12) {
-            f.y = -12;
+          if (f.tier > activeTierLimit + 0.12) continue;
+          const tierFade = Math.max(0, Math.min(1, (activeTierLimit + 0.12 - f.tier) / 0.12));
+
+          f.wobble += (0.02 + f.depth * 0.008) * speedMul;
+          f.rot += f.vRot * speedMul;
+          f.x += (f.vx + Math.sin(f.wobble) * (0.48 + f.depth * 0.34)) * speedMul;
+          f.y += f.vy * (0.9 + chorusSurge * 0.38);
+
+          if (f.y > height + 24) {
+            f.y = -24;
             f.x = Math.random() * width;
           }
-          if (f.x < -12) f.x = width + 12;
-          if (f.x > width + 12) f.x = -12;
+          if (f.x < -24) f.x = width + 24;
+          if (f.x > width + 24) f.x = -24;
 
-          // Depth-of-field bokeh softness increases for near foreground flakes
-          const blurRadius = f.r * (f.depth > 1.05 ? 2.5 : 1.75) * (1 + smoothBeat * 0.15);
-          const grad = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, blurRadius);
-          grad.addColorStop(0, `rgba(255,255,255,${Math.min(0.95, f.alpha * beatGlow).toFixed(2)})`);
-          grad.addColorStop(0.55, `rgba(224,242,254,${(f.alpha * 0.42).toFixed(2)})`);
-          grad.addColorStop(1, 'rgba(219,234,254,0)');
-          ctx.fillStyle = grad;
-          ctx.beginPath();
-          ctx.arc(f.x, f.y, blurRadius, 0, Math.PI * 2);
-          ctx.fill();
+          const sprite = snowSprites[f.variant] || snowSprites[0];
+          const drawSize = f.r * 2;
+          ctx.save();
+          ctx.globalAlpha = Math.min(0.95, f.alpha * beatGlow * tierFade);
+          ctx.translate(f.x, f.y);
+          ctx.rotate(f.rot);
+          ctx.drawImage(sprite, -drawSize / 2, -drawSize / 2, drawSize, drawSize);
+          ctx.restore();
         }
       } else if (mode === 'rain') {
         ctx.lineCap = 'round';
@@ -571,32 +702,100 @@ export const PhysilyricsAmbientCanvas: React.FC<AmbientCanvasProps> = ({
           ctx.stroke();
         }
       } else if (mode === 'stardust') {
+        // Fine golden stardust gently falling from above; increases dynamically on chorus
+        const activeTierLimit = 0.42 + chorusSurge * 0.58;
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
         for (const o of orbs) {
-          o.x += o.vx + Math.sin(t * 0.6 + o.phase) * 0.12;
-          o.y += o.vy;
-          if (o.y < -14) {
-            o.y = height + 14;
+          if (o.tier > activeTierLimit + 0.12) continue;
+          const tierFade = Math.max(0, Math.min(1, (activeTierLimit + 0.12 - o.tier) / 0.12));
+
+          o.x += o.vx + Math.sin(t * 0.8 + o.phase) * 0.18;
+          o.y += o.vy * (0.9 + chorusSurge * 0.48);
+          if (o.y > height + 16) {
+            o.y = -14;
             o.x = Math.random() * width;
           }
           if (o.x < -14) o.x = width + 14;
           if (o.x > width + 14) o.x = -14;
 
-          const twinkle = (0.32 + 0.58 * (0.5 + 0.5 * Math.sin(t * 2.1 + o.phase))) * glowMul;
-          const grad = ctx.createRadialGradient(o.x, o.y, 0, o.x, o.y, o.r * 2.8);
+          const twinkle =
+            (0.28 + 0.72 * Math.pow(0.5 + 0.5 * Math.sin(t * o.twinkleSpeed + o.phase), 1.8)) *
+            beatGlow *
+            tierFade;
+          const haloR = o.r * (2.6 + chorusSurge * 0.7);
+          const grad = ctx.createRadialGradient(o.x, o.y, 0, o.x, o.y, haloR);
           if (o.warm) {
-            grad.addColorStop(0, `rgba(255, 248, 220, ${Math.min(0.95, twinkle * 0.88).toFixed(2)})`);
-            grad.addColorStop(0.42, `rgba(251, 191, 36, ${Math.min(0.6, twinkle * 0.38).toFixed(2)})`);
-            grad.addColorStop(1, 'rgba(251, 191, 36, 0)');
+            grad.addColorStop(0, `rgba(255, 251, 235, ${Math.min(0.98, twinkle * 0.95).toFixed(2)})`);
+            grad.addColorStop(0.38, `rgba(253, 224, 71, ${Math.min(0.75, twinkle * 0.62).toFixed(2)})`);
+            grad.addColorStop(0.72, `rgba(245, 158, 11, ${Math.min(0.42, twinkle * 0.28).toFixed(2)})`);
+            grad.addColorStop(1, 'rgba(245, 158, 11, 0)');
           } else {
-            grad.addColorStop(0, `rgba(255, 255, 255, ${Math.min(0.95, twinkle * 0.86).toFixed(2)})`);
-            grad.addColorStop(0.45, `rgba(186, 230, 253, ${Math.min(0.55, twinkle * 0.32).toFixed(2)})`);
+            grad.addColorStop(0, `rgba(255, 255, 255, ${Math.min(0.95, twinkle * 0.9).toFixed(2)})`);
+            grad.addColorStop(0.45, `rgba(254, 240, 138, ${Math.min(0.55, twinkle * 0.36).toFixed(2)})`);
             grad.addColorStop(1, 'rgba(0,0,0,0)');
           }
           ctx.fillStyle = grad;
           ctx.beginPath();
-          ctx.arc(o.x, o.y, o.r * 2.8, 0, Math.PI * 2);
+          ctx.arc(o.x, o.y, haloR, 0, Math.PI * 2);
           ctx.fill();
         }
+
+        // Occasional Shooting Stars (流れ星) — more frequent during chorus swells
+        if (t >= nextMeteorAt && shootingStars.length < 2) {
+          const fromRight = Math.random() > 0.3;
+          const speed = 11 + Math.random() * 7;
+          const angle = fromRight ? Math.PI * (0.68 + Math.random() * 0.14) : Math.PI * (0.18 + Math.random() * 0.14);
+          shootingStars.push({
+            x: fromRight ? width * (0.45 + Math.random() * 0.55) : width * (0.05 + Math.random() * 0.45),
+            y: height * (0.03 + Math.random() * 0.32),
+            vx: Math.cos(angle) * speed,
+            vy: Math.sin(angle) * speed,
+            len: 95 + Math.random() * 85,
+            life: 0,
+            maxLife: 0.7 + Math.random() * 0.45,
+          });
+          nextMeteorAt = t + Math.max(1.8, (5.5 - chorusSurge * 3.0) + Math.random() * 4.5);
+        }
+
+        for (let i = shootingStars.length - 1; i >= 0; i--) {
+          const m = shootingStars[i];
+          m.life += 0.016;
+          m.x += m.vx;
+          m.y += m.vy;
+          if (m.life >= m.maxLife) {
+            shootingStars.splice(i, 1);
+            continue;
+          }
+          const lifeRatio = m.life / m.maxLife;
+          const alpha = Math.sin(lifeRatio * Math.PI) * Math.min(1, 0.85 * glowMul);
+          const mag = Math.hypot(m.vx, m.vy) || 1;
+          const tailX = m.x - (m.vx / mag) * m.len;
+          const tailY = m.y - (m.vy / mag) * m.len;
+
+          const trail = ctx.createLinearGradient(m.x, m.y, tailX, tailY);
+          trail.addColorStop(0, `rgba(255, 253, 240, ${alpha.toFixed(2)})`);
+          trail.addColorStop(0.28, `rgba(253, 224, 71, ${(alpha * 0.7).toFixed(2)})`);
+          trail.addColorStop(1, 'rgba(245, 158, 11, 0)');
+          ctx.strokeStyle = trail;
+          ctx.lineWidth = 2.2;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(m.x, m.y);
+          ctx.lineTo(tailX, tailY);
+          ctx.stroke();
+
+          // Luminous shooting star head
+          const headGlow = ctx.createRadialGradient(m.x, m.y, 0, m.x, m.y, 7);
+          headGlow.addColorStop(0, `rgba(255, 255, 255, ${alpha.toFixed(2)})`);
+          headGlow.addColorStop(0.5, `rgba(253, 224, 71, ${(alpha * 0.6).toFixed(2)})`);
+          headGlow.addColorStop(1, 'rgba(253, 224, 71, 0)');
+          ctx.fillStyle = headGlow;
+          ctx.beginPath();
+          ctx.arc(m.x, m.y, 7, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
       } else if (mode === 'sakura') {
         const gust = Math.sin(t * 0.7) * 0.45;
         for (const p of petals) {
@@ -635,27 +834,38 @@ export const PhysilyricsAmbientCanvas: React.FC<AmbientCanvasProps> = ({
           ctx.restore();
         }
       } else if (mode === 'fireflies') {
+        // Organic dim <-> bright pulsing fireflies; glow brighter and multiply during choruses
+        const activeTierLimit = 0.42 + chorusSurge * 0.58;
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
         for (const ff of fireflies) {
-          ff.angle += (Math.sin(t * 0.9 + ff.phase) * 0.035);
-          ff.x += Math.cos(ff.angle) * ff.speed;
-          ff.y += Math.sin(ff.angle) * ff.speed - 0.08;
+          if (ff.tier > activeTierLimit + 0.14) continue;
+          const tierFade = Math.max(0, Math.min(1, (activeTierLimit + 0.14 - ff.tier) / 0.14));
+
+          ff.angle += Math.sin(t * 0.85 + ff.phase) * 0.036;
+          ff.x += Math.cos(ff.angle) * ff.speed * (0.9 + chorusSurge * 0.35);
+          ff.y += Math.sin(ff.angle) * ff.speed - 0.06;
           if (ff.x < -20) ff.x = width + 20;
           if (ff.x > width + 20) ff.x = -20;
           if (ff.y < -20) ff.y = height + 20;
           if (ff.y > height + 20) ff.y = -20;
 
-          const pulse = Math.pow(0.5 + 0.5 * Math.sin(t * ff.pulseSpeed + ff.phase), 2.2);
-          const alpha = Math.min(0.96, (0.14 + pulse * 0.82) * glowMul);
-          const halo = ff.r * (3.2 + pulse * 2.4);
+          // Deep breathing dim <-> bright curve, boosted during chorus energy swells
+          const rawPulse = Math.pow(0.5 + 0.5 * Math.sin(t * ff.pulseSpeed + ff.phase), 2.8);
+          const chorusLift = chorusSurge * 0.42;
+          const alpha = Math.min(0.98, (0.06 + rawPulse * 0.88 + chorusLift) * glowMul * tierFade);
+          const halo = ff.r * (2.6 + rawPulse * 3.1 + chorusSurge * 1.4);
+
           const grad = ctx.createRadialGradient(ff.x, ff.y, 0, ff.x, ff.y, halo);
-          grad.addColorStop(0, `hsla(${ff.hue}, 100%, 92%, ${alpha.toFixed(2)})`);
-          grad.addColorStop(0.32, `hsla(${ff.hue}, 95%, 64%, ${(alpha * 0.58).toFixed(2)})`);
-          grad.addColorStop(1, `hsla(${ff.hue}, 90%, 50%, 0)`);
+          grad.addColorStop(0, `hsla(${ff.hue}, 100%, 94%, ${alpha.toFixed(2)})`);
+          grad.addColorStop(0.32, `hsla(${ff.hue}, 96%, 64%, ${(alpha * 0.62).toFixed(2)})`);
+          grad.addColorStop(1, `hsla(${ff.hue}, 90%, 48%, 0)`);
           ctx.fillStyle = grad;
           ctx.beginPath();
           ctx.arc(ff.x, ff.y, halo, 0, Math.PI * 2);
           ctx.fill();
         }
+        ctx.restore();
       }
 
       rafId = requestAnimationFrame(tick);
@@ -1384,6 +1594,7 @@ interface SettingsPanelProps {
   isJa: boolean;
   accentHex?: string;
   compact?: boolean;
+  lightweightLocked?: boolean;
 }
 
 export const PhysilyricsSettingsPanel: React.FC<SettingsPanelProps> = ({
@@ -1392,7 +1603,15 @@ export const PhysilyricsSettingsPanel: React.FC<SettingsPanelProps> = ({
   isJa,
   accentHex = '#38bdf8',
   compact = false,
+  lightweightLocked = false,
 }) => {
+  const luminousModes: Array<{ id: Luminous3DMode; labelJa: string; labelEn: string }> = [
+    { id: 'off', labelJa: 'OFF', labelEn: 'OFF' },
+    { id: 'chorus-auto', labelJa: 'サビ自動演出', labelEn: 'Chorus Auto' },
+    { id: 'always', labelJa: '常時 3D 発光', labelEn: 'Always 3D' },
+  ];
+  const currentLuminous3d: Luminous3DMode = config.luminous3d || 'chorus-auto';
+
   const materials: Array<{
     id: PhysilyricsMaterial;
     labelJa: string;
@@ -1446,21 +1665,50 @@ export const PhysilyricsSettingsPanel: React.FC<SettingsPanelProps> = ({
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <span
-            className="material-symbols-rounded text-base"
-            style={{ color: accentHex }}
-          >
-            auto_awesome
-          </span>
+          <MaterialSymbol name="auto_awesome" size={16} style={{ color: accentHex }} />
           <span className="text-xs font-bold tracking-tight text-white">
             Glassium Physilyrics™
           </span>
         </div>
         <span className="text-[11px] text-white/55">
           {isJa
-            ? '現在行＆直前終了行のみ物理演算 · 60fps軽量設計'
-            : 'Active & exiting line only · 60fps lightweight'}
+            ? '3D発光粒子プール上限管理 · 60fps軽量設計'
+            : 'Bounded 3D particle pool · 60fps lightweight'}
         </span>
+      </div>
+
+      {/* 0. 3D Luminous Particle Stage Mode */}
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-semibold text-white/75">
+            {isJa ? '3D Luminous Particle（立体発光＆光粒子崩壊）' : '3D Luminous Particle Stage'}
+          </span>
+        </div>
+        <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-white/[0.06] border border-white/10">
+          {luminousModes.map((lm) => {
+            const active = currentLuminous3d === lm.id;
+            return (
+              <button
+                key={lm.id}
+                type="button"
+                onClick={() => onChange({ ...config, luminous3d: lm.id })}
+                style={active ? { backgroundColor: accentHex } : undefined}
+                className={`px-3 py-1 rounded-lg text-[11px] font-semibold transition cursor-pointer whitespace-nowrap ${
+                  active ? 'text-slate-950 shadow-sm' : 'text-white/75 hover:text-white'
+                }`}
+              >
+                {isJa ? lm.labelJa : lm.labelEn}
+              </button>
+            );
+          })}
+        </div>
+        {lightweightLocked && (
+          <div className="rounded-lg border border-amber-400/30 bg-amber-500/15 px-2.5 py-1.5 text-[10.5px] text-amber-200 leading-relaxed">
+            {isJa
+              ? '「文鎮」/「TEMU」または Lite モード選択中のため、3D 発光粒子は自動で軽量モードへ切り替わっています。'
+              : 'Brick / Potato or OS Lite Mode active: 3D Luminous Particle automatically switches to lightweight mode.'}
+          </div>
+        )}
       </div>
 
       {/* 1. Lyric Material (7 optical textures) */}

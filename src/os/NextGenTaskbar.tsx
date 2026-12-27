@@ -17,9 +17,19 @@ import {
 } from './glasispectMaterialEngine';
 import { PINNABLE_APPS_CATALOG } from './Glassium6BetaOverlay';
 import { MaterialPhysicsSurface } from './MaterialPhysicsEngine';
+import {
+  DockEdge,
+  DockHideMode,
+  loadAndMigrateShellLayout,
+  saveShellLayoutPersisted,
+} from './shellLayout';
+import {
+  useShellEdgeReveal,
+  getEdgeSensorPositionClass,
+} from './useShellEdgeReveal';
 
-export type TaskbarEdgePosition = 'bottom' | 'top' | 'left' | 'right';
-export type TaskbarHideMode = 'always' | 'auto-hide' | 'smart-hide';
+export type TaskbarEdgePosition = DockEdge;
+export type TaskbarHideMode = DockHideMode;
 
 export interface NextGenTaskbarLayoutConfig {
   position: TaskbarEdgePosition;
@@ -27,7 +37,6 @@ export interface NextGenTaskbarLayoutConfig {
   floating: boolean;
 }
 
-const NEXTGEN_BAR_KEY = 'glassium_os6_nextgen_taskbar_layout_v1';
 export const NEXTGEN_BAR_EVENT = 'glassium-nextgen-bar-layout-changed';
 
 const DOCK_PINNED_APPS_KEY = 'glassium_os6_dock_pinned_apps_v2';
@@ -92,37 +101,21 @@ export function saveDockPinnedApps(apps: AppId[]): void {
 }
 
 export function loadNextGenTaskbarConfig(): NextGenTaskbarLayoutConfig {
-  try {
-    const raw = localStorage.getItem(NEXTGEN_BAR_KEY);
-    if (!raw) return DEFAULT_NEXTGEN_BAR_CONFIG;
-    const parsed = JSON.parse(raw) as Partial<NextGenTaskbarLayoutConfig>;
-    return {
-      position:
-        parsed.position === 'top' ||
-        parsed.position === 'bottom' ||
-        parsed.position === 'left' ||
-        parsed.position === 'right'
-          ? parsed.position
-          : 'bottom',
-      hideMode:
-        parsed.hideMode === 'always' ||
-        parsed.hideMode === 'auto-hide' ||
-        parsed.hideMode === 'smart-hide'
-          ? parsed.hideMode
-          : 'always',
-      floating: typeof parsed.floating === 'boolean' ? parsed.floating : true,
-    };
-  } catch {
-    return DEFAULT_NEXTGEN_BAR_CONFIG;
-  }
+  const canonical = loadAndMigrateShellLayout();
+  return {
+    position: canonical.dockEdge,
+    hideMode: canonical.hideMode,
+    floating: canonical.floating,
+  };
 }
 
 export function saveNextGenTaskbarConfig(next: NextGenTaskbarLayoutConfig): void {
-  try {
-    localStorage.setItem(NEXTGEN_BAR_KEY, JSON.stringify(next));
-  } catch {
-    // ignore storage quota errors
-  }
+  saveShellLayoutPersisted({
+    dockEdge: next.position,
+    hideMode: next.hideMode,
+    floating: next.floating,
+    migratedFromLegacy: true,
+  });
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent(NEXTGEN_BAR_EVENT, { detail: next }));
   }
@@ -248,7 +241,11 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
     windows,
     activeDesktopId,
     installedApps,
-    autoHideTaskbar,
+    shellLayout,
+    setDockEdge,
+    setDockFloating,
+    setShellBarHidden,
+    reportShellBarThickness,
     quickSettings,
     volume,
     soundEnabled,
@@ -266,8 +263,13 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
   const isGlass2 = uiStyle === 'glasispect2-glass';
   const isMaterial2 = uiStyle === 'glasispect2-material';
 
-  const [layoutCfg, setLayoutCfg] = useState<NextGenTaskbarLayoutConfig>(() =>
-    loadNextGenTaskbarConfig()
+  const layoutCfg = useMemo<NextGenTaskbarLayoutConfig>(
+    () => ({
+      position: shellLayout.dockEdge,
+      hideMode: shellLayout.hideMode,
+      floating: shellLayout.floating,
+    }),
+    [shellLayout.dockEdge, shellLayout.hideMode, shellLayout.floating]
   );
   const [pinnedAppIds, setPinnedAppIds] = useState<AppId[]>(() =>
     loadDockPinnedApps(isMaterial2 ? betaCfg.pinnedApps : undefined)
@@ -288,8 +290,6 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
   const ctrlDragActiveRef = useRef(false);
   const pointerReorderSuppressClickRef = useRef(false);
 
-  const [edgeHovered, setEdgeHovered] = useState(false);
-  const [barHovered, setBarHovered] = useState(false);
   const [hoveredAppId, setHoveredAppId] = useState<string | null>(null);
   const [newsOpen, setNewsOpen] = useState(false);
   const [barMouse, setBarMouse] = useState<{ x: number; y: number }>({ x: 50, y: 50 });
@@ -299,12 +299,9 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
   const addMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    const onLayoutChange = () => setLayoutCfg(loadNextGenTaskbarConfig());
     const onPinsChange = () => setPinnedAppIds(loadDockPinnedApps());
-    window.addEventListener(NEXTGEN_BAR_EVENT, onLayoutChange);
     window.addEventListener(DOCK_PINNED_APPS_EVENT, onPinsChange);
     return () => {
-      window.removeEventListener(NEXTGEN_BAR_EVENT, onLayoutChange);
       window.removeEventListener(DOCK_PINNED_APPS_EVENT, onPinsChange);
     };
   }, []);
@@ -329,9 +326,7 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
     return () => window.removeEventListener('mousedown', onDown);
   }, [iconContextMenu, addMenuOpen]);
 
-  const effectiveEdge: TaskbarEdgePosition = useMemo(() => {
-    return layoutCfg.position;
-  }, [layoutCfg.position]);
+  const effectiveEdge: TaskbarEdgePosition = shellLayout.dockEdge;
 
   const effectiveFloating = useMemo(() => {
     // Side docks are sleek floating rails unless explicitly full-height sidebar
@@ -344,13 +339,29 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
     return layoutCfg.floating;
   }, [effectiveEdge, isMaterial2, betaCfg.taskbarVariant, layoutCfg.floating]);
 
-  const effectiveHideMode: TaskbarHideMode = useMemo(() => {
-    if (layoutCfg.hideMode !== 'always') return layoutCfg.hideMode;
-    if (autoHideTaskbar) return 'auto-hide';
-    return 'always';
-  }, [layoutCfg.hideMode, autoHideTaskbar]);
+  const effectiveHideMode: TaskbarHideMode = shellLayout.hideMode;
 
   const isVertical = effectiveEdge === 'left' || effectiveEdge === 'right';
+
+  // Report live measured bar thickness to single-source shellLayout via ResizeObserver
+  useEffect(() => {
+    const el = barRef.current;
+    if (!el) return;
+    const measure = () => {
+      const rect = el.getBoundingClientRect();
+      const thickness = isVertical ? rect.width : rect.height;
+      if (thickness >= 24 && thickness <= 140) {
+        reportShellBarThickness(thickness);
+      }
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+    };
+  }, [isVertical, reportShellBarThickness]);
 
   // Filter out closed windows so apps always reopen cleanly
   const currentDesktopWindows = useMemo(
@@ -377,36 +388,6 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
     });
   }, [effectiveHideMode, effectiveEdge, effectiveFloating, currentDesktopWindows]);
 
-  // Global screen-edge wake detector for Auto-Hide & Smart Hide
-  useEffect(() => {
-    if (effectiveHideMode === 'always') {
-      setEdgeHovered(true);
-      return;
-    }
-    const onPointerMove = (e: PointerEvent) => {
-      const vw = window.innerWidth;
-      const vh = window.innerHeight;
-      const triggerPx = 14;
-      const releasePx = 88;
-
-      if (effectiveEdge === 'bottom') {
-        if (e.clientY >= vh - triggerPx) setEdgeHovered(true);
-        else if (e.clientY < vh - releasePx) setEdgeHovered(false);
-      } else if (effectiveEdge === 'top') {
-        if (e.clientY <= triggerPx) setEdgeHovered(true);
-        else if (e.clientY > releasePx) setEdgeHovered(false);
-      } else if (effectiveEdge === 'left') {
-        if (e.clientX <= triggerPx) setEdgeHovered(true);
-        else if (e.clientX > releasePx) setEdgeHovered(false);
-      } else {
-        if (e.clientX >= vw - triggerPx) setEdgeHovered(true);
-        else if (e.clientX < vw - releasePx) setEdgeHovered(false);
-      }
-    };
-    window.addEventListener('pointermove', onPointerMove, { passive: true });
-    return () => window.removeEventListener('pointermove', onPointerMove);
-  }, [effectiveHideMode, effectiveEdge]);
-
   // Close search popover when clicking outside
   useEffect(() => {
     if (!searchFocused) return;
@@ -424,36 +405,57 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
     return () => window.removeEventListener('mousedown', handleOutside);
   }, [searchFocused, onSearchFocusChange]);
 
-  // Ctrl + Drag gesture: convert Dock OR Taskbar into Side Dock (Left / Right) or Top / Bottom
-  const startCtrlDrag = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!e.ctrlKey || e.button !== 0) return;
-    e.preventDefault();
-    e.stopPropagation();
-
+  // Shared 4-edge dock relocation flow (used by Ctrl+Drag and Touch Long-Press on empty bar area)
+  const beginEdgeRelocationDrag = (
+    initialClientX: number,
+    initialClientY: number,
+    activePointerId?: number
+  ) => {
     ctrlDragActiveRef.current = true;
-    let latestEdge = detectTargetEdge(e.clientX, e.clientY);
+    let latestEdge = detectTargetEdge(initialClientX, initialClientY);
     setCtrlDragTarget(latestEdge);
 
     const onMove = (ev: PointerEvent) => {
+      if (activePointerId !== undefined && ev.pointerId !== activePointerId) return;
       latestEdge = detectTargetEdge(ev.clientX, ev.clientY);
       setCtrlDragTarget(latestEdge);
     };
 
-    const onUp = () => {
+    const cleanup = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
-      window.removeEventListener('pointercancel', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+    };
+
+    const onCancel = (ev: PointerEvent) => {
+      if (activePointerId !== undefined && ev.pointerId !== activePointerId) return;
+      cleanup();
+      ctrlDragActiveRef.current = false;
+      setCtrlDragTarget(null);
+    };
+
+    const onUp = (ev: PointerEvent) => {
+      if (activePointerId !== undefined && ev.pointerId !== activePointerId) return;
+      cleanup();
       ctrlDragActiveRef.current = false;
       setCtrlDragTarget(null);
 
       const isSideTarget = latestEdge === 'left' || latestEdge === 'right';
-      const nextLayout: NextGenTaskbarLayoutConfig = {
-        ...layoutCfg,
-        position: latestEdge,
-        floating: isSideTarget ? true : layoutCfg.floating,
-      };
-      setLayoutCfg(nextLayout);
-      saveNextGenTaskbarConfig(nextLayout);
+      setDockEdge(latestEdge);
+      if (isSideTarget) {
+        setDockFloating(true);
+      }
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent(NEXTGEN_BAR_EVENT, {
+            detail: {
+              position: latestEdge,
+              hideMode: effectiveHideMode,
+              floating: isSideTarget ? true : layoutCfg.floating,
+            },
+          })
+        );
+      }
 
       if (isMaterial2) {
         saveGlassium6BetaConfig({
@@ -488,7 +490,68 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
 
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
-    window.addEventListener('pointercancel', onUp);
+    window.addEventListener('pointercancel', onCancel);
+  };
+
+  // Ctrl + Drag gesture OR Touch Long-Press (550ms) on empty bar background
+  const startCtrlDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.ctrlKey && e.button === 0) {
+      e.preventDefault();
+      e.stopPropagation();
+      beginEdgeRelocationDrag(e.clientX, e.clientY, e.pointerId);
+      return;
+    }
+
+    if (e.pointerType !== 'touch') return;
+    const targetEl = e.target as HTMLElement | null;
+    if (targetEl?.closest('button, input, textarea, select, a, [data-dock-pinned-app-id]')) {
+      return;
+    }
+
+    const pointerId = e.pointerId;
+    const startX = e.clientX;
+    const startY = e.clientY;
+    let lastX = startX;
+    let lastY = startY;
+    let triggered = false;
+
+    const cleanupHold = () => {
+      window.clearTimeout(holdTimer);
+      window.removeEventListener('pointermove', onHoldMove);
+      window.removeEventListener('pointerup', onHoldEnd);
+      window.removeEventListener('pointercancel', onHoldEnd);
+    };
+
+    const onHoldMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId || triggered) return;
+      lastX = ev.clientX;
+      lastY = ev.clientY;
+      if (Math.hypot(ev.clientX - startX, ev.clientY - startY) > 12) {
+        cleanupHold();
+      }
+    };
+
+    const onHoldEnd = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      cleanupHold();
+    };
+
+    const holdTimer = window.setTimeout(() => {
+      triggered = true;
+      cleanupHold();
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        try {
+          navigator.vibrate(18);
+        } catch {
+          // ignore unsupported vibration errors
+        }
+      }
+      beginEdgeRelocationDrag(lastX, lastY, pointerId);
+    }, 550);
+
+    window.addEventListener('pointermove', onHoldMove);
+    window.addEventListener('pointerup', onHoldEnd);
+    window.addEventListener('pointercancel', onHoldEnd);
   };
 
   // Pin / Unpin / Reorder helpers
@@ -546,12 +609,27 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
     addMenuOpen ||
     Boolean(iconContextMenu);
 
-  const isVisible = useMemo(() => {
-    if (anyFlyoutOpen || barHovered || edgeHovered || Boolean(ctrlDragTarget)) return true;
-    if (effectiveHideMode === 'always') return true;
-    if (effectiveHideMode === 'auto-hide') return false;
-    return !hasWindowOverlap;
-  }, [anyFlyoutOpen, barHovered, edgeHovered, ctrlDragTarget, effectiveHideMode, hasWindowOverlap]);
+  // Auto-hide whenever a maximized fullscreen window is active, in auto-hide mode,
+  // or in smart-hide mode with a window overlapping the dock band.
+  const shouldAutoHide =
+    shellLayout.hasMaximizedWindow ||
+    effectiveHideMode === 'auto-hide' ||
+    (effectiveHideMode === 'smart-hide' && hasWindowOverlap);
+
+  const edgeReveal = useShellEdgeReveal({
+    edge: effectiveEdge,
+    shouldAutoHide,
+    lockVisible: anyFlyoutOpen || Boolean(ctrlDragTarget),
+    barThickness: shellLayout.barThickness,
+  });
+
+  const isVisible = edgeReveal.isVisible;
+
+  // Publish live auto-hide visibility to unified shellLayout store
+  useEffect(() => {
+    setShellBarHidden(!isVisible);
+    return () => setShellBarHidden(false);
+  }, [isVisible, setShellBarHidden]);
 
   const pinnedAppItems = useMemo(() => {
     return pinnedAppIds.map((id) => {
@@ -678,10 +756,11 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
   }, [effectiveEdge]);
 
   const popoverAnchorClass = useMemo(() => {
-    if (effectiveEdge === 'top') return 'fixed top-20 left-1/2 -translate-x-1/2';
-    if (effectiveEdge === 'left') return 'fixed left-[80px] top-1/2 -translate-y-1/2';
-    if (effectiveEdge === 'right') return 'fixed right-[80px] top-1/2 -translate-y-1/2';
-    return 'fixed bottom-20 left-1/2 -translate-x-1/2';
+    const base = 'fixed transition-[left,right,top,bottom] duration-200';
+    if (effectiveEdge === 'top') return `${base} top-20 left-1/2 -translate-x-1/2`;
+    if (effectiveEdge === 'left') return `${base} left-[80px] top-1/2 -translate-y-1/2`;
+    if (effectiveEdge === 'right') return `${base} right-[80px] top-1/2 -translate-y-1/2`;
+    return `${base} bottom-20 left-1/2 -translate-x-1/2`;
   }, [effectiveEdge]);
 
   const showSearch = !isMaterial2 || betaCfg.showSearchUI;
@@ -1170,19 +1249,12 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
         )}
       </AnimatePresence>
 
-      {/* Screen-Edge Wake Sensor Strip for Auto-Hide & Smart Hide */}
-      {effectiveHideMode !== 'always' && (
+      {/* Non-intrusive centered screen-edge wake sensor (only mounted when hidden) */}
+      {shouldAutoHide && !isVisible && (
         <div
-          onMouseEnter={() => setEdgeHovered(true)}
-          className={
-            effectiveEdge === 'bottom'
-              ? 'fixed bottom-0 inset-x-0 h-2.5 z-[601]'
-              : effectiveEdge === 'top'
-              ? 'fixed top-0 inset-x-0 h-2.5 z-[601]'
-              : effectiveEdge === 'left'
-              ? 'fixed left-0 inset-y-0 w-2.5 z-[601]'
-              : 'fixed right-0 inset-y-0 w-2.5 z-[601]'
-          }
+          aria-label={isJa ? 'タスクバーを表示' : 'Reveal taskbar'}
+          {...edgeReveal.sensorProps}
+          className={getEdgeSensorPositionClass(effectiveEdge)}
         />
       )}
 
@@ -1380,11 +1452,13 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
           animate={isVisible ? { x: 0, y: 0, opacity: 1 } : hiddenTransform}
           transition={{ type: 'spring', stiffness: 360, damping: 32, mass: 0.85 }}
           onPointerDown={startCtrlDrag}
-          onMouseEnter={() => setBarHovered(true)}
-          onMouseLeave={() => {
-            setBarHovered(false);
+          onPointerEnter={edgeReveal.barProps.onPointerEnter}
+          onPointerLeave={() => {
+            edgeReveal.barProps.onPointerLeave();
             setHoveredAppId(null);
           }}
+          onFocusCapture={edgeReveal.barProps.onFocusCapture}
+          onBlurCapture={edgeReveal.barProps.onBlurCapture}
           onMouseMove={(e) => {
             if ((!isGlass2 && !isMaterial2) || !barRef.current) return;
             const rect = barRef.current.getBoundingClientRect();
@@ -1395,22 +1469,23 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
           }}
           title={
             isJa
-              ? 'Ctrl を押しながらドラッグしてサイドドック・上下へ移動'
-              : 'Hold Ctrl + Drag to move to Side Dock or Top/Bottom'
+              ? 'Ctrl+ドラッグ または空き領域の長押しで上下左右のドックへ移動'
+              : 'Hold Ctrl + Drag or long-press empty bar to move Dock to any edge'
           }
           style={{
             ...barSurfaceStyle,
-            borderRadius: isMaterial2 && effectiveFloating ? 0 : effectiveFloating ? 22 : 0,
+            borderRadius: isMaterial2 && effectiveFloating ? 0 : effectiveFloating ? 26 : 0,
+            pointerEvents: isVisible ? 'auto' : 'none',
           }}
           className={`relative flex items-center select-none overflow-hidden ${
             isGlass2 ? 'glass2-liquid-surface' : ''
           } ${isMaterial2 && effectiveFloating ? 'material2-bevel-bar' : ''} ${
             isVertical
               ? `flex-col py-2.5 px-1.5 gap-2 ${
-                  effectiveFloating ? 'rounded-[22px] w-[64px] max-h-[calc(100vh-24px)]' : 'w-[64px] h-full'
+                  effectiveFloating ? 'rounded-[26px] w-[64px] max-h-[calc(100vh-24px)]' : 'w-[64px] h-full'
                 }`
               : `flex-row px-3 py-1.5 gap-2 ${
-                  effectiveFloating ? 'rounded-[22px] h-[62px] max-w-[calc(100vw-24px)]' : 'h-[58px] w-full'
+                  effectiveFloating ? 'rounded-[26px] h-[62px] max-w-[calc(100vw-24px)]' : 'h-[58px] w-full'
                 }`
           } ${isLight ? 'text-slate-900' : 'text-white'}`}
         >
@@ -1418,14 +1493,14 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
           {isMaterial2 && (
             <MaterialPhysicsSurface
               materialId={activeMaterial.id}
-              focused={barHovered || startOpen || trayOpen}
+              focused={edgeReveal.isRevealed || startOpen || trayOpen}
               isLight={isLight}
               bevelPx={effectiveFloating ? 6 : 4}
               className="z-[0]"
             />
           )}
 
-          {/* Left / Top Section: Start + Search + TaskView */}
+          {/* Left / Top Section: Start + Search + TaskView (M3 Tonal Controls) */}
           <div className={`relative z-[2] flex items-center gap-1.5 shrink-0 ${isVertical ? 'flex-col' : 'flex-row'}`}>
             <button
               ref={startBtnRef}
@@ -1436,11 +1511,11 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
                 onStartClick(e);
               }}
               title={isJa ? 'GlassiumOS 6 スタート' : 'GlassiumOS 6 Start'}
-              className={`h-11 w-11 rounded-xl flex items-center justify-center transition-all duration-150 cursor-pointer ${
+              className={`h-11 w-11 rounded-2xl flex items-center justify-center transition-all duration-150 cursor-pointer ${
                 startOpen
                   ? isLight
-                    ? 'bg-slate-900/12 scale-95'
-                    : 'bg-white/18 scale-95'
+                    ? 'bg-sky-500/18 ring-1 ring-sky-500/45 scale-95'
+                    : 'bg-sky-400/22 ring-1 ring-sky-300/45 scale-95'
                   : isLight
                   ? 'hover:bg-slate-900/8'
                   : 'hover:bg-white/12'
@@ -1458,11 +1533,13 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
                   onSearchFocusChange(!searchFocused);
                 }}
                 title={isJa ? '検索 / AI コマンド' : 'Search / AI'}
-                className={`flex items-center justify-center gap-2 rounded-xl transition cursor-pointer whitespace-nowrap ${
-                  isVertical ? 'h-9 w-9' : 'h-9 px-3'
+                className={`flex items-center justify-center gap-2 rounded-full transition cursor-pointer whitespace-nowrap ${
+                  isVertical ? 'h-10 w-10' : 'h-10 px-3.5'
                 } ${
                   searchFocused
-                    ? 'bg-cyan-500/20 text-cyan-300 ring-1 ring-cyan-400/40'
+                    ? isLight
+                      ? 'bg-sky-500/18 text-sky-700 ring-1 ring-sky-500/45'
+                      : 'bg-sky-400/22 text-sky-200 ring-1 ring-sky-300/45'
                     : isLight
                     ? 'bg-slate-900/[0.06] hover:bg-slate-900/10 text-slate-700'
                     : 'bg-white/[0.08] hover:bg-white/[0.14] text-white/85'
@@ -1485,9 +1562,11 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
                 toggleTaskView();
               }}
               title={isJa ? '仮想デスクトップ' : 'Virtual Desktops'}
-              className={`h-9 w-9 rounded-xl flex items-center justify-center transition cursor-pointer ${
+              className={`h-10 w-10 rounded-full flex items-center justify-center transition cursor-pointer ${
                 taskViewOpen
-                  ? 'bg-cyan-500/20 text-cyan-300'
+                  ? isLight
+                    ? 'bg-sky-500/18 text-sky-700 ring-1 ring-sky-500/40'
+                    : 'bg-sky-400/22 text-sky-200 ring-1 ring-sky-300/40'
                   : isLight
                   ? 'hover:bg-slate-900/8 text-slate-700'
                   : 'hover:bg-white/10 text-white/80'

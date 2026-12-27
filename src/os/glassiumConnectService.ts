@@ -751,7 +751,7 @@ class GlassiumConnectService {
   public async transferPlayback(
     targetDeviceId: string,
     payload: ConnectTransferPayload,
-    timeoutMs = 5000
+    timeoutMs = 15000
   ): Promise<{ acknowledged: boolean; reason?: string }> {
     if (!targetDeviceId || targetDeviceId === this.localDeviceId) {
       this.remoteTargetDeviceId = null;

@@ -4,9 +4,14 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 
 interface BootSplash3DProps {
   onComplete: () => void;
+  liteMode?: boolean;
+  recommendLite?: boolean;
+  language?: 'ja' | 'en';
+  onSelectLiteMode?: (nextLite: boolean) => void;
 }
 
 const TOTAL_BOOT_DURATION_MS = 3850;
+const LITE_BOOT_DURATION_MS = 1350;
 
 function easeOutCubic(t: number): number {
   const c = Math.max(0, Math.min(1, t));
@@ -28,13 +33,25 @@ function easeOutBack(t: number): number {
  *   1.85s - 3.15s: Neon-blue 3D sculpted "6" floats up afterwards with luminous cyan-blue glow
  *   3.30s - 3.85s: Smooth dissolve into OOBE / Desktop
  */
-export const BootSplash3D: React.FC<BootSplash3DProps> = ({ onComplete }) => {
+export const BootSplash3D: React.FC<BootSplash3DProps> = ({
+  onComplete,
+  liteMode = false,
+  recommendLite = false,
+  language = 'ja',
+  onSelectLiteMode,
+}) => {
+  const isJa = language === 'ja';
+  const prefersReducedMotion =
+    typeof window !== 'undefined' &&
+    Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+  const useLightBoot = liteMode || prefersReducedMotion;
+
   const mountRef = useRef<HTMLDivElement>(null);
   const completedRef = useRef(false);
   const [phaseOpacity, setPhaseOpacity] = useState(1);
-  const [wordmarkVisible, setWordmarkVisible] = useState(false);
-  const [sixBadgeVisible, setSixBadgeVisible] = useState(false);
-  const [webglFallback, setWebglFallback] = useState(false);
+  const [wordmarkVisible, setWordmarkVisible] = useState(useLightBoot);
+  const [sixBadgeVisible, setSixBadgeVisible] = useState(useLightBoot);
+  const [webglFallback, setWebglFallback] = useState(useLightBoot);
 
   const finishBoot = () => {
     if (completedRef.current) return;
@@ -42,7 +59,7 @@ export const BootSplash3D: React.FC<BootSplash3DProps> = ({ onComplete }) => {
     setPhaseOpacity(0);
     window.setTimeout(() => {
       onComplete();
-    }, 360);
+    }, useLightBoot ? 160 : 360);
   };
 
   useEffect(() => {
@@ -57,6 +74,12 @@ export const BootSplash3D: React.FC<BootSplash3DProps> = ({ onComplete }) => {
   }, []);
 
   useEffect(() => {
+    if (useLightBoot) {
+      setWordmarkVisible(true);
+      setSixBadgeVisible(true);
+      const tEnd = window.setTimeout(() => finishBoot(), LITE_BOOT_DURATION_MS);
+      return () => window.clearTimeout(tEnd);
+    }
     const tWord = window.setTimeout(() => setWordmarkVisible(true), 1080);
     const tSix = window.setTimeout(() => setSixBadgeVisible(true), 1900);
     const tEnd = window.setTimeout(() => finishBoot(), TOTAL_BOOT_DURATION_MS - 380);
@@ -66,9 +89,14 @@ export const BootSplash3D: React.FC<BootSplash3DProps> = ({ onComplete }) => {
       window.clearTimeout(tEnd);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [useLightBoot]);
 
   useEffect(() => {
+    if (useLightBoot) {
+      setWebglFallback(true);
+      return;
+    }
+    setWebglFallback(false);
     const container = mountRef.current;
     if (!container) return;
 
@@ -439,7 +467,7 @@ export const BootSplash3D: React.FC<BootSplash3DProps> = ({ onComplete }) => {
         container.removeChild(renderer.domElement);
       }
     };
-  }, []);
+  }, [useLightBoot]);
 
   return (
     <div
@@ -494,6 +522,42 @@ export const BootSplash3D: React.FC<BootSplash3DProps> = ({ onComplete }) => {
           GLASISPECT OPTICAL ENGINE · 6.0
         </div>
       </div>
+
+      {/* Boot-time Performance Mode Selector (Non-blocking, never forced) */}
+      {onSelectLiteMode && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="absolute bottom-5 left-5 flex flex-wrap items-center gap-1.5 rounded-xl border border-white/15 bg-slate-950/85 p-1 text-[11px] text-white"
+        >
+          <button
+            type="button"
+            onClick={() => onSelectLiteMode(false)}
+            className={`px-2.5 py-1 rounded-lg font-medium transition cursor-pointer ${
+              !liteMode ? 'bg-white text-slate-950 font-semibold' : 'text-white/70 hover:text-white'
+            }`}
+          >
+            {isJa ? '通常モード' : 'Standard'}
+          </button>
+          <button
+            type="button"
+            onClick={() => onSelectLiteMode(true)}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-medium transition cursor-pointer ${
+              liteMode ? 'bg-emerald-400 text-slate-950 font-semibold' : 'text-white/75 hover:text-white'
+            }`}
+          >
+            <span>{isJa ? 'Liteモード' : 'Lite Mode'}</span>
+            {recommendLite && (
+              <span
+                className={`rounded px-1 py-0.5 text-[9px] font-bold ${
+                  liteMode ? 'bg-slate-950/15 text-slate-950' : 'bg-emerald-400/20 text-emerald-300'
+                }`}
+              >
+                {isJa ? '推奨' : 'Rec'}
+              </span>
+            )}
+          </button>
+        </div>
+      )}
 
       {/* Subtle Skip Affordance */}
       <button

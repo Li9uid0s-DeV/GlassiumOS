@@ -4,7 +4,7 @@ import { ClipboardCopy } from 'lucide-react';
 import { useOS } from './OSContext';
 import { TASKBAR_APPS, AppId, getLocalizedAppTitle } from './types';
 import { Icon } from './Icon';
-import { StartMenu, StartMenuAnchor } from './StartMenu';
+import { MaterialSymbol } from './MaterialSymbols';
 import { AIAssistant } from './AIAssistant';
 import { AppLogo } from './AppLogo';
 import { requestAIChat } from './aiClient';
@@ -18,15 +18,11 @@ import {
 import { globalAudio } from './globalAudioManager';
 import { Glassium6BetaConfig, loadGlassium6BetaConfig } from './glasispectMaterialEngine';
 import { Glassium6TaskbarRenderer } from './Glassium6BetaOverlay';
-import {
-  NextGenTaskbar,
-  NEXTGEN_BAR_EVENT,
-  TaskbarEdgePosition,
-  loadNextGenTaskbarConfig,
-  saveNextGenTaskbarConfig,
-} from './NextGenTaskbar';
+import { NextGenTaskbar, TaskbarEdgePosition } from './NextGenTaskbar';
 import { LiveClipTrayModal } from './LiveClipTrayModal';
 import { loadStealthCloakConfig, launchStealthAboutBlank } from './stealthLaunch';
+import { doesWindowOverlapShellEdge } from './shellLayout';
+import { useShellEdgeReveal, getEdgeSensorPositionClass } from './useShellEdgeReveal';
 
 interface TaskbarProps {
   onLock?: () => void;
@@ -94,9 +90,13 @@ export function Taskbar(_props?: TaskbarProps) {
     quickSettings,
     toggleQuick,
     taskbarAlign,
-    autoHideTaskbar,
+    shellLayout,
+    setDockEdge,
+    setDockFloating,
+    setShellBarHidden,
     startOpen,
     setStartOpen,
+    setStartMenuAnchor,
     installedApps,
     launchInstalledApp,
     shellMode,
@@ -131,14 +131,7 @@ export function Taskbar(_props?: TaskbarProps) {
     (w) => !w.closed && (!w.desktopId || w.desktopId === activeDesktopId)
   );
 
-  const [activeBarEdge, setActiveBarEdge] = useState<TaskbarEdgePosition>(
-    () => loadNextGenTaskbarConfig().position
-  );
-  useEffect(() => {
-    const onBarChange = () => setActiveBarEdge(loadNextGenTaskbarConfig().position);
-    window.addEventListener(NEXTGEN_BAR_EVENT, onBarChange);
-    return () => window.removeEventListener(NEXTGEN_BAR_EVENT, onBarChange);
-  }, []);
+  const activeBarEdge: TaskbarEdgePosition = shellLayout.dockEdge;
 
   const handleLegacyCtrlDragToSideDock = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!e.ctrlKey || e.button !== 0) return;
@@ -155,12 +148,10 @@ export function Taskbar(_props?: TaskbarProps) {
           : ev.clientY < vh * 0.3
           ? 'top'
           : 'bottom';
-      const current = loadNextGenTaskbarConfig();
-      saveNextGenTaskbarConfig({
-        ...current,
-        position: targetEdge,
-        floating: targetEdge === 'left' || targetEdge === 'right' ? true : current.floating,
-      });
+      setDockEdge(targetEdge);
+      if (targetEdge === 'left' || targetEdge === 'right') {
+        setDockFloating(true);
+      }
       setShellMode('windows');
     };
     window.addEventListener('pointerup', onUp);
@@ -177,7 +168,6 @@ export function Taskbar(_props?: TaskbarProps) {
   const startBtnRef = useRef<HTMLButtonElement>(null);
   const searchContainerRef = useRef<HTMLDivElement>(null);
   const searchDropdownRef = useRef<HTMLDivElement>(null);
-  const [startPos, setStartPos] = useState<StartMenuAnchor | null>(null);
 
   // Live Music State for Quick Controls
   const [musicState, setMusicState] = useState<MusicPlayerState | null>(() => getMusicState());
@@ -246,7 +236,7 @@ export function Taskbar(_props?: TaskbarProps) {
     if (target) {
       const rect = target.getBoundingClientRect();
       if (rect.width > 0 || rect.height > 0) {
-        setStartPos({
+        setStartMenuAnchor({
           x: rect.left,
           y: rect.top,
           width: rect.width,
@@ -258,25 +248,9 @@ export function Taskbar(_props?: TaskbarProps) {
         });
       }
     }
-  }, []);
+  }, [setStartMenuAnchor]);
 
-  const [isTaskbarHovered, setIsTaskbarHovered] = useState(false);
-
-  useEffect(() => {
-    if (!autoHideTaskbar) {
-      setIsTaskbarHovered(true);
-      return;
-    }
-    const handleMouseMove = (e: MouseEvent) => {
-      if (e.clientY >= window.innerHeight - 14 || startOpen || trayOpen || calendarFlyoutOpen || aiOmniOpen) {
-        setIsTaskbarHovered(true);
-      } else if (e.clientY < window.innerHeight - 60) {
-        setIsTaskbarHovered(false);
-      }
-    };
-    window.addEventListener('mousemove', handleMouseMove);
-    return () => window.removeEventListener('mousemove', handleMouseMove);
-  }, [autoHideTaskbar, startOpen, trayOpen, calendarFlyoutOpen, aiOmniOpen]);
+  // Legacy hover state replaced by unified useShellEdgeReveal below
 
   useEffect(() => {
     const t = setInterval(() => setNow(new Date()), 1000);
@@ -392,26 +366,85 @@ export function Taskbar(_props?: TaskbarProps) {
     return () => window.removeEventListener('glassium6-beta-config-changed', onBetaChanged);
   }, []);
 
-  const isXP = (shellMode as string) === 'xp';
-  const isVista = (shellMode as string) === 'vista';
   const isWin10 = shellMode === 'windows10';
   const isWin8 = shellMode === 'windows8' || shellMode === 'metro';
   const isDeX = shellMode === 'dex';
   const isChromeOS = shellMode === 'chromeos';
   const useBetaTaskbar =
     betaCfg.taskbarVariant === 'cloud-fog' &&
-    !isXP &&
-    !isVista &&
     !isWin10 &&
     !isWin8 &&
     !isDeX &&
     !isChromeOS;
   const isGlasispectGen1 = shellMode === 'windows' && uiStyle === 'glassium' && !useBetaTaskbar;
   const isGlassium5 = shellMode === 'windows' && !isGlasispectGen1 && !useBetaTaskbar;
+  const ownsLegacyBar = !isGlassium5 && !useBetaTaskbar;
+
+  const legacyHasWindowOverlap = useMemo(() => {
+    if (!ownsLegacyBar || shellLayout.hideMode !== 'smart-hide') return false;
+    return currentDesktopWindows.some((w) =>
+      doesWindowOverlapShellEdge(
+        w,
+        'bottom',
+        shellLayout.barThickness + 4,
+        shellLayout.viewportWidth,
+        shellLayout.viewportHeight
+      )
+    );
+  }, [
+    ownsLegacyBar,
+    shellLayout.hideMode,
+    shellLayout.barThickness,
+    shellLayout.viewportWidth,
+    shellLayout.viewportHeight,
+    currentDesktopWindows,
+  ]);
+
+  const legacyShouldAutoHide =
+    ownsLegacyBar &&
+    (shellLayout.hasMaximizedWindow ||
+      shellLayout.hideMode === 'auto-hide' ||
+      (shellLayout.hideMode === 'smart-hide' && legacyHasWindowOverlap));
+
+  const legacyAnyFlyoutOpen =
+    startOpen ||
+    trayOpen ||
+    calendarFlyoutOpen ||
+    liveClipOpen ||
+    aiOmniOpen ||
+    searchFocused ||
+    taskViewOpen;
+
+  const legacyEdgeReveal = useShellEdgeReveal({
+    edge: 'bottom',
+    shouldAutoHide: legacyShouldAutoHide,
+    lockVisible: legacyAnyFlyoutOpen,
+    barThickness: shellLayout.barThickness,
+    enabled: ownsLegacyBar,
+  });
+
+  const legacyBarVisible = legacyEdgeReveal.isVisible;
+  const legacyBarHideClass = legacyBarVisible
+    ? 'translate-y-0 opacity-100'
+    : 'translate-y-full opacity-0 pointer-events-none';
+
+  // Publish live auto-hide visibility to unified shellLayout when legacy bars own rendering
+  useEffect(() => {
+    if (!ownsLegacyBar) return;
+    setShellBarHidden(!legacyBarVisible);
+    return () => setShellBarHidden(false);
+  }, [ownsLegacyBar, legacyBarVisible, setShellBarHidden]);
 
   return (
     <>
-      <StartMenu open={startOpen} onClose={() => setStartOpen(false)} startPos={startPos} />
+      {/* Shared non-intrusive centered edge sensor for all legacy bars when hidden */}
+      {ownsLegacyBar && legacyShouldAutoHide && !legacyBarVisible && (
+        <div
+          aria-label={isJa ? 'タスクバーを表示' : 'Reveal taskbar'}
+          {...legacyEdgeReveal.sensorProps}
+          className={getEdgeSensorPositionClass('bottom')}
+        />
+      )}
 
       {/* ==============================================================
           0. 【BETA】GLASSIUMOS 6 FUTURE TASKBAR / DOCK VARIANTS
@@ -433,25 +466,14 @@ export function Taskbar(_props?: TaskbarProps) {
           0.5. GLASISPECT UI (GEN 1) REVIVED CLASSIC TASKBAR
          ============================================================== */}
       {isGlasispectGen1 && (
-        <>
-          {autoHideTaskbar && (
-            <div
-              className="fixed bottom-0 left-0 right-0 h-1.5 z-[601] cursor-pointer"
-              onMouseEnter={() => setIsTaskbarHovered(true)}
-            />
-          )}
-          <div
-            className={`fixed bottom-0 inset-x-0 h-12 w-screen z-[600] backdrop-blur-2xl flex items-center justify-between px-3 select-none transition-all duration-200 border-t ${
-              autoHideTaskbar && !isTaskbarHovered
-                ? 'translate-y-full opacity-0 pointer-events-none'
-                : 'translate-y-0 opacity-100'
-            } ${
-              isLight
-                ? 'bg-white/62 border-cyan-500/35 text-slate-900 shadow-[0_-10px_30px_rgba(6,182,212,0.12),inset_0_1px_0_rgba(255,255,255,0.85)]'
-                : 'bg-slate-950/66 border-cyan-400/35 text-white shadow-[0_-12px_36px_rgba(0,0,0,0.52),inset_0_1px_0_rgba(165,243,252,0.3)]'
-            }`}
-            onMouseEnter={() => setIsTaskbarHovered(true)}
-          >
+        <div
+          className={`fixed bottom-0 inset-x-0 h-12 w-screen z-[600] backdrop-blur-2xl flex items-center justify-between px-3 select-none transition-all duration-200 border-t ${legacyBarHideClass} ${
+            isLight
+              ? 'bg-white/62 border-cyan-500/35 text-slate-900 shadow-[0_-10px_30px_rgba(6,182,212,0.12),inset_0_1px_0_rgba(255,255,255,0.85)]'
+              : 'bg-slate-950/66 border-cyan-400/35 text-white shadow-[0_-12px_36px_rgba(0,0,0,0.52),inset_0_1px_0_rgba(165,243,252,0.3)]'
+          }`}
+          {...legacyEdgeReveal.barProps}
+        >
             {/* Left: Gen 1 Glowing Start Orb + Compact Search Pill + Task View */}
             <div className="flex items-center gap-2 min-w-0" ref={searchContainerRef}>
               <button
@@ -658,168 +680,23 @@ export function Taskbar(_props?: TaskbarProps) {
               </button>
             </div>
           </div>
-        </>
-      )}
-
-      {/* ==============================================================
-          1. WINDOWS XP LUNA TASKBAR
-         ============================================================== */}
-      {isXP && (
-        <div
-          className="fixed bottom-0 inset-x-0 h-10 w-screen z-[600] flex items-center justify-between select-none shadow-2xl font-sans"
-          style={{
-            background: 'linear-gradient(to bottom, #245edb 0%, #3f88f8 8%, #1f57ce 50%, #1545ad 100%)',
-            borderTop: '2px solid #3876fc',
-          }}
-        >
-          <div className="flex items-center h-full">
-            <button
-              ref={startBtnRef}
-              onClick={handleStartClick}
-              className="h-full px-4 rounded-r-2xl flex items-center gap-2 shadow-lg transition active:brightness-95 group font-bold italic"
-              style={{
-                background: 'linear-gradient(to bottom, #388200 0%, #5aa700 20%, #3c8200 80%, #205900 100%)',
-                boxShadow: 'inset 0 1px 2px rgba(255,255,255,0.6), 2px 0 4px rgba(0,0,0,0.4)',
-                borderRight: '1px solid #1a4d00',
-              }}
-              title={isJa ? 'スタート' : 'Start'}
-            >
-              <AppLogo size={18} />
-              <span className="text-white text-base tracking-wide font-black drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]">
-                {isJa ? 'スタート' : 'start'}
-              </span>
-            </button>
-
-            <div className="flex items-center gap-1 px-2 overflow-x-auto max-w-xl">
-              {windows.map((win) => {
-                const isActive = !win.minimized;
-                const displayWinTitle = getLocalizedAppTitle(win.appId, language, win.title);
-                return (
-                  <button
-                    key={win.id}
-                    onClick={() => {
-                      if (win.minimized) restoreWindow(win.id);
-                      else focusWindow(win.id);
-                    }}
-                    className={`h-7 px-2.5 rounded-sm flex items-center gap-1.5 text-xs text-white max-w-[140px] truncate border font-medium ${
-                      isActive
-                        ? 'bg-[#1545ad] border-[#0e307c] shadow-inner font-bold'
-                        : 'bg-[#2f71cd] hover:bg-[#3d83e6] border-[#4b8ff5]'
-                    }`}
-                    title={displayWinTitle}
-                  >
-                    <Icon name={win.icon} size={13} className="text-amber-200 shrink-0" />
-                    <span className="truncate">{displayWinTitle}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div
-            className="flex items-center gap-2 h-full px-3 text-white border-l-2 border-[#1545ad]"
-            style={{ background: 'linear-gradient(to bottom, #092484 0%, #153fb5 50%, #0d2e96 100%)' }}
-          >
-            <div className="flex items-center gap-1.5 text-white/90">
-              <Icon name="Volume2" size={14} className="hover:text-amber-300 cursor-pointer" onClick={() => setTrayOpen(!trayOpen)} />
-              <Icon name="Wifi" size={14} />
-            </div>
-            <div className="text-xs font-bold text-white tabular-nums tracking-wide font-mono pl-1">
-              {timeStr}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ==============================================================
-          2. WINDOWS VISTA AERO GLASS TASKBAR
-         ============================================================== */}
-      {isVista && (
-        <div
-          className="fixed bottom-0 inset-x-0 h-10 w-screen z-[600] flex items-center justify-between select-none shadow-2xl font-sans bg-slate-900/60 backdrop-blur-xl border-t border-sky-400/30"
-        >
-          <div className="flex items-center h-full pl-2">
-            <button
-              ref={startBtnRef}
-              onClick={handleStartClick}
-              className="relative -top-1 w-10 h-10 rounded-full flex items-center justify-center transition active:scale-95 shadow-xl bg-slate-900/80 border border-white/40"
-              title={isJa ? 'スタート' : 'Start'}
-            >
-              <AppLogo size={20} glow={startOpen} />
-            </button>
-
-            <div className="flex items-center gap-1.5 px-3 overflow-x-auto max-w-xl">
-              {windows.map((win) => {
-                const isActive = !win.minimized;
-                const displayWinTitle = getLocalizedAppTitle(win.appId, language, win.title);
-                return (
-                  <button
-                    key={win.id}
-                    onClick={() => {
-                      if (win.minimized) restoreWindow(win.id);
-                      else focusWindow(win.id);
-                    }}
-                    className={`h-7 px-3 rounded-md flex items-center gap-2 text-xs text-white max-w-[150px] truncate border transition ${
-                      isActive
-                        ? 'bg-sky-500/25 border-sky-400/60 shadow-lg shadow-sky-500/20 font-semibold'
-                        : 'bg-white/5 hover:bg-white/10 border-white/10'
-                    }`}
-                    title={displayWinTitle}
-                  >
-                    <Icon name={win.icon} size={14} className="text-sky-300 shrink-0" />
-                    <span className="truncate">{displayWinTitle}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="flex items-center gap-3 h-full px-4 text-white">
-            <AIAssistant />
-            <button
-              type="button"
-              onClick={() => {
-                setTrayOpen(false);
-                setLiveClipOpen((v) => !v);
-              }}
-              className={`p-1.5 rounded-lg transition cursor-pointer ${
-                liveClipOpen ? 'bg-cyan-500/30 text-cyan-200' : 'text-white/80 hover:bg-white/10'
-              }`}
-              title={isJa ? 'LiveClip マルチデバイス同期' : 'LiveClip Cross-Device Sync'}
-            >
-              <ClipboardCopy size={14} />
-            </button>
-            <div className="flex items-center gap-1.5 text-white/80 cursor-pointer" onClick={() => setTrayOpen(!trayOpen)}>
-              <Icon name="Wifi" size={14} />
-              <Icon name="Volume2" size={14} />
-            </div>
-            <div className="text-right leading-tight">
-              <div className="text-xs font-semibold text-white/95 tabular-nums font-mono">{timeStr}</div>
-              <div className="text-[10.5px] text-white/75 whitespace-nowrap">{dateStr}</div>
-            </div>
-          </div>
-        </div>
       )}
 
       {/* ==============================================================
           2.5. WINDOWS 8 / 8.1 METRO FLAT DESKTOP TASKBAR
          ============================================================== */}
       {isWin8 && (
-        <div className="fixed bottom-0 inset-x-0 h-10 w-screen z-[600] flex items-center justify-between select-none font-sans bg-[#0a192f]/92 backdrop-blur-xl border-t border-[#00aba9]/45 text-white shadow-[0_-6px_24px_rgba(0,0,0,0.45)]">
+        <div
+          {...legacyEdgeReveal.barProps}
+          className={`fixed bottom-0 inset-x-0 h-10 w-screen z-[600] flex items-center justify-between select-none font-sans bg-[#0a192f]/92 backdrop-blur-xl border-t border-[#00aba9]/45 text-white shadow-[0_-6px_24px_rgba(0,0,0,0.45)] transition-all duration-200 ${legacyBarHideClass}`}
+        >
           <div className="flex items-center h-full min-w-0">
             <button
               ref={startBtnRef}
               type="button"
-              onClick={() => {
-                const visible = currentDesktopWindows.filter((w) => !w.minimized);
-                if (visible.length > 0) {
-                  visible.forEach((w) => minimizeWindow(w.id));
-                } else {
-                  handleStartClick();
-                }
-              }}
-              className="h-10 w-12 flex items-center justify-center bg-[#0078d7] hover:bg-[#198ce6] transition shrink-0"
-              title={isJa ? 'Windows 8 スタート画面 / メニュー' : 'Windows 8 Start Screen / Menu'}
+              onClick={handleStartClick}
+              className="h-10 w-12 flex items-center justify-center bg-[#0078d7] hover:bg-[#198ce6] transition shrink-0 cursor-pointer"
+              title={isJa ? 'スタート画面 / ランチャー' : 'Start Screen / Launcher'}
             >
               <Icon name="LayoutGrid" size={16} className="text-white" />
             </button>
@@ -907,7 +784,8 @@ export function Taskbar(_props?: TaskbarProps) {
          ============================================================== */}
       {isWin10 && (
         <div
-          className="fixed bottom-0 inset-x-0 h-10 w-screen z-[600] flex items-center justify-between select-none shadow-2xl font-sans bg-[#10131a]/94 backdrop-blur-xl border-t border-white/10 text-white"
+          {...legacyEdgeReveal.barProps}
+          className={`fixed bottom-0 inset-x-0 h-10 w-screen z-[600] flex items-center justify-between select-none shadow-2xl font-sans bg-[#10131a]/94 backdrop-blur-xl border-t border-white/10 text-white transition-all duration-200 ${legacyBarHideClass}`}
         >
           <div className="flex items-center h-full min-w-0" ref={searchContainerRef}>
             <button
@@ -1046,7 +924,8 @@ export function Taskbar(_props?: TaskbarProps) {
          ============================================================== */}
       {isDeX && (
         <div
-          className="fixed bottom-0 inset-x-0 h-11 w-screen z-[600] flex items-center justify-between px-2.5 select-none font-sans bg-[#0c1018]/90 backdrop-blur-2xl border-t border-white/12 shadow-[0_-8px_32px_rgba(0,0,0,0.5)] text-white"
+          {...legacyEdgeReveal.barProps}
+          className={`fixed bottom-0 inset-x-0 h-11 w-screen z-[600] flex items-center justify-between px-2.5 select-none font-sans bg-[#0c1018]/90 backdrop-blur-2xl border-t border-white/12 shadow-[0_-8px_32px_rgba(0,0,0,0.5)] text-white transition-all duration-200 ${legacyBarHideClass}`}
         >
           {/* Left: 9-dot App Drawer + Android 3-button DeX nav + left-aligned apps */}
           <div className="flex items-center gap-1.5 min-w-0">
@@ -1152,7 +1031,8 @@ export function Taskbar(_props?: TaskbarProps) {
          ============================================================== */}
       {isChromeOS && (
         <div
-          className="fixed bottom-0 inset-x-0 h-12 w-screen z-[600] flex items-center justify-between px-3 select-none font-sans bg-[#171a23]/86 backdrop-blur-2xl border-t border-white/12 shadow-[0_-8px_32px_rgba(0,0,0,0.45)] text-white"
+          {...legacyEdgeReveal.barProps}
+          className={`fixed bottom-0 inset-x-0 h-12 w-screen z-[600] flex items-center justify-between px-3 select-none font-sans bg-[#171a23]/86 backdrop-blur-2xl border-t border-white/12 shadow-[0_-8px_32px_rgba(0,0,0,0.45)] text-white transition-all duration-200 ${legacyBarHideClass}`}
         >
           {/* Left: Iconic Concentric Circular ChromeOS Launcher Button */}
           <div className="flex items-center gap-2 shrink-0">
@@ -1286,27 +1166,18 @@ export function Taskbar(_props?: TaskbarProps) {
       {/* ==============================================================
           6. WINDOWS 11 TASKBAR (shellMode === 'windows11')
          ============================================================== */}
-      {!isXP && !isVista && !isWin10 && !isWin8 && !isDeX && !isChromeOS && !isGlassium5 && !isGlasispectGen1 && !useBetaTaskbar && (
-        <>
-          {autoHideTaskbar && (
-            <div
-              className="fixed bottom-0 left-0 right-0 h-1.5 z-[601] cursor-pointer"
-              onMouseEnter={() => setIsTaskbarHovered(true)}
-            />
-          )}
-          <div
-            className={`fixed bottom-0 inset-x-0 h-12 w-screen z-[600] backdrop-blur-2xl flex items-center justify-between px-3 select-none transition-all duration-200 border-t ${
-              autoHideTaskbar && !isTaskbarHovered ? 'translate-y-full opacity-0 pointer-events-none' : 'translate-y-0 opacity-100'
-            } ${
-              isLight
-                ? 'bg-slate-100/72 border-slate-900/10 text-slate-900 shadow-[0_-8px_32px_rgba(0,0,0,0.08)]'
-                : 'bg-[#181b24]/80 border-white/10 text-white shadow-[0_-8px_32px_rgba(0,0,0,0.35)]'
-            }`}
-            style={{ position: 'fixed', bottom: 0, left: 0, right: 0, width: '100vw', borderRadius: 0 }}
-            onPointerDown={handleLegacyCtrlDragToSideDock}
-            onMouseEnter={() => setIsTaskbarHovered(true)}
-            title={isJa ? 'Ctrl を押しながらドラッグしてサイドドックへ切り替え' : 'Hold Ctrl + Drag to switch to Side Dock'}
-          >
+      {!isWin10 && !isWin8 && !isDeX && !isChromeOS && !isGlassium5 && !isGlasispectGen1 && !useBetaTaskbar && (
+        <div
+          className={`fixed bottom-0 inset-x-0 h-12 w-screen z-[600] backdrop-blur-2xl flex items-center justify-between px-3 select-none transition-all duration-200 border-t ${legacyBarHideClass} ${
+            isLight
+              ? 'bg-slate-100/72 border-slate-900/10 text-slate-900 shadow-[0_-8px_32px_rgba(0,0,0,0.08)]'
+              : 'bg-[#181b24]/80 border-white/10 text-white shadow-[0_-8px_32px_rgba(0,0,0,0.35)]'
+          }`}
+          style={{ position: 'fixed', bottom: 0, left: 0, right: 0, width: '100vw', borderRadius: 0 }}
+          onPointerDown={handleLegacyCtrlDragToSideDock}
+          {...legacyEdgeReveal.barProps}
+          title={isJa ? 'Ctrl を押しながらドラッグしてサイドドックへ切り替え' : 'Hold Ctrl + Drag to switch to Side Dock'}
+        >
           {/* Left: Authentic Windows 11 Weather / Widgets Pill */}
           <div className="hidden md:flex items-center min-w-[120px]">
             <button
@@ -1851,7 +1722,6 @@ export function Taskbar(_props?: TaskbarProps) {
             </button>
           </div>
         </div>
-      </>
     )}
 
       {/* Instant App Search Dropdown */}
@@ -1859,11 +1729,30 @@ export function Taskbar(_props?: TaskbarProps) {
         {searchFocused && (
           <motion.div
             ref={searchDropdownRef}
-            initial={{ opacity: 0, y: 8, scale: 0.98 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 8, scale: 0.98 }}
+            initial={{
+              opacity: 0,
+              x: activeBarEdge === 'left' ? -10 : activeBarEdge === 'right' ? 10 : 0,
+              y: activeBarEdge === 'top' ? -10 : activeBarEdge === 'bottom' ? 10 : 0,
+              scale: 0.98,
+            }}
+            animate={{ opacity: 1, x: 0, y: 0, scale: 1 }}
+            exit={{
+              opacity: 0,
+              x: activeBarEdge === 'left' ? -10 : activeBarEdge === 'right' ? 10 : 0,
+              y: activeBarEdge === 'top' ? -10 : activeBarEdge === 'bottom' ? 10 : 0,
+              scale: 0.98,
+            }}
             transition={{ duration: 0.14 }}
-            className={`liquid-glass-menu fixed bottom-14 left-3 z-[750] w-64 p-2 overflow-hidden ${
+            style={
+              activeBarEdge === 'left'
+                ? { left: Math.max(12, shellLayout.snapWorkArea.insets.left + 10), top: Math.max(12, shellLayout.snapWorkArea.insets.top + 12) }
+                : activeBarEdge === 'right'
+                ? { right: Math.max(12, shellLayout.snapWorkArea.insets.right + 10), top: Math.max(12, shellLayout.snapWorkArea.insets.top + 12) }
+                : activeBarEdge === 'top'
+                ? { left: Math.max(12, shellLayout.snapWorkArea.insets.left + 12), top: Math.max(12, shellLayout.snapWorkArea.insets.top + 10) }
+                : { left: Math.max(12, shellLayout.snapWorkArea.insets.left + 12), bottom: Math.max(12, shellLayout.snapWorkArea.insets.bottom + 10) }
+            }
+            className={`liquid-glass-menu fixed z-[750] w-64 p-2 overflow-hidden transition-[left,right,top,bottom] duration-200 ${
               isLight ? 'text-slate-900' : 'text-white'
             }`}
           >
@@ -1909,18 +1798,49 @@ export function Taskbar(_props?: TaskbarProps) {
           <>
             <div className="fixed inset-0 z-[690]" onClick={() => setTrayOpen(false)} />
             <motion.div
-              initial={{ opacity: 0, y: 14, scale: 0.96 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 14, scale: 0.96 }}
+              initial={{
+                opacity: 0,
+                x: activeBarEdge === 'left' ? -14 : activeBarEdge === 'right' ? 14 : 0,
+                y: activeBarEdge === 'top' ? -14 : activeBarEdge === 'bottom' ? 14 : 0,
+                scale: 0.96,
+              }}
+              animate={{ opacity: 1, x: 0, y: 0, scale: 1 }}
+              exit={{
+                opacity: 0,
+                x: activeBarEdge === 'left' ? -14 : activeBarEdge === 'right' ? 14 : 0,
+                y: activeBarEdge === 'top' ? -14 : activeBarEdge === 'bottom' ? 14 : 0,
+                scale: 0.96,
+              }}
               transition={{ type: 'spring', stiffness: 420, damping: 30 }}
-              className={`liquid-glass-menu fixed z-[750] p-4 space-y-3.5 select-none overflow-y-auto no-scrollbar ${
+              style={
                 activeBarEdge === 'left'
-                  ? 'left-[80px] top-4 bottom-4 w-[min(88vw,348px)]'
+                  ? {
+                      left: Math.max(12, shellLayout.snapWorkArea.insets.left + 10),
+                      top: Math.max(12, shellLayout.snapWorkArea.insets.top + 12),
+                      bottom: Math.max(12, shellLayout.snapWorkArea.insets.bottom + 12),
+                    }
                   : activeBarEdge === 'right'
-                  ? 'right-[80px] top-4 bottom-4 w-[min(88vw,348px)]'
+                  ? {
+                      right: Math.max(12, shellLayout.snapWorkArea.insets.right + 10),
+                      top: Math.max(12, shellLayout.snapWorkArea.insets.top + 12),
+                      bottom: Math.max(12, shellLayout.snapWorkArea.insets.bottom + 12),
+                    }
                   : activeBarEdge === 'top'
-                  ? 'top-[76px] right-3 w-[360px] sm:w-[390px] max-w-[calc(100vw-24px)] max-h-[calc(100vh-96px)]'
-                  : 'bottom-[76px] right-3 w-[360px] sm:w-[390px] max-w-[calc(100vw-24px)] max-h-[calc(100vh-96px)]'
+                  ? {
+                      top: Math.max(12, shellLayout.snapWorkArea.insets.top + 10),
+                      right: Math.max(12, shellLayout.snapWorkArea.insets.right + 12),
+                      maxHeight: `calc(100vh - ${Math.max(24, shellLayout.snapWorkArea.insets.top + shellLayout.snapWorkArea.insets.bottom + 24)}px)`,
+                    }
+                  : {
+                      bottom: Math.max(12, shellLayout.snapWorkArea.insets.bottom + 10),
+                      right: Math.max(12, shellLayout.snapWorkArea.insets.right + 12),
+                      maxHeight: `calc(100vh - ${Math.max(24, shellLayout.snapWorkArea.insets.top + shellLayout.snapWorkArea.insets.bottom + 24)}px)`,
+                    }
+              }
+              className={`liquid-glass-menu fixed z-[750] p-4 space-y-3.5 select-none overflow-y-auto no-scrollbar transition-[left,right,top,bottom] duration-200 ${
+                activeBarEdge === 'left' || activeBarEdge === 'right'
+                  ? 'w-[min(88vw,348px)]'
+                  : 'w-[360px] sm:w-[390px] max-w-[calc(100vw-24px)]'
               } ${
                 isLight ? 'text-slate-900' : 'text-white'
               }`}
@@ -2046,9 +1966,11 @@ export function Taskbar(_props?: TaskbarProps) {
                             setTrayOpen(false);
                             openApp('synth');
                           }}
-                          className="text-[10px] text-cyan-300 hover:underline font-bold cursor-pointer whitespace-nowrap shrink-0"
+                          className="inline-flex items-center gap-1 text-[10px] text-cyan-300 hover:underline font-bold cursor-pointer whitespace-nowrap shrink-0"
+                          title={isJa ? 'ミュージックを開く' : 'Open Music'}
+                          aria-label={isJa ? 'ミュージックを開く' : 'Open Music'}
                         >
-                          {isJa ? 'ミュージックを開く ↗' : 'Open Music ↗'}
+                          <MaterialSymbol name="open_in_new" size={13} />
                         </button>
                       </div>
                       <div className="text-xs font-black truncate mt-0.5">
@@ -2339,19 +2261,42 @@ export function Taskbar(_props?: TaskbarProps) {
           <>
             <div className="fixed inset-0 z-[690]" onClick={() => setCalendarFlyoutOpen(false)} />
             <motion.div
-              initial={{ opacity: 0, y: 16, scale: 0.95 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 16, scale: 0.95 }}
+              initial={{
+                opacity: 0,
+                x: activeBarEdge === 'left' ? -16 : activeBarEdge === 'right' ? 16 : 0,
+                y: activeBarEdge === 'top' ? -16 : activeBarEdge === 'bottom' ? 16 : 0,
+                scale: 0.95,
+              }}
+              animate={{ opacity: 1, x: 0, y: 0, scale: 1 }}
+              exit={{
+                opacity: 0,
+                x: activeBarEdge === 'left' ? -16 : activeBarEdge === 'right' ? 16 : 0,
+                y: activeBarEdge === 'top' ? -16 : activeBarEdge === 'bottom' ? 16 : 0,
+                scale: 0.95,
+              }}
               transition={{ type: 'spring', damping: 25, stiffness: 300 }}
-              className={`liquid-glass-menu fixed z-[760] w-80 max-w-[calc(100vw-24px)] max-h-[calc(100vh-112px)] overflow-y-auto p-4 select-none flex flex-col gap-3 ${
+              style={
                 activeBarEdge === 'left'
-                  ? 'left-[84px] bottom-4'
+                  ? {
+                      left: Math.max(12, shellLayout.snapWorkArea.insets.left + 10),
+                      bottom: Math.max(12, shellLayout.snapWorkArea.insets.bottom + 12),
+                    }
                   : activeBarEdge === 'right'
-                  ? 'right-[84px] bottom-4'
+                  ? {
+                      right: Math.max(12, shellLayout.snapWorkArea.insets.right + 10),
+                      bottom: Math.max(12, shellLayout.snapWorkArea.insets.bottom + 12),
+                    }
                   : activeBarEdge === 'top'
-                  ? 'right-3 top-[88px]'
-                  : 'right-3 bottom-[88px]'
-              } ${
+                  ? {
+                      right: Math.max(12, shellLayout.snapWorkArea.insets.right + 12),
+                      top: Math.max(12, shellLayout.snapWorkArea.insets.top + 10),
+                    }
+                  : {
+                      right: Math.max(12, shellLayout.snapWorkArea.insets.right + 12),
+                      bottom: Math.max(12, shellLayout.snapWorkArea.insets.bottom + 10),
+                    }
+              }
+              className={`liquid-glass-menu fixed z-[760] w-80 max-w-[calc(100vw-24px)] max-h-[calc(100vh-112px)] overflow-y-auto p-4 select-none flex flex-col gap-3 transition-[left,right,top,bottom] duration-200 ${
                 isLight ? 'text-slate-900' : 'text-white'
               }`}
             >

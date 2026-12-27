@@ -1,5 +1,5 @@
 import { Component, ErrorInfo, ReactNode, useEffect, useState } from 'react';
-import { OSProvider } from './os/OSContext';
+import { OSProvider, useOS } from './os/OSContext';
 import { Desktop } from './os/Desktop';
 import { GlassFilters } from './os/GlassFilters';
 import { BootSplash3D } from './os/BootSplash3D';
@@ -70,7 +70,8 @@ class RootErrorBoundary extends Component<{ children: ReactNode }, RootBoundaryS
 
 const BOOT_PLAYED_SESSION_KEY = 'glassium_os6_boot_played_v1';
 
-export function App() {
+function AppShell() {
+  const { liteMode, setLiteMode, devicePerformance, language } = useOS();
   const [showBootSplash, setShowBootSplash] = useState<boolean>(() => {
     try {
       return sessionStorage.getItem(BOOT_PLAYED_SESSION_KEY) !== 'true';
@@ -86,23 +87,35 @@ export function App() {
   }, []);
 
   return (
+    <>
+      {!liteMode && <GlassFilters />}
+      <Desktop />
+      <LiquidGlassWaveOverlay />
+      {showBootSplash && (
+        <BootSplash3D
+          liteMode={liteMode}
+          recommendLite={devicePerformance.recommendLite}
+          language={language}
+          onSelectLiteMode={(nextLite) => setLiteMode(nextLite)}
+          onComplete={() => {
+            try {
+              sessionStorage.setItem(BOOT_PLAYED_SESSION_KEY, 'true');
+            } catch {
+              // ignore storage errors
+            }
+            setShowBootSplash(false);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+export function App() {
+  return (
     <RootErrorBoundary>
       <OSProvider>
-        <GlassFilters />
-        <Desktop />
-        <LiquidGlassWaveOverlay />
-        {showBootSplash && (
-          <BootSplash3D
-            onComplete={() => {
-              try {
-                sessionStorage.setItem(BOOT_PLAYED_SESSION_KEY, 'true');
-              } catch {
-                // ignore storage errors
-              }
-              setShowBootSplash(false);
-            }}
-          />
-        )}
+        <AppShell />
       </OSProvider>
     </RootErrorBoundary>
   );

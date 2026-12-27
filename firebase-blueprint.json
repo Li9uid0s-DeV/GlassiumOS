@@ -16,13 +16,40 @@
         },
         "settings": {
           "type": "object",
+          "description": "Strict non-secret allowlist of synced shell and UI preferences (explicitly excludes liteMode, PIN/passwords, API keys, OAuth tokens, cookies, and custom proxies).",
           "properties": {
+            "version": { "type": "number" },
+            "updatedAt": { "type": "number" },
+            "shellMode": { "type": "string", "maxLength": 32 },
             "uiStyle": { "type": "string", "maxLength": 64 },
-            "theme": { "type": "string", "maxLength": 32 },
-            "accentColor": { "type": "string", "maxLength": 64 }
+            "theme": { "type": "string", "enum": ["dark", "light"] },
+            "accentColor": { "type": "string", "maxLength": 64 },
+            "language": { "type": "string", "enum": ["ja", "en"] },
+            "taskbarAlign": { "type": "string", "enum": ["center", "left"] },
+            "shellLayout": {
+              "type": "object",
+              "properties": {
+                "dockEdge": { "type": "string", "enum": ["bottom", "top", "left", "right"] },
+                "hideMode": { "type": "string", "enum": ["always", "auto-hide", "smart-hide"] },
+                "floating": { "type": "boolean" },
+                "byMode": { "type": "object" }
+              }
+            },
+            "dockPinnedApps": {
+              "type": "array",
+              "items": { "type": "string", "maxLength": 48 }
+            },
+            "musicTaste": {
+              "type": "object",
+              "description": "Optional non-secret music taste preferences included only when tasteCloudSyncOptIn is true.",
+              "properties": {
+                "tasteRerankEnabled": { "type": "boolean" },
+                "tasteCloudSyncOptIn": { "type": "boolean" }
+              }
+            }
           }
         },
-        "updatedAt": { "type": "string", "format": "date-time" }
+        "updatedAt": { "type": "number" }
       },
       "required": ["profile"]
     },

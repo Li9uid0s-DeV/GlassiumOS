@@ -2332,6 +2332,8 @@ export interface MusicSettingsConfig {
   dolbyAtmosPreset: 'theater' | 'studio' | 'binaural';
   customTidalProxies: string[];
   strictOfficialOnly: boolean;
+  tasteRerankEnabled: boolean;
+  tasteCloudSyncOptIn: boolean;
 }
 
 const MUSIC_SETTINGS_STORAGE_KEY = 'glassium_music_settings_v2';
@@ -2345,6 +2347,8 @@ export const DEFAULT_MUSIC_SETTINGS: MusicSettingsConfig = {
   dolbyAtmosPreset: 'theater',
   customTidalProxies: [],
   strictOfficialOnly: true,
+  tasteRerankEnabled: true,
+  tasteCloudSyncOptIn: false,
 };
 
 export function getMusicSettings(): MusicSettingsConfig {
@@ -2380,6 +2384,14 @@ export function getMusicSettings(): MusicSettingsConfig {
         typeof parsed.strictOfficialOnly === 'boolean'
           ? parsed.strictOfficialOnly
           : DEFAULT_MUSIC_SETTINGS.strictOfficialOnly,
+      tasteRerankEnabled:
+        typeof parsed.tasteRerankEnabled === 'boolean'
+          ? parsed.tasteRerankEnabled
+          : DEFAULT_MUSIC_SETTINGS.tasteRerankEnabled,
+      tasteCloudSyncOptIn:
+        typeof parsed.tasteCloudSyncOptIn === 'boolean'
+          ? parsed.tasteCloudSyncOptIn
+          : DEFAULT_MUSIC_SETTINGS.tasteCloudSyncOptIn,
     };
   } catch {
     return DEFAULT_MUSIC_SETTINGS;
@@ -2482,58 +2494,270 @@ export function buildOfficialPlayUrl(
   return `/api/music/play?${params.toString()}`;
 }
 
+export interface AttemptedSourceEntry {
+  source: string;
+  status: 'ok' | 'no_match' | 'unreachable' | 'skipped';
+  detail: string;
+  rejectedCount?: number;
+}
+
+export interface ActiveStreamVerificationInfo {
+  source: 'tidal-proxy' | 'piped-official' | 'invidious-official' | 'official-studio' | 'local';
+  sourceLabel: string;
+  providerNode: string;
+  qualityLabel: string;
+  codec: string;
+  bitrateKbps?: number;
+  officialVerified: boolean;
+  requestedTitle: string;
+  requestedArtist: string;
+  matchedTitle: string;
+  matchedArtist: string;
+  matchedDurationSec?: number;
+  expectedDurationSec?: number;
+  durationDeltaSec?: number;
+  resolvedAt: number;
+  resolutionOrigin: 'server' | 'browser-direct' | 'local';
+  attemptedSources?: AttemptedSourceEntry[];
+}
+
+export interface PlaybackFailureInfo {
+  trackId: string;
+  trackTitle: string;
+  trackArtist: string;
+  reasonCode:
+    | 'tidal_unreachable'
+    | 'no_strict_match'
+    | 'duration_mismatch'
+    | 'all_sources_failed'
+    | 'unofficial_blocked'
+    | 'playback_error';
+  messageJa: string;
+  messageEn: string;
+  expectedDurationSec?: number;
+  attemptedSources: AttemptedSourceEntry[];
+  failedAt: number;
+}
+
 export interface TidalProxyNodeHealth {
   url: string;
   custom: boolean;
   ok: boolean;
+  searchOk?: boolean;
+  streamOk?: boolean;
   status: number;
   latencyMs: number;
+  trackCount?: number;
+  probeOrigin?: 'browser' | 'server';
   error?: string;
 }
 
+const CLIENT_TIDAL_REGISTRIES = [
+  'https://monochrome.st/instances.json',
+  'https://raw.githubusercontent.com/monochrome-music/monochrome/main/public/instances.json',
+  'https://cdn.jsdelivr.net/gh/monochrome-music/monochrome@main/public/instances.json',
+];
+
 const CLIENT_TIDAL_FALLBACK_NODES = [
+  'https://arran.monochrome.tf',
   'https://eu-central.monochrome.tf',
   'https://us-west.monochrome.tf',
-  'https://arran.monochrome.tf',
   'https://api.monochrome.tf',
-  'https://wolf.qqdl.site',
-  'https://tidal.kinoplus.online',
-  'https://katze.qqdl.site',
   'https://triton.squid.wtf',
+  'https://wolf.qqdl.site',
+  'https://maus.qqdl.site',
+  'https://vogel.qqdl.site',
+  'https://katze.qqdl.site',
+  'https://hund.qqdl.site',
+  'https://tidal.kinoplus.online',
+  'https://hifi.p1nkhamster.xyz',
 ];
 
 let clientTidalClusterCache: { nodes: string[]; expiresAt: number } | null = null;
 export const CLIENT_UNOFFICIAL_REGEX =
-  /\b(?:cover|covered\s+by|cover\s+by|karaoke|off[\s-]*vocal|instrumental|inst\.|nightcore|sped[\s-]*up|slowed|reverb|8d\s+audio|remix|bootleg|tribute|piano\s+cover|guitar\s+cover|acoustic\s+cover|music\s+box|8-?bit|chiptune|tv\s*size|short\s*ver|live\s+at|live\s+ver|live\s+in|lo-?fi\s+ver|arranged\s+by)\b|歌ってみた|カバー|歌い手|演奏してみた|弾いてみた|叩いてみた|踊ってみた|カラオケ|オフボーカル|伴奏|オルゴール|ライブ|翻唱|翻唱版|トリビュート/i;
+  /\b(?:covers?|covered\s+by|cover\s+by|karaoke|off[\s-]*vocal|instrumental|inst\.|nightcore|sped[\s-]*up|speed[\s-]*up|slowed|reverb|8d\s*(?:audio|music)?|bass\s*boost(?:ed)?|remix|bootleg|mashup|tribute|piano\s*(?:ver|version|cover|solo)|guitar\s*(?:ver|version|cover)|acoustic\s*(?:ver|version|cover)|epic\s*(?:ver|version|orchestral)|orchestral\s*(?:ver|version|cover)|symphonic\s*(?:ver|version)|music\s+box|8-?bit|chiptune|midi|dtm|tv\s*size|short\s*ver|live\s+at|live\s+ver|live\s+in|concert|unplugged|lo-?fi\s*(?:ver|version|remix)?|arranged\s+by|fan\s*made|fanmade|ai\s*cover|rvc|backing\s*track|minus\s*one|sing\s*along)\b|歌ってみた|うたってみた|カバー|歌い手|演奏してみた|弾いてみた|叩いてみた|吹いてみた|踊ってみた|カラオケ|うたスキ|オフボーカル|ボーカルなし|伴奏|ピアノ|弾き語り|アカペラ|吹奏楽|管弦楽|合唱|オルゴール|歌詞動画|フル歌詞|ライブ|リミックス|ナイトコア|テレビサイズ|ワンコーラス|翻唱|翻唱版|钢琴改编|改編|トリビュート|AIカバー/i;
+
+// Strictly non-official cover/karaoke/fanmade markers (does NOT reject user-requested official Live/Remix/Acoustic editions)
+export const CLIENT_UNOFFICIAL_COVER_ONLY_REGEX =
+  /\b(?:covers?|covered\s+by|cover\s+by|karaoke|off[\s-]*vocal|nightcore|sped[\s-]*up|speed[\s-]*up|slowed\s*\+?\s*reverb|8d\s*(?:audio|music)?|bass\s*boost(?:ed)?|bootleg|mashup|tribute|music\s+box|8-?bit|chiptune|midi|dtm|arranged\s+by|fan\s*made|fanmade|ai\s*cover|rvc|backing\s*track|minus\s*one|sing\s*along)\b|歌ってみた|うたってみた|カバー|歌い手|演奏してみた|弾いてみた|叩いてみた|吹いてみた|踊ってみた|カラオケ|うたスキ|オフボーカル|ボーカルなし|伴奏|オルゴール|歌詞動画|フル歌詞|ナイトコア|翻唱|翻唱版|钢琴改编|トリビュート|AIカバー/i;
 
 export function isUnofficialTrackCandidate(candidateText: string, userQuery?: string): boolean {
   if (!candidateText) return false;
-  if (userQuery && CLIENT_UNOFFICIAL_REGEX.test(userQuery)) return false;
-  return CLIENT_UNOFFICIAL_REGEX.test(candidateText);
+  const normalizedCand = candidateText.normalize('NFKC');
+  const normalizedQuery = (userQuery || '').normalize('NFKC');
+  if (normalizedQuery && CLIENT_UNOFFICIAL_REGEX.test(normalizedQuery)) return false;
+  return CLIENT_UNOFFICIAL_REGEX.test(normalizedCand);
 }
 
-export async function getClientTidalNodes(customProxies: string[] = []): Promise<string[]> {
+export function isUnofficialCoverOnly(text: string): boolean {
+  if (!text) return false;
+  return CLIENT_UNOFFICIAL_COVER_ONLY_REGEX.test(text.normalize('NFKC'));
+}
+
+export function normalizeTrackCore(s: string): string {
+  return String(s || '')
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/\([^)]*\)|\[[^\]]*\]|【[^】]*】|「[^」]*」/g, ' ')
+    .replace(/\s*[-–—]\s*(?:live|remix|acoustic|instrumental|piano|orchestral|tv\s*size|short\s*ver|unplugged|demo|english\s*ver|first\s*take).*$/i, '')
+    .replace(/[^a-z0-9\u3040-\u30ff\u4e00-\u9faf]+/g, '')
+    .trim();
+}
+
+const TRACK_VERSION_TAG_PATTERNS: Array<{ tag: string; re: RegExp }> = [
+  { tag: 'live', re: /\b(?:live|dome\s*live|concert|tour|budokan|arena|unplugged)\b|ライブ|ライヴ|公演|ツアー|武道館/i },
+  { tag: 'remix', re: /\b(?:remix|club\s*mix|dub\s*mix|vip\s*mix|rework)\b|リミックス/i },
+  { tag: 'acoustic', re: /\b(?:acoustic|unplugged)\b|アコースティック|弾き語り/i },
+  { tag: 'instrumental', re: /\b(?:instrumental|inst\.?|off[\s-]*vocal|karaoke|backing\s*track|minus\s*one)\b|インスト|オフボーカル|カラオケ|伴奏/i },
+  { tag: 'piano', re: /\b(?:piano)\b|ピアノ|钢琴/i },
+  { tag: 'orchestral', re: /\b(?:orchestral|symphonic|orchestra)\b|管弦楽|吹奏楽|オーケストラ/i },
+  { tag: 'tv-size', re: /\b(?:tv\s*size|tv\s*edit|short\s*ver|anime\s*size|anime\s*edit)\b|テレビサイズ|ショート|ワンコーラス/i },
+  { tag: 'sped-up', re: /\b(?:sped[\s-]*up|speed[\s-]*up|nightcore)\b|ナイトコア/i },
+  { tag: 'slowed', re: /\b(?:slowed|reverb)\b/i },
+  { tag: 'cover', re: /\b(?:cover|covered\s+by|tribute|fanmade|fan\s*made)\b|カバー|歌ってみた|翻唱|トリビュート|改编|改編/i },
+  { tag: 'demo', re: /\b(?:demo)\b|デモ/i },
+  { tag: 'acapella', re: /\b(?:a\s*cappella|acapella)\b|アカペラ/i },
+  { tag: 'english', re: /\b(?:english\s*(?:ver|version)|eng\.?\s*(?:ver|version))\b|英語(?:版|バージョン|ver)/i },
+  { tag: 'first-take', re: /\b(?:first\s*take|the\s*first\s*take)\b/i },
+];
+
+export function extractTrackVersionTags(text: string): string[] {
+  const normText = String(text || '').normalize('NFKC');
+  if (!normText) return [];
+  const tags: string[] = [];
+  for (const { tag, re } of TRACK_VERSION_TAG_PATTERNS) {
+    if (re.test(normText)) tags.push(tag);
+  }
+  return tags.sort();
+}
+
+export function doTrackVersionTagsMatch(requestedText: string, candidateText: string): boolean {
+  const reqTags = extractTrackVersionTags(requestedText);
+  const candTags = extractTrackVersionTags(candidateText);
+  if (reqTags.length !== candTags.length) return false;
+  return reqTags.every((t, idx) => t === candTags[idx]);
+}
+
+export function isStrictTitleMatch(requestedTitle: string, candidateTitle: string): boolean {
+  const reqCore = normalizeTrackCore(requestedTitle);
+  const candCore = normalizeTrackCore(candidateTitle);
+  if (!reqCore || !candCore) return false;
+  if (!doTrackVersionTagsMatch(requestedTitle, candidateTitle)) return false;
+  if (reqCore === candCore) return true;
+  if (reqCore.length <= 4) return false;
+  const ratio = Math.min(reqCore.length, candCore.length) / Math.max(1, Math.max(reqCore.length, candCore.length));
+  return ratio >= 0.8 && (candCore.includes(reqCore) || reqCore.includes(candCore));
+}
+
+export function isStrictArtistMatch(requestedArtist: string, candidateArtist: string): boolean {
+  const reqArt = normalizeTrackCore(
+    String(requestedArtist || '')
+      .replace(/\s*(?:作曲|作詞|編曲|feat\.|ft\.|with|prod\.).*$/i, '')
+      .split(/[,、/]/)[0] || ''
+  );
+  const candArt = normalizeTrackCore(candidateArtist);
+  // Never let an empty artist pass all candidates!
+  if (!reqArt || !candArt) return false;
+  if (reqArt === candArt) return true;
+  const ratio = Math.min(reqArt.length, candArt.length) / Math.max(1, Math.max(reqArt.length, candArt.length));
+  return reqArt.length >= 4 && ratio >= 0.75 && (candArt.includes(reqArt) || reqArt.includes(candArt));
+}
+
+export function isBackendReSearchAudioUrl(url?: string): boolean {
+  if (!url || typeof url !== 'string') return false;
+  const lower = url.toLowerCase();
+  return (
+    lower.includes('/api/music/play') ||
+    lower.includes('/api/music/info') ||
+    lower.includes('mzstatic.com') ||
+    lower.includes('itunes.apple.com')
+  );
+}
+
+export async function resolveDirectNetEaseStream(
+  neteaseId: string
+): Promise<{
+  audioUrl: string;
+  providerNode: string;
+  qualityLabel: string;
+  codec: string;
+  bitrateKbps: number;
+} | null> {
+  const cleanId = String(neteaseId || '').trim();
+  if (!/^\d+$/.test(cleanId)) return null;
+  try {
+    const res = await fetch(
+      `https://music-api.gdstudio.xyz/api.php?types=url&source=netease&id=${encodeURIComponent(cleanId)}&br=320`,
+      { signal: AbortSignal.timeout(3500) }
+    );
+    if (!res.ok) return null;
+    const parsed = await safeParseBrowserJson(res);
+    if (!parsed.ok) return null;
+    const data = parsed.data as { url?: string; br?: number };
+    const url = typeof data?.url === 'string' ? data.url.trim() : '';
+    if (!url || !/^https?:\/\//i.test(url) || isBackendReSearchAudioUrl(url)) return null;
+    const br = Number(data?.br) > 0 ? Math.round(Number(data.br)) : 320;
+    return {
+      audioUrl: url.replace(/^http:\/\//i, 'https://'),
+      providerNode: 'music-api.gdstudio.xyz (NetEase ID)',
+      qualityLabel: `${br} kbps MP3/AAC`,
+      codec: br >= 700 ? 'FLAC' : 'MP3/AAC',
+      bitrateKbps: br,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function safeParseBrowserJson(
+  res: Response
+): Promise<{ ok: true; data: unknown } | { ok: false; error: string }> {
+  const ct = (res.headers.get('content-type') || '').toLowerCase();
+  const txt = await res.text();
+  const trimmed = txt.trim();
+  if (!trimmed) return { ok: false, error: 'Empty response' };
+  if (ct.includes('text/html') || trimmed.startsWith('<!') || trimmed.startsWith('<html')) {
+    return { ok: false, error: 'HTML/Cloudflare block page' };
+  }
+  try {
+    return { ok: true, data: JSON.parse(trimmed) };
+  } catch {
+    return { ok: false, error: 'Invalid JSON' };
+  }
+}
+
+export async function getClientTidalNodes(
+  customProxies: string[] = [],
+  forceRefresh = false
+): Promise<string[]> {
   const now = Date.now();
   let publicNodes = CLIENT_TIDAL_FALLBACK_NODES;
-  if (clientTidalClusterCache && clientTidalClusterCache.expiresAt > now) {
+  if (!forceRefresh && clientTidalClusterCache && clientTidalClusterCache.expiresAt > now) {
     publicNodes = clientTidalClusterCache.nodes;
   } else {
-    try {
-      const r = await fetch('https://monochrome.tf/instances.json', {
-        signal: AbortSignal.timeout(2500),
-      });
-      if (r.ok) {
-        const d = (await r.json()) as { api?: string[]; streaming?: string[] };
-        const live = [...(d.api || []), ...(d.streaming || [])]
-          .map((u) => String(u || '').trim().replace(/\/+$/, ''))
-          .filter((u) => /^https:\/\//i.test(u));
-        if (live.length > 0) {
-          publicNodes = Array.from(new Set([...live, ...CLIENT_TIDAL_FALLBACK_NODES]));
-          clientTidalClusterCache = { nodes: publicNodes, expiresAt: now + 15 * 60 * 1000 };
+    const discovered: string[] = [];
+    await Promise.all(
+      CLIENT_TIDAL_REGISTRIES.map(async (regUrl) => {
+        try {
+          const r = await fetch(regUrl, { signal: AbortSignal.timeout(2800) });
+          if (!r.ok) return;
+          const parsed = await safeParseBrowserJson(r);
+          if (!parsed.ok) return;
+          const d = parsed.data as { api?: string[]; streaming?: string[] };
+          const live = [...(d.streaming || []), ...(d.api || [])]
+            .map((u) => String(u || '').trim().replace(/\/+$/, ''))
+            .filter((u) => /^https:\/\//i.test(u));
+          for (const u of live) {
+            if (!discovered.includes(u)) discovered.push(u);
+          }
+        } catch {
+          // try other registries
         }
-      }
-    } catch {
-      // use fallback list
+      })
+    );
+    if (discovered.length > 0) {
+      publicNodes = Array.from(new Set([...discovered, ...CLIENT_TIDAL_FALLBACK_NODES]));
+      clientTidalClusterCache = { nodes: publicNodes, expiresAt: now + 15 * 60 * 1000 };
     }
   }
   const cleanCustom = customProxies
@@ -2543,24 +2767,24 @@ export async function getClientTidalNodes(customProxies: string[] = []): Promise
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-function extractStreamUrlFromTidalTrackJson(tJson: any): string | null {
+function extractStreamUrlFromTidalTrackJson(tJson: any): { url: string; mime?: string } | null {
   const nodesToCheck = Array.isArray(tJson) ? tJson : [tJson?.data, tJson].filter(Boolean);
   for (const node of nodesToCheck) {
     const direct = node?.OriginalTrackUrl || node?.streamUrl || node?.audioUrl || node?.url;
     if (typeof direct === 'string' && /^https:\/\//i.test(direct)) {
-      return direct;
+      return { url: direct, mime: typeof node?.mimeType === 'string' ? node.mimeType : undefined };
     }
     if (typeof node?.manifest === 'string' && node.manifest.length > 16) {
       try {
         const decoded = atob(node.manifest).trim();
         if (decoded.startsWith('{')) {
-          const parsed = JSON.parse(decoded) as { urls?: string[] };
+          const parsed = JSON.parse(decoded) as { urls?: string[]; mimeType?: string };
           const url = parsed.urls?.find((u) => /^https:\/\//i.test(u));
-          if (url) return url;
+          if (url) return { url, mime: parsed.mimeType };
         } else if (decoded.includes('<BaseURL>')) {
           const m = decoded.match(/<BaseURL>([^<]+)<\/BaseURL>/i);
           if (m?.[1] && /^https:\/\//i.test(m[1])) {
-            return m[1].replace(/&amp;/g, '&');
+            return { url: m[1].replace(/&amp;/g, '&'), mime: 'audio/mp4' };
           }
         }
       } catch {
@@ -2575,73 +2799,93 @@ export async function resolveClientTidalProxyStream(
   title: string,
   artist: string,
   settings?: MusicSettingsConfig,
-  opts?: { tidalId?: string; expectedDuration?: number }
+  opts?: {
+    tidalId?: string;
+    expectedDuration?: number;
+    forceRefresh?: boolean;
+    mode?: 'id-only' | 'search-only' | 'auto';
+  }
 ): Promise<{
   audioUrl: string;
   providerNode: string;
   qualityLabel: string;
+  codec: string;
+  bitrateKbps: number;
   officialVerified: boolean;
+  durationVerified: boolean;
+  matchedTitle: string;
+  matchedArtist: string;
   resolvedDuration?: number;
+  durationDeltaSec?: number;
+  resolutionKind: 'direct-id' | 'strict-search';
 } | null> {
   if (typeof window === 'undefined') return null;
   const cfg = settings || getMusicSettings();
   if (cfg.sourceSite === 'official-piped') return null;
 
+  const mode = opts?.mode || 'auto';
   const cleanTitle = title.trim();
-  const cleanArtist = artist.trim();
+  const cleanArtist = artist
+    .replace(/\s*(?:作曲|作詞|編曲|feat\.|ft\.|with|prod\.).*$/i, '')
+    .split(/[,、/]/)[0]
+    .trim();
   const confirmedTidalId = opts?.tidalId && /^\d+$/.test(opts.tidalId) ? opts.tidalId : '';
-  const expectedDuration = opts?.expectedDuration && opts.expectedDuration > 40 ? opts.expectedDuration : 0;
+  const expectedDuration = opts?.expectedDuration && opts.expectedDuration > 40 ? Math.round(opts.expectedDuration) : 0;
+  if (mode === 'id-only' && !confirmedTidalId) return null;
   if (!cleanTitle && !confirmedTidalId) return null;
 
-  const nodes = (await getClientTidalNodes(cfg.customTidalProxies)).slice(0, 5);
+  const nodes = (await getClientTidalNodes(cfg.customTidalProxies, opts?.forceRefresh)).slice(0, 8);
   const qualityParam = cfg.streamingQuality === 'lossless' ? 'LOSSLESS' : 'HIGH';
-  const qualityLabel =
-    cfg.streamingQuality === 'lossless'
-      ? 'FLAC Lossless'
-      : '320 kbps HIGH';
 
-  const norm = (s: string) =>
-    s
-      .toLowerCase()
-      .replace(/\([^)]*\)|\[[^\]]*\]|【[^】]*】|「[^」]*」/g, ' ')
-      .replace(/[^a-z0-9\u3040-\u30ff\u4e00-\u9faf]+/g, '')
-      .trim();
-
-  const reqTitleNorm = norm(cleanTitle);
-  const reqArtistNorm = norm(cleanArtist.split(/[,、/&×]/)[0] || cleanArtist);
+  const reqTitleNorm = normalizeTrackCore(cleanTitle);
+  const reqArtistNorm = normalizeTrackCore(cleanArtist);
 
   for (const base of nodes) {
     try {
       // 1. Direct confirmed Tidal track ID fetch first (zero re-search drift!)
-      if (confirmedTidalId) {
+      if (confirmedTidalId && mode !== 'search-only') {
         const directRes = await fetch(
           `${base}/track/?id=${encodeURIComponent(confirmedTidalId)}&quality=${qualityParam}`,
           { signal: AbortSignal.timeout(2600) }
         );
         if (directRes.ok) {
-          const tJson = await directRes.json();
-          const url = extractStreamUrlFromTidalTrackJson(tJson);
-          if (url) {
+          const parsed = await safeParseBrowserJson(directRes);
+          const extracted = parsed.ok ? extractStreamUrlFromTidalTrackJson(parsed.data) : null;
+          if (extracted?.url && !isBackendReSearchAudioUrl(extracted.url)) {
+            const isFlac = qualityParam === 'LOSSLESS' || Boolean(extracted.mime?.includes('flac'));
             return {
-              audioUrl: url,
+              audioUrl: extracted.url,
               providerNode: new URL(base).hostname,
-              qualityLabel,
+              qualityLabel: isFlac ? 'FLAC Lossless' : '320 kbps HIGH',
+              codec: isFlac ? 'FLAC' : 'AAC/M4A',
+              bitrateKbps: isFlac ? 999 : 320,
               officialVerified: true,
+              durationVerified: false, // Verified post-playback against actual audio duration
+              matchedTitle: cleanTitle,
+              matchedArtist: cleanArtist,
+              resolvedDuration: expectedDuration || undefined,
+              durationDeltaSec: 0,
+              resolutionKind: 'direct-id',
             };
           }
         }
+        if (mode === 'id-only') continue;
       }
 
-      if (!cleanTitle) continue;
+      if (mode === 'id-only' || !cleanTitle) continue;
+      // Strict re-search requires a non-empty artist so blank requests never pass all artists
+      if (cfg.strictOfficialOnly && !reqArtistNorm) continue;
 
-      // 2. Fallback search with STRICT title + non-empty artist + ±4s duration proximity
+      // 2. Strict 3-axis + version-tag search (Title + Version Tags + Artist + <=12s Duration)
       const sRes = await fetch(
         `${base}/search/?s=${encodeURIComponent(`${cleanTitle} ${cleanArtist}`.trim())}`,
         { signal: AbortSignal.timeout(2600) }
       );
       if (!sRes.ok) continue;
+      const sParsed = await safeParseBrowserJson(sRes);
+      if (!sParsed.ok) continue;
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const sJson = (await sRes.json()) as any;
+      const sJson = sParsed.data as any;
       const items: unknown[] =
         Array.isArray(sJson?.data?.items)
           ? sJson.data.items
@@ -2654,12 +2898,16 @@ export async function resolveClientTidalProxyStream(
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       let bestItem: any = null;
       let bestScore = -Infinity;
+      let bestMatchedArtist = '';
+      let bestDelta: number | undefined;
+      let bestDurationVerified = false;
 
       for (const raw of items.slice(0, 12)) {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const it = (raw as any)?.item || raw;
         const cTitle = String(it?.title || it?.name || '').trim();
         const cVersion = String(it?.version || '').trim();
+        const cFullTitle = cVersion ? `${cTitle} (${cVersion})` : cTitle;
         const cArtist =
           typeof it?.artist === 'string'
             ? it.artist
@@ -2667,57 +2915,69 @@ export async function resolveClientTidalProxyStream(
               (Array.isArray(it?.artists)
                 ? it.artists.map((a: { name?: string }) => a?.name || '').join(', ')
                 : '');
-        const cDur = Number(it?.duration || 0);
+        const cDur = Math.round(Number(it?.duration || 0));
         if (!it?.id || !cTitle) continue;
+
+        if (cfg.strictOfficialOnly && isUnofficialCoverOnly(`${cFullTitle} ${cArtist}`)) {
+          continue;
+        }
         if (
           cfg.strictOfficialOnly &&
-          isUnofficialTrackCandidate(`${cTitle} ${cVersion} ${cArtist}`, cleanTitle)
+          isUnofficialTrackCandidate(`${cFullTitle} ${cArtist}`, cleanTitle)
         ) {
           continue;
         }
-        // Reject live/remix/instrumental versions unless explicitly requested in title
-        if (cVersion && isUnofficialTrackCandidate(cVersion, cleanTitle)) continue;
 
-        const tNorm = norm(cTitle);
-        const aNorm = norm(cArtist);
+        // Preserve & verify parenthesized version tags (e.g. Live / Remix / Acoustic / Piano)
+        if (!doTrackVersionTagsMatch(cleanTitle, cFullTitle)) continue;
+
+        const tNorm = normalizeTrackCore(cTitle);
+        const aNorm = normalizeTrackCore(cArtist);
         if (!tNorm) continue;
 
-        // Strict title matching: exact match or near-complete overlap (prevent short substring false hits)
         const exactTitle = tNorm === reqTitleNorm;
         const lengthRatio =
           Math.min(tNorm.length, reqTitleNorm.length) / Math.max(1, Math.max(tNorm.length, reqTitleNorm.length));
         const tightTitleMatch =
           exactTitle ||
-          (lengthRatio >= 0.72 && (tNorm.includes(reqTitleNorm) || reqTitleNorm.includes(tNorm)));
+          (reqTitleNorm.length > 4 &&
+            lengthRatio >= 0.8 &&
+            (tNorm.includes(reqTitleNorm) || reqTitleNorm.includes(tNorm)));
         if (!tightTitleMatch) continue;
 
-        // Strict artist matching: candidate artist MUST be present and match when requested artist is known
-        if (reqArtistNorm) {
-          if (!aNorm) continue;
-          const artistMatches =
-            aNorm === reqArtistNorm ||
-            aNorm.includes(reqArtistNorm) ||
-            reqArtistNorm.includes(aNorm);
-          if (!artistMatches) continue;
-        }
+        // Mandatory strict artist matching (blank artist never auto-passes)
+        if (!isStrictArtistMatch(cleanArtist, cArtist)) continue;
 
-        // Duration proximity check (±4s strong boost; reject >12s mismatch when real expected duration is known)
+        // Strict duration matching (<= 12s tolerance)
         let durScore = 0;
-        if (expectedDuration > 40 && cDur > 30) {
-          const diff = Math.abs(cDur - expectedDuration);
-          if (diff > 12) continue;
-          durScore = diff <= 4 ? 120 : 60 - diff * 4;
+        let delta: number | undefined;
+        let durVerified = false;
+        if (cDur > 0 && cDur < 60 && !(expectedDuration > 0 && expectedDuration < 72)) continue;
+        if (expectedDuration >= 45) {
+          if (cDur <= 40) {
+            if (cfg.strictOfficialOnly) continue;
+          } else {
+            delta = Math.round(cDur - expectedDuration);
+            const absDiff = Math.abs(delta);
+            const maxTol = cfg.strictOfficialOnly ? 12 : 20;
+            if (absDiff > maxTol) continue;
+            durVerified = true;
+            durScore = absDiff <= 3 ? 120 : Math.max(20, 80 - absDiff * 5);
+          }
         }
 
         const score =
           (exactTitle ? 100 : 50) +
           (aNorm === reqArtistNorm ? 80 : 40) +
           durScore -
-          (cVersion ? 20 : 0);
+          (cVersion && extractTrackVersionTags(cleanTitle).length === 0 ? 20 : 0);
 
         if (score > bestScore) {
           bestScore = score;
           bestItem = it;
+          bestMatchedArtist = cArtist;
+          bestDelta = delta;
+          bestDurationVerified = durVerified;
         }
       }
 
@@ -2728,15 +2988,27 @@ export async function resolveClientTidalProxyStream(
         { signal: AbortSignal.timeout(3000) }
       );
       if (!tRes.ok) continue;
-      const tJson = await tRes.json();
-      const url = extractStreamUrlFromTidalTrackJson(tJson);
-      if (url) {
+      const tParsed = await safeParseBrowserJson(tRes);
+      const extracted = tParsed.ok ? extractStreamUrlFromTidalTrackJson(tParsed.data) : null;
+      if (extracted?.url && !isBackendReSearchAudioUrl(extracted.url)) {
+        const isFlac = qualityParam === 'LOSSLESS' || Boolean(extracted.mime?.includes('flac'));
+        const matchedTitleFull = bestItem.version
+          ? `${String(bestItem.title || bestItem.name || cleanTitle)} (${String(bestItem.version)})`
+          : String(bestItem.title || bestItem.name || cleanTitle);
         return {
-          audioUrl: url,
+          audioUrl: extracted.url,
           providerNode: new URL(base).hostname,
-          qualityLabel,
-          officialVerified: true,
+          qualityLabel: isFlac ? 'FLAC Lossless' : '320 kbps HIGH',
+          codec: isFlac ? 'FLAC' : 'AAC/M4A',
+          bitrateKbps: isFlac ? 999 : 320,
+          // Only mark verified when strict title + version + artist + (duration if known) genuinely passed
+          officialVerified: Boolean(reqArtistNorm && (expectedDuration < 45 || bestDurationVerified)),
+          durationVerified: bestDurationVerified,
+          matchedTitle: matchedTitleFull,
+          matchedArtist: bestMatchedArtist || cleanArtist,
           resolvedDuration: Number(bestItem.duration) > 30 ? Math.round(Number(bestItem.duration)) : undefined,
+          durationDeltaSec: bestDelta,
+          resolutionKind: 'strict-search',
         };
       }
     } catch {
@@ -2747,13 +3019,14 @@ export async function resolveClientTidalProxyStream(
 }
 
 export async function testTidalProxyHealth(
-  customProxies?: string[]
-): Promise<{ nodes: TidalProxyNodeHealth[] }> {
+  customProxies?: string[],
+  forceRefresh = false
+): Promise<{ nodes: TidalProxyNodeHealth[]; checkedAt: number; discoveredCount: number }> {
   const cfg = getMusicSettings();
   const proxies = customProxies ?? cfg.customTidalProxies;
-  const targetNodes = (await getClientTidalNodes(proxies)).slice(0, 6);
+  const targetNodes = (await getClientTidalNodes(proxies, forceRefresh)).slice(0, 12);
 
-  // Probe directly from the browser first (bypasses server proxy blocks)
+  // 1. Probe directly from the browser (validating JSON + /track/ stream resolution)
   const browserProbes = await Promise.all(
     targetNodes.map(async (url): Promise<TidalProxyNodeHealth> => {
       const started = performance.now();
@@ -2762,39 +3035,153 @@ export async function testTidalProxyHealth(
         const r = await fetch(`${url}/search/?s=YOASOBI`, {
           signal: AbortSignal.timeout(3500),
         });
+        const latencyMs = Math.round(performance.now() - started);
+        if (!r.ok) {
+          return {
+            url,
+            custom: isCustom,
+            ok: false,
+            searchOk: false,
+            streamOk: false,
+            status: r.status,
+            latencyMs,
+            probeOrigin: 'browser',
+            error: `HTTP ${r.status}`,
+          };
+        }
+        const parsed = await safeParseBrowserJson(r);
+        if (!parsed.ok) {
+          return {
+            url,
+            custom: isCustom,
+            ok: false,
+            searchOk: false,
+            streamOk: false,
+            status: r.status,
+            latencyMs,
+            probeOrigin: 'browser',
+            error: parsed.error,
+          };
+        }
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const p = parsed.data as any;
+        const items: unknown[] =
+          Array.isArray(p?.data?.items)
+            ? p.data.items
+            : Array.isArray(p?.data?.tracks?.items)
+            ? p.data.tracks.items
+            : Array.isArray(p?.items)
+            ? p.items
+            : [];
+        if (items.length === 0) {
+          return {
+            url,
+            custom: isCustom,
+            ok: false,
+            searchOk: false,
+            streamOk: false,
+            status: r.status,
+            latencyMs,
+            probeOrigin: 'browser',
+            error: 'No tracks returned',
+          };
+        }
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const firstRaw = items[0] as any;
+        const firstId = String(firstRaw?.item?.id ?? firstRaw?.id ?? '').trim();
+        let streamOk = false;
+        if (firstId) {
+          try {
+            const trRes = await fetch(`${url}/track/?id=${encodeURIComponent(firstId)}&quality=HIGH`, {
+              signal: AbortSignal.timeout(2800),
+            });
+            if (trRes.ok) {
+              const trParsed = await safeParseBrowserJson(trRes);
+              if (trParsed.ok && extractStreamUrlFromTidalTrackJson(trParsed.data)?.url) {
+                streamOk = true;
+              }
+            }
+          } catch {
+            // stream check failed
+          }
+        }
         return {
           url,
           custom: isCustom,
-          ok: r.ok,
+          ok: streamOk,
+          searchOk: true,
+          streamOk,
           status: r.status,
-          latencyMs: Math.round(performance.now() - started),
+          latencyMs,
+          trackCount: items.length,
+          probeOrigin: 'browser',
+          error: streamOk ? undefined : 'Search OK, stream unavailable',
         };
       } catch (err) {
         return {
           url,
           custom: isCustom,
           ok: false,
+          searchOk: false,
+          streamOk: false,
           status: 0,
           latencyMs: Math.round(performance.now() - started),
+          probeOrigin: 'browser',
           error: err instanceof Error ? err.message : 'unreachable',
         };
       }
     })
   );
 
-  if (browserProbes.some((n) => n.ok)) {
-    return { nodes: browserProbes };
+  // 2. Also query server-side /api/music/tidal-health and merge best results per node
+  try {
+    const params = new URLSearchParams();
+    if (proxies.length > 0) params.set('proxies', proxies.join(','));
+    if (forceRefresh) params.set('refresh', '1');
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    const res = await backendFetch(`/api/music/tidal-health${qs}`, {
+      signal: AbortSignal.timeout(10000),
+    });
+    if (res.ok) {
+      const serverData = (await res.json()) as {
+        nodes?: TidalProxyNodeHealth[];
+        discoveredNodes?: string[];
+        checkedAt?: number;
+      };
+      const mergedMap = new Map<string, TidalProxyNodeHealth>();
+      for (const bp of browserProbes) {
+        mergedMap.set(bp.url, bp);
+      }
+      for (const sp of serverData.nodes || []) {
+        const existing = mergedMap.get(sp.url);
+        if (!existing || (!existing.ok && sp.ok)) {
+          mergedMap.set(sp.url, { ...sp, probeOrigin: 'server' });
+        }
+      }
+      const mergedList = Array.from(mergedMap.values()).sort((a, b) => {
+        if (a.custom !== b.custom) return a.custom ? -1 : 1;
+        if (a.ok !== b.ok) return a.ok ? -1 : 1;
+        return a.latencyMs - b.latencyMs;
+      });
+      return {
+        nodes: mergedList,
+        checkedAt: Date.now(),
+        discoveredCount: Math.max(targetNodes.length, serverData.discoveredNodes?.length || 0),
+      };
+    }
+  } catch {
+    // keep browser probes
   }
 
-  // Fallback to server-side health check if browser CORS blocked
-  const qs = proxies.length > 0 ? `?proxies=${encodeURIComponent(proxies.join(','))}` : '';
-  const res = await backendFetch(`/api/music/tidal-health${qs}`, {
-    signal: AbortSignal.timeout(10000),
-  });
-  if (!res.ok) {
-    return { nodes: browserProbes };
-  }
-  return (await res.json()) as { nodes: TidalProxyNodeHealth[] };
+  return {
+    nodes: browserProbes.sort((a, b) => {
+      if (a.custom !== b.custom) return a.custom ? -1 : 1;
+      if (a.ok !== b.ok) return a.ok ? -1 : 1;
+      return a.latencyMs - b.latencyMs;
+    }),
+    checkedAt: Date.now(),
+    discoveredCount: targetNodes.length,
+  };
 }
 
 export function buildTrackDownloadUrl(
@@ -3107,6 +3494,7 @@ function writeLrclibPersistentCache(key: string, lyrics: LyricLine[], duration?:
 export async function fetchLrclibDurationHint(title: string, artist: string): Promise<number | null> {
   const cleanTitle = cleanTrackQueryString(title) || title;
   const cleanArtist = cleanTrackQueryString(artist.split(/[,、/]/)[0] || artist) || artist;
+  if (!cleanTitle || !cleanArtist) return null;
   const cacheKey = buildLrclibCacheKey(cleanTitle, cleanArtist, 0);
   const cached = readLrclibPersistentCache(cacheKey);
   if (cached?.duration && cached.duration > 40) return Math.round(cached.duration);
@@ -3116,7 +3504,12 @@ export async function fetchLrclibDurationHint(title: string, artist: string): Pr
     const res = await fetch(getUrl, { signal: AbortSignal.timeout(2200) });
     if (res.ok) {
       const item = (await res.json()) as LrclibSearchItem;
-      if (item?.duration && item.duration > 40) {
+      if (
+        item?.duration &&
+        item.duration > 40 &&
+        (!item.trackName || isStrictTitleMatch(title, item.trackName)) &&
+        (!item.artistName || isStrictArtistMatch(cleanArtist, item.artistName))
+      ) {
         return Math.round(item.duration);
       }
     }
@@ -3338,87 +3731,204 @@ interface GdStudioClientTrackItem {
 }
 
 // Resolve an exact official full-length audio stream URL (Tidal Proxy primary -> Official Piped/Invidious fallback)
+export interface ResolvedServerStreamInfo {
+  audioUrl: string;
+  proxyAudioUrl: string;
+  streamToken?: string;
+  format: string;
+  bitrate: string;
+  codec: string;
+  br?: number;
+  source: 'tidal-proxy' | 'piped-official' | 'invidious-official' | 'official-studio';
+  sourceLabel: string;
+  provider?: string;
+  providerNode: string;
+  officialVerified: boolean;
+  isPreview?: boolean;
+  matchedTitle: string;
+  matchedArtist: string;
+  matchedDurationSec?: number;
+  expectedDurationSec?: number;
+  durationDeltaSec?: number;
+  attemptedSources?: AttemptedSourceEntry[];
+}
+
+export async function resolveVerifiedOfficialStream(options: {
+  trackId?: string;
+  title: string;
+  artist: string;
+  monoTrackId?: string | number;
+  duration?: number;
+  idSource?: TrackIdSource;
+  forceRefresh?: boolean;
+}): Promise<
+  | { ok: true; stream: ResolvedServerStreamInfo }
+  | { ok: false; failure: PlaybackFailureInfo }
+> {
+  const settings = getMusicSettings();
+  const brVal =
+    settings.streamingQuality === 'lossless'
+      ? 999
+      : Number(settings.streamingQuality) || 320;
+  const tidalId = extractTidalTrackId({ monoTrackId: options.monoTrackId, idSource: options.idSource });
+
+  const params = new URLSearchParams();
+  if (tidalId) params.set('id', tidalId);
+  params.set('title', options.title);
+  params.set('artist', options.artist);
+  params.set('br', String(brVal));
+  params.set('quality', settings.streamingQuality);
+  params.set('source', settings.sourceSite);
+  params.set('strict', settings.strictOfficialOnly ? '1' : '0');
+  if (options.duration && options.duration > 40) {
+    params.set('duration', String(Math.round(options.duration)));
+  }
+  if (settings.customTidalProxies.length > 0) {
+    params.set('proxies', settings.customTidalProxies.join(','));
+  }
+  if (options.forceRefresh) {
+    params.set('forceRefresh', '1');
+  }
+
+  try {
+    const infoRes = await backendFetch(`/api/music/info?${params.toString()}`, {
+      signal: AbortSignal.timeout(12000),
+    });
+    const infoData = (await infoRes.json().catch(() => ({}))) as {
+      ok?: boolean;
+      streamToken?: string;
+      audioUrl?: string;
+      proxyAudioUrl?: string;
+      format?: string;
+      bitrate?: string;
+      codec?: string;
+      br?: number;
+      source?: 'tidal-proxy' | 'piped-official' | 'invidious-official' | 'official-studio';
+      sourceLabel?: string;
+      provider?: string;
+      providerNode?: string;
+      officialVerified?: boolean;
+      isPreview?: boolean;
+      matchedTitle?: string;
+      matchedArtist?: string;
+      matchedDurationSec?: number;
+      expectedDurationSec?: number;
+      durationDeltaSec?: number;
+      attemptedSources?: AttemptedSourceEntry[];
+      reasonCode?: PlaybackFailureInfo['reasonCode'];
+      messageJa?: string;
+      messageEn?: string;
+      message?: string;
+    };
+
+    if (infoRes.ok && infoData?.ok !== false && infoData?.proxyAudioUrl && infoData?.officialVerified === true) {
+      const isPreview = Boolean(
+        infoData.isPreview ||
+          infoData.audioUrl?.includes('mzstatic.com') ||
+          infoData.audioUrl?.includes('itunes.apple.com')
+      );
+      const matchedTitleVal = infoData.matchedTitle || '';
+      const matchedArtistVal = infoData.matchedArtist || '';
+      const matchedDurVal = Number(infoData.matchedDurationSec || 0);
+      const expectedDurVal = Number(options.duration || infoData.expectedDurationSec || 0);
+
+      // Client-side hard gate sanity check on server-reported metadata
+      const versionOk = !matchedTitleVal || doTrackVersionTagsMatch(options.title, matchedTitleVal);
+      const titleOk = !matchedTitleVal || isStrictTitleMatch(options.title, matchedTitleVal);
+      const artistOk = !matchedArtistVal || !options.artist.trim() || isStrictArtistMatch(options.artist, matchedArtistVal);
+      const durationOk =
+        !(expectedDurVal > 40 && matchedDurVal > 40) || Math.abs(matchedDurVal - expectedDurVal) <= 12;
+
+      if (!isPreview && versionOk && titleOk && artistOk && durationOk) {
+        const src = infoData.source || 'official-studio';
+        const srcLabel =
+          infoData.sourceLabel ||
+          (src === 'tidal-proxy'
+            ? 'Tidal Proxy'
+            : src === 'piped-official'
+            ? 'Piped 公式'
+            : src === 'invidious-official'
+            ? 'Invidious 公式'
+            : '公式スタジオ');
+        return {
+          ok: true,
+          stream: {
+            audioUrl: infoData.audioUrl || '',
+            proxyAudioUrl: infoData.proxyAudioUrl,
+            streamToken: infoData.streamToken,
+            format: infoData.format || `${srcLabel} · ${infoData.bitrate || '320 kbps'}`,
+            bitrate: infoData.bitrate || (settings.streamingQuality === 'lossless' ? 'FLAC Lossless' : `${brVal} kbps`),
+            codec: infoData.codec || (settings.streamingQuality === 'lossless' ? 'FLAC' : 'AAC/MP3'),
+            br: infoData.br,
+            source: src,
+            sourceLabel: srcLabel,
+            provider: infoData.provider || src,
+            providerNode: infoData.providerNode || src,
+            officialVerified: true,
+            isPreview: false,
+            matchedTitle: matchedTitleVal || options.title,
+            matchedArtist: matchedArtistVal || options.artist,
+            matchedDurationSec: infoData.matchedDurationSec,
+            expectedDurationSec: infoData.expectedDurationSec,
+            durationDeltaSec: infoData.durationDeltaSec,
+            attemptedSources: infoData.attemptedSources,
+          },
+        };
+      }
+    }
+
+    return {
+      ok: false,
+      failure: {
+        trackId: options.trackId || String(options.monoTrackId || options.title),
+        trackTitle: options.title,
+        trackArtist: options.artist,
+        reasonCode: infoData?.reasonCode || 'all_sources_failed',
+        messageJa:
+          infoData?.messageJa ||
+          infoData?.message ||
+          'タイトル・アーティスト・曲長が一致する公式音源が見つからなかったため再生を中止しました。',
+        messageEn:
+          infoData?.messageEn ||
+          'Playback stopped: no official track matched strict Title, Artist, and Duration verification.',
+        expectedDurationSec: infoData?.expectedDurationSec || (options.duration && options.duration > 40 ? Math.round(options.duration) : undefined),
+        attemptedSources: Array.isArray(infoData?.attemptedSources) ? infoData.attemptedSources : [],
+        failedAt: Date.now(),
+      },
+    };
+  } catch {
+    return {
+      ok: false,
+      failure: {
+        trackId: options.trackId || String(options.monoTrackId || options.title),
+        trackTitle: options.title,
+        trackArtist: options.artist,
+        reasonCode: 'all_sources_failed',
+        messageJa: '音源解決サーバーへ接続できなかったため再生を中止しました。再試行してください。',
+        messageEn: 'Could not reach the official audio verification endpoint. Please retry.',
+        expectedDurationSec: options.duration && options.duration > 40 ? Math.round(options.duration) : undefined,
+        attemptedSources: [],
+        failedAt: Date.now(),
+      },
+    };
+  }
+}
+
 export async function resolveFullLengthAudioStream(
   title: string,
   artist: string,
   monoTrackId?: string | number,
   duration?: number,
   idSource?: TrackIdSource
-): Promise<{
-  audioUrl: string;
-  proxyAudioUrl?: string;
-  format: string;
-  bitrate: string;
-  provider?: string;
-  providerNode?: string;
-  officialVerified?: boolean;
-  isPreview?: boolean;
-} | null> {
-  const settings = getMusicSettings();
-  const brVal =
-    settings.streamingQuality === 'lossless'
-      ? 999
-      : Number(settings.streamingQuality) || 320;
-  const tidalId = extractTidalTrackId({ monoTrackId, idSource });
-
-  const params = new URLSearchParams();
-  if (tidalId) params.set('id', tidalId);
-  params.set('title', title);
-  params.set('artist', artist);
-  params.set('br', String(brVal));
-  params.set('quality', settings.streamingQuality);
-  params.set('source', settings.sourceSite);
-  params.set('strict', settings.strictOfficialOnly ? '1' : '0');
-  if (duration && duration > 40) params.set('duration', String(Math.round(duration)));
-  if (settings.customTidalProxies.length > 0) {
-    params.set('proxies', settings.customTidalProxies.join(','));
-  }
-
-  try {
-    const infoRes = await backendFetch(`/api/music/info?${params.toString()}`, {
-      signal: AbortSignal.timeout(9000),
-    });
-    if (infoRes.ok) {
-      const infoData = (await infoRes.json()) as {
-        audioUrl?: string;
-        proxyAudioUrl?: string;
-        format?: string;
-        bitrate?: string;
-        provider?: string;
-        providerNode?: string;
-        officialVerified?: boolean;
-        isPreview?: boolean;
-      };
-      if (infoData?.audioUrl && infoData.audioUrl.startsWith('http')) {
-        const isPreview = Boolean(
-          infoData.isPreview ||
-            infoData.audioUrl.includes('mzstatic.com') ||
-            infoData.audioUrl.includes('itunes.apple.com')
-        );
-        if (settings.strictOfficialOnly && (isPreview || infoData.officialVerified === false)) {
-          return null;
-        }
-        return {
-          audioUrl: infoData.audioUrl,
-          proxyAudioUrl: infoData.proxyAudioUrl,
-          format: infoData.format || 'Audio Stream',
-          bitrate:
-            infoData.bitrate ||
-            (settings.streamingQuality === 'lossless'
-              ? 'FLAC Lossless'
-              : `${brVal} kbps HIGH`),
-          provider: infoData.provider,
-          providerNode: infoData.providerNode,
-          officialVerified: infoData.officialVerified === true,
-          isPreview,
-        };
-      }
-    }
-  } catch {
-    // ignore
-  }
-
-  return null;
+): Promise<ResolvedServerStreamInfo | null> {
+  const res = await resolveVerifiedOfficialStream({
+    title,
+    artist,
+    monoTrackId,
+    duration,
+    idSource,
+  });
+  return res.ok ? res.stream : null;
 }
 
 export async function searchMonochromeLiveTracks(query: string): Promise<MonochromeTrack[]> {
@@ -3468,7 +3978,8 @@ export async function searchMonochromeLiveTracks(query: string): Promise<Monochr
           const isPreview = Boolean(item.isPreview);
           const idSource = detectTrackIdSource(item);
           const rawDur = Number(item.duration);
-          const knownDur = Number.isFinite(rawDur) && rawDur > 0 && rawDur !== 215 ? Math.round(rawDur) : 0;
+          const isFabricatedDur = item.officialVerified !== true && (rawDur === 215 || rawDur === 218);
+          const knownDur = Number.isFinite(rawDur) && rawDur > 0 && !isFabricatedDur ? Math.round(rawDur) : 0;
           const formatStr = item.format || (isPreview ? 'AAC Preview' : 'Audio Stream');
           const bitrateStr = item.bitrate || (isPreview ? '256 kbps AAC Preview' : '320 kbps');
           const derived = deriveTrackQualityTier({ format: formatStr, bitrate: bitrateStr, isPreview });
@@ -3476,7 +3987,7 @@ export async function searchMonochromeLiveTracks(query: string): Promise<Monochr
             id: item.id,
             monoTrackId: item.monoTrackId,
             idSource,
-            officialVerified: item.officialVerified === true || idSource === 'tidal',
+            officialVerified: item.officialVerified === true,
             title: item.title,
             artist: item.artist,
             album: item.album,
@@ -3535,13 +4046,13 @@ export async function searchMonochromeLiveTracks(query: string): Promise<Monochr
       const matchedItunes = itunesList.find(
         (it) =>
           it.trackName &&
-          (it.trackName.toLowerCase() === item.name.toLowerCase() ||
-            it.trackName.toLowerCase().includes(item.name.toLowerCase().slice(0, 6)))
+          isStrictTitleMatch(item.name, it.trackName) &&
+          isStrictArtistMatch(artistStr, it.artistName || '')
       );
       const hiResArt = matchedItunes?.artworkUrl100
         ? matchedItunes.artworkUrl100.replace('100x100bb', '600x600bb')
         : undefined;
-      // Never fabricate 215s when real duration is unavailable!
+      // Only borrow duration when title (with version tags) AND artist strictly matched!
       const fullDuration =
         matchedItunes?.trackTimeMillis && matchedItunes.trackTimeMillis > 40000
           ? Math.round(matchedItunes.trackTimeMillis / 1000)
@@ -3835,7 +4346,8 @@ export async function fetchArtistDetail(artistName: string): Promise<ArtistDetai
       const mapTrack = (item: Record<string, unknown>, idx: number): MonochromeTrack => {
         const palette = GRADIENT_PALETTES[idx % GRADIENT_PALETTES.length];
         const rawDur = Number(item.duration);
-        const knownDur = Number.isFinite(rawDur) && rawDur > 0 && rawDur !== 215 ? Math.round(rawDur) : 0;
+        const isFabricatedDur = item.officialVerified !== true && (rawDur === 215 || rawDur === 218);
+        const knownDur = Number.isFinite(rawDur) && rawDur > 0 && !isFabricatedDur ? Math.round(rawDur) : 0;
         const fmt = typeof item.format === 'string' && item.format ? item.format : 'Audio Stream';
         const br = typeof item.bitrate === 'string' && item.bitrate ? item.bitrate : '320 kbps';
         const idSource = detectTrackIdSource({
@@ -3847,7 +4359,7 @@ export async function fetchArtistDetail(artistName: string): Promise<ArtistDetai
           id: String(item.id || `art-tr-${idx}`),
           monoTrackId: item.monoTrackId ? String(item.monoTrackId) : undefined,
           idSource,
-          officialVerified: item.officialVerified === true || idSource === 'tidal',
+          officialVerified: item.officialVerified === true,
           title: String(item.title || 'Untitled'),
           artist: String(item.artist || cleanName),
           album: String(item.album || 'Single'),
@@ -3952,7 +4464,8 @@ export async function fetchAlbumDetail(album: MusicAlbumCard): Promise<Monochrom
           .map((item, idx) => {
             const palette = GRADIENT_PALETTES[idx % GRADIENT_PALETTES.length];
             const rawDur = Number(item.duration);
-            const knownDur = Number.isFinite(rawDur) && rawDur > 0 && rawDur !== 215 ? Math.round(rawDur) : 0;
+            const isFabricatedDur = item.officialVerified !== true && (rawDur === 215 || rawDur === 218);
+            const knownDur = Number.isFinite(rawDur) && rawDur > 0 && !isFabricatedDur ? Math.round(rawDur) : 0;
             const fmt = typeof item.format === 'string' && item.format ? item.format : 'Audio Stream';
             const br = typeof item.bitrate === 'string' && item.bitrate ? item.bitrate : '320 kbps';
             const idSource = detectTrackIdSource({
@@ -3964,7 +4477,7 @@ export async function fetchAlbumDetail(album: MusicAlbumCard): Promise<Monochrom
               id: String(item.id || `alb-tr-${idx}`),
               monoTrackId: item.monoTrackId ? String(item.monoTrackId) : undefined,
               idSource,
-              officialVerified: item.officialVerified === true || idSource === 'tidal',
+              officialVerified: item.officialVerified === true,
               title: String(item.title || `Track ${idx + 1}`),
               artist: String(item.artist || album.artist),
               album: String(item.album || album.title),
@@ -3997,20 +4510,35 @@ export async function fetchAlbumDetail(album: MusicAlbumCard): Promise<Monochrom
   return fallback.slice(0, 12);
 }
 
-// Generate a standalone HTML file that can be uploaded to storage.googleapis.com or opened as a Blob URL
+// Generate a standalone HTML file that can be uploaded to storage.googleapis.com or rendered inside an isolated sandbox
 export function generateGcsStandaloneLauncherHtml(targetUrl: string): string {
-  const cleanUrl = targetUrl.startsWith('http') ? targetUrl : `https://${targetUrl}`;
+  const raw = targetUrl.trim();
+  let cleanUrl = 'https://example.com';
+  try {
+    const candidate = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+    const parsed = new URL(candidate);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      cleanUrl = parsed.href;
+    }
+  } catch {
+    cleanUrl = 'https://example.com';
+  }
+  const escapedAttrUrl = cleanUrl
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
   return `<!DOCTYPE html>
 <html lang="ja">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>GlassiumOS 6 — Google Cloud Storage (storage.googleapis.com) Universal Launcher</title>
+  <title>GlassiumOS 6 — Google Cloud Storage Isolated Launcher</title>
   <style>
     * { box-sizing: border-box; }
     body, html { margin: 0; padding: 0; width: 100%; height: 100%; background: #090d16; color: #f8fafc; font-family: system-ui, -apple-system, sans-serif; display: flex; flex-direction: column; overflow: hidden; }
     .bar { display: flex; align-items: center; gap: 8px; padding: 8px 14px; background: #0f172a; border-bottom: 1px solid rgba(255,255,255,0.1); font-size: 12px; }
-    .badge { padding: 3px 8px; background: rgba(6,182,212,0.2); color: #67e8f9; font-weight: 700; font-family: monospace; }
+    .badge { padding: 3px 8px; background: rgba(16,185,129,0.18); color: #6ee7b7; font-weight: 700; font-family: monospace; }
     input { flex: 1; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.15); color: #fff; padding: 6px 10px; font-size: 12px; outline: none; }
     button { background: #06b6d4; color: #000; border: none; padding: 6px 14px; font-weight: 700; font-size: 12px; cursor: pointer; }
     iframe { flex: 1; width: 100%; border: 0; background: #fff; }
@@ -4018,24 +4546,38 @@ export function generateGcsStandaloneLauncherHtml(targetUrl: string): string {
 </head>
 <body>
   <div class="bar">
-    <span class="badge">☁️ storage.googleapis.com Ready</span>
-    <input id="u" value="${cleanUrl.replace(/"/g, '&quot;')}" placeholder="https://..." />
+    <span class="badge">Isolated Sandbox · GCS Ready</span>
+    <input id="u" value="${escapedAttrUrl}" placeholder="https://..." />
     <button onclick="go()">Proxy Load</button>
   </div>
-  <iframe id="f" sandbox="allow-scripts allow-same-origin allow-forms allow-popups"></iframe>
+  <iframe id="f" sandbox="allow-scripts allow-forms allow-popups"></iframe>
   <script>
+    function escapeAttr(val) {
+      return String(val).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
     async function go() {
-      const target = document.getElementById('u').value.trim();
+      const rawTarget = document.getElementById('u').value.trim();
       const frame = document.getElementById('f');
+      let parsed;
+      try {
+        parsed = new URL(/^https?:\\/\\//i.test(rawTarget) ? rawTarget : 'https://' + rawTarget);
+      } catch (e) {
+        return;
+      }
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        return;
+      }
+      const target = parsed.href;
       try {
         const res = await fetch('https://api.allorigins.win/get?url=' + encodeURIComponent(target));
         const data = await res.json();
         if (data && data.contents) {
-          const base = '<base href="' + target + '">';
+          const base = '<base href="' + escapeAttr(target) + '">';
           frame.srcdoc = base + data.contents;
           return;
         }
       } catch (e) {}
+      frame.removeAttribute('srcdoc');
       frame.src = target;
     }
     go();

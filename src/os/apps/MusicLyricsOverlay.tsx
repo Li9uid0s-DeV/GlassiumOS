@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import { motion } from 'framer-motion';
 import { Icon } from '../Icon';
+import { MaterialSymbol } from '../MaterialSymbols';
+import { useOS } from '../OSContext';
 import {
   isUnsyncedLyricLines,
   type MonochromeTrack,
@@ -22,7 +24,20 @@ import {
   resolveActiveLineOverlay,
   hasHeartTrigger,
   type ResolvedExitEffect,
+  type Luminous3DMode,
 } from './PhysilyricsEngine';
+import { Luminous3DLyricsCanvas } from './Luminous3DLyricsCanvas';
+import {
+  type LyricEnrichmentItem,
+  type LyricsDisplayPrefs,
+  type MonochromeSyncedLine,
+  computeLineProgress,
+  enrichLyricsHybrid,
+  findActiveLyricLineIndex,
+  loadLyricsDisplayPrefs,
+  normalizeMonochromeLyrics,
+  saveLyricsDisplayPrefs,
+} from './monochromeLyricsEngine';
 
 export type LyricsGraphicsPreset = 'brick' | 'potato' | 'low' | 'medium' | 'high' | 'ultra';
 
@@ -341,75 +356,44 @@ const UltraFluidShaderCanvas: React.FC<{
 };
 
 /* ============================================================================
-   Per-Word / Character Karaoke Highlight Renderer (High & Ultra Presets)
+   Per-Line CSS Variable Progress Sweep Renderer (rAF-driven, zero 60fps React
+   re-renders; renders each full line smoothly via --line-progress)
    ============================================================================ */
-const KaraokeSweepLine: React.FC<{
-  line: LyricLine;
-  currentTime: number;
-  lineEndTime: number;
+const CssVarLineSweep: React.FC<{
+  text: string;
   glow: boolean;
   materialClass: string;
-}> = ({ line, currentTime, lineEndTime, glow, materialClass }) => {
-  const words = line.words;
-  if (words && words.length > 0) {
+  minimal: boolean;
+}> = ({ text, glow, materialClass, minimal }) => {
+  if (minimal) {
+    return <span>{text}</span>;
+  }
+  if (materialClass) {
     return (
-      <span className={materialClass}>
-        {words.map((w, i) => {
-          const wDur = Math.max(0.08, w.end - w.start);
-          const pct = Math.max(0, Math.min(1, (currentTime - w.start) / wDur));
-          const isCurrent = pct > 0 && pct < 1;
-          const isDone = pct >= 1;
-          return (
-            <span
-              key={`${i}-${w.start}`}
-              className="inline-block whitespace-pre-wrap transition-transform duration-150"
-              style={{
-                transform: isCurrent ? 'translateY(-1.5px)' : undefined,
-                color: materialClass
-                  ? undefined
-                  : isDone
-                  ? '#ffffff'
-                  : isCurrent
-                  ? '#ffffff'
-                  : 'rgba(255,255,255,0.38)',
-                opacity: materialClass ? (isDone || isCurrent ? 1 : 0.45) : 1,
-                textShadow:
-                  glow && (isCurrent || isDone)
-                    ? '0 0 22px rgba(255,255,255,0.68), 0 0 42px rgba(255,255,255,0.28)'
-                    : undefined,
-                backgroundImage:
-                  !materialClass && isCurrent
-                    ? `linear-gradient(90deg, #ffffff ${Math.round(pct * 100)}%, rgba(255,255,255,0.38) ${Math.min(100, Math.round(pct * 100) + 12)}%)`
-                    : undefined,
-                WebkitBackgroundClip: !materialClass && isCurrent ? 'text' : undefined,
-                WebkitTextFillColor: !materialClass && isCurrent ? 'transparent' : undefined,
-              }}
-            >
-              {w.text}
-            </span>
-          );
-        })}
+      <span
+        className={materialClass}
+        style={{
+          filter: glow ? 'drop-shadow(0 0 18px rgba(255,255,255,0.48))' : undefined,
+        }}
+      >
+        {text}
       </span>
     );
-  }
-
-  // Fallback sweep across entire line if word timings aren't provided
-  const lineDur = Math.max(0.5, lineEndTime - line.time);
-  const progress = Math.max(0, Math.min(1, (currentTime - line.time) / lineDur));
-  const pct = Math.round(progress * 100);
-  if (materialClass) {
-    return <span className={materialClass}>{line.text}</span>;
   }
   return (
     <span
       style={{
-        backgroundImage: `linear-gradient(90deg, #ffffff ${pct}%, rgba(255,255,255,0.38) ${Math.min(100, pct + 10)}%)`,
+        backgroundImage:
+          'linear-gradient(90deg, #ffffff 0%, #ffffff calc(var(--line-progress, 0) * 100%), rgba(255,255,255,0.34) calc(var(--line-progress, 0) * 100% + 9%), rgba(255,255,255,0.34) 100%)',
         WebkitBackgroundClip: 'text',
+        backgroundClip: 'text',
         WebkitTextFillColor: 'transparent',
-        filter: glow ? 'drop-shadow(0 0 18px rgba(255,255,255,0.45))' : undefined,
+        filter: glow
+          ? 'drop-shadow(0 0 18px rgba(255,255,255,0.5))'
+          : 'drop-shadow(0 0 8px rgba(255,255,255,0.18))',
       }}
     >
-      {line.text}
+      {text}
     </span>
   );
 };
@@ -502,11 +486,21 @@ export const MusicLyricsOverlay: React.FC<MusicLyricsOverlayProps> = ({
   onSeek,
   onSelectArtist,
 }) => {
+  const { liteMode } = useOS();
+  // OS Lite Mode acts as a non-destructive runtime cap (keeps user's saved preset intact; caps medium/high/ultra -> low)
+  const effectivePreset: LyricsGraphicsPreset =
+    liteMode && (graphicsPreset === 'medium' || graphicsPreset === 'high' || graphicsPreset === 'ultra')
+      ? 'low'
+      : graphicsPreset;
+  const isLiteCapped = liteMode && effectivePreset !== graphicsPreset;
+
   const [palette, setPalette] = useState<ArtworkPalette>(DEFAULT_PALETTE);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [smoothTime, setSmoothTime] = useState(currentTime);
   const [lyricOffsetSec, setLyricOffsetSec] = useState<number>(() => loadLyricOffset(track?.id));
   const [scrubRatio, setScrubRatio] = useState<number | null>(null);
+  const [activeIndex, setActiveIndex] = useState<number>(-1);
+  const [coarseLineProgress, setCoarseLineProgress] = useState<number>(0);
+  const [clockTime, setClockTime] = useState<number>(currentTime);
   const [exitingLine, setExitingLine] = useState<{
     index: number;
     text: string;
@@ -514,18 +508,103 @@ export const MusicLyricsOverlay: React.FC<MusicLyricsOverlayProps> = ({
     key: string;
   } | null>(null);
 
+  // Hybrid Translation & Pronunciation Guide state
+  const [displayPrefs, setDisplayPrefs] = useState<LyricsDisplayPrefs>(() =>
+    loadLyricsDisplayPrefs(isJa ? 'ja' : 'en')
+  );
+  const [enrichmentItems, setEnrichmentItems] = useState<LyricEnrichmentItem[]>([]);
+  const [enrichmentLoading, setEnrichmentLoading] = useState(false);
+  const [enrichmentError, setEnrichmentError] = useState<string | null>(null);
+  const [chorusAutoActive, setChorusAutoActive] = useState(false);
+
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const scrubTrackRef = useRef<HTMLDivElement | null>(null);
+  const scrubFillRef = useRef<HTMLDivElement | null>(null);
+  const scrubThumbRef = useRef<HTMLDivElement | null>(null);
   const lineRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
   const manualScrollUntilRef = useRef<number>(0);
   const prevActiveIndexRef = useRef<number>(-1);
+  const activeIndexRef = useRef<number>(-1);
+  const lyricOffsetRef = useRef<number>(lyricOffsetSec);
+  const scrubRatioRef = useRef<number | null>(scrubRatio);
+  const chorusAutoRef = useRef<boolean>(false);
+  const chorusBaselineRef = useRef<number>(0.22);
+  const chorusHighSinceRef = useRef<number>(0);
+  const chorusHoldUntilRef = useRef<number>(0);
   const exitTimeoutRef = useRef<number | null>(null);
+
+  lyricOffsetRef.current = lyricOffsetSec;
+  scrubRatioRef.current = scrubRatio;
+
+  // Monochrome-derived normalized lines (duet V1:/V2:, bilingual merge, clean endTime spans)
+  const syncedLines = useMemo<MonochromeSyncedLine[]>(
+    () => normalizeMonochromeLyrics(lyrics, duration),
+    [lyrics, duration]
+  );
+  const isUnsynced = useMemo(() => isUnsyncedLyricLines(lyrics), [lyrics]);
 
   useEffect(() => {
     setLyricOffsetSec(loadLyricOffset(track?.id));
     prevActiveIndexRef.current = -1;
+    activeIndexRef.current = -1;
+    setActiveIndex(-1);
+    setCoarseLineProgress(0);
     setExitingLine(null);
+    setEnrichmentItems([]);
+    setEnrichmentError(null);
   }, [track?.id]);
+
+  const updateDisplayPrefs = useCallback((patch: Partial<LyricsDisplayPrefs>) => {
+    setDisplayPrefs((prev) => {
+      const next = { ...prev, ...patch };
+      saveLyricsDisplayPrefs(next);
+      return next;
+    });
+  }, []);
+
+  // Hybrid Translation & Pronunciation enrichment (embedded -> localStorage cache -> Gemini Helium)
+  useEffect(() => {
+    if (!isOpen || !track || syncedLines.length === 0) return;
+    if (!displayPrefs.showTranslation && !displayPrefs.showPronunciation) {
+      setEnrichmentError(null);
+      setEnrichmentLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    setEnrichmentLoading(true);
+    setEnrichmentError(null);
+
+    void enrichLyricsHybrid({
+      trackId: track.id,
+      trackTitle: track.title,
+      artist: track.artist,
+      lines: syncedLines,
+      targetLang: displayPrefs.targetLang,
+      needTranslation: displayPrefs.showTranslation,
+      needPronunciation: displayPrefs.showPronunciation,
+      signal: controller.signal,
+    })
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        setEnrichmentItems(res.items);
+        setEnrichmentLoading(false);
+      })
+      .catch((err) => {
+        if (controller.signal.aborted) return;
+        setEnrichmentLoading(false);
+        setEnrichmentError(err instanceof Error ? err.message : 'Enrichment failed');
+      });
+
+    return () => controller.abort();
+  }, [
+    isOpen,
+    track,
+    syncedLines,
+    displayPrefs.showTranslation,
+    displayPrefs.showPronunciation,
+    displayPrefs.targetLang,
+  ]);
 
   const adjustLyricOffset = useCallback(
     (delta: number) => {
@@ -556,64 +635,149 @@ export const MusicLyricsOverlay: React.FC<MusicLyricsOverlayProps> = ({
     };
   }, [track?.artworkUrl, accentHex]);
 
-  // Smooth rAF time interpolation for medium / high / ultra presets
+  // Keep clockTime synced when paused/seeking
   useEffect(() => {
-    setSmoothTime(currentTime);
+    setClockTime(currentTime);
   }, [currentTime]);
 
+  // High-precision requestAnimationFrame per-line CSS variable sync loop
+  // Computes current line progress every frame and updates --line-progress directly on DOM
+  // without triggering 60fps React re-renders.
   useEffect(() => {
-    if (!isOpen || !isPlaying) return;
-    if (graphicsPreset === 'brick' || graphicsPreset === 'potato') return;
+    if (!isOpen) return;
+
     let rafId = 0;
-    const tick = () => {
-      setSmoothTime(globalAudio.getCurrentTime());
-      rafId = requestAnimationFrame(tick);
-    };
-    rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
-  }, [isOpen, isPlaying, graphicsPreset]);
+    let lastClockTick = 0;
+    let lastCoarseTick = 0;
 
-  const effectiveTime =
-    graphicsPreset === 'brick' || graphicsPreset === 'potato' ? currentTime : smoothTime;
-  const syncedLyricTime = Math.max(0, effectiveTime + lyricOffsetSec);
-  const isUnsynced = useMemo(() => isUnsyncedLyricLines(lyrics), [lyrics]);
+    const applyFrame = (nowMs: number) => {
+      const rawTime = isPlaying ? globalAudio.getCurrentTime() : currentTime;
+      const adjustedTime = Math.max(0, rawTime + lyricOffsetRef.current);
 
-  const activeIndex = useMemo(() => {
-    if (!lyrics || lyrics.length === 0 || isUnsynced) return -1;
-    let idx = -1;
-    for (let i = 0; i < lyrics.length; i++) {
-      if (syncedLyricTime + 0.12 >= lyrics[i].time) {
-        idx = i;
-      } else {
-        break;
+      if (!isUnsynced && syncedLines.length > 0) {
+        const nextIdx = findActiveLyricLineIndex(syncedLines, adjustedTime);
+        if (nextIdx !== activeIndexRef.current) {
+          // Finalize previous active line CSS variable cleanly
+          const prevEl = lineRefs.current.get(activeIndexRef.current);
+          if (prevEl) {
+            const passed = nextIdx > activeIndexRef.current;
+            prevEl.style.setProperty('--line-progress', passed ? '1' : '0');
+            prevEl.style.setProperty('--line-progress-pct', passed ? '100%' : '0%');
+          }
+          activeIndexRef.current = nextIdx;
+          setActiveIndex(nextIdx);
+        }
+
+        if (nextIdx >= 0) {
+          const activeLine = syncedLines[nextIdx];
+          const progress = computeLineProgress(activeLine, adjustedTime);
+          const el = lineRefs.current.get(nextIdx);
+          if (el) {
+            el.style.setProperty('--line-progress', progress.toFixed(4));
+            el.style.setProperty('--line-progress-pct', `${(progress * 100).toFixed(2)}%`);
+          }
+          // Throttled progress state for optional overlay caps (snow/ice/aura)
+          if (nowMs - lastCoarseTick >= 80) {
+            lastCoarseTick = nowMs;
+            setCoarseLineProgress(progress);
+          }
+        }
       }
-    }
-    return idx;
-  }, [lyrics, syncedLyricTime, isUnsynced]);
 
-  // Effective Physilyrics intensity & particle mode based on 6-tier graphics preset
+      // Smoothly update scrubber bar fill via DOM ref (zero React re-renders)
+      if (scrubRatioRef.current === null && duration > 0) {
+        const pct = Math.min(100, Math.max(0, (rawTime / duration) * 100));
+        if (scrubFillRef.current) scrubFillRef.current.style.width = `${pct.toFixed(2)}%`;
+        if (scrubThumbRef.current) scrubThumbRef.current.style.left = `${pct.toFixed(2)}%`;
+      }
+
+      // Update mm:ss clock readout at 4Hz + evaluate chorus energy for auto-3D Luminous mode
+      if (nowMs - lastClockTick >= 250) {
+        lastClockTick = nowMs;
+        setClockTime(rawTime);
+
+        if (isPlaying) {
+          const energy = globalAudio.getBeatEnergy();
+          chorusBaselineRef.current = chorusBaselineRef.current * 0.96 + energy * 0.04;
+          const isSurge = energy > Math.max(0.46, chorusBaselineRef.current * 1.28);
+          if (isSurge) {
+            if (chorusHighSinceRef.current === 0) chorusHighSinceRef.current = nowMs;
+            if (!chorusAutoRef.current && nowMs - chorusHighSinceRef.current >= 950) {
+              chorusAutoRef.current = true;
+              chorusHoldUntilRef.current = nowMs + 5500;
+              setChorusAutoActive(true);
+            } else if (chorusAutoRef.current) {
+              chorusHoldUntilRef.current = nowMs + 3200;
+            }
+          } else {
+            chorusHighSinceRef.current = 0;
+            if (chorusAutoRef.current && nowMs > chorusHoldUntilRef.current) {
+              chorusAutoRef.current = false;
+              setChorusAutoActive(false);
+            }
+          }
+        }
+      }
+
+      if (isPlaying) {
+        rafId = requestAnimationFrame(applyFrame);
+      }
+    };
+
+    applyFrame(performance.now());
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+    };
+  }, [isOpen, isPlaying, currentTime, duration, syncedLines, isUnsynced, lyricOffsetSec]);
+
+  const isLightweightPreset =
+    liteMode || effectivePreset === 'brick' || effectivePreset === 'potato';
+  const configuredLuminous3d: Luminous3DMode = physilyricsConfig.luminous3d || 'chorus-auto';
+  const isLuminous3DActive =
+    !isLightweightPreset &&
+    !isUnsynced &&
+    syncedLines.length > 0 &&
+    (configuredLuminous3d === 'always' ||
+      (configuredLuminous3d === 'chorus-auto' && chorusAutoActive));
+  const luminous3DMaxParticles =
+    effectivePreset === 'ultra'
+      ? 2200
+      : effectivePreset === 'high'
+      ? 1800
+      : effectivePreset === 'medium'
+      ? 1500
+      : 900;
+
+  const cycleLuminous3DMode = useCallback(() => {
+    const order: Luminous3DMode[] = ['off', 'chorus-auto', 'always'];
+    const cur: Luminous3DMode = physilyricsConfig.luminous3d || 'chorus-auto';
+    const next = order[(order.indexOf(cur) + 1) % order.length];
+    onChangePhysilyricsConfig({ ...physilyricsConfig, luminous3d: next });
+  }, [physilyricsConfig, onChangePhysilyricsConfig]);
+
+  // Effective Physilyrics intensity & particle mode based on 6-tier graphics preset + OS Lite Mode cap
   const effectiveIntensity = useMemo(() => {
-    if (graphicsPreset === 'low') return 'minimal' as const;
-    if (graphicsPreset === 'high' || graphicsPreset === 'ultra') return 'cinematic' as const;
+    if (liteMode || effectivePreset === 'low') return 'minimal' as const;
+    if (effectivePreset === 'high' || effectivePreset === 'ultra') return 'cinematic' as const;
     return physilyricsConfig.intensity;
-  }, [graphicsPreset, physilyricsConfig.intensity]);
+  }, [liteMode, effectivePreset, physilyricsConfig.intensity]);
 
   const particlesEnabled =
-    graphicsPreset !== 'brick' && graphicsPreset !== 'potato';
+    !liteMode && effectivePreset !== 'brick' && effectivePreset !== 'potato';
 
   const resolvedParticleMode = useMemo(() => {
     if (!particlesEnabled) return 'none' as const;
     return resolveAmbientParticleMode(
       physilyricsConfig.particles,
       track?.title || '',
-      lyrics.map((l) => l.text).join(' ')
+      syncedLines.map((l) => l.text).join(' ')
     );
-  }, [particlesEnabled, physilyricsConfig.particles, track?.title, lyrics]);
+  }, [particlesEnabled, physilyricsConfig.particles, track?.title, syncedLines]);
 
   const materialClass = useMemo(() => {
-    if (graphicsPreset === 'brick' || graphicsPreset === 'potato') return '';
+    if (liteMode || effectivePreset === 'brick' || effectivePreset === 'potato') return '';
     return getPhysilyricsMaterialClass(physilyricsConfig.material);
-  }, [graphicsPreset, physilyricsConfig.material]);
+  }, [liteMode, effectivePreset, physilyricsConfig.material]);
 
   // Trigger single-line Physilyrics exit animation when singing moves to next line
   useEffect(() => {
@@ -622,21 +786,21 @@ export const MusicLyricsOverlay: React.FC<MusicLyricsOverlayProps> = ({
 
     if (
       !isOpen ||
-      graphicsPreset === 'brick' ||
+      effectivePreset === 'brick' ||
       prevIdx < 0 ||
       prevIdx === activeIndex ||
-      !lyrics[prevIdx]
+      !syncedLines[prevIdx]
     ) {
       return;
     }
 
-    const finishedText = lyrics[prevIdx].text;
+    const finishedText = syncedLines[prevIdx].text;
     const resolvedEffect: ResolvedExitEffect =
-      graphicsPreset === 'potato'
+      liteMode || effectivePreset === 'potato'
         ? 'normal'
         : resolveLineExitEffect(physilyricsConfig.exitMode, finishedText, track?.title || '');
 
-    if (resolvedEffect === 'normal' && graphicsPreset === 'potato') return;
+    if (resolvedEffect === 'normal' && (liteMode || effectivePreset === 'potato')) return;
 
     if (exitTimeoutRef.current) window.clearTimeout(exitTimeoutRef.current);
     setExitingLine({
@@ -650,7 +814,7 @@ export const MusicLyricsOverlay: React.FC<MusicLyricsOverlayProps> = ({
     exitTimeoutRef.current = window.setTimeout(() => {
       setExitingLine((cur) => (cur && cur.index === prevIdx ? null : cur));
     }, durMs + 80);
-  }, [activeIndex, isOpen, graphicsPreset, lyrics, physilyricsConfig.exitMode, track?.title, effectiveIntensity]);
+  }, [activeIndex, isOpen, effectivePreset, liteMode, syncedLines, physilyricsConfig.exitMode, track?.title, effectiveIntensity]);
 
   useEffect(() => {
     return () => {
@@ -665,10 +829,10 @@ export const MusicLyricsOverlay: React.FC<MusicLyricsOverlayProps> = ({
     const el = lineRefs.current.get(activeIndex);
     if (!el) return;
     el.scrollIntoView({
-      behavior: graphicsPreset === 'brick' || graphicsPreset === 'potato' ? 'auto' : 'smooth',
+      behavior: liteMode || effectivePreset === 'brick' || effectivePreset === 'potato' ? 'auto' : 'smooth',
       block: 'center',
     });
-  }, [activeIndex, isOpen, graphicsPreset]);
+  }, [activeIndex, isOpen, effectivePreset, liteMode]);
 
   const markManualScroll = useCallback(() => {
     manualScrollUntilRef.current = Date.now() + 3000;
@@ -689,16 +853,18 @@ export const MusicLyricsOverlay: React.FC<MusicLyricsOverlayProps> = ({
 
   if (!isOpen || !track) return null;
 
-  const isBrick = graphicsPreset === 'brick';
-  const isPotato = graphicsPreset === 'potato';
-  const isHighOrUltra = graphicsPreset === 'high' || graphicsPreset === 'ultra';
-  const allowBlur = graphicsPreset === 'medium' || graphicsPreset === 'high' || graphicsPreset === 'ultra';
-  const displayedTime = scrubRatio !== null && duration > 0 ? scrubRatio * duration : effectiveTime;
+  const isBrick = effectivePreset === 'brick';
+  const isPotato = effectivePreset === 'potato';
+  const isHighOrUltra = effectivePreset === 'high' || effectivePreset === 'ultra';
+  const allowBlur =
+    !liteMode &&
+    (effectivePreset === 'medium' || effectivePreset === 'high' || effectivePreset === 'ultra');
+  const displayedTime = scrubRatio !== null && duration > 0 ? scrubRatio * duration : clockTime;
   const progressPct =
     scrubRatio !== null
       ? scrubRatio * 100
       : duration > 0
-      ? Math.min(100, Math.max(0, (effectiveTime / duration) * 100))
+      ? Math.min(100, Math.max(0, (clockTime / duration) * 100))
       : 0;
 
   const computeRatioFromClientX = (clientX: number): number => {
@@ -716,7 +882,7 @@ export const MusicLyricsOverlay: React.FC<MusicLyricsOverlayProps> = ({
       }}
     >
       {/* Dynamic Backdrop Layer (preset-driven) */}
-      {graphicsPreset === 'low' && (
+      {effectivePreset === 'low' && (
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-0"
@@ -726,7 +892,7 @@ export const MusicLyricsOverlay: React.FC<MusicLyricsOverlayProps> = ({
         />
       )}
 
-      {graphicsPreset === 'medium' && (
+      {effectivePreset === 'medium' && (
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-0"
@@ -738,7 +904,7 @@ export const MusicLyricsOverlay: React.FC<MusicLyricsOverlayProps> = ({
         />
       )}
 
-      {graphicsPreset === 'high' && (
+      {effectivePreset === 'high' && (
         <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
           <div
             className="absolute -inset-[28%] rounded-full blur-3xl opacity-85"
@@ -758,7 +924,7 @@ export const MusicLyricsOverlay: React.FC<MusicLyricsOverlayProps> = ({
         </div>
       )}
 
-      {graphicsPreset === 'ultra' && (
+      {effectivePreset === 'ultra' && (
         <UltraFluidShaderCanvas palette={palette} paused={!isPlaying} />
       )}
 
@@ -779,13 +945,14 @@ export const MusicLyricsOverlay: React.FC<MusicLyricsOverlayProps> = ({
           type="button"
           onClick={onClose}
           title={isJa ? '歌詞画面を閉じる (Esc)' : 'Close Lyrics (Esc)'}
+          aria-label={isJa ? '歌詞画面を閉じる' : 'Close Lyrics'}
           className="w-9 h-9 rounded-full bg-black/30 hover:bg-black/50 border border-white/15 flex items-center justify-center text-white/90 hover:text-white transition cursor-pointer"
         >
-          <Icon name="ChevronDown" size={18} fluent={false} />
+          <MaterialSymbol name="keyboard_arrow_down" size={20} />
         </button>
 
         <div className="flex items-center gap-2 text-xs text-white/75 font-medium truncate px-3">
-          <Icon name="Mic2" size={14} fluent={false} className="text-white/70 shrink-0" />
+          <MaterialSymbol name="lyrics" size={15} className="text-white/70 shrink-0" />
           <span className="truncate">{track.title}</span>
           <span className="opacity-40">·</span>
           <span className="truncate opacity-80">{track.artist}</span>
@@ -796,26 +963,113 @@ export const MusicLyricsOverlay: React.FC<MusicLyricsOverlayProps> = ({
           )}
         </div>
 
-        {/* Sync Offset Adjuster + Compact Settings Popover Trigger */}
-        <div className="flex items-center gap-2">
-          {lyrics.length > 0 && !isUnsynced && (
+        {/* Translation, Pronunciation, 3D Luminous, Offset & Settings Material Symbols Icon Controls */}
+        <div className="flex items-center gap-1.5 sm:gap-2">
+          {syncedLines.length > 0 && (
+            <>
+              <button
+                type="button"
+                onClick={() => updateDisplayPrefs({ showTranslation: !displayPrefs.showTranslation })}
+                title={isJa ? '翻訳を表示 / 非表示' : 'Toggle Lyrics Translation'}
+                aria-label={isJa ? '翻訳を表示 / 非表示' : 'Toggle Lyrics Translation'}
+                className={`w-9 h-9 rounded-full border flex items-center justify-center transition cursor-pointer ${
+                  displayPrefs.showTranslation
+                    ? 'bg-white text-slate-950 border-white'
+                    : 'bg-black/30 hover:bg-black/50 border-white/15 text-white/85'
+                }`}
+              >
+                <MaterialSymbol name="translate" size={18} />
+              </button>
+
+              {displayPrefs.showTranslation && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateDisplayPrefs({
+                      targetLang: displayPrefs.targetLang === 'ja' ? 'en' : 'ja',
+                    })
+                  }
+                  title={isJa ? '翻訳先言語を切替 (JA / EN)' : 'Switch translation language (JA / EN)'}
+                  aria-label={isJa ? '翻訳先言語を切替' : 'Switch translation language'}
+                  className="h-9 px-2.5 rounded-full border border-white/20 bg-black/35 hover:bg-white/15 text-[11px] font-mono font-bold text-white cursor-pointer"
+                >
+                  {displayPrefs.targetLang.toUpperCase()}
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => updateDisplayPrefs({ showPronunciation: !displayPrefs.showPronunciation })}
+                title={isJa ? '発音ガイド（ローマ字・読み）を表示 / 非表示' : 'Toggle Pronunciation Guide'}
+                aria-label={isJa ? '発音ガイドを表示 / 非表示' : 'Toggle Pronunciation Guide'}
+                className={`w-9 h-9 rounded-full border flex items-center justify-center transition cursor-pointer ${
+                  displayPrefs.showPronunciation
+                    ? 'bg-white text-slate-950 border-white'
+                    : 'bg-black/30 hover:bg-black/50 border-white/15 text-white/85'
+                }`}
+              >
+                <MaterialSymbol name="record_voice_over" size={18} />
+              </button>
+
+              <button
+                type="button"
+                onClick={cycleLuminous3DMode}
+                disabled={isLightweightPreset}
+                title={
+                  isLightweightPreset
+                    ? isJa
+                      ? '文鎮 / TEMU / Lite モード中は軽量表示に自動切替'
+                      : 'Auto-lightweight mode active (Brick / Potato / Lite)'
+                    : configuredLuminous3d === 'always'
+                    ? isJa
+                      ? '3D Luminous Particle: 常時ON（クリックでOFF）'
+                      : '3D Luminous Particle: Always ON (click to turn OFF)'
+                    : configuredLuminous3d === 'chorus-auto'
+                    ? isJa
+                      ? '3D Luminous Particle: サビ自動演出（クリックで常時ON）'
+                      : '3D Luminous Particle: Chorus Auto (click for Always ON)'
+                    : isJa
+                    ? '3D Luminous Particle: OFF（クリックでサビ自動演出）'
+                    : '3D Luminous Particle: OFF (click for Chorus Auto)'
+                }
+                aria-label={isJa ? '3D発光粒子モード切替' : 'Toggle 3D Luminous Particle mode'}
+                className={`w-9 h-9 rounded-full border flex items-center justify-center transition ${
+                  isLightweightPreset
+                    ? 'bg-black/20 border-white/10 text-white/30 cursor-not-allowed'
+                    : isLuminous3DActive || configuredLuminous3d === 'always'
+                    ? 'bg-white text-slate-950 border-white cursor-pointer shadow-[0_0_18px_rgba(255,255,255,0.45)]'
+                    : configuredLuminous3d === 'chorus-auto'
+                    ? 'bg-sky-500/25 border-sky-300/50 text-sky-100 hover:bg-sky-500/35 cursor-pointer'
+                    : 'bg-black/30 hover:bg-black/50 border-white/15 text-white/75 cursor-pointer'
+                }`}
+              >
+                <MaterialSymbol name="view_in_ar" size={18} />
+              </button>
+
+              {enrichmentLoading && (
+                <div
+                  className="w-8 h-8 rounded-full bg-black/35 border border-white/15 flex items-center justify-center text-sky-300"
+                  title={isJa ? '翻訳・発音ガイドを生成中...' : 'Generating translation & pronunciation...'}
+                >
+                  <MaterialSymbol name="sync" size={16} className="animate-spin" />
+                </div>
+              )}
+            </>
+          )}
+
+          {syncedLines.length > 0 && !isUnsynced && (
             <div
               className="hidden sm:flex items-center gap-0.5 px-1.5 py-1 rounded-full bg-black/35 border border-white/15 text-[10px] font-mono tabular-nums"
               title={isJa ? '歌詞タイミング微調整（曲ごとに保存）' : 'Lyrics timing offset (saved per track)'}
             >
               <button
                 type="button"
-                onClick={() => adjustLyricOffset(-0.5)}
-                className="px-1.5 py-0.5 rounded-full hover:bg-white/15 text-white/75 hover:text-white cursor-pointer"
-              >
-                -0.5s
-              </button>
-              <button
-                type="button"
                 onClick={() => adjustLyricOffset(-0.1)}
-                className="px-1 py-0.5 rounded-full hover:bg-white/15 text-white/75 hover:text-white cursor-pointer"
+                title={isJa ? '歌詞を0.1秒早める' : 'Advance lyrics by 0.1s'}
+                aria-label={isJa ? '歌詞を0.1秒早める' : 'Advance lyrics by 0.1s'}
+                className="w-6 h-6 rounded-full hover:bg-white/15 text-white/80 hover:text-white flex items-center justify-center cursor-pointer"
               >
-                -0.1
+                <MaterialSymbol name="remove" size={14} />
               </button>
               <button
                 type="button"
@@ -830,16 +1084,11 @@ export const MusicLyricsOverlay: React.FC<MusicLyricsOverlayProps> = ({
               <button
                 type="button"
                 onClick={() => adjustLyricOffset(0.1)}
-                className="px-1 py-0.5 rounded-full hover:bg-white/15 text-white/75 hover:text-white cursor-pointer"
+                title={isJa ? '歌詞を0.1秒遅らせる' : 'Delay lyrics by 0.1s'}
+                aria-label={isJa ? '歌詞を0.1秒遅らせる' : 'Delay lyrics by 0.1s'}
+                className="w-6 h-6 rounded-full hover:bg-white/15 text-white/80 hover:text-white flex items-center justify-center cursor-pointer"
               >
-                +0.1
-              </button>
-              <button
-                type="button"
-                onClick={() => adjustLyricOffset(0.5)}
-                className="px-1.5 py-0.5 rounded-full hover:bg-white/15 text-white/75 hover:text-white cursor-pointer"
-              >
-                +0.5s
+                <MaterialSymbol name="add" size={14} />
               </button>
             </div>
           )}
@@ -849,13 +1098,14 @@ export const MusicLyricsOverlay: React.FC<MusicLyricsOverlayProps> = ({
             type="button"
             onClick={() => setSettingsOpen((v) => !v)}
             title={isJa ? '歌詞画質・Physilyrics設定' : 'Lyrics Graphics & Physilyrics Settings'}
+            aria-label={isJa ? '歌詞画質・Physilyrics設定' : 'Lyrics Graphics & Physilyrics Settings'}
             className={`w-9 h-9 rounded-full border flex items-center justify-center transition cursor-pointer ${
               settingsOpen
                 ? 'bg-white text-slate-950 border-white'
                 : 'bg-black/30 hover:bg-black/50 border-white/15 text-white/90'
             }`}
           >
-            <Icon name="Sparkles" size={16} fluent={false} />
+            <MaterialSymbol name="auto_awesome" size={18} />
           </button>
 
           {settingsOpen && (
@@ -901,6 +1151,13 @@ export const MusicLyricsOverlay: React.FC<MusicLyricsOverlayProps> = ({
                     ]
                   }
                 </p>
+                {isLiteCapped && (
+                  <div className="rounded-lg border border-emerald-400/30 bg-emerald-500/15 px-2.5 py-1.5 text-[10.5px] text-emerald-200 leading-relaxed">
+                    {isJa
+                      ? 'OSのLiteモードが有効なため、再生中は「Low」相当・パーティクルOFFに自動制限しています（保存プリセットは保持されます）。'
+                      : 'OS Lite Mode is active: runtime lyrics rendering is capped at Low with particles disabled (your saved preset is preserved).'}
+                  </div>
+                )}
               </div>
 
               {/* Existing PhysilyricsEngine Settings Panel (Preserved API!) */}
@@ -910,6 +1167,7 @@ export const MusicLyricsOverlay: React.FC<MusicLyricsOverlayProps> = ({
                 isJa={isJa}
                 accentHex={accentHex}
                 compact
+                lightweightLocked={isLightweightPreset}
               />
             </div>
           )}
@@ -989,10 +1247,12 @@ export const MusicLyricsOverlay: React.FC<MusicLyricsOverlayProps> = ({
               >
                 <div className="relative h-2 rounded-full bg-white/20">
                   <div
-                    className="h-full rounded-full bg-white transition-[width] duration-75"
+                    ref={scrubFillRef}
+                    className="h-full rounded-full bg-white"
                     style={{ width: `${progressPct}%` }}
                   />
                   <div
+                    ref={scrubThumbRef}
                     className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-white shadow-md opacity-90 group-hover:scale-110 transition-transform"
                     style={{ left: `${progressPct}%` }}
                   />
@@ -1012,52 +1272,88 @@ export const MusicLyricsOverlay: React.FC<MusicLyricsOverlayProps> = ({
                 onClick={onPrev}
                 className="p-2 rounded-full text-white/80 hover:text-white hover:bg-white/10 transition cursor-pointer"
                 title={isJa ? '前の曲' : 'Previous'}
+                aria-label={isJa ? '前の曲' : 'Previous'}
               >
-                <Icon name="SkipBack" size={22} fluent={false} />
+                <MaterialSymbol name="skip_previous" size={24} filled />
               </button>
               <button
                 type="button"
                 onClick={onTogglePlay}
                 className="w-12 h-12 rounded-full bg-white text-slate-950 hover:scale-105 transition flex items-center justify-center shadow-lg cursor-pointer"
                 title={isPlaying ? (isJa ? '一時停止' : 'Pause') : isJa ? '再生' : 'Play'}
+                aria-label={isPlaying ? (isJa ? '一時停止' : 'Pause') : isJa ? '再生' : 'Play'}
               >
-                <Icon name={isPlaying ? 'Pause' : 'Play'} size={22} fluent={false} />
+                <MaterialSymbol name={isPlaying ? 'pause' : 'play_arrow'} size={24} filled />
               </button>
               <button
                 type="button"
                 onClick={onNext}
                 className="p-2 rounded-full text-white/80 hover:text-white hover:bg-white/10 transition cursor-pointer"
                 title={isJa ? '次の曲' : 'Next'}
+                aria-label={isJa ? '次の曲' : 'Next'}
               >
-                <Icon name="SkipForward" size={22} fluent={false} />
+                <MaterialSymbol name="skip_next" size={24} filled />
               </button>
             </div>
           </div>
         </div>
 
-        {/* Right Full-Height Synchronized Lyrics Stream */}
-        <div
-          ref={scrollContainerRef}
-          onWheel={markManualScroll}
-          onTouchStart={markManualScroll}
-          className="flex-1 min-h-0 overflow-y-auto px-2 md:px-6 py-[28vh] space-y-5 scrollbar-none"
-          style={
-            isBrick
-              ? undefined
-              : {
-                  maskImage:
-                    'linear-gradient(to bottom, transparent 0%, black 14%, black 86%, transparent 100%)',
-                  WebkitMaskImage:
-                    'linear-gradient(to bottom, transparent 0%, black 14%, black 86%, transparent 100%)',
-                }
-          }
-        >
-          {isLoadingLyrics && lyrics.length <= 2 ? (
+        {/* Right Full-Height Synchronized Lyrics Stream OR 3D Luminous Particle Stage */}
+        <div className="relative flex-1 min-h-0 flex flex-col">
+          {isLuminous3DActive && (
+            <div className="absolute inset-0 z-10 overflow-hidden rounded-2xl">
+              <Luminous3DLyricsCanvas
+                lines={syncedLines}
+                enrichmentItems={enrichmentItems}
+                showTranslation={displayPrefs.showTranslation}
+                showPronunciation={displayPrefs.showPronunciation}
+                isPlaying={isPlaying}
+                currentTime={currentTime}
+                lyricOffsetSec={lyricOffsetSec}
+                palette={palette}
+                accentHex={accentHex}
+                maxParticles={luminous3DMaxParticles}
+                getCurrentTime={() => globalAudio.getCurrentTime()}
+                getBeatEnergy={() => globalAudio.getBeatEnergy()}
+              />
+            </div>
+          )}
+
+          <div
+            ref={scrollContainerRef}
+            onWheel={markManualScroll}
+            onTouchStart={markManualScroll}
+            className={`flex-1 min-h-0 overflow-y-auto px-2 md:px-6 py-[28vh] space-y-5 scrollbar-none transition-opacity duration-500 ${
+              isLuminous3DActive ? 'opacity-0 pointer-events-none' : 'opacity-100'
+            }`}
+            style={
+              isBrick
+                ? undefined
+                : {
+                    maskImage:
+                      'linear-gradient(to bottom, transparent 0%, black 14%, black 86%, transparent 100%)',
+                    WebkitMaskImage:
+                      'linear-gradient(to bottom, transparent 0%, black 14%, black 86%, transparent 100%)',
+                  }
+            }
+          >
+          {enrichmentError && (
+            <div className="mb-3 inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-rose-500/15 border border-rose-400/30 text-rose-200 text-xs">
+              <Icon name="AlertTriangle" size={14} fluent={false} className="shrink-0" />
+              <span>
+                {isJa
+                  ? `翻訳・発音ガイドの補完に失敗しました: ${enrichmentError}`
+                  : `Translation / pronunciation enrichment failed: ${enrichmentError}`}
+              </span>
+            </div>
+          )}
+
+          {isLoadingLyrics && syncedLines.length <= 2 ? (
             <div className="flex items-center gap-3 text-white/70 text-lg font-semibold py-12">
               <Icon name="Loader2" size={20} fluent={false} className="animate-spin" />
-              <span>{isJa ? 'LRCLIB から同期歌詞を取得中...' : 'Fetching synced lyrics from LRCLIB...'}</span>
+              <span>{isJa ? '同期歌詞を取得中...' : 'Fetching synced lyrics...'}</span>
             </div>
-          ) : lyrics.length === 0 ? (
+          ) : syncedLines.length === 0 ? (
             <div className="text-white/60 text-xl font-bold py-12">
               {isJa ? 'この楽曲の同期歌詞はまだ登録されていません' : 'No synchronized lyrics available for this track'}
             </div>
@@ -1071,30 +1367,49 @@ export const MusicLyricsOverlay: React.FC<MusicLyricsOverlayProps> = ({
                     : 'Unsynced lyrics (no timestamps; auto-scroll and click-to-seek disabled)'}
                 </span>
               </div>
-              {lyrics.map((line, idx) => (
-                <div
-                  key={`unsynced-${idx}`}
-                  className="text-xl sm:text-2xl lg:text-3xl font-bold leading-[1.45] text-white/90 text-left px-2 py-0.5 select-text"
-                >
-                  {line.text}
-                </div>
-              ))}
+              {syncedLines.map((line, idx) => {
+                const enriched = enrichmentItems[idx];
+                const trText = line.embeddedTranslation || enriched?.translation || '';
+                const prText = line.embeddedPronunciation || enriched?.pronunciation || '';
+                return (
+                  <div
+                    key={`unsynced-${idx}`}
+                    className={`px-2 py-0.5 select-text ${line.agent === 'v2' ? 'text-right' : 'text-left'}`}
+                  >
+                    {displayPrefs.showPronunciation && prText && (
+                      <div className="text-[11px] sm:text-xs font-mono tracking-wide text-sky-200/75 mb-0.5">
+                        {prText}
+                      </div>
+                    )}
+                    <div className="text-xl sm:text-2xl lg:text-3xl font-bold leading-[1.45] text-white/90">
+                      {line.text}
+                    </div>
+                    {displayPrefs.showTranslation && trText && (
+                      <div className="text-xs sm:text-sm font-medium text-white/65 mt-0.5 leading-snug">
+                        {trText}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           ) : (
-            lyrics.map((line, idx) => {
+            syncedLines.map((line, idx) => {
               const isActive = idx === activeIndex;
               const isPassed = activeIndex >= 0 && idx < activeIndex;
               const dist = activeIndex >= 0 ? Math.abs(idx - activeIndex) : idx;
-              const nextLineTime = lyrics[idx + 1]?.time ?? Math.max(duration, line.time + 4);
-              const lineDur = Math.max(0.4, nextLineTime - line.time);
-              const lineProgress = isActive
-                ? Math.max(0, Math.min(1, (syncedLyricTime - line.time) / lineDur))
-                : 0;
+              const isDuetRight = line.agent === 'v2';
+              const enriched = enrichmentItems[idx];
+              const trText = line.embeddedTranslation || enriched?.translation || '';
+              const prText = line.embeddedPronunciation || enriched?.pronunciation || '';
 
               // Exiting line Physilyrics animation
               if (exitingLine && exitingLine.index === idx && !isBrick) {
                 return (
-                  <div key={`exit-${exitingLine.key}`} className="py-1 text-left">
+                  <div
+                    key={`exit-${exitingLine.key}`}
+                    className={`py-1 ${isDuetRight ? 'text-right' : 'text-left'}`}
+                  >
                     <PhysilyricsExitLine
                       text={exitingLine.text}
                       effect={exitingLine.effect}
@@ -1106,10 +1421,10 @@ export const MusicLyricsOverlay: React.FC<MusicLyricsOverlayProps> = ({
                 );
               }
 
-              // Compute blur & opacity strictly by 6-tier graphics preset
+              // Compute blur & opacity strictly by effective 6-tier graphics preset
               let blurPx = 0;
               if (allowBlur && !isActive) {
-                if (graphicsPreset === 'medium') {
+                if (effectivePreset === 'medium') {
                   blurPx = 1.2;
                 } else {
                   blurPx = Math.min(3.2, 1.3 + Math.min(dist, 4) * 0.45);
@@ -1117,10 +1432,10 @@ export const MusicLyricsOverlay: React.FC<MusicLyricsOverlayProps> = ({
               }
 
               const activeOverlay =
-                !isBrick && !isPotato && isActive
+                !liteMode && !isBrick && !isPotato && isActive
                   ? resolveActiveLineOverlay(physilyricsConfig.exitMode, line.text, track.title)
                   : 'none';
-              const heartPulse = !isBrick && !isPotato && isActive && hasHeartTrigger(line.text);
+              const heartPulse = !liteMode && !isBrick && !isPotato && isActive && hasHeartTrigger(line.text);
 
               const fontSizeClass = isBrick
                 ? 'text-2xl sm:text-3xl font-black leading-[1.32]'
@@ -1140,6 +1455,8 @@ export const MusicLyricsOverlay: React.FC<MusicLyricsOverlayProps> = ({
                 ? 'text-white/45'
                 : 'text-white/50';
 
+              const initialLineProgress = isPassed ? '1' : '0';
+
               return (
                 <button
                   key={`${idx}-${line.time}`}
@@ -1152,59 +1469,84 @@ export const MusicLyricsOverlay: React.FC<MusicLyricsOverlayProps> = ({
                     manualScrollUntilRef.current = 0;
                     onSeek(Math.max(0, line.time - lyricOffsetSec));
                   }}
-                  style={{
-                    filter: blurPx > 0 ? `blur(${blurPx.toFixed(1)}px)` : undefined,
-                    opacity: isBrick
-                      ? 1
-                      : isActive
-                      ? 1
-                      : Math.max(0.28, 0.72 - Math.min(dist, 5) * 0.08),
-                    transform:
-                      !isBrick && !isPotato && isActive ? 'scale(1.02)' : 'scale(1)',
-                    transformOrigin: 'left center',
-                  }}
-                  className={`relative block w-full text-left tracking-tight cursor-pointer rounded-xl px-2 py-1 ${
-                    isBrick ? '' : 'transition-all duration-300 hover:opacity-95'
+                  style={
+                    {
+                      '--line-progress': initialLineProgress,
+                      '--line-progress-pct': isPassed ? '100%' : '0%',
+                      filter: blurPx > 0 ? `blur(${blurPx.toFixed(1)}px)` : undefined,
+                      opacity: isBrick
+                        ? 1
+                        : isActive
+                        ? 1
+                        : Math.max(0.28, 0.72 - Math.min(dist, 5) * 0.08),
+                      transform:
+                        !isBrick && !isPotato && isActive ? 'scale(1.02)' : 'scale(1)',
+                      transformOrigin: isDuetRight ? 'right center' : 'left center',
+                    } as React.CSSProperties
+                  }
+                  className={`relative block w-full ${
+                    isDuetRight ? 'text-right' : 'text-left'
+                  } tracking-tight cursor-pointer rounded-xl px-2 py-1 ${
+                    isBrick || liteMode ? '' : 'transition-all duration-300 hover:opacity-95'
                   } ${fontSizeClass} ${lineColorClass}`}
                 >
                   {/* Active Line Overlays (Snow cap / Frost crystal / Word Aura in High & Ultra) */}
-                  {activeOverlay === 'snow' && <SnowAccumulationCap progress={lineProgress} />}
-                  {activeOverlay === 'ice' && <FrostCrystalCap progress={lineProgress} />}
+                  {activeOverlay === 'snow' && <SnowAccumulationCap progress={coarseLineProgress} />}
+                  {activeOverlay === 'ice' && <FrostCrystalCap progress={coarseLineProgress} />}
                   {isHighOrUltra && isActive && (
-                    <ActiveLineWordAura text={line.text} progress={lineProgress} />
+                    <ActiveLineWordAura text={line.text} progress={coarseLineProgress} />
                   )}
 
-                  {isActive && isHighOrUltra ? (
+                  {/* Optional Pronunciation Guide (above line) */}
+                  {displayPrefs.showPronunciation && prText && (
+                    <span
+                      className={`block text-[11px] sm:text-xs font-mono font-medium tracking-wide mb-0.5 ${
+                        isActive ? 'text-sky-200/95' : 'text-sky-200/55'
+                      }`}
+                    >
+                      {prText}
+                    </span>
+                  )}
+
+                  {/* Full-Line CSS Variable Progress Sweep (no word-by-word fragmentation) */}
+                  {isActive ? (
                     <motion.span
-                      layout={graphicsPreset === 'ultra'}
+                      layout={effectivePreset === 'ultra'}
                       transition={
-                        graphicsPreset === 'ultra'
+                        effectivePreset === 'ultra'
                           ? { type: 'spring', stiffness: 260, damping: 24 }
                           : { duration: 0.25 }
                       }
-                      className={heartPulse ? 'physilyric-heart-pulse' : 'inline-block'}
+                      className={heartPulse ? 'physilyric-heart-pulse block' : 'block'}
                     >
-                      <KaraokeSweepLine
-                        line={line}
-                        currentTime={syncedLyricTime}
-                        lineEndTime={nextLineTime}
-                        glow={graphicsPreset === 'ultra'}
+                      <CssVarLineSweep
+                        text={line.text}
+                        glow={effectivePreset === 'ultra' || effectivePreset === 'high'}
                         materialClass={materialClass}
+                        minimal={isBrick || isPotato || liteMode}
                       />
                     </motion.span>
                   ) : (
+                    <span className={`block ${heartPulse ? 'physilyric-heart-pulse' : ''}`}>
+                      {line.text}
+                    </span>
+                  )}
+
+                  {/* Optional Translation (below line) */}
+                  {displayPrefs.showTranslation && trText && (
                     <span
-                      className={`${isActive ? materialClass : ''} ${
-                        heartPulse ? 'physilyric-heart-pulse' : ''
+                      className={`block text-xs sm:text-sm font-medium mt-1 leading-snug ${
+                        isActive ? 'text-white/85' : 'text-white/50'
                       }`}
                     >
-                      {line.text}
+                      {trText}
                     </span>
                   )}
                 </button>
               );
             })
           )}
+          </div>
         </div>
       </div>
     </div>

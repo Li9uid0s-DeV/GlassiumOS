@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { MaterialSymbol } from '../MaterialSymbols';
 import {
   globalAudio,
   EQ_BAND_LABELS,
@@ -505,7 +506,7 @@ export function MusicEqualizerPanel({
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3.5">
           <div>
             <div className="flex flex-wrap items-center gap-2.5">
-              <span className="material-symbols-rounded text-[#fa243c] text-xl">equalizer</span>
+              <MaterialSymbol name="equalizer" size={20} filled className="text-[#fa243c]" />
               <h3 className="text-base font-black text-white tracking-tight">
                 {isJa ? '10バンド パラメトリック・イコライザー' : '10-Band Parametric Equalizer'}
               </h3>
@@ -516,7 +517,7 @@ export function MusicEqualizerPanel({
                     : 'bg-white/10 text-white/50'
                 }`}
               >
-                {eqEnabled ? `ON · ${eqPresetName}` : 'BYPASS (OFF)'}
+                {eqEnabled ? eqPresetName : 'OFF'}
               </span>
             </div>
             <p className="text-xs text-white/60 mt-0.5">
@@ -530,31 +531,33 @@ export function MusicEqualizerPanel({
             <button
               type="button"
               onClick={() => handleApplyPreset(BUILTIN_EQ_PRESETS[0])}
-              className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs text-white/85 hover:text-white font-semibold transition cursor-pointer whitespace-nowrap"
+              title={isJa ? 'リセット (0dB)' : 'Reset (0dB)'}
+              aria-label={isJa ? 'リセット (0dB)' : 'Reset (0dB)'}
+              className="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 text-white/85 hover:text-white flex items-center justify-center transition cursor-pointer"
             >
-              {isJa ? 'リセット (0dB)' : 'Reset (0dB)'}
+              <MaterialSymbol name="replay" size={17} />
             </button>
             <button
               type="button"
               onClick={handleToggleEq}
-              className={`px-4 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer whitespace-nowrap ${
+              title={eqEnabled ? (isJa ? 'イコライザーをOFF' : 'Disable Equalizer') : isJa ? 'イコライザーをON' : 'Enable Equalizer'}
+              aria-label={eqEnabled ? 'EQ ON' : 'EQ OFF'}
+              className={`h-9 px-3 rounded-xl text-xs font-bold border transition cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap ${
                 eqEnabled
                   ? 'bg-[#fa243c] border-[#ff4d63] text-white shadow-[0_0_20px_rgba(250,36,60,0.45)]'
                   : 'bg-white/10 border-white/20 text-white/75 hover:bg-white/20'
               }`}
             >
-              {eqEnabled ? 'EQ: ON' : 'EQ: OFF'}
+              <MaterialSymbol name="equalizer" size={16} filled={eqEnabled} />
+              <span>{eqEnabled ? 'ON' : 'OFF'}</span>
             </button>
           </div>
         </div>
 
         {/* Featured Genre Preset Bar: Rock / Pop / Jazz / Classical / Flat */}
         <div className="flex flex-wrap items-center justify-between gap-2 bg-black/45 border border-white/10 rounded-xl p-2">
-          <div className="flex items-center gap-1.5 px-2">
-            <span className="material-symbols-rounded text-amber-300 text-base">tune</span>
-            <span className="text-xs font-bold text-white/85 whitespace-nowrap">
-              {isJa ? 'ジャンル別 EQ プリセット:' : 'Genre EQ Presets:'}
-            </span>
+          <div className="flex items-center gap-1.5 px-2" title={isJa ? 'ジャンル別 EQ プリセット' : 'Genre EQ Presets'}>
+            <MaterialSymbol name="tune" size={17} className="text-amber-300" />
           </div>
           <div className="flex flex-wrap items-center gap-1.5 flex-1 justify-end">
             {coreGenrePresets.map((preset) => {
@@ -564,23 +567,28 @@ export function MusicEqualizerPanel({
                   key={preset.id}
                   type="button"
                   onClick={() => handleApplyPreset(preset)}
-                  className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                  title={preset.name}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
                     active
                       ? 'bg-gradient-to-r from-[#fa243c] to-amber-500 text-white shadow-[0_0_16px_rgba(250,36,60,0.45)] border border-white/30'
                       : 'bg-white/[0.06] hover:bg-white/[0.14] text-white/80 hover:text-white border border-white/10'
                   }`}
                 >
-                  <span className="material-symbols-rounded text-[14px]">
-                    {preset.id === 'rock'
-                      ? 'Bolt'
-                      : preset.id === 'pop'
-                      ? 'mic'
-                      : preset.id === 'jazz'
-                      ? 'piano'
-                      : preset.id === 'classical'
-                      ? 'music_note'
-                      : 'horizontal_rule'}
-                  </span>
+                  <MaterialSymbol
+                    name={
+                      preset.id === 'rock'
+                        ? 'bolt'
+                        : preset.id === 'pop'
+                        ? 'mic'
+                        : preset.id === 'jazz'
+                        ? 'piano'
+                        : preset.id === 'classical'
+                        ? 'music_note'
+                        : 'horizontal_rule'
+                    }
+                    size={15}
+                    filled={active}
+                  />
                   <span>{preset.name}</span>
                 </button>
               );
@@ -885,14 +893,15 @@ export function MusicEqualizerPanel({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="material-symbols-rounded text-cyan-300 text-xl">auto_awesome</span>
+              <MaterialSymbol name="auto_awesome" size={20} className="text-cyan-300" />
               <h2 className="text-base font-black text-white tracking-tight">
                 {isJa
                   ? 'AI Speaker Auto-EQ (JBL Charge 5 / Echo Studio / JBL Quantum 910 / ZEALOT ZE-41 対応)'
                   : 'AI Speaker Auto-EQ (JBL Charge 5 / Echo Studio / JBL Quantum 910 / ZEALOT ZE-41)'}
               </h2>
-              <span className="text-xs text-cyan-200/80 font-mono">
-                · 🦀 Rust/Wasm {wasmReady ? 'Active' : 'Ready'}
+              <span className="inline-flex items-center gap-1 text-xs text-cyan-200/80 font-mono">
+                <MaterialSymbol name="memory" size={14} className="text-orange-300" />
+                <span>Rust/Wasm {wasmReady ? 'Active' : 'Ready'}</span>
               </span>
             </div>
             <p className="text-xs text-white/65">
@@ -912,7 +921,7 @@ export function MusicEqualizerPanel({
           className="grid grid-cols-1 lg:grid-cols-12 gap-2.5"
         >
           <div className="lg:col-span-5 flex items-center gap-2 bg-black/55 border border-white/20 focus-within:border-cyan-400 rounded-xl px-3.5 py-2.5">
-            <span className="material-symbols-rounded text-cyan-300 text-[18px]">speaker</span>
+            <MaterialSymbol name="speaker" size={18} className="text-cyan-300" />
             <input
               type="text"
               value={speakerInput}
@@ -953,15 +962,18 @@ export function MusicEqualizerPanel({
           <button
             type="submit"
             disabled={!speakerInput.trim() || isGeneratingAiEq}
+            title={isJa ? 'AI EQで自動調整' : 'Apply AI Auto-EQ'}
             className="lg:col-span-3 py-2.5 px-4 rounded-xl bg-gradient-to-r from-cyan-400 via-sky-400 to-fuchsia-400 hover:brightness-110 text-slate-950 font-black text-xs flex items-center justify-center gap-1.5 shadow-[0_0_24px_rgba(34,211,238,0.4)] disabled:opacity-40 transition cursor-pointer whitespace-nowrap"
           >
-            <span className="material-symbols-rounded text-[16px]">
-              {isGeneratingAiEq ? 'sync' : 'magic_button'}
-            </span>
+            <MaterialSymbol
+              name={isGeneratingAiEq ? 'sync' : 'magic_button'}
+              size={16}
+              className={isGeneratingAiEq ? 'animate-spin' : ''}
+            />
             <span>
               {isGeneratingAiEq
-                ? (isJa ? 'AI音響解析中...' : 'Analyzing...')
-                : (isJa ? 'AI EQで自動調整' : 'Apply AI Auto-EQ')}
+                ? (isJa ? '解析中...' : 'Analyzing...')
+                : 'AI Auto-EQ'}
             </span>
           </button>
         </form>
@@ -1018,11 +1030,15 @@ export function MusicEqualizerPanel({
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5 min-w-0">
-                      <span className="material-symbols-rounded text-[16px] text-cyan-300 shrink-0">
-                        {hw.brandGroup === 'jbl-quantum' || hw.brandGroup === 'headphone-studio'
-                          ? 'headphones'
-                          : 'speaker_group'}
-                      </span>
+                      <MaterialSymbol
+                        name={
+                          hw.brandGroup === 'jbl-quantum' || hw.brandGroup === 'headphone-studio'
+                            ? 'headphones'
+                            : 'speaker_group'
+                        }
+                        size={16}
+                        className="text-cyan-300 shrink-0"
+                      />
                       <span className="text-xs font-bold truncate">{hw.label}</span>
                     </div>
                     <span className="text-[9px] font-mono text-cyan-300/90 shrink-0">
@@ -1040,7 +1056,7 @@ export function MusicEqualizerPanel({
         {(eqAiAnalysis || audioState.eqSpeakerModel) && (
           <div className="p-3.5 rounded-xl bg-black/50 border border-cyan-400/30 flex items-start gap-3">
             <div className="w-8 h-8 rounded-lg bg-cyan-500/20 border border-cyan-400/40 flex items-center justify-center text-cyan-300 shrink-0 mt-0.5">
-              <span className="material-symbols-rounded text-[18px]">graphic_eq</span>
+              <MaterialSymbol name="graphic_eq" size={18} />
             </div>
             <div className="space-y-1 min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">

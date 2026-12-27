@@ -2,6 +2,7 @@ import React, { Component, useRef, useState, useEffect, ReactNode } from 'react'
 import { WindowState, AppId, OSLanguage, getLocalizedAppTitle } from './types';
 import { useOS } from './OSContext';
 import { Icon } from './Icon';
+import { MaterialSymbolIcon } from './materialSymbolMap';
 import { triggerLiquidGlassWave } from './LiquidGlassWaveEngine';
 import { WindowMorphProvider } from './WindowMorphDock';
 import { MaterialPhysicsSurface, playMaterialPhysicsSound } from './MaterialPhysicsEngine';
@@ -47,7 +48,7 @@ class WindowAppErrorBoundary extends Component<BoundaryProps, BoundaryState> {
           <div className="max-w-md w-full rounded-2xl border border-white/15 bg-white/[0.06] backdrop-blur-xl p-6 space-y-4 shadow-2xl">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-xl bg-rose-500/20 border border-rose-400/35 flex items-center justify-center text-rose-300 shrink-0">
-                <span className="material-symbols-rounded text-[22px]">warning</span>
+                <MaterialSymbolIcon name="warning" size={22} />
               </div>
               <div className="min-w-0">
                 <div className="text-sm font-bold truncate">
@@ -121,6 +122,8 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
     language,
     volume,
     soundEnabled,
+    liteMode,
+    shellLayout,
     isMobileClient: isMobileFromOS,
   } = useOS();
 
@@ -148,13 +151,13 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
     py: number;
   }>({ x: 50, y: 50, angle: 135, px: 180, py: 120 });
 
-  const glassLensActive = isGlasispect2Glass && (lensLocked || (altLensHeld && isFocused));
+  const glassLensActive = !liteMode && isGlasispect2Glass && (lensLocked || (altLensHeld && isFocused));
 
   const handleToggleGlassLens = (e: React.MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation();
     const nextLocked = !lensLocked;
     setLensLocked(nextLocked);
-    if (nextLocked) {
+    if (nextLocked && !liteMode) {
       triggerLiquidGlassWave({
         originX: e.clientX,
         originY: e.clientY,
@@ -215,15 +218,15 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
     winH: number;
   }>({ mouseX: 0, mouseY: 0, winX: 0, winY: 0, winW: 0, winH: 0 });
 
+  const shellLayoutRef = useRef(shellLayout);
+  shellLayoutRef.current = shellLayout;
+
   const computeSnapRect = (zone: SnapZone) => {
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    const isTopBarMode = shellMode === 'mac' || shellMode === 'ubuntu';
-    const topOffset = isTopBarMode ? 32 : 0;
-    const leftOffset = shellMode === 'ubuntu' ? 68 : 0;
-    const bottomOffset = shellMode === 'ubuntu' ? 0 : 82;
-    const usableH = Math.max(220, vh - topOffset - bottomOffset);
-    const usableW = Math.max(320, vw - leftOffset);
+    const wa = shellLayoutRef.current.snapWorkArea;
+    const leftOffset = wa.x;
+    const topOffset = wa.y;
+    const usableW = Math.max(320, wa.width);
+    const usableH = Math.max(220, wa.height);
 
     switch (zone) {
       case 'left':
@@ -286,6 +289,7 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
         const EDGE = 14;
         const CORNER = 48;
 
+        const bottomGuard = shellLayoutRef.current.snapWorkArea.insets.bottom;
         let detectedZone: SnapZone = null;
         if (e.clientY <= EDGE) {
           if (e.clientX <= CORNER) detectedZone = 'top-left';
@@ -293,11 +297,11 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
           else detectedZone = 'maximize';
         } else if (e.clientX <= EDGE) {
           if (e.clientY <= CORNER) detectedZone = 'top-left';
-          else if (e.clientY >= vh - 60 - CORNER) detectedZone = 'bottom-left';
+          else if (e.clientY >= vh - bottomGuard - CORNER) detectedZone = 'bottom-left';
           else detectedZone = 'left';
         } else if (e.clientX >= vw - EDGE) {
           if (e.clientY <= CORNER) detectedZone = 'top-right';
-          else if (e.clientY >= vh - 60 - CORNER) detectedZone = 'bottom-right';
+          else if (e.clientY >= vh - bottomGuard - CORNER) detectedZone = 'bottom-right';
           else detectedZone = 'right';
         }
         if (win.appId === 'calculator' && ( detectedZone === 'left' || detectedZone === 'right')) {
@@ -341,28 +345,46 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
           });
         }
       } else if (resizing) {
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const liveInsets = shellLayoutRef.current.insets;
+        const minLeft = liveInsets.left;
+        const minTop = liveInsets.top;
+        const maxRight = Math.max(minLeft + 240, vw - liveInsets.right);
+        const maxBottom = vh;
+        const usableW = Math.max(240, maxRight - minLeft);
+        const usableH = Math.max(180, maxBottom - minTop);
+        const effMinW = Math.min(MIN_W, usableW);
+        const effMinH = Math.min(MIN_H, usableH);
+
+        const origLeft = dragStart.current.winX;
+        const origTop = dragStart.current.winY;
+        const origRight = origLeft + dragStart.current.winW;
+        const origBottom = origTop + dragStart.current.winH;
+
         let { winX: x, winY: y, winW: width, winH: height } = dragStart.current;
 
         if (resizing.includes('e')) {
-          width = Math.max(MIN_W, dragStart.current.winW + dx);
+          const maxEastW = Math.max(effMinW, Math.min(usableW, maxRight - x));
+          width = Math.max(effMinW, Math.min(maxEastW, dragStart.current.winW + dx));
         }
         if (resizing.includes('s')) {
-          height = Math.max(MIN_H, dragStart.current.winH + dy);
+          const maxSouthH = Math.max(effMinH, Math.min(usableH, maxBottom - y));
+          height = Math.max(effMinH, Math.min(maxSouthH, dragStart.current.winH + dy));
         }
         if (resizing.includes('w')) {
-          const possibleW = dragStart.current.winW - dx;
-          if (possibleW >= MIN_W) {
-            width = possibleW;
-            x = dragStart.current.winX + dx;
-          }
+          const minWestX = Math.max(minLeft, origRight - usableW);
+          const maxWestX = origRight - effMinW;
+          const clampedX = Math.max(minWestX, Math.min(maxWestX, origLeft + dx));
+          x = clampedX;
+          width = Math.max(effMinW, Math.min(usableW, origRight - clampedX));
         }
         if (resizing.includes('n')) {
-          const minY = shellMode === 'mac' || shellMode === 'ubuntu' ? 32 : 0;
-          const possibleH = dragStart.current.winH - dy;
-          if (possibleH >= MIN_H && dragStart.current.winY + dy >= minY) {
-            height = possibleH;
-            y = dragStart.current.winY + dy;
-          }
+          const minNorthY = Math.max(minTop, origBottom - usableH);
+          const maxNorthY = origBottom - effMinH;
+          const clampedY = Math.max(minNorthY, Math.min(maxNorthY, origTop + dy));
+          y = clampedY;
+          height = Math.max(effMinH, Math.min(usableH, origBottom - clampedY));
         }
 
         liveRectRef.current = { x, y, width, height };
@@ -462,25 +484,16 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
     setResizing(dir);
   };
 
-  const getMaximizedBounds = () => {
-    if (isMobileClient) {
-      return { left: 0, top: 0, width: '100vw', height: 'calc(100dvh - 82px)' };
-    }
-    if (shellMode === 'mac') {
-      return { left: 0, top: 32, width: '100vw', height: 'calc(100vh - 114px)' };
-    }
-    if (shellMode === 'ubuntu') {
-      return { left: 68, top: 32, width: 'calc(100vw - 68px)', height: 'calc(100vh - 32px)' };
-    }
-    // Reserve full floating dock + margin height (82px) so bottom app controls (e.g. Calculator = key) are never hidden behind the dock
-    return { left: 0, top: 0, width: '100vw', height: 'calc(100vh - 82px)' };
-  };
+  const getMaximizedBounds = () => shellLayout.maximizedBounds;
 
   const style: React.CSSProperties = (win.maximized || isMobileClient)
     ? {
-        ...getMaximizedBounds(),
+        left: 0,
+        top: 0,
+        width: '100dvw',
+        height: '100dvh',
         zIndex: win.zIndex,
-        borderRadius: isMobileClient ? '0 0 16px 16px' : 0,
+        borderRadius: 0,
         display: hiddenWindow ? 'none' : 'flex',
       }
     : {
@@ -630,7 +643,7 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
           }
         }}
         onPointerMove={(e) => {
-          if (!isGlasispect2Glass || !frameRef.current) return;
+          if (liteMode || !isGlasispect2Glass || !frameRef.current) return;
           const r = frameRef.current.getBoundingClientRect();
           if (r.width > 0 && r.height > 0) {
             const px = e.clientX - r.left;
@@ -649,7 +662,7 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
         }}
         style={{
           ...style,
-          ...(isGlasispect2Glass
+          ...(isGlasispect2Glass && !liteMode
             ? ({
                 '--lens-x': `${lensCoords.x}%`,
                 '--lens-y': `${lensCoords.y}%`,
@@ -659,13 +672,13 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
         }}
         data-window-shell={shellMode}
         className={`liquid-glass-window fixed flex flex-col overflow-hidden select-none ${getWindowShapeClass()} ${
-          dragging || resizing
+          dragging || resizing || liteMode
             ? 'is-dragging transition-none'
-            : 'transition-[box-shadow,background-color] duration-200'
+            : 'transition-[left,top,width,height,box-shadow,background-color] duration-200 ease-out'
         } ${isFocused ? 'is-focused' : 'opacity-95'} ${glassLensActive ? 'glass-lens-active' : ''}`}
       >
-        {/* Glasispect UI 2: Material Real-Time WebGL 13-Material Physics Shader Layer */}
-        {isGlasispect2Material && (
+        {/* Glasispect UI 2: Material Real-Time WebGL 13-Material Physics Shader Layer (disabled in Lite Mode) */}
+        {isGlasispect2Material && !liteMode && (
           <MaterialPhysicsSurface
             focused={isFocused}
             isLight={isLight}
@@ -674,8 +687,8 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
           />
         )}
 
-        {/* Glasispect UI 2: Glass Optical Caustic Sheen & Sharp 1px Top Edge Highlight (non-distorted) */}
-        {isGlasispect2Glass && (
+        {/* Glasispect UI 2: Glass Optical Caustic Sheen & Sharp 1px Top Edge Highlight (disabled in Lite Mode) */}
+        {isGlasispect2Glass && !liteMode && (
           <>
             <div
               aria-hidden="true"

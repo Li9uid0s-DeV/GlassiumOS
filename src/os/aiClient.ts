@@ -656,6 +656,18 @@ function sanitizeTierOrder(rawOrder: unknown): AITierId[] {
   return result;
 }
 
+const LEGACY_AI_STORAGE_KEYS = ['gemini_api_key', 'glassium_ai_key'] as const;
+
+export function purgeLegacyAiKeysFromStorage(): void {
+  try {
+    for (const key of LEGACY_AI_STORAGE_KEYS) {
+      localStorage.removeItem(key);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export function loadAIProviderConfig(): AIProviderConfig {
   try {
     const rawV2 = localStorage.getItem(AI_PROVIDER_STORAGE_KEY);
@@ -666,15 +678,17 @@ export function loadAIProviderConfig(): AIProviderConfig {
       ? (JSON.parse(rawV1) as Partial<AIProviderConfig>)
       : {};
 
-    // Legacy key migration: migrate gemini_api_key / glassium_ai_key into BYOK geminiKey
+    // Legacy key migration: migrate gemini_api_key / glassium_ai_key into unified BYOK config, then purge legacy keys
     let migratedGeminiKey = typeof parsed.geminiKey === 'string' ? parsed.geminiKey : '';
     let migratedOpenRouterKey = typeof parsed.openrouterKey === 'string' ? parsed.openrouterKey : '';
     let didMigrate = false;
 
     const legacyGemini = localStorage.getItem('gemini_api_key')?.trim() || '';
     const legacyGlassium = localStorage.getItem('glassium_ai_key')?.trim() || '';
+    const hasAnyLegacyKey = Boolean(legacyGemini || legacyGlassium);
     const legacyCandidate = legacyGemini || legacyGlassium;
-    if (legacyCandidate) {
+    if (legacyCandidate && !rawV2) {
+      // Only migrate into unified config if unified v2 config has not yet been written (prevents resurrecting cleared BYOK)
       if (legacyCandidate.startsWith('sk-or-') && !migratedOpenRouterKey) {
         migratedOpenRouterKey = legacyCandidate;
         didMigrate = true;
@@ -682,6 +696,9 @@ export function loadAIProviderConfig(): AIProviderConfig {
         migratedGeminiKey = legacyCandidate;
         didMigrate = true;
       }
+    } else if (legacyCandidate && rawV2 && !migratedGeminiKey && !migratedOpenRouterKey) {
+      // If v2 existed before legacy keys were cleaned up, check whether user explicitly saved v2 vs first migration
+      // Do NOT resurrect after explicit BYOK clear; simply purge the stale legacy keys below.
     }
 
     const enabledTiers: Record<AITierId, boolean> = {
@@ -708,6 +725,9 @@ export function loadAIProviderConfig(): AIProviderConfig {
         // ignore storage quota errors
       }
     }
+    if (hasAnyLegacyKey) {
+      purgeLegacyAiKeysFromStorage();
+    }
     return merged;
   } catch {
     return {
@@ -731,6 +751,7 @@ export function saveAIProviderConfig(cfg: AIProviderConfig): void {
       enablePuterFallback: cfg.enabledTiers?.puter ?? cfg.enablePuterFallback,
     };
     localStorage.setItem(AI_PROVIDER_STORAGE_KEY, JSON.stringify(normalized));
+    purgeLegacyAiKeysFromStorage();
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('glassium-ai-config-changed', { detail: normalized }));
     }

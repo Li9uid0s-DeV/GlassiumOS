@@ -19,6 +19,7 @@ import {
 } from '../proxyService';
 import { useOS } from '../OSContext';
 import { Icon } from '../Icon';
+import { MaterialSymbolIcon } from '../materialSymbolMap';
 import { useWindowMorphDock } from '../WindowMorphDock';
 import {
   BackendDiagnosticResult,
@@ -201,6 +202,10 @@ export function BrowserApp({ payload }: Props) {
   const [forceRawIframe, setForceRawIframe] = useState(true);
   const [swIframeSrc, setSwIframeSrc] = useState<string>('');
   const [proxiedSrcDoc, setProxiedSrcDoc] = useState<string>('');
+  // Security: Service Worker interception requires same-origin iframe (allow-same-origin),
+  // which exposes parent localStorage. Keep it strictly opt-in behind an explicit warning gate.
+  const [allowUnsafeSameOriginSw, setAllowUnsafeSameOriginSw] = useState<boolean>(false);
+  const [pendingSwConfirmUrl, setPendingSwConfirmUrl] = useState<string>('');
   const loadGenRef = useRef<number>(0);
   const loadAbortRef = useRef<AbortController | null>(null);
 
@@ -212,8 +217,14 @@ export function BrowserApp({ payload }: Props) {
 
   // storage.googleapis.com Gateway state
   const [gcsBucketInput, setGcsBucketInput] = useState('https://storage.googleapis.com/tfjs-models/');
-  const [gcsCustomTargetUrl, setGcsCustomTargetUrl] = useState('https://monochrome.tf');
+  const [gcsCustomTargetUrl, setGcsCustomTargetUrl] = useState('https://monochrome.st');
   const [gcsBlobSandboxUrl, setGcsBlobSandboxUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (gcsBlobSandboxUrl) URL.revokeObjectURL(gcsBlobSandboxUrl);
+    };
+  }, [gcsBlobSandboxUrl]);
 
   // Built-in GitHub Explorer state
   const [ghQuery, setGhQuery] = useState('three.js webgl');
@@ -354,20 +365,27 @@ export function BrowserApp({ payload }: Props) {
     setLogs((prev) => [...prev.slice(-19), { time, text }]);
   }, []);
 
-  const runBackendDiagnostics = useCallback(async () => {
-    setIsDiagnosing(true);
-    try {
-      const report = await diagnoseBackendUrl(getBackendBaseUrl());
-      setProxyDiagnostic(report);
-      if (report.latencyMs) setLatency(report.latencyMs);
-      addLog(
-        `[Diagnostic] ${isJa ? report.titleJa : report.titleEn}: ${isJa ? report.detailJa : report.detailEn}`
-      );
-      return report;
-    } finally {
-      setIsDiagnosing(false);
-    }
-  }, [addLog, isJa]);
+  const runBackendDiagnostics = useCallback(
+    async (expectedGen?: number) => {
+      const gen = expectedGen ?? loadGenRef.current;
+      setIsDiagnosing(true);
+      try {
+        const report = await diagnoseBackendUrl(getBackendBaseUrl());
+        if (gen !== loadGenRef.current) return null;
+        setProxyDiagnostic(report);
+        if (report.latencyMs) setLatency(report.latencyMs);
+        addLog(
+          `[Diagnostic] ${isJa ? report.titleJa : report.titleEn}: ${isJa ? report.detailJa : report.detailEn}`
+        );
+        return report;
+      } finally {
+        if (gen === loadGenRef.current) {
+          setIsDiagnosing(false);
+        }
+      }
+    },
+    [addLog, isJa]
+  );
 
   useEffect(() => {
     const onBackendChanged = () => {
@@ -440,16 +458,28 @@ export function BrowserApp({ payload }: Props) {
     [addLog, engine, relayNode]
   );
 
-  const searchGitHubRepos = useCallback(async (q: string) => {
+  const searchGitHubRepos = useCallback(async (q: string, expectedGen?: number) => {
+    const gen = expectedGen ?? ++loadGenRef.current;
+    loadAbortRef.current?.abort();
+    const controller = new AbortController();
+    loadAbortRef.current = controller;
+    const isStale = () => gen !== loadGenRef.current || controller.signal.aborted;
+
     setGhLoading(true);
     setSelectedRepoReadme(null);
     try {
-      const res = await fetch(`https://api.github.com/search/repositories?q=${encodeURIComponent(q || 'webgl')}&sort=stars&per_page=8`);
+      const res = await fetch(
+        `https://api.github.com/search/repositories?q=${encodeURIComponent(q || 'webgl')}&sort=stars&per_page=8`,
+        { signal: controller.signal }
+      );
+      if (isStale()) return;
       if (res.ok) {
         const data = await res.json();
+        if (isStale()) return;
         setGhRepos(data.items || []);
       }
     } catch {
+      if (isStale()) return;
       setGhRepos([
         {
           id: 1,
@@ -469,18 +499,29 @@ export function BrowserApp({ payload }: Props) {
         },
       ]);
     } finally {
-      setGhLoading(false);
+      if (!isStale()) {
+        setGhLoading(false);
+      }
     }
   }, []);
 
-  const openGitHubRepoDetail = useCallback(async (fullName: string) => {
+  const openGitHubRepoDetail = useCallback(async (fullName: string, expectedGen?: number) => {
+    const gen = expectedGen ?? ++loadGenRef.current;
+    loadAbortRef.current?.abort();
+    const controller = new AbortController();
+    loadAbortRef.current = controller;
+    const isStale = () => gen !== loadGenRef.current || controller.signal.aborted;
+
     setGhLoading(true);
     try {
       const res = await fetch(`https://api.github.com/repos/${fullName}/readme`, {
         headers: { Accept: 'application/vnd.github.v3.raw' },
+        signal: controller.signal,
       });
+      if (isStale()) return;
       if (res.ok) {
         const text = await res.text();
+        if (isStale()) return;
         setSelectedRepoReadme({
           name: fullName,
           content: text.slice(0, 4000),
@@ -494,27 +535,38 @@ export function BrowserApp({ payload }: Props) {
         });
       }
     } catch {
+      if (isStale()) return;
       setSelectedRepoReadme({
         name: fullName,
         content: `# ${fullName}\n\nRepository loaded in Safe Reader.`,
         url: `https://github.com/${fullName}`,
       });
     } finally {
-      setGhLoading(false);
+      if (!isStale()) {
+        setGhLoading(false);
+      }
     }
   }, []);
 
-  const runSmartSearch = useCallback(async (q: string) => {
+  const runSmartSearch = useCallback(async (q: string, expectedGen?: number) => {
     const cleanQ = q.trim() || 'GlassiumOS';
+    const gen = expectedGen ?? ++loadGenRef.current;
+    loadAbortRef.current?.abort();
+    const controller = new AbortController();
+    loadAbortRef.current = controller;
+    const isStale = () => gen !== loadGenRef.current || controller.signal.aborted;
+
     setSearchLoading(true);
     setWikiArticle(null);
     const hasJaChars = /[\u3040-\u30ff\u4e00-\u9faf]/.test(cleanQ);
     const lang = hasJaChars ? 'ja' : 'en';
     try {
       const url = `https://${lang}.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(cleanQ)}&utf8=&format=json&origin=*&srlimit=6`;
-      const res = await fetch(url);
+      const res = await fetch(url, { signal: controller.signal });
+      if (isStale()) return;
       if (res.ok) {
         const data = await res.json();
+        if (isStale()) return;
         const items: WikiSearchResult[] = (data?.query?.search || []).map((it: { title: string; snippet: string; pageid: number }) => ({
           title: it.title,
           snippet: it.snippet.replace(/<\/?[^>]+(>|$)/g, ''),
@@ -522,9 +574,14 @@ export function BrowserApp({ payload }: Props) {
         }));
         setWikiResults(items);
         if (items.length > 0) {
-          const sumRes = await fetch(`https://${lang}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(items[0].title)}`);
+          const sumRes = await fetch(
+            `https://${lang}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(items[0].title)}`,
+            { signal: controller.signal }
+          );
+          if (isStale()) return;
           if (sumRes.ok) {
             const sumData = await sumRes.json();
+            if (isStale()) return;
             if (sumData.extract) {
               setWikiArticle({
                 title: sumData.title || items[0].title,
@@ -536,9 +593,12 @@ export function BrowserApp({ payload }: Props) {
         }
       }
     } catch {
+      if (isStale()) return;
       setWikiResults([]);
     } finally {
-      setSearchLoading(false);
+      if (!isStale()) {
+        setSearchLoading(false);
+      }
     }
   }, []);
 
@@ -558,97 +618,116 @@ export function BrowserApp({ payload }: Props) {
       setIsLoading(true);
       setFrameError(false);
       setProxyDiagnostic(null);
+      setPendingSwConfirmUrl('');
       const t0 = performance.now();
 
-      let swReady = false;
-      let muxStatus: {
-        transport: 'epoxy-wisp' | 'bare-fallback' | 'sw-fallback';
-        endpoint: string;
-        latencyMs: number;
-      } = { transport: 'sw-fallback', endpoint: getDefaultBareUrl(), latencyMs: 12 };
-      const bareUrl = getDefaultBareUrl();
+      const explicitSwRequested = nodeToUse === 'wisp-mux' || nodeToUse === 'sw-tunnel';
 
-      try {
-        await ensureProxyRuntimesReady();
-        if (isStale()) return;
-        configureServiceWorkerWisp(wispServer, engineToUse, nodeToUse, bareUrl);
-        const [readyRes, muxRes] = await Promise.all([
-          ensureServiceWorkerReady(),
-          ensureBareMuxTransport(wispServer, bareUrl),
-        ]);
-        if (isStale()) return;
-        swReady = readyRes;
-        muxStatus = {
-          transport: muxRes.transport,
-          endpoint: muxRes.endpoint,
-          latencyMs: muxRes.latencyMs,
-        };
-      } catch (err) {
-        if (isStale()) return;
-        const msg = err instanceof Error ? err.message : 'Proxy initialization failed';
-        addLog(`[Warn] SW init fallback -> HTTP cascade (${msg})`);
+      if (explicitSwRequested && !allowUnsafeSameOriginSw) {
+        setSwIframeSrc('');
+        setProxiedSrcDoc('');
+        setPendingSwConfirmUrl(targetUrl);
+        setActiveNodeLabel(
+          isJa ? 'SWプロキシ（同一オリジン確認待ち）' : 'SW Proxy (Awaiting Same-Origin Confirmation)'
+        );
+        setIsLoading(false);
+        addLog(`[Security Gate] SW proxy paused pending explicit same-origin confirmation for ${targetUrl}`);
+        return;
       }
 
-      if (isStale()) return;
+      if (explicitSwRequested && allowUnsafeSameOriginSw) {
+        let swReady = false;
+        let muxStatus: {
+          transport: 'epoxy-wisp' | 'bare-fallback' | 'sw-fallback';
+          endpoint: string;
+          latencyMs: number;
+        } = { transport: 'sw-fallback', endpoint: getDefaultBareUrl(), latencyMs: 12 };
+        const bareUrl = getDefaultBareUrl();
 
-      const useDirectServiceWorkerRoute =
-        swReady &&
-        (nodeToUse === 'auto' || nodeToUse === 'wisp-mux' || nodeToUse === 'sw-tunnel');
-
-      if (useDirectServiceWorkerRoute) {
         try {
-          const swRoute = getServiceWorkerProxyUrl(targetUrl, engineToUse);
+          await ensureProxyRuntimesReady();
           if (isStale()) return;
-          setProxiedSrcDoc('');
-          setSwIframeSrc(swRoute);
-          const transportTag =
-            muxStatus.transport === 'epoxy-wisp'
-              ? `Epoxy Wisp (${muxStatus.endpoint})`
-              : muxStatus.transport === 'bare-fallback'
-              ? `Bare Fallback (${muxStatus.endpoint})`
-              : `SW Bare Tunnel (${muxStatus.endpoint})`;
-          setActiveNodeLabel(`${engineToUse.toUpperCase()} · ${transportTag}`);
-          setLatency(Math.max(5, Math.round(performance.now() - t0)));
-          addLog(`[SW Route] ${engineToUse} -> ${swRoute}`);
-          setTimeout(() => {
-            if (gen === loadGenRef.current) setIsLoading(false);
-          }, 450);
-          return;
+          configureServiceWorkerWisp(wispServer, engineToUse, nodeToUse, bareUrl);
+          const [readyRes, muxRes] = await Promise.all([
+            ensureServiceWorkerReady(),
+            ensureBareMuxTransport(wispServer, bareUrl),
+          ]);
+          if (isStale()) return;
+          swReady = readyRes;
+          muxStatus = {
+            transport: muxRes.transport,
+            endpoint: muxRes.endpoint,
+            latencyMs: muxRes.latencyMs,
+          };
         } catch (err) {
           if (isStale()) return;
-          const msg = err instanceof Error ? err.message : 'SW route generation error';
-          addLog(`[Warn] SW route error, falling back to HTTP cascade: ${msg}`);
+          const msg = err instanceof Error ? err.message : 'Proxy initialization failed';
+          addLog(`[Warn] SW init fallback -> Isolated HTTP cascade (${msg})`);
+        }
+
+        if (isStale()) return;
+
+        if (swReady) {
+          try {
+            const swRoute = getServiceWorkerProxyUrl(targetUrl, engineToUse);
+            if (isStale()) return;
+            setProxiedSrcDoc('');
+            setSwIframeSrc(swRoute);
+            const transportTag =
+              muxStatus.transport === 'epoxy-wisp'
+                ? `Epoxy Wisp (${muxStatus.endpoint})`
+                : muxStatus.transport === 'bare-fallback'
+                ? `Bare Fallback (${muxStatus.endpoint})`
+                : `SW Bare Tunnel (${muxStatus.endpoint})`;
+            setActiveNodeLabel(`${engineToUse.toUpperCase()} · ${transportTag}`);
+            setLatency(Math.max(5, Math.round(performance.now() - t0)));
+            addLog(`[SW Route - Same-Origin Opt-In] ${engineToUse} -> ${swRoute}`);
+            setTimeout(() => {
+              if (gen === loadGenRef.current) setIsLoading(false);
+            }, 450);
+            return;
+          } catch (err) {
+            if (isStale()) return;
+            const msg = err instanceof Error ? err.message : 'SW route generation error';
+            addLog(`[Warn] SW route error, falling back to Isolated HTTP cascade: ${msg}`);
+          }
         }
       }
 
-      addLog(`[Proxy Cascade] Fetching ${targetUrl} via ${nodeToUse}`);
+      addLog(`[Isolated Proxy Cascade] Fetching ${targetUrl} via ${nodeToUse}`);
       try {
         const result = await fetchHtmlViaProxyCascade(targetUrl, nodeToUse);
         if (isStale()) return;
         setSwIframeSrc('');
         setProxiedSrcDoc(result.html);
-        setActiveNodeLabel(result.usedNode);
+        setActiveNodeLabel(`${result.usedNode} · Isolated`);
         setLatency(Math.max(8, Math.round(performance.now() - t0)));
-        addLog(`[200 OK] Rendered ${result.finalUrl} via ${result.usedNode}`);
+        addLog(`[200 OK · Isolated] Rendered ${result.finalUrl} via ${result.usedNode}`);
       } catch (err) {
         if (isStale()) return;
         const msg = err instanceof Error ? err.message : 'Proxy relay error';
         addLog(`[Error] ${msg}`);
         setFrameError(true);
-        void runBackendDiagnostics();
+        void runBackendDiagnostics(gen);
       } finally {
         if (!isStale()) {
           setIsLoading(false);
         }
       }
     },
-    [addLog, engine, relayNode, runBackendDiagnostics, wispServer]
+    [addLog, allowUnsafeSameOriginSw, engine, isJa, relayNode, runBackendDiagnostics, wispServer]
   );
 
   // Search YouTube via full backend URL (never relative /api/youtube/search on custom domain)
-  const searchYouTubeProxy = useCallback(async (query: string) => {
+  const searchYouTubeProxy = useCallback(async (query: string, expectedGen?: number) => {
     const clean = query.trim();
     if (!clean) return;
+    const gen = expectedGen ?? ++loadGenRef.current;
+    loadAbortRef.current?.abort();
+    const controller = new AbortController();
+    loadAbortRef.current = controller;
+    const isStale = () => gen !== loadGenRef.current || controller.signal.aborted;
+
     setYtLoading(true);
     try {
       const directId = extractYouTubeVideoId(clean);
@@ -660,15 +739,20 @@ export function BrowserApp({ payload }: Props) {
           thumbnail: `https://i.ytimg.com/vi/${directId}/hqdefault.jpg`,
           lengthSeconds: 240,
         };
+        if (isStale()) return;
         setActiveYtVideo(customVid);
         setYtVideos((prev) => [customVid, ...prev.filter((v) => v.videoId !== directId)]);
         setYtLoading(false);
         return;
       }
 
-      const res = await backendFetch(`/api/youtube/search?q=${encodeURIComponent(clean)}`);
+      const res = await backendFetch(`/api/youtube/search?q=${encodeURIComponent(clean)}`, {
+        signal: controller.signal,
+      });
+      if (isStale()) return;
       if (res.ok) {
         const data = await res.json();
+        if (isStale()) return;
         if (Array.isArray(data.items) && data.items.length > 0) {
           setYtVideos(data.items);
           setActiveYtVideo(data.items[0]);
@@ -678,27 +762,50 @@ export function BrowserApp({ payload }: Props) {
     } catch {
       // fallback to existing videos
     } finally {
-      setYtLoading(false);
+      if (!isStale()) {
+        setYtLoading(false);
+      }
     }
   }, []);
 
   const navigateTo = useCallback(
     (url: string, overrideForceRaw = true, options?: { pushHistory?: boolean }) => {
       const norm = normalizeUrl(url);
-      // Invalidate any in-flight proxied page load before switching views
-      loadGenRef.current += 1;
+      // Invalidate any in-flight proxied page load or view fetch before switching views
+      const gen = ++loadGenRef.current;
       loadAbortRef.current?.abort();
-      setIsLoading(true);
-      setFrameError(false);
-      setProxyDiagnostic(null);
-      setForceRawIframe(overrideForceRaw);
-      setAddress(norm);
-      setInputVal(norm === 'about:start' || norm === 'about:gcs' || norm === 'about:youtube' ? '' : norm.replace(/^about:search\?q=/, ''));
-      setLoadedUrl(norm);
+      loadAbortRef.current = null;
 
       const isYtUrl = /(?:youtube\.com|youtu\.be)/i.test(norm) || norm === 'about:youtube';
-      const willUseGitHubHub = !overrideForceRaw && (norm.includes('github.com') || norm.includes('github.io'));
       const willUseSmartSearch = norm.startsWith('about:search?q=');
+      const effectiveForceRaw = willUseSmartSearch ? false : overrideForceRaw;
+      const willUseGitHubHub = !effectiveForceRaw && (norm.includes('github.com') || norm.includes('github.io'));
+      const willLoadProxiedWebpage =
+        !isYtUrl &&
+        !willUseGitHubHub &&
+        !willUseSmartSearch &&
+        norm !== 'about:start' &&
+        norm !== 'about:gcs' &&
+        !norm.startsWith('about:');
+
+      setIsLoading(willLoadProxiedWebpage);
+      setFrameError(false);
+      setProxyDiagnostic(null);
+      setPendingSwConfirmUrl('');
+      setForceRawIframe(effectiveForceRaw);
+      setAddress(norm);
+      setInputVal(
+        norm === 'about:start' || norm === 'about:gcs' || norm === 'about:youtube'
+          ? ''
+          : norm.replace(/^about:search\?q=/, '')
+      );
+      setLoadedUrl(norm);
+
+      if (!willLoadProxiedWebpage) {
+        // Clear any buffered proxied content so a previous web page can never overlay internal views
+        setProxiedSrcDoc('');
+        setSwIframeSrc('');
+      }
 
       if (isYtUrl) {
         const vidId = extractYouTubeVideoId(norm);
@@ -718,7 +825,7 @@ export function BrowserApp({ payload }: Props) {
             const sq = u.searchParams.get('search_query') || u.searchParams.get('q');
             if (sq) {
               setYtQuery(sq);
-              void searchYouTubeProxy(sq);
+              void searchYouTubeProxy(sq, gen);
             }
           } catch {
             // ignore
@@ -728,16 +835,16 @@ export function BrowserApp({ payload }: Props) {
       } else if (willUseGitHubHub) {
         const matchRepo = norm.match(/github\.com\/([^/]+\/[^/?#]+)/i);
         if (matchRepo?.[1]) {
-          void openGitHubRepoDetail(matchRepo[1]);
+          void openGitHubRepoDetail(matchRepo[1], gen);
         } else {
-          void searchGitHubRepos(ghQuery);
+          void searchGitHubRepos(ghQuery, gen);
         }
         setIsLoading(false);
       } else if (willUseSmartSearch) {
         const q = decodeURIComponent(norm.replace('about:search?q=', '')) || 'GlassiumOS';
-        void runSmartSearch(q);
+        void runSmartSearch(q, gen);
         setIsLoading(false);
-      } else if (norm !== 'about:start' && norm !== 'about:gcs' && !norm.startsWith('about:')) {
+      } else if (willLoadProxiedWebpage) {
         void loadProxiedWebpage(norm, relayNode, engine);
       } else {
         setIsLoading(false);
@@ -766,10 +873,10 @@ export function BrowserApp({ payload }: Props) {
       const frameWin = iframeRef.current?.contentWindow;
       if (!frameWin || e.source !== frameWin) return;
 
-      // Same-origin SW proxy iframe must match window.location.origin;
+      // Same-origin SW proxy iframe is accepted ONLY when explicitly opted-in and matching window.location.origin;
       // opaque sandboxed srcDoc iframe (without allow-same-origin) emits origin === 'null'.
-      const isSwMode = Boolean(swIframeSrc);
-      const isSrcDocMode = !isSwMode && Boolean(proxiedSrcDoc);
+      const isSwMode = Boolean(swIframeSrc) && allowUnsafeSameOriginSw;
+      const isSrcDocMode = !swIframeSrc && Boolean(proxiedSrcDoc);
       const originValid =
         (isSwMode && e.origin === window.location.origin) ||
         (isSrcDocMode && e.origin === 'null');
@@ -787,7 +894,7 @@ export function BrowserApp({ payload }: Props) {
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [navigateTo, proxiedSrcDoc, swIframeSrc]);
+  }, [allowUnsafeSameOriginSw, navigateTo, proxiedSrcDoc, swIframeSrc]);
 
   useEffect(() => {
     if (payload?.url && payload.url !== 'about:start') {
@@ -799,40 +906,40 @@ export function BrowserApp({ payload }: Props) {
   const goBack = () => {
     if (historyIdx > 0) {
       const prevIdx = historyIdx - 1;
-      setHistoryIdx(prevIdx);
       const url = history[prevIdx];
-      setAddress(url);
-      setInputVal(url.startsWith('about:') ? '' : url);
-      setLoadedUrl(url);
-      setFrameError(false);
-      if (!url.startsWith('about:') && !/(?:youtube\.com|youtu\.be)/i.test(url)) {
-        void loadProxiedWebpage(url, relayNode, engine);
-      }
+      setHistoryIdx(prevIdx);
+      const shouldForceRaw = url.startsWith('about:search?q=') ? false : forceRawIframe;
+      navigateTo(url, shouldForceRaw, { pushHistory: false });
     }
   };
 
   const goForward = () => {
     if (historyIdx < history.length - 1) {
       const nextIdx = historyIdx + 1;
-      setHistoryIdx(nextIdx);
       const url = history[nextIdx];
-      setAddress(url);
-      setInputVal(url.startsWith('about:') ? '' : url);
-      setLoadedUrl(url);
-      setFrameError(false);
-      if (!url.startsWith('about:') && !/(?:youtube\.com|youtu\.be)/i.test(url)) {
-        void loadProxiedWebpage(url, relayNode, engine);
-      }
+      setHistoryIdx(nextIdx);
+      const shouldForceRaw = url.startsWith('about:search?q=') ? false : forceRawIframe;
+      navigateTo(url, shouldForceRaw, { pushHistory: false });
     }
   };
 
   const refreshPage = () => {
+    const gen = ++loadGenRef.current;
+    loadAbortRef.current?.abort();
+    loadAbortRef.current = null;
     if (/(?:youtube\.com|youtu\.be)/i.test(loadedUrl) || loadedUrl === 'about:youtube') {
-      void searchYouTubeProxy(ytQuery);
+      void searchYouTubeProxy(ytQuery, gen);
+    } else if (!forceRawIframe && (loadedUrl.includes('github.com') || loadedUrl.includes('github.io'))) {
+      const matchRepo = loadedUrl.match(/github\.com\/([^/]+\/[^/?#]+)/i);
+      if (matchRepo?.[1]) {
+        void openGitHubRepoDetail(matchRepo[1], gen);
+      } else {
+        void searchGitHubRepos(ghQuery, gen);
+      }
+    } else if (loadedUrl.startsWith('about:search?q=')) {
+      void runSmartSearch(decodeURIComponent(loadedUrl.replace('about:search?q=', '')), gen);
     } else if (!loadedUrl.startsWith('about:')) {
       void loadProxiedWebpage(loadedUrl, relayNode, engine);
-    } else if (loadedUrl.startsWith('about:search?q=')) {
-      void runSmartSearch(decodeURIComponent(loadedUrl.replace('about:search?q=', '')));
     }
   };
 
@@ -1014,13 +1121,11 @@ export function BrowserApp({ payload }: Props) {
                         />
                       )}
                       <div className="relative z-10 flex items-center gap-1.5 min-w-0">
-                        <span
-                          className={`material-symbols-rounded text-[14px] shrink-0 ${
-                            isLight ? 'text-sky-600' : 'text-cyan-300'
-                          }`}
-                        >
-                          {tab.url.includes('youtube') ? 'smart_display' : tab.url === 'about:start' ? 'explore' : 'public'}
-                        </span>
+                        <MaterialSymbolIcon
+                          name={tab.url.includes('youtube') ? 'smart_display' : tab.url === 'about:start' ? 'explore' : 'public'}
+                          size={14}
+                          className={isLight ? 'text-sky-600' : 'text-cyan-300'}
+                        />
                         <span className="truncate">{tab.title}</span>
                       </div>
                       {tabs.length > 1 && (
@@ -1030,11 +1135,12 @@ export function BrowserApp({ payload }: Props) {
                             e.stopPropagation();
                             handleCloseTab(tab.id);
                           }}
+                          aria-label={isJa ? 'タブを閉じる' : 'Close tab'}
                           className={`relative z-10 w-4 h-4 rounded-md flex items-center justify-center opacity-55 group-hover:opacity-100 cursor-pointer shrink-0 transition-colors ${
                             isLight ? 'hover:bg-slate-900/15' : 'hover:bg-white/20'
                           }`}
                         >
-                          <span className="material-symbols-rounded text-[12px]">close</span>
+                          <MaterialSymbolIcon name="close" size={12} />
                         </button>
                       )}
                     </motion.div>
@@ -1052,8 +1158,9 @@ export function BrowserApp({ payload }: Props) {
                   isVerticalDock ? 'w-full py-1.5 justify-center gap-1 text-[11px]' : 'w-7 h-7 justify-center'
                 } rounded-xl os-glass-btn flex items-center cursor-pointer shrink-0`}
                 title={isJa ? '新しいタブ' : 'New Tab'}
+                aria-label={isJa ? '新しいタブ' : 'New Tab'}
               >
-                <span className="material-symbols-rounded text-[16px]">add</span>
+                <MaterialSymbolIcon name="add" size={16} />
                 {isVerticalDock && <span>{isJa ? '新しいタブ' : 'New Tab'}</span>}
               </motion.button>
 
@@ -1116,6 +1223,7 @@ export function BrowserApp({ payload }: Props) {
                       type="button"
                       onClick={() => setBrowserSkin(sk.id)}
                       title={sk.label}
+                      aria-label={sk.label}
                       className={`w-7 h-7 rounded-lg flex items-center justify-center overflow-hidden transition-colors cursor-pointer ${
                         browserSkin === sk.id
                           ? isLight
@@ -1126,7 +1234,7 @@ export function BrowserApp({ payload }: Props) {
                           : 'text-white/50 hover:text-white hover:bg-white/10'
                       }`}
                     >
-                      <span className="material-symbols-rounded text-[15px] leading-none">{sk.icon}</span>
+                      <MaterialSymbolIcon name={sk.icon} size={15} />
                     </button>
                   ))}
                 </div>
@@ -1150,8 +1258,9 @@ export function BrowserApp({ payload }: Props) {
                     isLight ? 'text-slate-700 hover:bg-slate-900/10' : 'text-white/80 hover:bg-white/10'
                   }`}
                   title={isJa ? '戻る' : 'Back'}
+                  aria-label={isJa ? '戻る' : 'Back'}
                 >
-                  <span className="material-symbols-rounded text-[18px]">arrow_back</span>
+                  <MaterialSymbolIcon name="arrow_back" size={18} />
                 </button>
                 <button
                   type="button"
@@ -1161,8 +1270,9 @@ export function BrowserApp({ payload }: Props) {
                     isLight ? 'text-slate-700 hover:bg-slate-900/10' : 'text-white/80 hover:bg-white/10'
                   }`}
                   title={isJa ? '進む' : 'Forward'}
+                  aria-label={isJa ? '進む' : 'Forward'}
                 >
-                  <span className="material-symbols-rounded text-[18px]">arrow_forward</span>
+                  <MaterialSymbolIcon name="arrow_forward" size={18} />
                 </button>
                 <button
                   type="button"
@@ -1171,14 +1281,15 @@ export function BrowserApp({ payload }: Props) {
                     isLight ? 'text-slate-700 hover:bg-slate-900/10' : 'text-white/80 hover:bg-white/10'
                   }`}
                   title={isJa ? '再読み込み' : 'Reload'}
+                  aria-label={isJa ? '再読み込み' : 'Reload'}
                 >
-                  <span
-                    className={`material-symbols-rounded text-[18px] ${
+                  <MaterialSymbolIcon
+                    name="refresh"
+                    size={18}
+                    className={
                       isLoading ? (isLight ? 'animate-spin text-sky-600' : 'animate-spin text-cyan-300') : ''
-                    }`}
-                  >
-                    refresh
-                  </span>
+                    }
+                  />
                 </button>
                 <button
                   type="button"
@@ -1193,8 +1304,9 @@ export function BrowserApp({ payload }: Props) {
                       : 'text-white/80 hover:bg-white/10'
                   }`}
                   title={isJa ? 'ホーム' : 'Home'}
+                  aria-label={isJa ? 'ホーム' : 'Home'}
                 >
-                  <span className="material-symbols-rounded text-[18px]">home</span>
+                  <MaterialSymbolIcon name="home" size={18} />
                 </button>
               </div>
 
@@ -1263,13 +1375,11 @@ export function BrowserApp({ payload }: Props) {
                   : 'flex-1 px-3 py-1.5'
               }`}
             >
-              <span
-                className={`material-symbols-rounded text-[15px] shrink-0 ${
-                  isLight ? 'text-emerald-600' : 'text-emerald-400'
-                }`}
-              >
-                {omniboxFocused || isStartPage ? 'search' : 'lock'}
-              </span>
+              <MaterialSymbolIcon
+                name={omniboxFocused || isStartPage ? 'search' : 'lock'}
+                size={15}
+                className={isLight ? 'text-emerald-600' : 'text-emerald-400'}
+              />
               <input
                 type="text"
                 value={inputVal}
@@ -1290,11 +1400,12 @@ export function BrowserApp({ payload }: Props) {
                     e.preventDefault();
                     setInputVal('');
                   }}
+                  aria-label={isJa ? '入力をクリア' : 'Clear input'}
                   className={`w-5 h-5 rounded-full flex items-center justify-center cursor-pointer shrink-0 ${
                     isLight ? 'text-slate-500 hover:bg-slate-900/10' : 'text-white/50 hover:bg-white/15'
                   }`}
                 >
-                  <span className="material-symbols-rounded text-[13px]">close</span>
+                  <MaterialSymbolIcon name="close" size={13} />
                 </button>
               )}
               <button
@@ -1308,10 +1419,12 @@ export function BrowserApp({ payload }: Props) {
                     : 'text-white/45 hover:text-white'
                 }`}
                 title={isJa ? 'ブックマークに追加/解除' : 'Toggle Bookmark'}
+                aria-label={isJa ? 'ブックマークに追加/解除' : 'Toggle Bookmark'}
               >
-                <span className="material-symbols-rounded text-[15px]">
-                  {isCurrentBookmarked ? 'star' : 'star_outline'}
-                </span>
+                <MaterialSymbolIcon
+                  name={isCurrentBookmarked ? 'star' : 'star_outline'}
+                  size={15}
+                />
               </button>
               <button
                 type="submit"
@@ -1334,8 +1447,9 @@ export function BrowserApp({ payload }: Props) {
                     : 'os-glass-btn'
                 }`}
                 title={isJa ? 'ブックマークバー表示切替' : 'Toggle Bookmarks Bar'}
+                aria-label={isJa ? 'ブックマークバー表示切替' : 'Toggle Bookmarks Bar'}
               >
-                <span className="material-symbols-rounded text-[16px]">bookmarks</span>
+                <MaterialSymbolIcon name="bookmarks" size={16} />
                 {isVerticalDock && (
                   <span className="text-[11px] font-medium">{isJa ? 'ブックマーク' : 'Bookmarks'}</span>
                 )}
@@ -1397,8 +1511,9 @@ export function BrowserApp({ payload }: Props) {
                     : 'os-glass-btn'
                 }`}
                 title={isJa ? 'ブラウザ設定・接続診断' : 'Browser Settings & Diagnostics'}
+                aria-label={isJa ? 'ブラウザ設定・接続診断' : 'Browser Settings & Diagnostics'}
               >
-                <span className="material-symbols-rounded text-[16px]">tune</span>
+                <MaterialSymbolIcon name="tune" size={16} />
                 <span className="hidden md:inline tabular-nums">{latency}ms</span>
               </button>
             </div>
@@ -1434,7 +1549,7 @@ export function BrowserApp({ payload }: Props) {
                         onClick={() => navigateTo(bm.url)}
                         className="flex items-center gap-1.5 cursor-pointer whitespace-nowrap min-w-0"
                       >
-                        <span className="material-symbols-rounded text-[13px] text-amber-400">bookmark</span>
+                        <MaterialSymbolIcon name="bookmark" size={13} className="text-amber-400" />
                         <span className="truncate max-w-[120px]">{bm.title}</span>
                       </button>
                       <button
@@ -1444,8 +1559,9 @@ export function BrowserApp({ payload }: Props) {
                           isLight ? 'hover:bg-slate-900/10 text-slate-500' : 'hover:bg-white/20 text-white/60'
                         }`}
                         title={isJa ? '削除' : 'Remove'}
+                        aria-label={isJa ? 'ブックマークを削除' : 'Remove bookmark'}
                       >
-                        <span className="material-symbols-rounded text-[11px]">close</span>
+                        <MaterialSymbolIcon name="close" size={11} />
                       </button>
                     </div>
                   ))}
@@ -1458,9 +1574,10 @@ export function BrowserApp({ payload }: Props) {
                         : 'border-dashed border-white/20 text-white/65 hover:bg-white/10'
                     }`}
                   >
-                    <span className="material-symbols-rounded text-[13px]">
-                      {isCurrentBookmarked ? 'bookmark_remove' : 'bookmark_add'}
-                    </span>
+                    <MaterialSymbolIcon
+                      name={isCurrentBookmarked ? 'bookmark_remove' : 'bookmark_add'}
+                      size={13}
+                    />
                     <span>{isCurrentBookmarked ? (isJa ? '解除' : 'Remove') : isJa ? '現在ページを追加' : 'Add Current'}</span>
                   </button>
                 </div>
@@ -1483,9 +1600,11 @@ export function BrowserApp({ payload }: Props) {
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
-                    <span className={`material-symbols-rounded text-[18px] ${isLight ? 'text-sky-600' : 'text-cyan-300'}`}>
-                      dns
-                    </span>
+                    <MaterialSymbolIcon
+                      name="dns"
+                      size={18}
+                      className={isLight ? 'text-sky-600' : 'text-cyan-300'}
+                    />
                     <span className="font-bold">
                       {isJa ? 'ブラウザ設定・プロキシ接続診断' : 'Browser Settings & Proxy Diagnostics'}
                     </span>
@@ -1501,7 +1620,7 @@ export function BrowserApp({ payload }: Props) {
                       disabled={isDiagnosing}
                       className="px-3 py-1.5 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-bold text-xs flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap"
                     >
-                      <span className="material-symbols-rounded text-[15px]">network_check</span>
+                      <MaterialSymbolIcon name="network_check" size={15} />
                       <span>
                         {isDiagnosing
                           ? isJa
@@ -1515,11 +1634,12 @@ export function BrowserApp({ payload }: Props) {
                     <button
                       type="button"
                       onClick={() => setShowSettingsDrawer(false)}
+                      aria-label={isJa ? '設定パネルを閉じる' : 'Close settings panel'}
                       className={`w-7 h-7 rounded-lg flex items-center justify-center cursor-pointer ${
                         isLight ? 'hover:bg-slate-900/10 text-slate-600' : 'hover:bg-white/10 text-white/60 hover:text-white'
                       }`}
                     >
-                      <span className="material-symbols-rounded text-[16px]">close</span>
+                      <MaterialSymbolIcon name="close" size={16} />
                     </button>
                   </div>
                 </div>
@@ -1560,9 +1680,10 @@ export function BrowserApp({ payload }: Props) {
                   >
                     <div className="space-y-0.5">
                       <div className="font-bold flex items-center gap-1.5">
-                        <span className="material-symbols-rounded text-[16px]">
-                          {proxyDiagnostic.ok ? 'check_circle' : 'error'}
-                        </span>
+                        <MaterialSymbolIcon
+                          name={proxyDiagnostic.ok ? 'check_circle' : 'error'}
+                          size={16}
+                        />
                         <span>
                           {isJa ? proxyDiagnostic.titleJa : proxyDiagnostic.titleEn} (
                           {proxyDiagnostic.errorType.toUpperCase()})
@@ -1663,7 +1784,7 @@ export function BrowserApp({ payload }: Props) {
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4">
                 <div className="flex items-center gap-3">
                   <div className="w-9 h-9 rounded-xl bg-rose-600 flex items-center justify-center text-white">
-                    <span className="material-symbols-rounded text-[20px]">smart_display</span>
+                    <MaterialSymbolIcon name="smart_display" size={20} />
                   </div>
                   <div>
                     <div className="text-base font-bold">YouTube Proxy</div>
@@ -1782,7 +1903,7 @@ export function BrowserApp({ payload }: Props) {
                   onClick={() => handleDownloadGcsLauncher(gcsCustomTargetUrl)}
                   className="px-4 py-2 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-bold text-xs transition flex items-center gap-1.5 cursor-pointer"
                 >
-                  <span className="material-symbols-rounded text-[16px]">download</span>
+                  <MaterialSymbolIcon name="download" size={16} />
                   <span>{isJa ? 'HTMLランチャー保存' : 'Save HTML Launcher'}</span>
                 </button>
               </div>
@@ -1831,17 +1952,24 @@ export function BrowserApp({ payload }: Props) {
                   </button>
                   <button
                     type="button"
-                    onClick={() => navigateTo(gcsCustomTargetUrl, true)}
+                    onClick={() => {
+                      setRelayNode('wisp-mux');
+                      navigateTo(gcsCustomTargetUrl, true);
+                    }}
                     className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs shrink-0 transition cursor-pointer"
                   >
-                    {isJa ? 'SWプロキシで開く' : 'Open via SW Proxy'}
+                    {isJa ? 'SWプロキシ（非隔離・要確認）' : 'SW Proxy (Same-Origin)'}
                   </button>
                 </div>
 
                 {gcsBlobSandboxUrl && (
                   <div className="mt-4 rounded-xl overflow-hidden border border-white/15 bg-black h-80 flex flex-col">
                     <div className="px-3 py-1.5 bg-zinc-900 border-b border-white/10 flex items-center justify-between text-[11px]">
-                      <span className="text-emerald-400 font-mono">Sandbox Active ({gcsCustomTargetUrl})</span>
+                      <span className="text-emerald-400 font-mono">
+                        {isJa
+                          ? `隔離サンドボックス実行中 · 不透明オリジン (${gcsCustomTargetUrl})`
+                          : `Isolated Sandbox Active · Opaque Origin (${gcsCustomTargetUrl})`}
+                      </span>
                       <button type="button" onClick={() => setGcsBlobSandboxUrl(null)} className="text-white/60 hover:text-white cursor-pointer">
                         {isJa ? '閉じる' : 'Close'}
                       </button>
@@ -1850,7 +1978,7 @@ export function BrowserApp({ payload }: Props) {
                       src={gcsBlobSandboxUrl}
                       className="flex-1 w-full border-0 bg-white"
                       title="gcs-sandbox"
-                      sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
+                      sandbox="allow-scripts allow-forms allow-popups"
                     />
                   </div>
                 )}
@@ -1863,7 +1991,7 @@ export function BrowserApp({ payload }: Props) {
             <div className="w-full max-w-3xl space-y-8">
               <div className="text-center space-y-2">
                 <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-cyan-500/20 border border-cyan-400/30 text-cyan-300 mb-1">
-                  <span className="material-symbols-rounded text-[30px]">public</span>
+                  <MaterialSymbolIcon name="public" size={30} />
                 </div>
                 <h1 className="text-2xl font-bold tracking-tight text-white">Glassium Browser</h1>
                 <p className="text-xs text-white/55">
@@ -1878,7 +2006,7 @@ export function BrowserApp({ payload }: Props) {
                 }}
                 className="flex items-center gap-3 rounded-2xl bg-white/[0.05] hover:bg-white/[0.08] border border-white/15 focus-within:border-cyan-400 px-4 py-3 shadow-xl transition"
               >
-                <span className="material-symbols-rounded text-[20px] text-cyan-300 shrink-0">search</span>
+                <MaterialSymbolIcon name="search" size={20} className="text-cyan-300" />
                 <input
                   type="text"
                   value={inputVal}
@@ -1904,7 +2032,7 @@ export function BrowserApp({ payload }: Props) {
                     className="p-3.5 rounded-2xl bg-white/[0.03] hover:bg-white/[0.08] border border-white/10 transition text-left flex flex-col justify-between h-24 group cursor-pointer"
                   >
                     <div className="w-8 h-8 rounded-xl bg-white/[0.06] flex items-center justify-center text-cyan-300 group-hover:bg-cyan-400/20 transition">
-                      <span className="material-symbols-rounded text-[18px]">{item.icon}</span>
+                      <MaterialSymbolIcon name={item.icon} size={18} />
                     </div>
                     <div>
                       <div className="text-xs font-bold text-white">{item.label}</div>
@@ -1949,7 +2077,7 @@ export function BrowserApp({ payload }: Props) {
                     onClick={() => setSelectedRepoReadme(null)}
                     className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 text-xs flex items-center gap-1.5 cursor-pointer"
                   >
-                    <span className="material-symbols-rounded text-[16px]">arrow_back</span>
+                    <MaterialSymbolIcon name="arrow_back" size={16} />
                     <span>{isJa ? '一覧に戻る' : 'Back to List'}</span>
                   </button>
                   <button
@@ -2073,7 +2201,7 @@ export function BrowserApp({ payload }: Props) {
             <div className="flex-1 relative bg-white min-h-0">
               {isLoading && (
                 <div className="absolute inset-0 z-20 bg-zinc-950/85 backdrop-blur-sm flex flex-col items-center justify-center gap-2.5 text-xs text-cyan-300">
-                  <span className="material-symbols-rounded text-[28px] animate-spin">progress_activity</span>
+                  <MaterialSymbolIcon name="progress_activity" size={28} className="animate-spin" />
                   <span>
                     {isJa
                       ? `${engine.toUpperCase()} プロキシ経由で読み込み中 (${loadedUrl})`
@@ -2082,19 +2210,108 @@ export function BrowserApp({ payload }: Props) {
                 </div>
               )}
 
-              {swIframeSrc ? (
-                <iframe
-                  ref={iframeRef}
-                  src={swIframeSrc}
-                  onLoad={() => setIsLoading(false)}
-                  onError={() => {
-                    setFrameError(true);
-                    void runBackendDiagnostics();
-                  }}
-                  className="h-full w-full border-0 bg-white"
-                  title="wisp-sw-proxy-browser"
-                  sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals"
-                />
+              {pendingSwConfirmUrl ? (
+                <div className="h-full w-full flex items-center justify-center p-6 bg-zinc-950/95 text-white">
+                  <div className="max-w-lg w-full rounded-2xl border border-amber-400/35 bg-zinc-900/95 p-5 space-y-4">
+                    <div className="flex items-start gap-3">
+                      <Icon name="ShieldAlert" size={20} fluent={false} className="text-amber-300 shrink-0 mt-0.5" />
+                      <div className="space-y-1">
+                        <h3 className="text-sm font-bold text-amber-200">
+                          {isJa
+                            ? 'Service Worker プロキシは同一オリジンで動作します（非サンドボックス）'
+                            : 'Service Worker Proxy Runs Same-Origin (Not Sandboxed)'}
+                        </h3>
+                        <p className="text-xs text-white/75 leading-relaxed">
+                          {isJa
+                            ? 'Service Worker 制御のため allow-same-origin が必須となり、開いたサイトのスクリプトから GlassiumOS の localStorage に到達可能になります。通常は隔離モード（srcDoc・不透明オリジン）での閲覧を推奨します。'
+                            : 'Browser Service Worker interception requires allow-same-origin, which lets loaded scripts access GlassiumOS localStorage. Use the isolated srcDoc proxy mode unless you explicitly trust the destination.'}
+                        </p>
+                        <div className="text-[11px] font-mono text-white/55 truncate pt-1">
+                          {pendingSwConfirmUrl}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const target = pendingSwConfirmUrl;
+                          setRelayNode('auto');
+                          setPendingSwConfirmUrl('');
+                          void loadProxiedWebpage(target, 'auto', engine);
+                        }}
+                        className="px-3.5 py-2 rounded-xl bg-emerald-500 text-slate-950 font-bold text-xs hover:bg-emerald-400 transition cursor-pointer"
+                      >
+                        {isJa ? '安全な隔離モード（srcDoc）で開く' : 'Open in Isolated Mode (srcDoc)'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const target = pendingSwConfirmUrl;
+                          setAllowUnsafeSameOriginSw(true);
+                          setPendingSwConfirmUrl('');
+                          void (async () => {
+                            setIsLoading(true);
+                            try {
+                              await ensureProxyRuntimesReady();
+                              configureServiceWorkerWisp(wispServer, engine, relayNode, getDefaultBareUrl());
+                              const ready = await ensureServiceWorkerReady();
+                              if (ready) {
+                                setProxiedSrcDoc('');
+                                setSwIframeSrc(getServiceWorkerProxyUrl(target, engine));
+                                setActiveNodeLabel(`${engine.toUpperCase()} · SW Same-Origin (Non-Sandboxed)`);
+                                setIsLoading(false);
+                                return;
+                              }
+                            } catch {
+                              // fall back to isolated cascade below
+                            }
+                            void loadProxiedWebpage(target, 'auto', engine);
+                          })();
+                        }}
+                        className="px-3.5 py-2 rounded-xl border border-amber-400/40 bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 font-semibold text-xs transition cursor-pointer"
+                      >
+                        {isJa ? 'リスクを理解して SW プロキシで開く' : 'Proceed with Same-Origin SW Proxy'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ) : swIframeSrc && allowUnsafeSameOriginSw ? (
+                <div className="h-full w-full flex flex-col">
+                  <div className="px-3 py-1.5 bg-amber-950/90 border-b border-amber-400/30 flex items-center justify-between gap-2 text-[11px] text-amber-100 shrink-0">
+                    <span className="truncate">
+                      {isJa
+                        ? '非隔離 SW プロキシ実行中（同一オリジン）: 機密操作を行う場合は隔離モードへ切り替えてください'
+                        : 'Non-Isolated SW Proxy Active (Same-Origin): Switch to Isolated Mode for untrusted sites'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAllowUnsafeSameOriginSw(false);
+                        setSwIframeSrc('');
+                        setRelayNode('auto');
+                        if (loadedUrl && !loadedUrl.startsWith('about:')) {
+                          void loadProxiedWebpage(loadedUrl, 'auto', engine);
+                        }
+                      }}
+                      className="px-2 py-0.5 rounded bg-emerald-500 text-slate-950 font-bold text-[10px] whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      {isJa ? '隔離モードへ切替' : 'Switch to Isolated'}
+                    </button>
+                  </div>
+                  <iframe
+                    ref={iframeRef}
+                    src={swIframeSrc}
+                    onLoad={() => setIsLoading(false)}
+                    onError={() => {
+                      setFrameError(true);
+                      void runBackendDiagnostics();
+                    }}
+                    className="flex-1 w-full border-0 bg-white"
+                    title="wisp-sw-proxy-browser"
+                    sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals"
+                  />
+                </div>
               ) : (
                 <iframe
                   ref={iframeRef}
@@ -2109,7 +2326,7 @@ export function BrowserApp({ payload }: Props) {
               {frameError && (
                 <div className="absolute inset-0 z-30 bg-zinc-950/95 flex flex-col items-center justify-center p-6 text-center space-y-4">
                   <div className="w-12 h-12 rounded-2xl bg-rose-500/20 border border-rose-400/30 text-rose-300 flex items-center justify-center">
-                    <span className="material-symbols-rounded text-[26px]">warning</span>
+                    <MaterialSymbolIcon name="warning" size={26} />
                   </div>
                   <div className="max-w-lg space-y-1.5">
                     <h2 className="text-base font-bold text-white">
@@ -2144,7 +2361,7 @@ export function BrowserApp({ payload }: Props) {
                       disabled={isDiagnosing}
                       className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-semibold cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
                     >
-                      <span className="material-symbols-rounded text-[15px]">network_check</span>
+                      <MaterialSymbolIcon name="network_check" size={15} />
                       <span>{isDiagnosing ? (isJa ? '診断中...' : 'Diagnosing...') : (isJa ? '原因を再診断' : 'Re-diagnose')}</span>
                     </button>
                     <button

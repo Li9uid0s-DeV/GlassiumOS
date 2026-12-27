@@ -234,7 +234,7 @@ const TOTAL_PARTICLES = MAX_BURN_PARTICLES + AMBIENT_PARTICLES;
  * 4. Alpha-Preserving Premultiplied ACES Filmic Composite Pass with zero black halos & automatic software-WebGL fallback
  */
 export const LiquidGlassWaveOverlay: React.FC = () => {
-  const { uiStyle, resolvedAccentHex } = useOS();
+  const { uiStyle, resolvedAccentHex, liteMode } = useOS();
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [glassCfg, setGlassCfg] = useState<Glasispect2GlassSettings>(() =>
     loadGlasispect2GlassSettings()
@@ -257,21 +257,33 @@ export const LiquidGlassWaveOverlay: React.FC = () => {
     glassCfgRef.current = glassCfg;
   }, [glassCfg]);
 
-  // Sync CSS custom properties on root for live Glasispect UI 2: Glass tuning
+  // Sync CSS custom properties on root for live Glasispect UI 2: Glass tuning (zeroed in Lite Mode)
   useEffect(() => {
     const root = document.documentElement;
-    root.style.setProperty('--glass2-prism-opacity', String((glassCfg.prismIntensity / 100).toFixed(2)));
+    root.style.setProperty(
+      '--glass2-prism-opacity',
+      liteMode ? '0' : String((glassCfg.prismIntensity / 100).toFixed(2))
+    );
     root.style.setProperty(
       '--glass2-refract-scale',
-      String(Math.round((glassCfg.refractionStrength / 100) * 18))
+      liteMode ? '0' : String(Math.round((glassCfg.refractionStrength / 100) * 18))
     );
-    root.style.setProperty('--glass2-blur', `${glassCfg.backdropBlur}px`);
+    root.style.setProperty('--glass2-blur', liteMode ? '0px' : `${glassCfg.backdropBlur}px`);
     root.style.setProperty('--glass2-tint-rgb', parseTintRgb(glassCfg.tintColor));
-    root.style.setProperty('--glass2-tint-opacity', String((glassCfg.tintOpacity / 100).toFixed(3)));
-    root.style.setProperty('--glass2-inner-opacity', String((glassCfg.innerGlow / 100).toFixed(2)));
-    root.style.setProperty('--glass2-outer-opacity', String((glassCfg.outerGlow / 100).toFixed(2)));
+    root.style.setProperty(
+      '--glass2-tint-opacity',
+      liteMode ? '0.94' : String((glassCfg.tintOpacity / 100).toFixed(3))
+    );
+    root.style.setProperty(
+      '--glass2-inner-opacity',
+      liteMode ? '0' : String((glassCfg.innerGlow / 100).toFixed(2))
+    );
+    root.style.setProperty(
+      '--glass2-outer-opacity',
+      liteMode ? '0' : String((glassCfg.outerGlow / 100).toFixed(2))
+    );
     root.style.setProperty('--glass2-radius', `${glassCfg.borderRadius}px`);
-  }, [glassCfg]);
+  }, [glassCfg, liteMode]);
 
   useEffect(() => {
     const onCfgChanged = () => setGlassCfg(loadGlasispect2GlassSettings());
@@ -280,6 +292,19 @@ export const LiquidGlassWaveOverlay: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    if (liteMode) {
+      // Lite Mode: skip Three.js WebGL context & particle loop completely while executing callbacks cleanly
+      const litePassthrough = (ev: Event) => {
+        const detail = (ev as CustomEvent<LiquidWaveDetail>).detail;
+        if (!detail) return;
+        detail.onSweepMidpoint?.();
+        detail.onClipPathFrame?.(null, 1);
+        detail.onComplete?.();
+      };
+      window.addEventListener(LIQUID_WAVE_EVENT, litePassthrough);
+      return () => window.removeEventListener(LIQUID_WAVE_EVENT, litePassthrough);
+    }
+
     const container = mountRef.current;
     if (!container) return;
 
@@ -1127,7 +1152,7 @@ export const LiquidGlassWaveOverlay: React.FC = () => {
         container.removeChild(canvasEl);
       }
     };
-  }, []);
+  }, [liteMode]);
 
   return (
     <div

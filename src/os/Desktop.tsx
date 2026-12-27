@@ -1,8 +1,11 @@
 import React, { Component, ErrorInfo, ReactNode, Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useOS, Theme } from './OSContext';
+import { MaterialSymbol } from './MaterialSymbols';
+import { DesktopUniqueIcon } from './DesktopUniqueIcons';
 import { WindowFrame } from './WindowFrame';
 import { Taskbar } from './Taskbar';
+import { StartMenu } from './StartMenu';
 import { NotificationCenter } from './NotificationCenter';
 import { WALLPAPERS, WallpaperOrbs } from './wallpapers';
 import { LiquidShader } from './LiquidShader';
@@ -43,6 +46,8 @@ import {
 import { InitialSetupWizard, InitialSetupResult } from './InitialSetupWizard';
 import { DesktopOverlaySuite } from './DesktopOverlaySuite';
 import { Glassium6MaterialLightOverlay } from './Glassium6BetaOverlay';
+import { doesWindowOverlapShellEdge } from './shellLayout';
+import { useShellEdgeReveal, getEdgeSensorPositionClass } from './useShellEdgeReveal';
 import { GlasispectGenUIDesktopSurface } from './genui/GlasispectGenUIDesktopSurface';
 import {
   auth,
@@ -53,6 +58,7 @@ import {
 import { glassiumConnect } from './glassiumConnectService';
 import { globalAudio } from './globalAudioManager';
 import { isMusicAppMounted } from './musicBridge';
+import { getSavedLiteModeDecision, saveLiteModeDecision } from './devicePerformance';
 
 // Automatic multi-retry for dynamic chunks so transient network/SW hiccups never break app launch
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -318,6 +324,8 @@ export function Desktop() {
     accentColor,
     uiStyle,
     liteMode,
+    setLiteMode,
+    devicePerformance,
     transparency,
     locked,
     lockSystem,
@@ -365,6 +373,12 @@ export function Desktop() {
     isWallpaperBright,
     resolvedAccentHex,
     resolvedAccentRgb,
+    shellLayout,
+    setShellBarHidden,
+    setTopSystemBarHidden,
+    startOpen,
+    setStartOpen,
+    startMenuAnchor,
     deskNotes,
     addDeskNote,
     updateDeskNote,
@@ -384,6 +398,63 @@ export function Desktop() {
     const done = localStorage.getItem('glassium_setup_completed');
     return !done || !user;
   });
+
+  // Step 11-2 & 11-3: Auto-hide & 4-edge layout for macOS & Ubuntu top system bars and docks
+  const isMacOrUbuntu = (shellMode === 'mac' || shellMode === 'ubuntu') && !setupWizardOpen;
+  const macUbuntuDockEdge = shellLayout.dockEdge;
+  const macUbuntuHasDockOverlap =
+    isMacOrUbuntu &&
+    shellLayout.hideMode === 'smart-hide' &&
+    windows.some(
+      (w) =>
+        (!w.desktopId || w.desktopId === activeDesktopId) &&
+        doesWindowOverlapShellEdge(
+          w,
+          macUbuntuDockEdge,
+          shellLayout.barThickness + (shellLayout.floating ? shellLayout.floatingGap * 2 : 0),
+          shellLayout.viewportWidth,
+          shellLayout.viewportHeight
+        )
+    );
+  const topBarShouldAutoHide = isMacOrUbuntu && shellLayout.hasMaximizedWindow;
+  const macUbuntuDockShouldHide =
+    isMacOrUbuntu &&
+    (shellLayout.hasMaximizedWindow ||
+      shellLayout.hideMode === 'auto-hide' ||
+      (shellLayout.hideMode === 'smart-hide' && macUbuntuHasDockOverlap));
+
+  const topBarEdgeReveal = useShellEdgeReveal({
+    edge: 'top',
+    shouldAutoHide: topBarShouldAutoHide,
+    lockVisible: notifCenterOpen || taskViewOpen || startOpen,
+    barThickness: shellLayout.topSystemBarHeight || 28,
+    enabled: isMacOrUbuntu,
+  });
+  const macUbuntuDockEdgeReveal = useShellEdgeReveal({
+    edge: macUbuntuDockEdge,
+    shouldAutoHide: macUbuntuDockShouldHide,
+    lockVisible: notifCenterOpen || taskViewOpen || startOpen,
+    barThickness: shellLayout.barThickness,
+    enabled: isMacOrUbuntu,
+  });
+
+  const topBarVisible = topBarEdgeReveal.isVisible;
+  const macUbuntuDockVisible = macUbuntuDockEdgeReveal.isVisible;
+
+  useEffect(() => {
+    if (!isMacOrUbuntu) {
+      setTopSystemBarHidden(false);
+      return;
+    }
+    setTopSystemBarHidden(!topBarVisible);
+    return () => setTopSystemBarHidden(false);
+  }, [isMacOrUbuntu, topBarVisible, setTopSystemBarHidden]);
+
+  useEffect(() => {
+    if (!isMacOrUbuntu) return;
+    setShellBarHidden(!macUbuntuDockVisible);
+    return () => setShellBarHidden(false);
+  }, [isMacOrUbuntu, macUbuntuDockVisible, setShellBarHidden]);
 
   // Switch 2-style Staged Startup Choreography:
   // 'wallpaper' (0.0s) -> 'dock' (0.5s) -> 'icons' (0.7s staggered 55ms) -> 'ready' (1.3s + device detection)
@@ -473,6 +544,10 @@ export function Desktop() {
     };
   }, []);
 
+  const [litePromptDismissed, setLitePromptDismissed] = useState<boolean>(
+    () => getSavedLiteModeDecision() !== null
+  );
+
   const handleOobeComplete = (result: InitialSetupResult) => {
     setUser(result.user);
     setUiStyle(result.uiStyle);
@@ -482,6 +557,8 @@ export function Desktop() {
     }
     setTheme(result.theme);
     setAccentColor(result.accentColor);
+    setLiteMode(result.liteMode);
+    setLitePromptDismissed(true);
     localStorage.setItem('glassium_setup_completed', 'true');
     setSetupWizardOpen(false);
     unlockSystem();
@@ -534,7 +611,7 @@ export function Desktop() {
     return localStorage.getItem('glassium_show_desktop_widget') === 'true';
   });
   const [showWhatsNewModal, setShowWhatsNewModal] = useState<boolean>(() => {
-    return localStorage.getItem('glassium_v6.1_u1_whats_new_dismissed') !== 'true';
+    return localStorage.getItem('glassium_v6.1_u1_fix1_whats_new_dismissed') !== 'true';
   });
 
   useEffect(() => subscribeSharedStickyNotes(setSharedStickies), []);
@@ -782,15 +859,47 @@ export function Desktop() {
       if (typeof payload.volume === 'number') {
         globalAudio.setVolume(payload.volume);
       }
-      glassiumConnect.sendTransferAck(payload.fromDeviceId, payload.msgId, true);
       if (payload.track) {
-        void globalAudio.playTrack(payload.track, payload.currentTime || 0).then(() => {
-          if (!payload.isPlaying) {
-            globalAudio.pause();
+        const incomingTrack = payload.track;
+        void (async () => {
+          try {
+            await globalAudio.playTrack(incomingTrack, payload.currentTime || 0);
+            const st = globalAudio.getState();
+            const startedOk = Boolean(
+              st.track?.id === incomingTrack.id &&
+                !st.error &&
+                !st.playbackFailure &&
+                st.isPlaying
+            );
+            if (!startedOk) {
+              glassiumConnect.setPendingTransfer(null);
+              glassiumConnect.sendTransferAck(
+                payload.fromDeviceId,
+                payload.msgId,
+                false,
+                st.playbackFailure?.messageJa || st.error || 'playback_failed'
+              );
+              return;
+            }
+            if (!payload.isPlaying) {
+              globalAudio.pause();
+            }
+            glassiumConnect.sendTransferAck(payload.fromDeviceId, payload.msgId, true);
+            openApp('synth');
+          } catch (err) {
+            glassiumConnect.setPendingTransfer(null);
+            glassiumConnect.sendTransferAck(
+              payload.fromDeviceId,
+              payload.msgId,
+              false,
+              err instanceof Error ? err.message : 'playback_failed'
+            );
           }
-        });
+        })();
+      } else {
+        glassiumConnect.sendTransferAck(payload.fromDeviceId, payload.msgId, true);
+        openApp('synth');
       }
-      openApp('synth');
     });
 
     const unsubRemote = glassiumConnect.onRemoteCommandReceived((cmd) => {
@@ -964,6 +1073,7 @@ export function Desktop() {
   const useDarkDesktopText = isWallpaperBright;
 
   const desktopIconDraggedRef = useRef(false);
+  const androidSwipeStartYRef = useRef<number | null>(null);
 
   const handleIconPointerDown = (
     e: React.PointerEvent<HTMLButtonElement>,
@@ -1000,10 +1110,13 @@ export function Desktop() {
         desktopIconDraggedRef.current = true;
       }
       if (moved) {
-        const vw = window.innerWidth;
-        const vh = window.innerHeight;
-        latestX = Math.max(8, Math.min(vw - iconPreset.boxW - 8, initialX + dx));
-        latestY = Math.max(8, Math.min(vh - iconPreset.boxH - 56, initialY + dy));
+        const wa = shellLayout.snapWorkArea;
+        const minX = wa.x + 8;
+        const maxX = Math.max(minX, wa.x + wa.width - iconPreset.boxW - 8);
+        const minY = wa.y + 8;
+        const maxY = Math.max(minY, wa.y + wa.height - iconPreset.boxH - 8);
+        latestX = Math.max(minX, Math.min(maxX, initialX + dx));
+        latestY = Math.max(minY, Math.min(maxY, initialY + dy));
         setDraggingIcon({ id: appId, x: latestX, y: latestY });
       }
     };
@@ -1052,8 +1165,13 @@ export function Desktop() {
     const onMove = (ev: PointerEvent) => {
       const dx = ev.clientX - startX;
       const dy = ev.clientY - startY;
-      curX = Math.max(12, Math.min(window.innerWidth - 220, initialX + dx));
-      curY = Math.max(12, Math.min(window.innerHeight - 180, initialY + dy));
+      const wa = shellLayout.snapWorkArea;
+      const minX = wa.x + 12;
+      const maxX = Math.max(minX, wa.x + wa.width - 220);
+      const minY = wa.y + 12;
+      const maxY = Math.max(minY, wa.y + wa.height - 180);
+      curX = Math.max(minX, Math.min(maxX, initialX + dx));
+      curY = Math.max(minY, Math.min(maxY, initialY + dy));
       setDraggingNote({ id: noteId, x: curX, y: curY });
     };
 
@@ -1141,6 +1259,9 @@ export function Desktop() {
           onMigratePinHash={(hashedPin) => {
             if (user) setUser({ ...user, pin: hashedPin });
           }}
+          onMigratePasswordHash={(hashedPassword) => {
+            if (user) setUser({ ...user, password: hashedPassword });
+          }}
           userName={user?.name}
           userEmail={user?.email}
           userAvatar={user?.avatar}
@@ -1226,7 +1347,13 @@ export function Desktop() {
             className="w-full h-full object-cover object-center transition-opacity duration-700"
           />
           <div className="absolute inset-0 bg-gradient-to-t from-black/35 via-transparent to-black/15" />
-          <div className="pointer-events-auto fixed bottom-14 right-4 z-10 flex items-center gap-2 px-3 py-1 rounded-full bg-slate-950/75 backdrop-blur-xl border border-white/25 text-[10.5px] font-medium text-white shadow-lg">
+          <div
+            style={{
+              bottom: Math.max(16, shellLayout.snapWorkArea.insets.bottom + 12),
+              right: Math.max(16, shellLayout.snapWorkArea.insets.right + 16),
+            }}
+            className="pointer-events-auto fixed z-10 flex items-center gap-2 px-3 py-1 rounded-full bg-slate-950/75 backdrop-blur-xl border border-white/25 text-[10.5px] font-medium text-white shadow-lg transition-[bottom,right] duration-200"
+          >
             <Icon name="Globe" size={11} className="text-cyan-300 shrink-0" />
             <span className="truncate max-w-[200px] sm:max-w-[280px] [text-shadow:0_1px_2px_rgba(0,0,0,0.8)]" title={activeDesktopBing.copyright}>
               Bing: {activeDesktopBing.title}
@@ -1274,13 +1401,33 @@ export function Desktop() {
          ======================================================== */}
       {shellMode === 'mac' && !setupWizardOpen && (
         <>
-          {/* Mac Top Global Bar (Always above windows at z-[600]) */}
+          {/* Non-intrusive centered edge sensors when top bar or dock is hidden */}
+          {topBarShouldAutoHide && !topBarVisible && (
+            <div
+              aria-label={isJa ? 'メニューバーを表示' : 'Reveal menu bar'}
+              {...topBarEdgeReveal.sensorProps}
+              className={getEdgeSensorPositionClass('top')}
+            />
+          )}
+          {macUbuntuDockShouldHide && !macUbuntuDockVisible && (
+            <div
+              aria-label={isJa ? 'ドックを表示' : 'Reveal dock'}
+              {...macUbuntuDockEdgeReveal.sensorProps}
+              className={getEdgeSensorPositionClass(macUbuntuDockEdge)}
+            />
+          )}
+
+          {/* Mac Top Global Bar (Always above windows at z-[600], auto-hides on maximize) */}
           <motion.div
             initial={startupStage !== 'ready' ? { y: -32, opacity: 0 } : false}
             animate={
-              startupStage === 'ready' ? { y: 0, opacity: 1 } : { y: -32, opacity: 0 }
+              startupStage === 'ready' && topBarVisible
+                ? { y: 0, opacity: 1 }
+                : { y: -34, opacity: 0 }
             }
-            transition={{ type: 'spring', stiffness: 320, damping: 28 }}
+            transition={{ type: 'spring', stiffness: 340, damping: 30 }}
+            {...topBarEdgeReveal.barProps}
+            style={{ pointerEvents: startupStage === 'ready' && topBarVisible ? 'auto' : 'none' }}
             className="fixed top-0 inset-x-0 h-7 bg-slate-950/55 backdrop-blur-2xl border-b border-white/10 shadow-[0_4px_20px_rgba(0,0,0,0.35)] z-[600] px-4 flex items-center justify-between text-xs text-white/95 select-none"
           >
             <div className="flex items-center gap-3.5 min-w-0">
@@ -1288,7 +1435,7 @@ export function Desktop() {
                 type="button"
                 className="cursor-pointer hover:opacity-80 flex items-center shrink-0"
                 onClick={() => openApp('settings')}
-                title="GlassiumOS 6 U1"
+                title="GlassiumOS 6 U1 FIX 1"
               >
                 <AppLogo size={15} />
               </button>
@@ -1320,9 +1467,11 @@ export function Desktop() {
             <div className="flex items-center gap-2.5 font-medium text-[11px] shrink-0">
               <button
                 type="button"
-                onClick={() => openApp('ai')}
-                className="p-1 rounded hover:bg-white/15 transition"
-                title="Spotlight / AI"
+                onClick={() => setStartOpen(!startOpen)}
+                className={`p-1 rounded transition cursor-pointer ${
+                  startOpen ? 'bg-white/25 text-cyan-200' : 'hover:bg-white/15'
+                }`}
+                title={isJa ? 'Spotlight / Launchpad' : 'Spotlight / Launchpad'}
               >
                 <Icon name="Search" size={12} />
               </button>
@@ -1347,77 +1496,132 @@ export function Desktop() {
             </div>
           </motion.div>
 
-          {/* Mac Magnified Bottom Dock (Always above windows at z-[600]) */}
-          <div className="fixed bottom-2.5 inset-x-0 flex justify-center z-[600] pointer-events-none px-2">
-            <div className="liquid-glass-card px-2.5 py-2 rounded-[22px] border border-white/25 bg-slate-950/45 backdrop-blur-2xl flex items-center gap-2 pointer-events-auto shadow-[0_18px_48px_rgba(0,0,0,0.5)] max-w-full overflow-x-auto no-scrollbar">
-              {TASKBAR_APPS.map((app) => {
-                const wins = windows.filter((w) => !w.closed && w.appId === app.appId);
-                const active = wins.length > 0;
-                return (
-                  <button
-                    key={app.appId}
-                    onClick={() => handleAppClick(app.appId)}
-                    className="mac-dock-item relative h-11 w-11 rounded-2xl glass-panel flex items-center justify-center text-white hover:border-white/50 shrink-0"
-                    title={getLocalizedAppTitle(app.appId, language, app.label)}
-                  >
-                    <Icon name={app.appId} size={26} className="text-white" />
-                    {active && <span className="app-active-pip" />}
-                  </button>
-                );
-              })}
-
-              {/* Running non-pinned macOS windows */}
-              {windows
-                .filter(
-                  (w, idx, arr) =>
-                    !w.closed &&
-                    !TASKBAR_APPS.some((t) => t.appId === w.appId) &&
-                    !['calculator', 'taskmanager'].includes(w.appId) &&
-                    arr.findIndex((x) => x.appId === w.appId) === idx
-                )
-                .map((win) => (
-                  <button
-                    key={win.id}
-                    onClick={() => handleAppClick(win.appId)}
-                    className="mac-dock-item relative h-11 w-11 rounded-2xl glass-panel flex items-center justify-center text-white shrink-0"
-                    title={getLocalizedAppTitle(win.appId, language, win.title)}
-                  >
-                    <Icon name={win.appId} size={24} className="text-white" />
-                    <span className="app-active-pip" />
-                  </button>
-                ))}
-
-              <div className="h-7 w-px bg-white/20 mx-0.5 shrink-0" />
-
-              <button
-                onClick={() => handleAppClick('calculator')}
-                className="mac-dock-item relative h-11 w-11 rounded-2xl glass-panel flex items-center justify-center text-white shrink-0"
-                title={getLocalizedAppTitle('calculator', language)}
+          {/* Mac Magnified 4-Edge Dock (Auto-hides on maximize/overlap; stacks cleanly below top menu bar when on top edge) */}
+          {(() => {
+            const isMacVertical = macUbuntuDockEdge === 'left' || macUbuntuDockEdge === 'right';
+            const topOffset = topBarVisible ? shellLayout.topSystemBarHeight || 28 : 0;
+            const dockContainerPos =
+              macUbuntuDockEdge === 'left'
+                ? 'fixed left-2.5 bottom-0 flex items-center py-2'
+                : macUbuntuDockEdge === 'right'
+                ? 'fixed right-2.5 bottom-0 flex items-center py-2'
+                : macUbuntuDockEdge === 'top'
+                ? 'fixed inset-x-0 flex justify-center px-2'
+                : 'fixed bottom-2.5 inset-x-0 flex justify-center px-2';
+            const dockContainerStyle: React.CSSProperties =
+              macUbuntuDockEdge === 'top'
+                ? { top: topOffset + 8 }
+                : isMacVertical
+                ? { top: topOffset }
+                : {};
+            const dockHiddenCls =
+              macUbuntuDockEdge === 'left'
+                ? '-translate-x-24 opacity-0'
+                : macUbuntuDockEdge === 'right'
+                ? 'translate-x-24 opacity-0'
+                : macUbuntuDockEdge === 'top'
+                ? '-translate-y-24 opacity-0'
+                : 'translate-y-24 opacity-0';
+            return (
+              <div
+                style={dockContainerStyle}
+                className={`${dockContainerPos} z-[600] pointer-events-none transition-all duration-200 ${
+                  macUbuntuDockVisible ? 'translate-x-0 translate-y-0 opacity-100' : dockHiddenCls
+                }`}
               >
-                <Icon name="Calculator" size={22} className="text-amber-400" />
-              </button>
-
-              <button
-                onClick={() => handleAppClick('taskmanager')}
-                className="mac-dock-item relative h-11 w-11 rounded-2xl glass-panel flex items-center justify-center text-white shrink-0"
-                title={getLocalizedAppTitle('taskmanager', language)}
-              >
-                <Icon name="Cpu" size={22} className="text-sky-400" />
-              </button>
-
-              {installedApps.map((app) => (
-                <button
-                  key={app.id}
-                  onClick={() => launchInstalledApp(app.id)}
-                  className="mac-dock-item relative h-11 w-11 rounded-2xl glass-panel flex items-center justify-center text-white hover:border-orange-400 shrink-0"
-                  title={getLocalizedAppTitle(app.builtInAppId || app.appId, language, app.name)}
+                <div
+                  {...macUbuntuDockEdgeReveal.barProps}
+                  className={`liquid-glass-card px-2.5 py-2 rounded-[22px] border border-white/25 bg-slate-950/45 backdrop-blur-2xl flex items-center gap-2 shadow-[0_18px_48px_rgba(0,0,0,0.5)] no-scrollbar ${
+                    isMacVertical
+                      ? 'flex-col max-h-full overflow-y-auto'
+                      : 'flex-row max-w-full overflow-x-auto'
+                  } ${macUbuntuDockVisible ? 'pointer-events-auto' : 'pointer-events-none'}`}
                 >
-                  <Icon name={app.icon} size={22} className="text-white" />
-                  <span className="app-active-pip" />
-                </button>
-              ))}
-            </div>
-          </div>
+                  <button
+                    type="button"
+                    onClick={() => setStartOpen(!startOpen)}
+                    className={`mac-dock-item relative h-11 w-11 rounded-2xl glass-panel flex items-center justify-center text-white shrink-0 cursor-pointer ${
+                      startOpen ? 'ring-2 ring-sky-400/75 bg-sky-500/25' : 'hover:border-white/50'
+                    }`}
+                    title={isJa ? 'Launchpad / すべてのアプリ' : 'Launchpad / All Apps'}
+                  >
+                    <Icon name="LayoutGrid" size={22} className="text-sky-300" />
+                  </button>
+
+                  {TASKBAR_APPS.map((app) => {
+                    const wins = windows.filter((w) => !w.closed && w.appId === app.appId);
+                    const active = wins.length > 0;
+                    return (
+                      <button
+                        key={app.appId}
+                        onClick={() => handleAppClick(app.appId)}
+                        className="mac-dock-item relative h-11 w-11 rounded-2xl glass-panel flex items-center justify-center text-white hover:border-white/50 shrink-0"
+                        title={getLocalizedAppTitle(app.appId, language, app.label)}
+                      >
+                        <Icon name={app.appId} size={26} className="text-white" />
+                        {active && <span className="app-active-pip" />}
+                      </button>
+                    );
+                  })}
+
+                  {/* Running non-pinned macOS windows */}
+                  {windows
+                    .filter(
+                      (w, idx, arr) =>
+                        !w.closed &&
+                        !TASKBAR_APPS.some((t) => t.appId === w.appId) &&
+                        !['calculator', 'taskmanager'].includes(w.appId) &&
+                        arr.findIndex((x) => x.appId === w.appId) === idx
+                    )
+                    .map((win) => (
+                      <button
+                        key={win.id}
+                        onClick={() => handleAppClick(win.appId)}
+                        className="mac-dock-item relative h-11 w-11 rounded-2xl glass-panel flex items-center justify-center text-white shrink-0"
+                        title={getLocalizedAppTitle(win.appId, language, win.title)}
+                      >
+                        <Icon name={win.appId} size={24} className="text-white" />
+                        <span className="app-active-pip" />
+                      </button>
+                    ))}
+
+                  <div
+                    className={`${
+                      isMacVertical ? 'w-7 h-px my-0.5' : 'h-7 w-px mx-0.5'
+                    } bg-white/20 shrink-0`}
+                  />
+
+                  <button
+                    onClick={() => handleAppClick('calculator')}
+                    className="mac-dock-item relative h-11 w-11 rounded-2xl glass-panel flex items-center justify-center text-white shrink-0"
+                    title={getLocalizedAppTitle('calculator', language)}
+                  >
+                    <Icon name="Calculator" size={22} className="text-amber-400" />
+                  </button>
+
+                  <button
+                    onClick={() => handleAppClick('taskmanager')}
+                    className="mac-dock-item relative h-11 w-11 rounded-2xl glass-panel flex items-center justify-center text-white shrink-0"
+                    title={getLocalizedAppTitle('taskmanager', language)}
+                  >
+                    <Icon name="Cpu" size={22} className="text-sky-400" />
+                  </button>
+
+                  {installedApps.map((app) => (
+                    <button
+                      key={app.id}
+                      onClick={() => launchInstalledApp(app.id)}
+                      className="mac-dock-item relative h-11 w-11 rounded-2xl glass-panel flex items-center justify-center text-white hover:border-orange-400 shrink-0"
+                      title={getLocalizedAppTitle(app.builtInAppId || app.appId, language, app.name)}
+                    >
+                      <Icon name={app.icon} size={22} className="text-white" />
+                      <span className="app-active-pip" />
+                    </button>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
         </>
       )}
 
@@ -1426,16 +1630,47 @@ export function Desktop() {
          ======================================================== */}
       {shellMode === 'ubuntu' && !setupWizardOpen && (
         <>
-          {/* GNOME / Ubuntu Top Activity Bar (z-[600]) */}
-          <div className="fixed top-0 inset-x-0 h-7 bg-[#141318]/92 backdrop-blur-xl border-b border-white/10 z-[600] px-3 grid grid-cols-3 items-center text-xs text-white select-none">
-            <div className="flex items-center gap-3 min-w-0">
+          {/* Non-intrusive centered edge sensors when Ubuntu top bar or left launcher is hidden */}
+          {topBarShouldAutoHide && !topBarVisible && (
+            <div
+              aria-label={isJa ? 'トップバーを表示' : 'Reveal top bar'}
+              {...topBarEdgeReveal.sensorProps}
+              className={getEdgeSensorPositionClass('top')}
+            />
+          )}
+          {macUbuntuDockShouldHide && !macUbuntuDockVisible && (
+            <div
+              aria-label={isJa ? 'ランチャーを表示' : 'Reveal launcher'}
+              {...macUbuntuDockEdgeReveal.sensorProps}
+              className={getEdgeSensorPositionClass(macUbuntuDockEdge)}
+            />
+          )}
+
+          {/* GNOME / Ubuntu Top Activity Bar (z-[600], auto-hides on maximize) */}
+          <div
+            {...topBarEdgeReveal.barProps}
+            className={`fixed top-0 inset-x-0 h-7 bg-[#141318]/92 backdrop-blur-xl border-b border-white/10 z-[600] px-3 grid grid-cols-3 items-center text-xs text-white select-none transition-all duration-200 ${
+              topBarVisible ? 'translate-y-0 opacity-100' : '-translate-y-full opacity-0 pointer-events-none'
+            }`}
+          >
+            <div className="flex items-center gap-2 min-w-0">
               <button
                 type="button"
-                onClick={() => toggleTaskView()}
-                className="px-2 py-0.5 rounded-full hover:bg-white/10 font-semibold text-white flex items-center gap-1.5 transition"
+                onClick={() => setStartOpen(!startOpen)}
+                className={`px-2 py-0.5 rounded-full font-semibold text-white flex items-center gap-1.5 transition cursor-pointer ${
+                  startOpen ? 'bg-[#e95420]/35 ring-1 ring-[#e95420]' : 'hover:bg-white/10'
+                }`}
               >
                 <span className="w-3 h-1.5 rounded-full bg-[#e95420]" />
                 <span>{isJa ? 'アクティビティ' : 'Activities'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => toggleTaskView()}
+                className="p-1 rounded-full hover:bg-white/10 text-white/75 hover:text-white transition cursor-pointer"
+                title={isJa ? 'ワークスペース切替' : 'Workspaces'}
+              >
+                <Icon name="Layers" size={12} />
               </button>
               <span className="text-white/65 truncate hidden sm:inline">
                 {(() => {
@@ -1482,81 +1717,134 @@ export function Desktop() {
             </div>
           </div>
 
-          {/* Left Vertical Yaru Launcher (z-[600]) */}
-          <div className="fixed left-0 top-7 bottom-0 w-16 bg-[#1c1a21]/82 backdrop-blur-2xl border-r border-white/10 z-[600] flex flex-col items-center py-3 justify-between select-none">
-            <div className="flex flex-col items-center gap-2 w-full">
-              <button
-                onClick={() => openApp('settings')}
-                className="h-10 w-10 rounded-xl bg-[#e95420] hover:bg-[#f26535] flex items-center justify-center text-white shadow-lg shadow-orange-600/35 mb-1.5 transition"
-                title={isJa ? '設定' : 'Settings'}
-              >
-                <Icon name="SlidersHorizontal" size={19} />
-              </button>
+          {/* 4-Edge Yaru Launcher (z-[600], auto-hides on maximize/overlap; stacks below top bar if placed on top) */}
+          {(() => {
+            const isUbuntuVertical = macUbuntuDockEdge === 'left' || macUbuntuDockEdge === 'right';
+            const topOffset = topBarVisible ? shellLayout.topSystemBarHeight || 28 : 0;
+            const ubuntuPosCls =
+              macUbuntuDockEdge === 'right'
+                ? 'fixed right-0 bottom-0 w-16 border-l flex-col py-3'
+                : macUbuntuDockEdge === 'bottom'
+                ? 'fixed bottom-0 inset-x-0 h-16 border-t flex-row px-3'
+                : macUbuntuDockEdge === 'top'
+                ? 'fixed inset-x-0 h-16 border-b flex-row px-3'
+                : 'fixed left-0 bottom-0 w-16 border-r flex-col py-3';
+            const ubuntuStyle: React.CSSProperties =
+              isUbuntuVertical || macUbuntuDockEdge === 'top' ? { top: topOffset } : {};
+            const ubuntuHiddenCls =
+              macUbuntuDockEdge === 'right'
+                ? 'translate-x-full opacity-0 pointer-events-none'
+                : macUbuntuDockEdge === 'bottom'
+                ? 'translate-y-full opacity-0 pointer-events-none'
+                : macUbuntuDockEdge === 'top'
+                ? '-translate-y-full opacity-0 pointer-events-none'
+                : '-translate-x-full opacity-0 pointer-events-none';
+            const activeDotCls =
+              macUbuntuDockEdge === 'right'
+                ? 'absolute -right-2 top-1/2 -translate-y-1/2 w-1.5 h-1.5 rounded-full bg-[#e95420] shadow-[0_0_8px_#e95420]'
+                : macUbuntuDockEdge === 'bottom'
+                ? 'absolute -bottom-1.5 left-1/2 -translate-x-1/2 w-1.5 h-1.5 rounded-full bg-[#e95420] shadow-[0_0_8px_#e95420]'
+                : macUbuntuDockEdge === 'top'
+                ? 'absolute -top-1.5 left-1/2 -translate-x-1/2 w-1.5 h-1.5 rounded-full bg-[#e95420] shadow-[0_0_8px_#e95420]'
+                : 'absolute -left-2 top-1/2 -translate-y-1/2 w-1.5 h-1.5 rounded-full bg-[#e95420] shadow-[0_0_8px_#e95420]';
 
-              {TASKBAR_APPS.map((app) => {
-                const wins = windows.filter((w) => !w.closed && w.appId === app.appId);
-                const active = wins.length > 0;
-                return (
+            return (
+              <div
+                {...macUbuntuDockEdgeReveal.barProps}
+                style={ubuntuStyle}
+                className={`${ubuntuPosCls} bg-[#1c1a21]/82 backdrop-blur-2xl border-white/10 z-[600] flex items-center justify-between select-none transition-all duration-200 ${
+                  macUbuntuDockVisible ? 'translate-x-0 translate-y-0 opacity-100' : ubuntuHiddenCls
+                }`}
+              >
+                <div
+                  className={`flex items-center gap-2 ${
+                    isUbuntuVertical
+                      ? 'flex-col w-full overflow-y-auto no-scrollbar'
+                      : 'flex-row h-full overflow-x-auto no-scrollbar'
+                  }`}
+                >
                   <button
-                    key={app.appId}
-                    onClick={() => handleAppClick(app.appId)}
-                    className={`relative h-11 w-11 rounded-xl flex items-center justify-center transition ${
-                      active ? 'bg-white/15' : 'hover:bg-white/10'
+                    onClick={() => openApp('settings')}
+                    className={`h-10 w-10 rounded-xl bg-[#e95420] hover:bg-[#f26535] flex items-center justify-center text-white shadow-lg shadow-orange-600/35 shrink-0 transition ${
+                      isUbuntuVertical ? 'mb-1.5' : 'mr-1.5'
                     }`}
-                    title={getLocalizedAppTitle(app.appId, language, app.label)}
+                    title={isJa ? '設定' : 'Settings'}
                   >
-                    {active && (
-                      <span className="absolute -left-2 top-1/2 -translate-y-1/2 w-1.5 h-1.5 rounded-full bg-[#e95420] shadow-[0_0_8px_#e95420]" />
-                    )}
-                    <Icon name={app.appId} size={22} className="text-white" />
+                    <Icon name="SlidersHorizontal" size={19} />
                   </button>
-                );
-              })}
 
-              <button
-                onClick={() => handleAppClick('calculator')}
-                className="relative h-11 w-11 rounded-xl flex items-center justify-center hover:bg-white/10 text-amber-400 transition"
-                title={getLocalizedAppTitle('calculator', language)}
-              >
-                <Icon name="Calculator" size={20} />
-              </button>
+                  {TASKBAR_APPS.map((app) => {
+                    const wins = windows.filter((w) => !w.closed && w.appId === app.appId);
+                    const active = wins.length > 0;
+                    return (
+                      <button
+                        key={app.appId}
+                        onClick={() => handleAppClick(app.appId)}
+                        className={`relative h-11 w-11 rounded-xl flex items-center justify-center shrink-0 transition ${
+                          active ? 'bg-white/15' : 'hover:bg-white/10'
+                        }`}
+                        title={getLocalizedAppTitle(app.appId, language, app.label)}
+                      >
+                        {active && <span className={activeDotCls} />}
+                        <Icon name={app.appId} size={22} className="text-white" />
+                      </button>
+                    );
+                  })}
 
-              <button
-                onClick={() => handleAppClick('taskmanager')}
-                className="relative h-11 w-11 rounded-xl flex items-center justify-center hover:bg-white/10 text-sky-400 transition"
-                title={getLocalizedAppTitle('taskmanager', language)}
-              >
-                <Icon name="Cpu" size={20} />
-              </button>
-            </div>
+                  <button
+                    onClick={() => handleAppClick('calculator')}
+                    className="relative h-11 w-11 rounded-xl flex items-center justify-center hover:bg-white/10 text-amber-400 shrink-0 transition"
+                    title={getLocalizedAppTitle('calculator', language)}
+                  >
+                    <Icon name="Calculator" size={20} />
+                  </button>
 
-            <div className="flex flex-col items-center gap-2.5">
-              <button
-                type="button"
-                onClick={() => setShellMode('windows')}
-                className="h-10 w-10 rounded-xl hover:bg-white/12 flex items-center justify-center text-white/80 hover:text-white transition"
-                title={isJa ? '標準デスクトップへ切替' : 'Switch to Desktop Shell'}
-              >
-                <Icon name="Monitor" size={16} />
-              </button>
-              <button
-                type="button"
-                onClick={() => openApp('appstore')}
-                className="h-10 w-10 rounded-xl bg-white/[0.06] hover:bg-[#e95420]/30 border border-white/10 flex items-center justify-center text-white transition"
-                title={isJa ? 'アプリケーションを表示' : 'Show Applications'}
-              >
-                <Icon name="Grip" size={18} />
-              </button>
-              <button
-                type="button"
-                onClick={lockSystem}
-                className="p-2 text-white/60 hover:text-white transition"
-                title={isJa ? 'ロック' : 'Lock'}
-              >
-                <Icon name="Lock" size={15} />
-              </button>
-            </div>
-          </div>
+                  <button
+                    onClick={() => handleAppClick('taskmanager')}
+                    className="relative h-11 w-11 rounded-xl flex items-center justify-center hover:bg-white/10 text-sky-400 shrink-0 transition"
+                    title={getLocalizedAppTitle('taskmanager', language)}
+                  >
+                    <Icon name="Cpu" size={20} />
+                  </button>
+                </div>
+
+                <div
+                  className={`flex items-center gap-2.5 shrink-0 ${
+                    isUbuntuVertical ? 'flex-col' : 'flex-row'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setShellMode('windows')}
+                    className="h-10 w-10 rounded-xl hover:bg-white/12 flex items-center justify-center text-white/80 hover:text-white transition"
+                    title={isJa ? '標準デスクトップへ切替' : 'Switch to Desktop Shell'}
+                  >
+                    <Icon name="Monitor" size={16} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setStartOpen(!startOpen)}
+                    className={`h-10 w-10 rounded-xl border flex items-center justify-center text-white transition cursor-pointer ${
+                      startOpen
+                        ? 'bg-[#e95420] border-orange-300/60 shadow-lg shadow-orange-600/35'
+                        : 'bg-white/[0.06] hover:bg-[#e95420]/30 border-white/10'
+                    }`}
+                    title={isJa ? 'アプリケーションを表示' : 'Show Applications'}
+                  >
+                    <Icon name="Grip" size={18} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={lockSystem}
+                    className="p-2 text-white/60 hover:text-white transition"
+                    title={isJa ? 'ロック' : 'Lock'}
+                  >
+                    <Icon name="Lock" size={15} />
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
         </>
       )}
 
@@ -1564,7 +1852,20 @@ export function Desktop() {
           3. ANDROID SHELL: Top Status Bar + Material You App Grid + Bottom Nav Pill
          ======================================================== */}
       {shellMode === 'android' && (
-        <div className="fixed inset-0 z-30 flex flex-col justify-between bg-black/40 backdrop-blur-md select-none p-4">
+        <div
+          onTouchStart={(e) => {
+            androidSwipeStartYRef.current = e.touches[0]?.clientY ?? null;
+          }}
+          onTouchEnd={(e) => {
+            const startY = androidSwipeStartYRef.current;
+            const endY = e.changedTouches[0]?.clientY ?? null;
+            androidSwipeStartYRef.current = null;
+            if (startY !== null && endY !== null && startY - endY > 65) {
+              setStartOpen(true);
+            }
+          }}
+          className="fixed inset-0 z-30 flex flex-col justify-between bg-black/40 backdrop-blur-md select-none p-4"
+        >
           {/* Android Status Bar */}
           <div className="flex items-center justify-between text-xs text-white px-2">
             <span className="font-semibold">{timeStr}</span>
@@ -1575,17 +1876,18 @@ export function Desktop() {
             </div>
           </div>
 
-          {/* Android Google Search Pill */}
-          <div
-            onClick={() => openApp('browser')}
-            className="mx-auto mt-3 flex w-full max-w-md cursor-pointer items-center justify-between rounded-full bg-white/10 px-4 py-2.5 backdrop-blur-xl ring-1 ring-white/15 hover:bg-white/15"
+          {/* Android Material You Search Pill (Opens M3 App Drawer & Search) */}
+          <button
+            type="button"
+            onClick={() => setStartOpen(true)}
+            className="mx-auto mt-3 flex w-full max-w-md cursor-pointer items-center justify-between rounded-full bg-white/12 px-4 py-2.5 backdrop-blur-xl ring-1 ring-white/18 hover:bg-white/18 transition text-left"
           >
-            <div className="flex items-center gap-2 text-white/70 text-xs">
+            <div className="flex items-center gap-2 text-white/80 text-xs">
               <Icon name="Search" size={15} className="text-sky-400" />
-              <span>{isJa ? '検索または URL を入力...' : 'Search GlassiumOS 6 or type URL...'}</span>
+              <span>{isJa ? 'アプリ・ファイル・Web を検索...' : 'Search apps, files & web...'}</span>
             </div>
             <Icon name="Mic" size={15} className="text-white/60" />
-          </div>
+          </button>
 
           {/* Android Quick Settings Pill Row */}
           <div className="mx-auto mt-2 flex w-full max-w-md items-center justify-between gap-1.5 px-1">
@@ -1645,15 +1947,25 @@ export function Desktop() {
             ))}
           </div>
 
-          {/* Android Bottom Navigation Gesture Bar */}
-          <div className="flex items-center justify-center gap-12 pb-2">
-            <button onClick={() => setShellMode('windows')} className="p-2 text-white/70 hover:text-white" title={isJa ? '戻る / デスクトップ' : 'Back / Desktop'}>
-              <Icon name="ChevronLeft" size={20} />
+          {/* Android App Drawer Handle + Bottom Navigation Gesture Bar */}
+          <div className="flex flex-col items-center gap-2 pb-1">
+            <button
+              type="button"
+              onClick={() => setStartOpen(true)}
+              className="flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-white/12 hover:bg-white/20 text-[11px] font-semibold text-white/90 backdrop-blur-md ring-1 ring-white/15 transition cursor-pointer"
+            >
+              <Icon name="ChevronUp" size={14} />
+              <span>{isJa ? 'アプリドロワー' : 'App Drawer'}</span>
             </button>
-            <button onClick={() => setNotifCenterOpen(true)} className="h-1.5 w-32 rounded-full bg-white/60 hover:bg-white transition" title={isJa ? 'ホームバー' : 'Home Bar'} />
-            <button onClick={() => openApp('taskmanager')} className="p-2 text-white/70 hover:text-white" title={isJa ? '履歴アプリ' : 'Recent Apps'}>
-              <Icon name="Square" size={16} />
-            </button>
+            <div className="flex items-center justify-center gap-12">
+              <button onClick={() => setShellMode('windows')} className="p-2 text-white/70 hover:text-white cursor-pointer" title={isJa ? '戻る / デスクトップ' : 'Back / Desktop'}>
+                <Icon name="ChevronLeft" size={20} />
+              </button>
+              <button onClick={() => setStartOpen(true)} className="h-1.5 w-32 rounded-full bg-white/60 hover:bg-white transition cursor-pointer" title={isJa ? '上にスワイプしてアプリドロワーを開く' : 'Open App Drawer'} />
+              <button onClick={() => openApp('taskmanager')} className="p-2 text-white/70 hover:text-white cursor-pointer" title={isJa ? '履歴アプリ' : 'Recent Apps'}>
+                <Icon name="Square" size={16} />
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -1681,7 +1993,7 @@ export function Desktop() {
             >
               {musicState?.isPlaying && !dynamicIslandEvent ? (
                 <>
-                  <span className="material-symbols-rounded text-cyan-400 text-sm animate-pulse">music_note</span>
+                  <MaterialSymbol name="music_note" size={14} filled className="text-cyan-400 animate-pulse" />
                   <span className="text-[11px] font-medium font-sans truncate max-w-[140px] sm:max-w-[190px]">
                     {musicState.title || (isJa ? '再生中' : 'Now Playing')}
                   </span>
@@ -1694,9 +2006,10 @@ export function Desktop() {
                       );
                     }}
                     title={isJa ? '一時停止' : 'Pause'}
-                    className="ml-0.5 text-white/80 hover:text-cyan-300"
+                    aria-label={isJa ? '一時停止' : 'Pause'}
+                    className="ml-0.5 text-white/80 hover:text-cyan-300 flex items-center justify-center"
                   >
-                    <span className="material-symbols-rounded text-sm">pause</span>
+                    <MaterialSymbol name="pause" size={14} filled />
                   </button>
                 </>
               ) : (
@@ -1734,6 +2047,18 @@ export function Desktop() {
                 </span>
               </button>
             ))}
+          </div>
+
+          {/* iOS Integrated Search / App Library Pill above Dock (avoids duplicating SpringBoard) */}
+          <div className="flex justify-center pb-2">
+            <button
+              type="button"
+              onClick={() => setStartOpen(true)}
+              className="flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-white/16 hover:bg-white/24 backdrop-blur-2xl ring-1 ring-white/20 text-[11px] font-semibold text-white/95 shadow-lg transition cursor-pointer"
+            >
+              <Icon name="Search" size={12} />
+              <span>{isJa ? '検索 · App ライブラリ' : 'Search · App Library'}</span>
+            </button>
           </div>
 
           {/* iOS Bottom Dock */}
@@ -1779,10 +2104,18 @@ export function Desktop() {
               </span>
             </div>
 
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2 sm:gap-3">
+              <button
+                type="button"
+                onClick={() => setStartOpen(true)}
+                className="px-3.5 py-2 bg-[#0078d7] hover:bg-[#198ce6] text-xs text-white font-semibold flex items-center gap-2 transition active:scale-95 cursor-pointer"
+              >
+                <Icon name="Search" size={14} />
+                <span>{isJa ? '検索 / すべて' : 'Search / All'}</span>
+              </button>
               <button
                 onClick={() => setShellMode('windows')}
-                className="px-4 py-2 bg-white/10 hover:bg-white/20 text-xs text-white font-medium flex items-center gap-2 transition active:scale-95 border border-white/10"
+                className="px-4 py-2 bg-white/10 hover:bg-white/20 text-xs text-white font-medium flex items-center gap-2 transition active:scale-95 border border-white/10 cursor-pointer"
               >
                 <Icon name="Monitor" size={14} className="text-cyan-300" />
                 <span>{isJa ? 'デスクトップモード' : 'Desktop Mode'}</span>
@@ -2038,15 +2371,16 @@ export function Desktop() {
       {/* ========================================================
           GRID-SNAPPED DESKTOP ICONS & DESK WORKSPACE CONTROLS
          ======================================================== */}
-      {['windows', 'windows11', 'windows10', 'vista', 'xp', 'dex', 'chromeos', 'zorin'].includes(shellMode) && (
+      {['windows', 'windows11', 'windows10', 'dex', 'chromeos'].includes(shellMode) && (
         <>
           <div className="absolute inset-0 z-10 pointer-events-none">
             {/* Visual Grid Overlay & Target Slot ("規定の場所") while dragging */}
             {draggingIcon && gridSnapEnabled && (() => {
-              const padX = 16;
-              const padY = 16;
-              const maxCols = Math.max(1, Math.floor((window.innerWidth - padX * 2) / iconPreset.cellW));
-              const maxRows = Math.max(1, Math.floor((window.innerHeight - 68 - padY) / iconPreset.cellH));
+              const wa = shellLayout.snapWorkArea;
+              const padX = wa.x + 16;
+              const padY = wa.y + 16;
+              const maxCols = Math.max(1, Math.floor((wa.width - 32) / iconPreset.cellW));
+              const maxRows = Math.max(1, Math.floor((wa.height - 32) / iconPreset.cellH));
               const targetCol = Math.max(0, Math.min(maxCols - 1, Math.round((draggingIcon.x - padX) / iconPreset.cellW)));
               const targetRow = Math.max(0, Math.min(maxRows - 1, Math.round((draggingIcon.y - padY) / iconPreset.cellH)));
               const slotLeft = padX + targetCol * iconPreset.cellW;
@@ -2093,13 +2427,24 @@ export function Desktop() {
             })()}
 
             {DESKTOP_APPS_LIST.map((item, idx) => {
+              const wa = shellLayout.snapWorkArea;
+              const defaultRows = Math.max(1, Math.floor((wa.height - 32) / iconPreset.cellH));
               const savedPos = desktopIconPositions[item.id] ?? {
-                x: 16 + Math.floor(idx / 6) * iconPreset.cellW,
-                y: 16 + (idx % 6) * iconPreset.cellH,
+                x: wa.x + 16 + Math.floor(idx / defaultRows) * iconPreset.cellW,
+                y: wa.y + 16 + (idx % defaultRows) * iconPreset.cellH,
               };
+              // Non-destructive safe-inset clamping: preserve user's saved manual coordinates
+              // while smoothly shifting any icon protruding into the active dock/top-bar band
+              const minSafeX = wa.x + 8;
+              const maxSafeX = Math.max(minSafeX, wa.x + wa.width - iconPreset.boxW - 8);
+              const minSafeY = wa.y + 8;
+              const maxSafeY = Math.max(minSafeY, wa.y + wa.height - iconPreset.boxH - 8);
+              const safeX = Math.max(minSafeX, Math.min(maxSafeX, savedPos.x));
+              const safeY = Math.max(minSafeY, Math.min(maxSafeY, savedPos.y));
+
               const isDraggingThis = draggingIcon?.id === item.id;
-              const x = isDraggingThis ? draggingIcon.x : savedPos.x;
-              const y = isDraggingThis ? draggingIcon.y : savedPos.y;
+              const x = isDraggingThis ? draggingIcon.x : safeX;
+              const y = isDraggingThis ? draggingIcon.y : safeY;
               const isSelected = selectedIconId === item.id;
 
               const iconsVisible = startupStage === 'icons' || startupStage === 'ready';
@@ -2121,7 +2466,7 @@ export function Desktop() {
                     delay: startupSequenceId > 0 && startupStage === 'icons' ? Math.min(idx * 0.015, 0.14) : 0,
                   }}
                   draggable={false}
-                  onPointerDown={(e) => handleIconPointerDown(e, item.id, savedPos.x, savedPos.y)}
+                  onPointerDown={(e) => handleIconPointerDown(e, item.id, safeX, safeY)}
                   onClick={(e) => {
                     e.stopPropagation();
                     if (desktopIconDraggedRef.current) return;
@@ -2142,7 +2487,11 @@ export function Desktop() {
                     zIndex: isDraggingThis ? 50 : isSelected ? 20 : 10,
                     touchAction: 'none',
                   }}
-                  className={`pointer-events-auto flex flex-col items-center justify-start pt-1.5 gap-1 pb-1 px-1 rounded-xl cursor-pointer active:cursor-grabbing transition-[background-color,box-shadow,transform] duration-150 group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400/75 ${
+                  className={`pointer-events-auto flex flex-col items-center justify-start pt-1.5 gap-1 pb-1 px-1 rounded-xl cursor-pointer active:cursor-grabbing ${
+                    isDraggingThis
+                      ? 'transition-[background-color,box-shadow,transform] duration-150'
+                      : 'transition-[left,top,background-color,box-shadow,transform] duration-200 ease-out'
+                  } group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400/75 ${
                     isDraggingThis
                       ? useDarkDesktopText
                         ? 'bg-white/85 backdrop-blur-md shadow-lg scale-105 ring-1 ring-slate-900/30'
@@ -2171,8 +2520,6 @@ export function Desktop() {
                     className={`${iconPreset.fontClass} text-center line-clamp-2 [word-break:keep-all] [overflow-wrap:anywhere] max-w-full px-1.5 py-0.5 rounded-md leading-tight select-none pointer-events-none transition-colors duration-150 ${
                       useDarkDesktopText
                         ? 'text-slate-900 font-semibold bg-white/75 backdrop-blur-xs shadow-xs drop-shadow-[0_1px_1px_rgba(255,255,255,0.9)]'
-                        : (shellMode as string) === 'xp'
-                        ? 'text-white font-bold bg-slate-950/35 drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]'
                         : isSelected
                         ? 'text-white font-semibold bg-slate-950/60 backdrop-blur-[2px] drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]'
                         : 'text-white font-medium bg-slate-950/42 backdrop-blur-[2px] group-hover:bg-slate-950/58 [text-shadow:0_1px_3px_rgba(0,0,0,0.92),0_0_8px_rgba(0,0,0,0.55)]'
@@ -2551,7 +2898,7 @@ export function Desktop() {
                 theme === 'light' ? 'hover:bg-slate-100' : 'hover:bg-white/10'
               }`}
             >
-              <span className="text-sm">🌍</span>
+              <DesktopUniqueIcon id="desktop-live-world" size={15} />
               <span>{isJa ? '季節のライブ壁紙' : 'Dynamic World Wallpaper'}</span>
             </button>
             <div className={`my-1 border-t ${theme === 'light' ? 'border-slate-200' : 'border-white/10'}`} />
@@ -2571,104 +2918,6 @@ export function Desktop() {
           </motion.div>
         )}
       </AnimatePresence>
-
-      {/* ========================================================
-          WINDOWS VISTA SIDEBAR WITH LIVE GADGETS (AERO GLASS)
-         ======================================================== */}
-      {(shellMode as string) === 'vista' && (
-        <div className="hidden lg:flex fixed right-0 top-0 bottom-10 w-44 z-20 flex-col items-center p-3 gap-4 bg-gradient-to-l from-slate-950/70 to-transparent border-l border-sky-400/20 backdrop-blur-md pointer-events-auto">
-          {/* Vista Gadget 1: Analog Clock */}
-          <div className="w-36 h-36 rounded-full bg-slate-900/80 border-2 border-sky-400/50 shadow-2xl relative flex items-center justify-center p-2 ring-2 ring-white/10">
-            {/* Clock Face Notches */}
-            <div className="absolute inset-2 rounded-full border border-sky-400/20 flex items-center justify-center">
-              {[0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330].map((deg) => (
-                <div
-                  key={deg}
-                  className="absolute w-0.5 h-2 bg-sky-300/60"
-                  style={{
-                    transform: `rotate(${deg}deg) translateY(-54px)`,
-                  }}
-                />
-              ))}
-            </div>
-
-            {/* Hour hand */}
-            <div
-              className="absolute w-1 h-9 bg-white rounded-full origin-bottom"
-              style={{
-                transform: `rotate(${(time.getHours() % 12 + time.getMinutes() / 60) * 30}deg) translateY(-50%)`,
-                boxShadow: '0 0 4px rgba(0,0,0,0.8)',
-              }}
-            />
-
-            {/* Minute hand */}
-            <div
-              className="absolute w-0.5 h-12 bg-sky-200 rounded-full origin-bottom"
-              style={{
-                transform: `rotate(${(time.getMinutes() + time.getSeconds() / 60) * 6}deg) translateY(-50%)`,
-                boxShadow: '0 0 4px rgba(0,0,0,0.8)',
-              }}
-            />
-
-            {/* Second hand */}
-            <div
-              className="absolute w-0.5 h-14 bg-orange-500 rounded-full origin-bottom"
-              style={{
-                transform: `rotate(${time.getSeconds() * 6}deg) translateY(-40%)`,
-              }}
-            />
-
-            {/* Center Cap */}
-            <div className="w-2.5 h-2.5 rounded-full bg-orange-400 border border-white z-10 shadow" />
-            <div className="absolute bottom-6 text-[8px] font-mono text-sky-300/80 uppercase tracking-widest">
-              VISTA
-            </div>
-          </div>
-
-          {/* Vista Gadget 2: Dual CPU & RAM Meter */}
-          <div className="w-36 rounded-2xl bg-slate-900/80 border border-sky-400/30 p-2.5 flex flex-col gap-2 shadow-xl">
-            <div className="flex items-center justify-between text-[10px] text-sky-300 font-semibold uppercase tracking-wider">
-              <span>CPU Meter</span>
-              <Icon name="Activity" size={12} />
-            </div>
-
-            <div className="grid grid-cols-2 gap-2 text-center">
-              {/* CPU dial */}
-              <div className="flex flex-col items-center">
-                <div className="w-12 h-12 rounded-full border-2 border-sky-400/40 relative flex items-center justify-center bg-black/40">
-                  <div
-                    className="absolute w-0.5 h-5 bg-sky-400 origin-bottom"
-                    style={{ transform: `rotate(${-60 + (time.getSeconds() * 3) % 120}deg) translateY(-50%)` }}
-                  />
-                  <div className="w-1.5 h-1.5 rounded-full bg-white z-10" />
-                </div>
-                <span className="text-[9px] text-white/60 mt-1">CPU 24%</span>
-              </div>
-
-              {/* RAM dial */}
-              <div className="flex flex-col items-center">
-                <div className="w-12 h-12 rounded-full border-2 border-emerald-400/40 relative flex items-center justify-center bg-black/40">
-                  <div
-                    className="absolute w-0.5 h-5 bg-emerald-400 origin-bottom"
-                    style={{ transform: `rotate(${-30 + (time.getSeconds() * 2) % 100}deg) translateY(-50%)` }}
-                  />
-                  <div className="w-1.5 h-1.5 rounded-full bg-white z-10" />
-                </div>
-                <span className="text-[9px] text-white/60 mt-1">RAM 3.4G</span>
-              </div>
-            </div>
-          </div>
-
-          {/* Vista Gadget 3: Quick Weather Note */}
-          <div className="w-36 rounded-2xl bg-amber-500/10 border border-amber-400/30 p-2.5 text-xs text-amber-200/90 shadow-xl flex items-center gap-2">
-            <Icon name="Sun" size={18} className="text-amber-400 shrink-0" />
-            <div className="min-w-0">
-              <div className="text-[10px] font-bold text-white">{isJa ? '東京' : 'Tokyo'}</div>
-              <div className="text-[9px] text-amber-300/80">{isJa ? '21°C · 晴れ' : '21°C · Clear'}</div>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Signature GlasiusCard Spatial HUD */}
       {showGlasiusWidget && (
@@ -2742,7 +2991,13 @@ export function Desktop() {
             exit={{ opacity: 0 }}
             transition={{ duration: 0.18 }}
             onClick={() => setTaskViewOpen(false)}
-            className="fixed inset-0 bottom-12 z-[4900] bg-slate-950/70 backdrop-blur-2xl flex flex-col justify-between p-6 sm:p-10 select-none"
+            style={{
+              top: shellLayout.snapWorkArea.insets.top,
+              right: shellLayout.snapWorkArea.insets.right,
+              bottom: shellLayout.snapWorkArea.insets.bottom,
+              left: shellLayout.snapWorkArea.insets.left,
+            }}
+            className="fixed z-[4900] bg-slate-950/70 backdrop-blur-2xl flex flex-col justify-between p-6 sm:p-10 select-none transition-[top,right,bottom,left] duration-200"
           >
             {/* Top Header */}
             <div
@@ -2946,7 +3201,7 @@ export function Desktop() {
         )}
       </AnimatePresence>
 
-      {/* What's New Release Notes Modal (GlassiumOS 6 U1 + FIX 2 + FIX 1 + OS 6 Highlights) */}
+      {/* What's New Release Notes Modal (GlassiumOS 6 U1 FIX 1 + U1 + FIX 2 + FIX 1 + OS 6 Highlights) */}
       <AnimatePresence>
         {showWhatsNewModal && !setupWizardOpen && (
           <motion.div
@@ -2955,7 +3210,7 @@ export function Desktop() {
             exit={{ opacity: 0 }}
             className="fixed inset-0 z-[9999] bg-black/75 backdrop-blur-2xl flex items-center justify-center p-4 sm:p-6"
             onClick={() => {
-              localStorage.setItem('glassium_v6.1_u1_whats_new_dismissed', 'true');
+              localStorage.setItem('glassium_v6.1_u1_fix1_whats_new_dismissed', 'true');
               setShowWhatsNewModal(false);
             }}
           >
@@ -2979,7 +3234,7 @@ export function Desktop() {
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
                       <h2 className="text-lg sm:text-xl font-bold tracking-tight">
-                        {isJa ? 'GlassiumOS 6 U1 ＆ アップデート新機能' : 'GlassiumOS 6 U1 & Release Highlights'}
+                        {isJa ? 'GlassiumOS 6 U1 FIX 1 ＆ 新機能' : 'GlassiumOS 6 U1 FIX 1 & Highlights'}
                       </h2>
                       <span
                         className="px-2.5 py-0.5 rounded-lg text-[10px] font-mono font-bold"
@@ -2989,19 +3244,20 @@ export function Desktop() {
                           boxShadow: `inset 0 1px 0 rgba(255,255,255,0.16)`,
                         }}
                       >
-                        OS 6 U1 · BUILD 630
+                        OS 6 U1 FIX 1 · BUILD 631
                       </span>
                     </div>
                     <p className="text-xs text-white/60 font-mono mt-0.5">
-                      GLSL Cloud/Fog Taskbar · 13-Material WebGL Optics · Glass 2 Legibility · Multi-OS Skins
+                      GameHub 7-Source · Ruffle 0.8.0 Flash · GlassBlox Proxy/TGLSC · Inline SVG Icons
                     </p>
                   </div>
                 </div>
                 <button
                   onClick={() => {
-                    localStorage.setItem('glassium_v6.1_u1_whats_new_dismissed', 'true');
+                    localStorage.setItem('glassium_v6.1_u1_fix1_whats_new_dismissed', 'true');
                     setShowWhatsNewModal(false);
                   }}
+                  aria-label={isJa ? '閉じる' : 'Close'}
                   className="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center text-white/75 hover:text-white transition cursor-pointer"
                 >
                   <Icon name="X" size={16} fluent={false} />
@@ -3010,8 +3266,121 @@ export function Desktop() {
 
               {/* Release Notes Content List */}
               <div className="flex-1 overflow-y-auto pr-1 text-xs space-y-3">
+                {/* SECTION 0: OS 6 U1 FIX 1 */}
+                <div className="text-[10px] uppercase tracking-widest font-bold text-emerald-300/95 px-1">
+                  {isJa ? 'OS 6 U1 FIX 1 新機能・修正内容' : 'NEW & FIXED IN OS 6 U1 FIX 1'}
+                </div>
+
+                {/* U1 FIX 1 - 1: GameHub 7-Source Unification & Real Artwork */}
+                <div
+                  className="p-4 rounded-2xl flex flex-col gap-2"
+                  style={{
+                    background: 'rgba(16,185,129,0.09)',
+                    boxShadow: 'inset 0 1px 0 rgba(110,231,183,0.28)',
+                  }}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-emerald-300 text-sm flex items-center gap-2">
+                      <Icon name="Gamepad2" size={16} fluent={false} />
+                      <span>
+                        {isJa
+                          ? '【U1 FIX 1】GameHub 全7ソース統合・内蔵実画像97.9% ＆ Flash/Ruffle 0.8.0'
+                          : 'U1 FIX 1 — GameHub 7-Source Unification, 97.9% Artwork & Ruffle 0.8.0'}
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        localStorage.setItem('glassium_v6.1_u1_fix1_whats_new_dismissed', 'true');
+                        setShowWhatsNewModal(false);
+                        openApp('game');
+                      }}
+                      className="px-3 py-1 rounded-xl bg-emerald-400 text-slate-950 text-[11px] font-bold hover:brightness-110 transition cursor-pointer"
+                    >
+                      {isJa ? 'GameHub を開く →' : 'Open GameHub →'}
+                    </button>
+                  </div>
+                  <p className="text-white/80 leading-relaxed">
+                    {isJa
+                      ? '全7ソースを統合（4,858 → 3,836 カード・642 グループ・最大6ミラー自動切替／手動選択）し、内蔵ゲームの実画像カバーを 93/95 (97.9%) まで拡充。さらにバージョン固定 jsDelivr CDN による Ruffle 0.8.0 隔離プレイヤーを追加し、検証済み直接 SWF 14 本を allow-same-origin 無効・Click-to-Play・HTML5 優先で遊べるようにしました。'
+                      : 'Unified 7 game sources (4,858 → 3,836 cards, 642 groups, up to 6 mirrors with auto/manual failover) and reached 93/95 (97.9%) real artwork coverage for built-in titles. Added a lazy-loaded, version-pinned Ruffle 0.8.0 isolated sandbox player for 14 verified direct SWF games with Click-to-Play and HTML5-outranks-Flash rules.'}
+                  </p>
+                </div>
+
+                {/* U1 FIX 1 - 2: GlassBlox Official Web Play Proxy & TGLSC Mode */}
+                <div
+                  className="p-4 rounded-2xl flex flex-col gap-2"
+                  style={{
+                    background: 'rgba(245,158,11,0.08)',
+                    boxShadow: 'inset 0 1px 0 rgba(251,191,36,0.28)',
+                  }}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-amber-300 text-sm flex items-center gap-2">
+                      <Icon name="ShieldCheck" size={16} fluent={false} />
+                      <span>
+                        {isJa
+                          ? '【U1 FIX 1】GlassBlox Proxy 起動対応・TGLSC モード ＆ 暗号化セッション管理'
+                          : 'U1 FIX 1 — GlassBlox Proxy Launch, TGLSC Mode & Encrypted Session Vault'}
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        localStorage.setItem('glassium_v6.1_u1_fix1_whats_new_dismissed', 'true');
+                        setShowWhatsNewModal(false);
+                        openApp('glassblox');
+                      }}
+                      className="px-3 py-1 rounded-xl bg-amber-400 text-slate-950 text-[11px] font-bold hover:brightness-110 transition cursor-pointer"
+                    >
+                      {isJa ? 'GlassBlox を開く →' : 'Open GlassBlox →'}
+                    </button>
+                  </div>
+                  <p className="text-white/80 leading-relaxed">
+                    {isJa
+                      ? '公式 Web Play を OS 内蔵 Proxy ブラウザ（Scramjet / Ultraviolet）経由で開く導線へ更新（従来の新規タブ起動も「直接開く」として保持）。また任意の TGLSC 隔離起動モード切替、利用規約グレーゾーン同意モーダル、メモリ既定 / AES-GCM 256bit 暗号化セッション管理と完全消去ボタンを追加しました。'
+                      : 'Updated Official Web Play to launch via the built-in OS Proxy Browser (Scramjet / Ultraviolet) while keeping a Direct new-tab fallback. Added opt-in TGLSC isolated sandbox mode switching, a ToS gray-area consent modal, memory-default / AES-GCM 256-bit session vault controls, and one-click complete logout purge.'}
+                  </p>
+                </div>
+
+                {/* U1 FIX 1 - 3: Material Symbols 3 Inline SVG Refresh & Stability */}
+                <div
+                  className="p-4 rounded-2xl flex flex-col gap-2"
+                  style={{
+                    background: 'rgba(56,189,248,0.08)',
+                    boxShadow: 'inset 0 1px 0 rgba(125,211,252,0.28)',
+                  }}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-sky-300 text-sm flex items-center gap-2">
+                      <Icon name="Sparkles" size={16} fluent={false} />
+                      <span>
+                        {isJa
+                          ? '【U1 FIX 1】Material Symbols 3 インライン SVG 刷新 ＆ 安定性修正'
+                          : 'U1 FIX 1 — Inline SVG Material Symbols & Stability Fixes'}
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        localStorage.setItem('glassium_v6.1_u1_fix1_whats_new_dismissed', 'true');
+                        setShowWhatsNewModal(false);
+                        openApp('browser');
+                      }}
+                      className="px-3 py-1 rounded-xl bg-sky-400 text-slate-950 text-[11px] font-bold hover:brightness-110 transition cursor-pointer"
+                    >
+                      {isJa ? 'ブラウザを開く →' : 'Open Browser →'}
+                    </button>
+                  </div>
+                  <p className="text-white/80 leading-relaxed">
+                    {isJa
+                      ? 'Browser（29件）および WindowFrame（1件）に残っていた生リガチャ文字列を src/os/materialSymbolMap.tsx 経由のインライン SVG へ全面置換し、不要な Google Fonts 読込を削除してオフライン時のテキスト漏れを完全にゼロ化。さらに LiveClipTrayModal の isSideDock 未定義エラーを修正し、プロジェクト全体の型・ビルド・Lint をエラー 0 件化しました。'
+                      : 'Replaced all 30 remaining raw Material Symbols ligature spans (Browser & WindowFrame) with inline SVGs via src/os/materialSymbolMap.tsx and dropped the unused webfont link for zero offline text leaks. Also fixed the undefined isSideDock error in LiveClipTrayModal, reaching 0 TypeScript, build, and lint errors project-wide.'}
+                  </p>
+                </div>
+
                 {/* SECTION 1: OS 6 U1 */}
-                <div className="text-[10px] uppercase tracking-widest font-bold text-cyan-300/90 px-1">
+                <div className="text-[10px] uppercase tracking-widest font-bold text-cyan-300/90 px-1 pt-2">
                   {isJa ? 'OS 6 U1 デスクトップ刷新・新機能' : 'NEW IN OS 6 U1 — DESKTOP REFRESH'}
                 </div>
 
@@ -3031,7 +3400,7 @@ export function Desktop() {
                     <button
                       type="button"
                       onClick={() => {
-                        localStorage.setItem('glassium_v6.1_u1_whats_new_dismissed', 'true');
+                        localStorage.setItem('glassium_v6.1_u1_fix1_whats_new_dismissed', 'true');
                         setShowWhatsNewModal(false);
                         openApp('settings');
                       }}
@@ -3064,7 +3433,7 @@ export function Desktop() {
                     <button
                       type="button"
                       onClick={() => {
-                        localStorage.setItem('glassium_v6.1_u1_whats_new_dismissed', 'true');
+                        localStorage.setItem('glassium_v6.1_u1_fix1_whats_new_dismissed', 'true');
                         setShowWhatsNewModal(false);
                         openApp('settings');
                       }}
@@ -3143,7 +3512,7 @@ export function Desktop() {
                     <button
                       type="button"
                       onClick={() => {
-                        localStorage.setItem('glassium_v6.1_u1_whats_new_dismissed', 'true');
+                        localStorage.setItem('glassium_v6.1_u1_fix1_whats_new_dismissed', 'true');
                         setShowWhatsNewModal(false);
                         openApp('ai');
                       }}
@@ -3176,7 +3545,7 @@ export function Desktop() {
                     <button
                       type="button"
                       onClick={() => {
-                        localStorage.setItem('glassium_v6.1_u1_whats_new_dismissed', 'true');
+                        localStorage.setItem('glassium_v6.1_u1_fix1_whats_new_dismissed', 'true');
                         setShowWhatsNewModal(false);
                         openApp('glassblox');
                       }}
@@ -3208,7 +3577,7 @@ export function Desktop() {
                     <button
                       type="button"
                       onClick={() => {
-                        localStorage.setItem('glassium_v6.1_u1_whats_new_dismissed', 'true');
+                        localStorage.setItem('glassium_v6.1_u1_fix1_whats_new_dismissed', 'true');
                         setShowWhatsNewModal(false);
                         openApp('synth');
                       }}
@@ -3240,7 +3609,7 @@ export function Desktop() {
                     <button
                       type="button"
                       onClick={() => {
-                        localStorage.setItem('glassium_v6.1_u1_whats_new_dismissed', 'true');
+                        localStorage.setItem('glassium_v6.1_u1_fix1_whats_new_dismissed', 'true');
                         setShowWhatsNewModal(false);
                         openApp('chat');
                       }}
@@ -3272,7 +3641,7 @@ export function Desktop() {
                     <button
                       type="button"
                       onClick={() => {
-                        localStorage.setItem('glassium_v6.1_u1_whats_new_dismissed', 'true');
+                        localStorage.setItem('glassium_v6.1_u1_fix1_whats_new_dismissed', 'true');
                         setShowWhatsNewModal(false);
                         openApp('settings');
                       }}
@@ -3309,7 +3678,7 @@ export function Desktop() {
                     <button
                       type="button"
                       onClick={() => {
-                        localStorage.setItem('glassium_v6.1_u1_whats_new_dismissed', 'true');
+                        localStorage.setItem('glassium_v6.1_u1_fix1_whats_new_dismissed', 'true');
                         setShowWhatsNewModal(false);
                         openApp('game');
                       }}
@@ -3341,7 +3710,7 @@ export function Desktop() {
                     <button
                       type="button"
                       onClick={() => {
-                        localStorage.setItem('glassium_v6.1_u1_whats_new_dismissed', 'true');
+                        localStorage.setItem('glassium_v6.1_u1_fix1_whats_new_dismissed', 'true');
                         setShowWhatsNewModal(false);
                         openApp('notepad');
                       }}
@@ -3352,7 +3721,7 @@ export function Desktop() {
                   </div>
                   <p className="text-white/75 leading-relaxed">
                     {isJa
-                      ? 'ダッシュボード初期表示＆ハイブリッド編集へ進化。筆圧対応万年筆/蛍光ペン、円・四角・矢印・星を自動整形するスマートシェイプ（1ステップUndo対応）、投げ縄移動/拡縮、PDF・画像への直接注釈、音声メモ、AES-GCM パスワードロック、デスクトップ付箋との双方向転送（📌）に対応しました。'
+                      ? 'ダッシュボード初期表示＆ハイブリッド編集へ進化。筆圧対応万年筆/蛍光ペン、円・四角・矢印・星を自動整形するスマートシェイプ（1ステップUndo対応）、投げ縄移動/拡縮、PDF・画像への直接注釈、音声メモ、AES-GCM パスワードロック、デスクトップ付箋との双方向転送に対応しました。'
                       : 'Upgraded with a Dashboard home, pressure-sensitive ink, automatic Smart Shape beautification (with 1-step Undo), lasso editing, PDF/image annotation, voice memos, AES-GCM password lock, and bidirectional desktop sticky sync.'}
                   </p>
                 </div>
@@ -3373,7 +3742,7 @@ export function Desktop() {
                     <button
                       type="button"
                       onClick={() => {
-                        localStorage.setItem('glassium_v6.1_u1_whats_new_dismissed', 'true');
+                        localStorage.setItem('glassium_v6.1_u1_fix1_whats_new_dismissed', 'true');
                         setShowWhatsNewModal(false);
                         openApp('explorer');
                       }}
@@ -3410,7 +3779,7 @@ export function Desktop() {
                     <button
                       type="button"
                       onClick={() => {
-                        localStorage.setItem('glassium_v6.1_u1_whats_new_dismissed', 'true');
+                        localStorage.setItem('glassium_v6.1_u1_fix1_whats_new_dismissed', 'true');
                         setShowWhatsNewModal(false);
                         openApp('settings');
                       }}
@@ -3442,7 +3811,7 @@ export function Desktop() {
                     <button
                       type="button"
                       onClick={() => {
-                        localStorage.setItem('glassium_v6.1_u1_whats_new_dismissed', 'true');
+                        localStorage.setItem('glassium_v6.1_u1_fix1_whats_new_dismissed', 'true');
                         setShowWhatsNewModal(false);
                         openApp('synth');
                       }}
@@ -3483,17 +3852,17 @@ export function Desktop() {
               {/* Modal Footer */}
               <div className="pt-3 flex items-center justify-between" style={{ boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.1)' }}>
                 <span className="text-[11px] text-white/50 font-mono">
-                  GlassiumOS 6 U1 · v6.3.0
+                  GlassiumOS 6 U1 FIX 1 · v6.3.1
                 </span>
                 <button
                   onClick={() => {
-                    localStorage.setItem('glassium_v6.1_u1_whats_new_dismissed', 'true');
+                    localStorage.setItem('glassium_v6.1_u1_fix1_whats_new_dismissed', 'true');
                     setShowWhatsNewModal(false);
                   }}
                   style={{ backgroundColor: resolvedAccentHex }}
                   className="px-5 py-2 rounded-xl text-slate-950 font-black text-xs hover:brightness-110 transition cursor-pointer shadow-lg"
                 >
-                  {isJa ? 'GlassiumOS 6 U1 をはじめる' : 'Launch GlassiumOS 6 U1'}
+                  {isJa ? 'GlassiumOS 6 U1 FIX 1 をはじめる' : 'Launch GlassiumOS 6 U1 FIX 1'}
                 </button>
               </div>
             </motion.div>
@@ -3524,11 +3893,12 @@ export function Desktop() {
         )}
       </AnimatePresence>
 
-      {/* Subtle Top Edge Sensor Indicator (hidden during OOBE & before 1.3s status reveal) */}
+      {/* Subtle Top Edge Sensor Indicator (hidden during OOBE & before 1.3s status reveal; clears top dock/bar) */}
       {!setupWizardOpen && startupStage === 'ready' && (
         <div
           onMouseEnter={() => setIsMouseNearTop(true)}
-          className={`fixed top-0 left-1/2 -translate-x-1/2 z-[4499] h-3 w-48 flex items-start justify-center pt-1 cursor-pointer transition-opacity duration-300 ${
+          style={{ top: shellLayout.snapWorkArea.insets.top }}
+          className={`fixed left-1/2 -translate-x-1/2 z-[4499] h-3 w-48 flex items-start justify-center pt-1 cursor-pointer transition-[opacity,top] duration-300 ${
             isMouseNearTop || isHoveringTopBar || Boolean(dynamicIslandEvent) || islandEventExpanded
               ? 'opacity-0 pointer-events-none'
               : 'opacity-75 hover:opacity-100'
@@ -3554,7 +3924,8 @@ export function Desktop() {
           setTimerPillExpanded(false);
           setIslandEventExpanded(false);
         }}
-        className={`fixed top-2.5 left-1/2 -translate-x-1/2 z-[4500] flex flex-wrap items-start justify-center gap-2 max-w-[96vw] select-none transition-all duration-300 ease-out ${
+        style={{ top: Math.max(10, shellLayout.snapWorkArea.insets.top + 8) }}
+        className={`fixed left-1/2 -translate-x-1/2 z-[4500] flex flex-wrap items-start justify-center gap-2 max-w-[96vw] select-none transition-all duration-300 ease-out ${
           !setupWizardOpen &&
           startupStage === 'ready' &&
           (isMouseNearTop || isHoveringTopBar || Boolean(dynamicIslandEvent) || islandEventExpanded)
@@ -4020,8 +4391,9 @@ export function Desktop() {
                         </span>
                       </div>
                       {musicState.lyricLine ? (
-                        <span className="text-[10px] text-white/90 font-semibold truncate">
-                          ♪ {musicState.lyricLine}
+                        <span className="text-[10px] text-white/90 font-semibold truncate inline-flex items-center gap-1">
+                          <DesktopUniqueIcon id="desktop-lyric-ribbon" size={12} />
+                          <span className="truncate">{musicState.lyricLine}</span>
                         </span>
                       ) : (
                         <span className="text-[10px] text-white/55 font-mono tabular-nums truncate">
@@ -4063,8 +4435,9 @@ export function Desktop() {
                         }
                         className="w-6 h-6 rounded-full hover:bg-white/15 text-white/80 hover:text-white flex items-center justify-center transition cursor-pointer"
                         title={isJa ? '前の曲' : 'Previous'}
+                        aria-label={isJa ? '前の曲' : 'Previous'}
                       >
-                        <span className="material-symbols-rounded text-[16px]">skip_previous</span>
+                        <MaterialSymbol name="skip_previous" size={16} filled />
                       </button>
                       <button
                         type="button"
@@ -4075,12 +4448,11 @@ export function Desktop() {
                             })
                           )
                         }
-                        className="px-2.5 py-0.5 rounded-full bg-white text-slate-950 hover:bg-white/90 text-[10px] font-black transition cursor-pointer flex items-center gap-0.5"
+                        className="w-7 h-7 rounded-full bg-white text-slate-950 hover:bg-white/90 transition cursor-pointer flex items-center justify-center"
                         title={musicState.isPlaying ? (isJa ? '一時停止' : 'Pause') : isJa ? '再生' : 'Play'}
+                        aria-label={musicState.isPlaying ? (isJa ? '一時停止' : 'Pause') : isJa ? '再生' : 'Play'}
                       >
-                        <span>
-                          {musicState.isPlaying ? (isJa ? '一時停止' : 'Pause') : isJa ? '再生' : 'Play'}
-                        </span>
+                        <MaterialSymbol name={musicState.isPlaying ? 'pause' : 'play_arrow'} size={16} filled />
                       </button>
                       <button
                         type="button"
@@ -4091,8 +4463,9 @@ export function Desktop() {
                         }
                         className="w-6 h-6 rounded-full hover:bg-white/15 text-white/80 hover:text-white flex items-center justify-center transition cursor-pointer"
                         title={isJa ? '次の曲' : 'Next'}
+                        aria-label={isJa ? '次の曲' : 'Next'}
                       >
-                        <span className="material-symbols-rounded text-[16px]">skip_next</span>
+                        <MaterialSymbol name="skip_next" size={16} filled />
                       </button>
                       <button
                         type="button"
@@ -4102,8 +4475,9 @@ export function Desktop() {
                         }}
                         className="w-5 h-5 rounded-full hover:bg-rose-500/40 text-white/50 hover:text-white flex items-center justify-center transition cursor-pointer"
                         title={isJa ? '音楽ピルを隠す' : 'Hide music pill'}
+                        aria-label={isJa ? '音楽ピルを隠す' : 'Hide music pill'}
                       >
-                        <Icon name="X" size={11} />
+                        <MaterialSymbol name="close" size={12} />
                       </button>
                     </div>
                   </div>
@@ -4116,10 +4490,13 @@ export function Desktop() {
                     >
                       {/* 2-Line Synchronized Live Lyrics Display */}
                       <div className="px-2.5 py-1.5 rounded-xl bg-black/40 border border-white/10 space-y-0.5">
-                        <div className="text-[11px] font-extrabold text-white truncate">
-                          {musicState.lyricLine
-                            ? `♪ ${musicState.lyricLine}`
-                            : `♪ ${musicState.title || (isJa ? '再生中' : 'Now Playing')} — ${musicState.artist || ''}`}
+                        <div className="text-[11px] font-extrabold text-white truncate flex items-center gap-1.5">
+                          <MaterialSymbol name="lyrics" size={13} className="text-rose-400 shrink-0" />
+                          <span className="truncate">
+                            {musicState.lyricLine
+                              ? musicState.lyricLine
+                              : `${musicState.title || (isJa ? '再生中' : 'Now Playing')} — ${musicState.artist || ''}`}
+                          </span>
                         </div>
                         <div className="text-[10px] text-white/55 truncate">
                           {musicState.nextLyricLine || (isJa ? 'ライブ歌詞同期中' : 'Live lyrics synced')}
@@ -4156,9 +4533,7 @@ export function Desktop() {
                       {/* Volume Slider & Quick Lyrics/Sing Shortcut */}
                       <div className="flex items-center justify-between gap-3 text-[10px]">
                         <div className="flex items-center gap-1.5 flex-1">
-                          <span className="material-symbols-rounded text-xs text-white/70">
-                            volume_up
-                          </span>
+                          <MaterialSymbol name="volume_up" size={14} className="text-white/70" />
                           <input
                             type="range"
                             min={0}
@@ -4180,9 +4555,11 @@ export function Desktop() {
                           <button
                             type="button"
                             onClick={() => openApp('synth', { payload: { tab: 'lyrics' } })}
-                            className="px-2 py-0.5 rounded-md bg-rose-500/25 hover:bg-rose-500/40 text-rose-200 font-bold cursor-pointer"
+                            title={isJa ? '歌詞・カラオケを開く' : 'Open Lyrics & Sing'}
+                            className="px-2 py-1 rounded-md bg-rose-500/25 hover:bg-rose-500/40 text-rose-200 font-bold cursor-pointer inline-flex items-center gap-1"
                           >
-                            {isJa ? '歌詞・カラオケ →' : 'Lyrics & Sing →'}
+                            <MaterialSymbol name="lyrics" size={13} />
+                            <span>{isJa ? '歌詞' : 'Lyrics'}</span>
                           </button>
                         </div>
                       </div>
@@ -4292,10 +4669,11 @@ export function Desktop() {
                           })
                         )
                       }
-                      className="px-2 py-0.5 rounded-full bg-rose-500 hover:bg-rose-400 text-white text-[10px] font-bold cursor-pointer"
+                      className="px-2 py-0.5 rounded-full bg-rose-500 hover:bg-rose-400 text-white text-[10px] font-bold cursor-pointer inline-flex items-center gap-1"
                       title={isJa ? '作成した曲をミュージックへ書き出し' : 'Export track to Music'}
                     >
-                      {isJa ? '🎵 音楽へ送る' : '🎵 Send to Music'}
+                      <DesktopUniqueIcon id="desktop-export-track" size={12} />
+                      <span>{isJa ? '音楽へ送る' : 'Send to Music'}</span>
                     </button>
                     <button
                       type="button"
@@ -4321,10 +4699,11 @@ export function Desktop() {
             animate={{ y: 0, opacity: 1, scale: 1 }}
             exit={{ y: 50, opacity: 0, scale: 0.92 }}
             transition={{ type: 'spring', stiffness: 380, damping: 28 }}
-            className="fixed bottom-14 sm:bottom-16 left-1/2 z-[4200] max-w-[94vw] w-auto pointer-events-auto"
+            className="fixed left-1/2 z-[4200] max-w-[94vw] w-auto pointer-events-auto"
             style={{
+              bottom: Math.max(16, shellLayout.snapWorkArea.insets.bottom + 12),
               transform: `translate3d(calc(-50% + ${desktopPillOffset.x}px), ${desktopPillOffset.y}px, 0)`,
-              transition: isDraggingDesktopPill ? 'none' : undefined,
+              transition: isDraggingDesktopPill ? 'none' : 'bottom 200ms ease-out',
             }}
           >
             {desktopPillMinimized ? (
@@ -4336,19 +4715,17 @@ export function Desktop() {
                 className="relative group px-3 py-1.5 rounded-2xl liquid-glass-music-dock liquid-glass-window overflow-hidden flex items-center gap-2.5 cursor-grab active:cursor-grabbing shadow-2xl"
                 title={isJa ? 'ドラッグして移動 / 展開ボタンで元のサイズへ' : 'Drag to move / Expand'}
               >
-                <span className="material-symbols-rounded text-xs text-white/50 select-none">
-                  drag_indicator
-                </span>
+                <MaterialSymbol name="drag_indicator" size={15} className="text-white/50 select-none" />
                 <button
                   type="button"
                   data-no-dock-drag="true"
                   onClick={() => openApp('synth')}
-                  className="w-7 h-7 rounded-lg overflow-hidden bg-slate-800 border border-white/25 shrink-0"
+                  className="w-7 h-7 rounded-lg overflow-hidden bg-slate-800 border border-white/25 shrink-0 flex items-center justify-center"
                 >
                   {musicState.artworkUrl ? (
                     <img src={musicState.artworkUrl} alt="" className="w-full h-full object-cover" />
                   ) : (
-                    <span className="material-symbols-rounded text-cyan-400 text-sm">music_note</span>
+                    <MaterialSymbol name="music_note" size={15} filled className="text-cyan-400" />
                   )}
                 </button>
                 <span className="text-xs font-bold text-white truncate max-w-[130px]">
@@ -4362,11 +4739,11 @@ export function Desktop() {
                       new CustomEvent('glassium-music-command', { detail: { action: 'toggle-play' } })
                     )
                   }
+                  title={musicState.isPlaying ? (isJa ? '一時停止' : 'Pause') : isJa ? '再生' : 'Play'}
+                  aria-label={musicState.isPlaying ? 'Pause' : 'Play'}
                   className="w-7 h-7 rounded-lg bg-white text-slate-950 flex items-center justify-center"
                 >
-                  <span className="material-symbols-rounded text-base">
-                    {musicState.isPlaying ? 'pause' : 'play_arrow'}
-                  </span>
+                  <MaterialSymbol name={musicState.isPlaying ? 'pause' : 'play_arrow'} size={17} filled />
                 </button>
                 <button
                   type="button"
@@ -4374,8 +4751,9 @@ export function Desktop() {
                   onClick={() => setDesktopPillMinimized(false)}
                   className="w-6 h-6 rounded-lg bg-white/15 hover:bg-white/25 text-white flex items-center justify-center"
                   title={isJa ? '展開' : 'Expand'}
+                  aria-label={isJa ? '展開' : 'Expand'}
                 >
-                  <span className="material-symbols-rounded text-xs">open_in_full</span>
+                  <MaterialSymbol name="open_in_full" size={13} />
                 </button>
                 <button
                   type="button"
@@ -4383,8 +4761,9 @@ export function Desktop() {
                   onClick={() => setPillDismissed(true)}
                   className="w-6 h-6 rounded-lg bg-white/10 hover:bg-rose-500/40 text-white/70 hover:text-white flex items-center justify-center"
                   title={isJa ? 'ピルを隠す' : 'Hide pill'}
+                  aria-label={isJa ? 'ピルを隠す' : 'Hide pill'}
                 >
-                  <span className="material-symbols-rounded text-xs">close</span>
+                  <MaterialSymbol name="close" size={13} />
                 </button>
               </div>
             ) : (
@@ -4426,10 +4805,10 @@ export function Desktop() {
 
                 <div className="relative z-10 flex items-center gap-3">
                   <span
-                    className="material-symbols-rounded text-sm text-white/45 select-none"
+                    className="text-white/45 select-none inline-flex items-center"
                     title={isJa ? 'ドラッグして移動' : 'Drag to move'}
                   >
-                    drag_indicator
+                    <MaterialSymbol name="drag_indicator" size={16} />
                   </span>
 
                   {/* Artwork Thumbnail */}
@@ -4447,7 +4826,7 @@ export function Desktop() {
                         className="w-full h-full object-cover"
                       />
                     ) : (
-                      <span className="material-symbols-rounded text-cyan-400 text-lg">music_note</span>
+                      <MaterialSymbol name="music_note" size={19} filled className="text-cyan-400" />
                     )}
                   </button>
 
@@ -4485,7 +4864,7 @@ export function Desktop() {
                     </div>
                     {musicState.lyricLine ? (
                       <span className="text-[10.5px] text-white/85 font-medium truncate flex items-center gap-1">
-                        <span className="material-symbols-rounded text-[13px] text-rose-400">lyrics</span>
+                        <MaterialSymbol name="lyrics" size={13} className="text-rose-400" />
                         <span className="truncate">{musicState.lyricLine}</span>
                       </span>
                     ) : (
@@ -4504,9 +4883,10 @@ export function Desktop() {
                       type="button"
                       onClick={() => openApp('synth', { payload: { tab: 'mv' } })}
                       title={isJa ? 'MVを開く' : 'Open MV'}
+                      aria-label={isJa ? 'MVを開く' : 'Open MV'}
                       className="hidden sm:flex w-7 h-7 rounded-lg items-center justify-center text-white/70 hover:text-white hover:bg-white/15 transition cursor-pointer"
                     >
-                      <span className="material-symbols-rounded text-[16px]">smart_display</span>
+                      <MaterialSymbol name="smart_display" size={17} />
                     </button>
 
                     <button
@@ -4525,9 +4905,10 @@ export function Desktop() {
                         }, 80);
                       }}
                       title={isJa ? 'アーティストページ' : 'Artist Page'}
+                      aria-label={isJa ? 'アーティストページ' : 'Artist Page'}
                       className="hidden sm:flex w-7 h-7 rounded-lg items-center justify-center text-white/70 hover:text-white hover:bg-white/15 transition cursor-pointer"
                     >
-                      <span className="material-symbols-rounded text-[16px]">person</span>
+                      <MaterialSymbol name="person" size={17} />
                     </button>
 
                     <button
@@ -4538,9 +4919,10 @@ export function Desktop() {
                         )
                       }
                       title={isJa ? '前の曲' : 'Previous'}
+                      aria-label={isJa ? '前の曲' : 'Previous'}
                       className="w-8 h-8 rounded-xl flex items-center justify-center text-white/85 hover:text-white hover:bg-white/15 active:scale-90 transition cursor-pointer"
                     >
-                      <span className="material-symbols-rounded text-[19px]">skip_previous</span>
+                      <MaterialSymbol name="skip_previous" size={20} filled />
                     </button>
 
                     <button
@@ -4551,14 +4933,10 @@ export function Desktop() {
                         )
                       }
                       title={musicState.isPlaying ? (isJa ? '一時停止' : 'Pause') : isJa ? '再生' : 'Play'}
+                      aria-label={musicState.isPlaying ? 'Pause' : 'Play'}
                       className="w-8 h-8 rounded-xl bg-white text-slate-950 flex items-center justify-center font-bold shadow-[0_6px_18px_rgba(255,255,255,0.3)] hover:scale-105 active:scale-95 transition cursor-pointer"
                     >
-                      <span
-                        className="material-symbols-rounded text-[20px] leading-none"
-                        style={{ fontVariationSettings: "'FILL' 1, 'wght' 600" }}
-                      >
-                        {musicState.isPlaying ? 'pause' : 'play_arrow'}
-                      </span>
+                      <MaterialSymbol name={musicState.isPlaying ? 'pause' : 'play_arrow'} size={20} filled />
                     </button>
 
                     <button
@@ -4569,27 +4947,30 @@ export function Desktop() {
                         )
                       }
                       title={isJa ? '次の曲' : 'Next'}
+                      aria-label={isJa ? '次の曲' : 'Next'}
                       className="w-8 h-8 rounded-xl flex items-center justify-center text-white/85 hover:text-white hover:bg-white/15 active:scale-90 transition cursor-pointer"
                     >
-                      <span className="material-symbols-rounded text-[19px]">skip_next</span>
+                      <MaterialSymbol name="skip_next" size={20} filled />
                     </button>
 
                     <button
                       type="button"
                       onClick={() => setDesktopPillMinimized(true)}
                       title={isJa ? 'ミニピルに最小化' : 'Minimize pill'}
+                      aria-label={isJa ? 'ミニピルに最小化' : 'Minimize pill'}
                       className="ml-0.5 w-6 h-6 rounded-lg flex items-center justify-center text-white/65 hover:text-white hover:bg-white/15 transition cursor-pointer"
                     >
-                      <span className="material-symbols-rounded text-[15px]">close_fullscreen</span>
+                      <MaterialSymbol name="close_fullscreen" size={15} />
                     </button>
 
                     <button
                       type="button"
                       onClick={() => setPillDismissed(true)}
                       title={isJa ? 'ドックを隠す' : 'Hide dock'}
+                      aria-label={isJa ? 'ドックを隠す' : 'Hide dock'}
                       className="w-6 h-6 rounded-lg flex items-center justify-center text-white/50 hover:text-white hover:bg-white/15 transition cursor-pointer"
                     >
-                      <span className="material-symbols-rounded text-[15px]">close</span>
+                      <MaterialSymbol name="close" size={15} />
                     </button>
                   </div>
                 </div>
@@ -4619,7 +5000,7 @@ export function Desktop() {
 
       {/* Desktop Shell Mode Taskbar (Hidden completely during OOBE; springs up at 0.5s during staged boot) */}
       {!setupWizardOpen &&
-        ['windows', 'windows11', 'windows10', 'windows8', 'metro', 'vista', 'xp', 'dex', 'chromeos', 'zorin'].includes(shellMode) && (
+        ['windows', 'windows11', 'windows10', 'windows8', 'metro', 'dex', 'chromeos'].includes(shellMode) && (
           <motion.div
             key={`taskbar-stage-${startupSequenceId}`}
             initial={startupSequenceId > 0 ? { y: 76, opacity: 0 } : false}
@@ -4636,6 +5017,15 @@ export function Desktop() {
           </motion.div>
         )}
 
+      {/* Unified Global Start / Launcher UI for all 11 ShellModes */}
+      {!setupWizardOpen && !locked && (
+        <StartMenu
+          open={startOpen}
+          onClose={() => setStartOpen(false)}
+          startPos={startMenuAnchor}
+        />
+      )}
+
       {/* Notification Center Overlay */}
       <NotificationCenter isOpen={notifCenterOpen} onClose={() => setNotifCenterOpen(false)} />
 
@@ -4647,6 +5037,9 @@ export function Desktop() {
         expectedPin={user?.pin}
         onMigratePinHash={(hashedPin) => {
           if (user) setUser({ ...user, pin: hashedPin });
+        }}
+        onMigratePasswordHash={(hashedPassword) => {
+          if (user) setUser({ ...user, password: hashedPassword });
         }}
         userName={user?.name}
         userEmail={user?.email}
@@ -4672,11 +5065,90 @@ export function Desktop() {
         )}
       </AnimatePresence>
 
+      {/* One-time non-blocking Lite Mode suggestion for existing users on low-spec / reduced-motion devices */}
+      {!setupWizardOpen &&
+        !locked &&
+        !liteMode &&
+        devicePerformance.recommendLite &&
+        !litePromptDismissed && (
+          <div
+            role="status"
+            style={{
+              bottom: Math.max(16, shellLayout.snapWorkArea.insets.bottom + 14),
+              right: Math.max(16, shellLayout.snapWorkArea.insets.right + 16),
+            }}
+            className={`fixed z-[8500] w-[min(340px,calc(100vw-2rem))] rounded-2xl border p-3.5 shadow-2xl transition-[bottom,right] duration-200 ${
+              theme === 'light'
+                ? 'bg-white/95 border-slate-300 text-slate-900'
+                : 'bg-slate-950/95 border-emerald-400/35 text-white'
+            }`}
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="space-y-1">
+                <div className="flex items-center gap-1.5 text-xs font-bold">
+                  <span className="inline-block h-2 w-2 rounded-full bg-emerald-400" />
+                  <span>
+                    {language === 'ja' ? 'Liteモードのご提案（省負荷）' : 'Try Lite Mode'}
+                  </span>
+                </div>
+                <p
+                  className={`text-[11px] leading-relaxed ${
+                    theme === 'light' ? 'text-slate-600' : 'text-white/70'
+                  }`}
+                >
+                  {language === 'ja' ? devicePerformance.summaryJa : devicePerformance.summaryEn}
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label={language === 'ja' ? '閉じる' : 'Dismiss'}
+                onClick={() => {
+                  saveLiteModeDecision('standard');
+                  setLitePromptDismissed(true);
+                }}
+                className={`p-1 rounded-lg transition cursor-pointer ${
+                  theme === 'light'
+                    ? 'text-slate-500 hover:bg-slate-200/70'
+                    : 'text-white/60 hover:bg-white/10'
+                }`}
+              >
+                <Icon name="X" size={14} fluent={false} />
+              </button>
+            </div>
+            <div className="mt-3 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  saveLiteModeDecision('standard');
+                  setLitePromptDismissed(true);
+                }}
+                className={`px-3 py-1.5 rounded-xl text-[11px] font-semibold transition cursor-pointer ${
+                  theme === 'light'
+                    ? 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                    : 'bg-white/10 hover:bg-white/15 text-white/80'
+                }`}
+              >
+                {language === 'ja' ? '通常モードのまま' : 'Keep Standard'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setLiteMode(true);
+                  setLitePromptDismissed(true);
+                }}
+                className="px-3.5 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[11px] font-bold transition cursor-pointer"
+              >
+                {language === 'ja' ? 'Liteモードをオン' : 'Enable Lite Mode'}
+              </button>
+            </div>
+          </div>
+        )}
+
       {/* Glasispect UI: Generative Desktop Surface (1st-Gen Base + vercel-labs/json-render) */}
       {!setupWizardOpen && <GlasispectGenUIDesktopSurface />}
 
-      {/* 【BETA】GlassiumOS 6 future: Glasispect UI 2: Material Mouse-Light Diffuse Reflection & Material Acoustics */}
-      <Glassium6MaterialLightOverlay />
+      {/* 【BETA】GlassiumOS 6 future: Glasispect UI 2: Material Mouse-Light Diffuse Reflection & Material Acoustics (disabled in Lite Mode) */}
+      {!liteMode && <Glassium6MaterialLightOverlay />}
 
       {/* Spotlight Command Palette (Ctrl+K), Tile Group Memory & Always-on-Top PiP Video Player */}
       <DesktopOverlaySuite />

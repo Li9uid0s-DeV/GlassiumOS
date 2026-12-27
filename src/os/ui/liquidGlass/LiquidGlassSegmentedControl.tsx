@@ -77,16 +77,31 @@ export function LiquidGlassSegmentedControl<T extends string = string>({
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   const [reducedMotion, setReducedMotion] = useState<boolean>(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
-    return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (typeof window === 'undefined') return false;
+    const isLite = document.documentElement.getAttribute('data-lite-mode') === 'true';
+    const mqReduced =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    return isLite || mqReduced;
   });
 
   useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
-    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const onChangeMq = () => setReducedMotion(mq.matches);
-    mq.addEventListener?.('change', onChangeMq);
-    return () => mq.removeEventListener?.('change', onChangeMq);
+    if (typeof window === 'undefined') return;
+    const mq =
+      typeof window.matchMedia === 'function'
+        ? window.matchMedia('(prefers-reduced-motion: reduce)')
+        : null;
+    const syncMotion = () => {
+      const isLite = document.documentElement.getAttribute('data-lite-mode') === 'true';
+      setReducedMotion(isLite || Boolean(mq?.matches));
+    };
+    mq?.addEventListener?.('change', syncMotion);
+    const mo = new MutationObserver(syncMotion);
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-lite-mode'] });
+    return () => {
+      mq?.removeEventListener?.('change', syncMotion);
+      mo.disconnect();
+    };
   }, []);
 
   const [metrics, setMetrics] = useState<ItemMetric[]>([]);

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
-import { Icon, type IconName } from '../Icon';
+import { Icon } from '../Icon';
+import { MaterialSymbol, type MaterialSymbolName } from '../MaterialSymbols';
 import { useOS } from '../OSContext';
 import {
   globalAudio,
@@ -52,7 +53,22 @@ import {
   AudioQualityDiagnosticsPopover,
   GlassiumConnectPopover,
   QueueHistoryDrawer,
+  SourceVerificationPopover,
+  TidalProxyManagerSection,
 } from './MusicConnectQualityPopovers';
+import {
+  type MusicTasteEvent,
+  type ReasonedRecommendationItem,
+  loadOrMigrateTasteEvents,
+  appendTasteEvent,
+  clearStoredTasteEvents,
+  isTasteBaselineCleared,
+  setTasteBaselineCleared,
+  computeMusicTasteProfile,
+  rerankSearchResultsByTaste,
+  buildRecommendationSeedQueries,
+  buildReasonedRecommendations,
+} from '../musicTasteEngine';
 import { MusicEqualizerPanel } from './MusicEqualizerPanel';
 
 /* ============================================================================
@@ -83,6 +99,7 @@ type DrillView =
   | { kind: 'playlist'; playlistId: string };
 
 interface ActivePopoverState {
+  source: boolean;
   quality: boolean;
   connect: boolean;
   eq: boolean;
@@ -263,6 +280,64 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
   const [isSearching, setIsSearching] = useState<boolean>(false);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
+  // Local Music Taste Profile & Reasoned Recommendations (Step 9)
+  const [tasteCleared, setTasteCleared] = useState<boolean>(() => isTasteBaselineCleared());
+  const [tasteEvents, setTasteEvents] = useState<MusicTasteEvent[]>(() =>
+    loadOrMigrateTasteEvents(safeLoadJson<MonochromeTrack[]>(STORAGE_KEYS.history, []))
+  );
+  const [recommendedItems, setRecommendedItems] = useState<ReasonedRecommendationItem[]>([]);
+  const [isLoadingRecommendations, setIsLoadingRecommendations] = useState<boolean>(false);
+  const [confirmTasteReset, setConfirmTasteReset] = useState<boolean>(false);
+  const playbackSessionRef = useRef<{
+    track: MonochromeTrack;
+    startedAt: number;
+    maxProgressSec: number;
+    durationSec: number;
+    verifiedPlayed: boolean;
+    completionRecorded: boolean;
+  } | null>(null);
+  const lastVerifiedPlayRef = useRef<{ trackId: string; at: number } | null>(null);
+
+  const pushTasteSignal = useCallback(
+    (input: Omit<MusicTasteEvent, 'id' | 'timestamp'>) => {
+      setTasteEvents((prev) => appendTasteEvent(prev, input));
+    },
+    []
+  );
+
+  const tasteProfile = useMemo(
+    () =>
+      computeMusicTasteProfile({
+        events: tasteEvents,
+        favoriteTracks,
+        favoriteArtists,
+        playlists: customPlaylists,
+        playHistory,
+        includeLibrarySnapshot: !tasteCleared,
+      }),
+    [tasteEvents, favoriteTracks, favoriteArtists, customPlaylists, playHistory, tasteCleared]
+  );
+
+  const displayedSearchResults = useMemo(
+    () =>
+      rerankSearchResultsByTaste(searchResults, searchQuery, tasteProfile, {
+        enabled: musicSettings.tasteRerankEnabled,
+        strictOfficialOnly: musicSettings.strictOfficialOnly,
+      }),
+    [
+      searchResults,
+      searchQuery,
+      tasteProfile,
+      musicSettings.tasteRerankEnabled,
+      musicSettings.strictOfficialOnly,
+    ]
+  );
+
+  const recSeedKey = useMemo(
+    () => buildRecommendationSeedQueries(tasteProfile).join('||'),
+    [tasteProfile]
+  );
+
   // Drill-Down Detail Data (Artist & Album)
   const [artistDetail, setArtistDetail] = useState<ArtistDetailData | null>(null);
   const [isLoadingArtist, setIsLoadingArtist] = useState<boolean>(false);
@@ -289,6 +364,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
   // Overlays / Popovers / Context Menu / Modals
   const [queueDrawerOpen, setQueueDrawerOpen] = useState<boolean>(false);
   const [popovers, setPopovers] = useState<ActivePopoverState>({
+    source: false,
     quality: false,
     connect: false,
     eq: false,
@@ -331,11 +407,12 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
   }, []);
 
   const closeAllPopovers = useCallback(() => {
-    setPopovers({ quality: false, connect: false, eq: false, sleep: false, settings: false });
+    setPopovers({ source: false, quality: false, connect: false, eq: false, sleep: false, settings: false });
   }, []);
 
   const togglePopover = useCallback((key: keyof ActivePopoverState) => {
     setPopovers((prev) => ({
+      source: false,
       quality: false,
       connect: false,
       eq: false,
@@ -433,6 +510,89 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
       window.clearTimeout(timer);
     };
   }, [searchQuery]);
+
+  // Fetch reasoned personalized Browse recommendations strictly from local taste seeds (no external AI)
+  useEffect(() => {
+    const seeds = recSeedKey ? recSeedKey.split('||').filter(Boolean) : [];
+    if (seeds.length === 0) {
+      setRecommendedItems([]);
+      setIsLoadingRecommendations(false);
+      return;
+    }
+    let active = true;
+    setIsLoadingRecommendations(true);
+    Promise.all(
+      seeds.slice(0, 2).map((q) =>
+        searchMusicHierarchical(q).catch(() => ({ artists: [], albums: [], tracks: [] }))
+      )
+    )
+      .then((results) => {
+        if (!active) return;
+        const pool = results.flatMap((r) => r.tracks);
+        const built = buildReasonedRecommendations(pool, tasteProfile, {
+          strictOfficialOnly: musicSettings.strictOfficialOnly,
+          limit: 6,
+        });
+        setRecommendedItems(built);
+      })
+      .finally(() => {
+        if (active) setIsLoadingRecommendations(false);
+      });
+    return () => {
+      active = false;
+    };
+    // Intentionally keyed on recSeedKey & strictOfficialOnly to avoid refetching on every playback tick
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recSeedKey, musicSettings.strictOfficialOnly]);
+
+  // Learn playback completion (>=80%) ONLY from verified playing tracks (never failed/wrong streams)
+  useEffect(() => {
+    const tr = audioState.track;
+    if (!tr || audioState.playbackFailure) return;
+    if (!playbackSessionRef.current || playbackSessionRef.current.track.id !== tr.id) {
+      playbackSessionRef.current = {
+        track: tr,
+        startedAt: Date.now(),
+        maxProgressSec: 0,
+        durationSec: audioState.duration || tr.duration || 0,
+        verifiedPlayed: false,
+        completionRecorded: false,
+      };
+    }
+    const sess = playbackSessionRef.current;
+    if (audioState.isPlaying && audioState.activeStreamInfo) {
+      sess.verifiedPlayed = true;
+      sess.maxProgressSec = Math.max(sess.maxProgressSec, audioState.currentTime || 0);
+      if (audioState.duration > 30) {
+        sess.durationSec = Math.max(sess.durationSec, audioState.duration);
+      }
+      if (
+        !sess.completionRecorded &&
+        sess.durationSec > 30 &&
+        sess.maxProgressSec / sess.durationSec >= 0.8
+      ) {
+        sess.completionRecorded = true;
+        lastVerifiedPlayRef.current = { trackId: tr.id, at: Date.now() };
+        pushTasteSignal({
+          type: 'play-complete',
+          trackId: tr.id,
+          title: tr.title,
+          artist: tr.artist,
+          genre: tr.genre,
+          year: tr.year,
+          completionRatio: Math.min(1, sess.maxProgressSec / sess.durationSec),
+        });
+      }
+    }
+  }, [
+    audioState.track,
+    audioState.isPlaying,
+    audioState.currentTime,
+    audioState.duration,
+    audioState.activeStreamInfo,
+    audioState.playbackFailure,
+    pushTasteSignal,
+  ]);
 
   // Fetch Artist / Album detail when drillView changes
   useEffect(() => {
@@ -596,6 +756,39 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
   ]);
 
   // Core Playback Actions
+  const finalizePreviousPlaybackSession = useCallback(
+    (incomingTrackId?: string) => {
+      const prev = playbackSessionRef.current;
+      if (!prev || !prev.verifiedPlayed || prev.completionRecorded) return;
+      if (incomingTrackId && incomingTrackId === prev.track.id) return;
+      const ratio = prev.durationSec > 20 ? prev.maxProgressSec / prev.durationSec : 0;
+      if (ratio >= 0.35) {
+        prev.completionRecorded = true;
+        pushTasteSignal({
+          type: 'play-partial',
+          trackId: prev.track.id,
+          title: prev.track.title,
+          artist: prev.track.artist,
+          genre: prev.track.genre,
+          year: prev.track.year,
+          completionRatio: ratio,
+        });
+      } else if (prev.maxProgressSec >= 2 && prev.maxProgressSec < 30 && ratio < 0.25) {
+        prev.completionRecorded = true;
+        pushTasteSignal({
+          type: 'play-skip',
+          trackId: prev.track.id,
+          title: prev.track.title,
+          artist: prev.track.artist,
+          genre: prev.track.genre,
+          year: prev.track.year,
+          completionRatio: ratio,
+        });
+      }
+    },
+    [pushTasteSignal]
+  );
+
   const recordHistory = useCallback((track: MonochromeTrack) => {
     setPlayHistory((prev) => {
       const filtered = prev.filter((t) => t.id !== track.id);
@@ -620,6 +813,30 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
         return;
       }
 
+      finalizePreviousPlaybackSession(track.id);
+      if (
+        lastVerifiedPlayRef.current &&
+        lastVerifiedPlayRef.current.trackId === track.id &&
+        Date.now() - lastVerifiedPlayRef.current.at <= 10 * 60 * 1000
+      ) {
+        pushTasteSignal({
+          type: 'play-repeat',
+          trackId: track.id,
+          title: track.title,
+          artist: track.artist,
+          genre: track.genre,
+          year: track.year,
+        });
+      }
+      playbackSessionRef.current = {
+        track,
+        startedAt: Date.now(),
+        maxProgressSec: 0,
+        durationSec: track.duration || 0,
+        verifiedPlayed: false,
+        completionRecorded: false,
+      };
+
       recordHistory(track);
       if (queueContext && queueContext.length > 0) {
         const idx = queueContext.findIndex((t) => t.id === track.id);
@@ -628,7 +845,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
       }
       void globalAudio.playTrack(track, startAtSec);
     },
-    [recordHistory, showToast, isJa]
+    [finalizePreviousPlaybackSession, pushTasteSignal, recordHistory, showToast, isJa]
   );
 
   const playListFromStart = useCallback(
@@ -652,6 +869,16 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
 
     const current = globalAudio.getState().track;
     if (repeatModeRef.current === 'one' && current) {
+      if (playbackSessionRef.current?.verifiedPlayed) {
+        pushTasteSignal({
+          type: 'play-repeat',
+          trackId: current.id,
+          title: current.title,
+          artist: current.artist,
+          genre: current.genre,
+          year: current.year,
+        });
+      }
       globalAudio.seek(0);
       void globalAudio.resume();
       return;
@@ -685,7 +912,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
       const oldest = playHistoryRef.current[playHistoryRef.current.length - 1];
       playTrackDirect(oldest);
     }
-  }, [playTrackDirect]);
+  }, [playTrackDirect, pushTasteSignal]);
 
   const handlePrevTrack = useCallback(() => {
     const remoteTarget = connectSnapRef.current.remoteTargetDeviceId;
@@ -791,18 +1018,50 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
       if (Array.isArray(payload.upNextQueue)) setUpNextQueue(payload.upNextQueue);
       if (typeof payload.volume === 'number') globalAudio.setVolume(payload.volume);
       if (payload.track) {
-        recordHistory(payload.track);
-        glassiumConnect.sendTransferAck(payload.fromDeviceId, payload.msgId, true);
-        void globalAudio.playTrack(payload.track, payload.currentTime || 0).then(() => {
-          if (!payload.isPlaying) {
-            globalAudio.pause();
+        const incomingTrack = payload.track;
+        void (async () => {
+          try {
+            await globalAudio.playTrack(incomingTrack, payload.currentTime || 0);
+            const st = globalAudio.getState();
+            const startedOk = Boolean(
+              st.track?.id === incomingTrack.id &&
+                !st.error &&
+                !st.playbackFailure &&
+                st.isPlaying
+            );
+            if (!startedOk) {
+              const reason =
+                st.playbackFailure?.messageJa ||
+                st.error ||
+                'playback_failed';
+              glassiumConnect.sendTransferAck(payload.fromDeviceId, payload.msgId, false, reason);
+              showToast(
+                isJa
+                  ? `引き継ぎ再生に失敗したため送信元で再生を継続します（${incomingTrack.title}）`
+                  : `Transfer playback failed; sender will continue playing (${incomingTrack.title})`
+              );
+              return;
+            }
+            recordHistory(incomingTrack);
+            if (!payload.isPlaying) {
+              globalAudio.pause();
+            }
+            glassiumConnect.sendTransferAck(payload.fromDeviceId, payload.msgId, true);
+            showToast(
+              isJa
+                ? `${payload.fromDeviceName || '別端末'} から「${incomingTrack.title}」を引き継ぎました`
+                : `Playback transferred from ${payload.fromDeviceName || 'device'}: ${incomingTrack.title}`
+            );
+          } catch (err) {
+            const reason = err instanceof Error ? err.message : 'playback_failed';
+            glassiumConnect.sendTransferAck(payload.fromDeviceId, payload.msgId, false, reason);
+            showToast(
+              isJa
+                ? `引き継ぎ再生に失敗しました（${incomingTrack.title}）`
+                : `Transfer playback failed (${incomingTrack.title})`
+            );
           }
-        });
-        showToast(
-          isJa
-            ? `${payload.fromDeviceName || '別端末'} から「${payload.track.title}」を引き継ぎました`
-            : `Playback transferred from ${payload.fromDeviceName || 'device'}: ${payload.track.title}`
-        );
+        })();
       } else {
         glassiumConnect.sendTransferAck(payload.fromDeviceId, payload.msgId, true);
       }
@@ -902,8 +1161,15 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
               : `Transferred playback to "${targetName}" (Remote Mode)`
           );
         } else {
+          const isExplicitFailure = Boolean(
+            res.reason && res.reason !== 'timeout' && res.reason !== 'disconnected'
+          );
           showToast(
-            isJa
+            isExplicitFailure
+              ? isJa
+                ? `「${targetName}」で再生を開始できませんでした。この端末で再生を継続します。`
+                : `"${targetName}" failed to start playback. Continuing playback on this device.`
+              : isJa
               ? `「${targetName}」から応答がありませんでした。この端末で再生を継続します。`
               : `No response from "${targetName}". Continuing playback on this device.`
           );
@@ -941,11 +1207,19 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
           showToast(isJa ? `お気に入りから削除: ${track.title}` : `Removed from Favorites: ${track.title}`);
           return prev.filter((t) => t.id !== track.id);
         }
+        pushTasteSignal({
+          type: 'favorite-track',
+          trackId: track.id,
+          title: track.title,
+          artist: track.artist,
+          genre: track.genre,
+          year: track.year,
+        });
         showToast(isJa ? `お気に入りに追加: ${track.title}` : `Added to Favorites: ${track.title}`);
         return [{ ...track, lyrics: [] }, ...prev];
       });
     },
-    [isJa, showToast]
+    [isJa, showToast, pushTasteSignal]
   );
 
   const toggleFavoriteArtist = useCallback(
@@ -957,11 +1231,16 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
           showToast(isJa ? `フォロー解除: ${artist.name}` : `Unfollowed: ${artist.name}`);
           return prev.filter((a) => a.name.toLowerCase() !== key);
         }
+        pushTasteSignal({
+          type: 'favorite-artist',
+          artist: artist.name,
+          genre: artist.genre,
+        });
         showToast(isJa ? `お気に入りアーティストに登録: ${artist.name}` : `Following: ${artist.name}`);
         return [artist, ...prev];
       });
     },
-    [isJa, showToast]
+    [isJa, showToast, pushTasteSignal]
   );
 
   const handlePlayNext = useCallback(
@@ -990,6 +1269,16 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
       tracks: initialTrack ? [{ ...initialTrack, lyrics: [] }] : [],
     };
     setCustomPlaylists((prev) => [pl, ...prev]);
+    if (initialTrack) {
+      pushTasteSignal({
+        type: 'playlist-add',
+        trackId: initialTrack.id,
+        title: initialTrack.title,
+        artist: initialTrack.artist,
+        genre: initialTrack.genre,
+        year: initialTrack.year,
+      });
+    }
     setNewPlaylistName('');
     setNewPlaylistModalOpen(false);
     setPlaylistPickerTrack(null);
@@ -1004,6 +1293,14 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
         return { ...pl, tracks: [...pl.tracks, { ...track, lyrics: [] }] };
       })
     );
+    pushTasteSignal({
+      type: 'playlist-add',
+      trackId: track.id,
+      title: track.title,
+      artist: track.artist,
+      genre: track.genre,
+      year: track.year,
+    });
     const target = customPlaylists.find((p) => p.id === playlistId);
     setPlaylistPickerTrack(null);
     showToast(
@@ -1012,6 +1309,23 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
         : `Added to "${target?.name || 'Playlist'}"`
     );
   };
+
+  const handleResetTasteProfile = useCallback(() => {
+    clearStoredTasteEvents();
+    setTasteBaselineCleared(true);
+    setTasteCleared(true);
+    setTasteEvents([]);
+    setPlayHistory([]);
+    setRecommendedItems([]);
+    playbackSessionRef.current = null;
+    lastVerifiedPlayRef.current = null;
+    setConfirmTasteReset(false);
+    showToast(
+      isJa
+        ? '再生履歴と嗜好プロファイルを初期化しました（検索順位・おすすめを既定へ復元）'
+        : 'Listening history and taste profile reset to defaults'
+    );
+  }, [isJa, showToast]);
 
   const handleSaveOfflineAndDownload = useCallback(
     async (track: MonochromeTrack) => {
@@ -1396,11 +1710,16 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
       : 0;
   const activeTrackQuality = deriveTrackQualityTier(activeDisplayTrack);
 
-  const navItems: Array<{ id: MainPage; icon: IconName; labelJa: string; labelEn: string }> = [
-    { id: 'browse', icon: 'Compass', labelJa: 'Browse', labelEn: 'Browse' },
-    { id: 'search', icon: 'Search', labelJa: '検索', labelEn: 'Search' },
-    { id: 'library', icon: 'Music', labelJa: 'ライブラリ', labelEn: 'Library' },
-    { id: 'import-export', icon: 'Upload', labelJa: 'Import / Export', labelEn: 'Import / Export' },
+  const navItems: Array<{
+    id: MainPage;
+    symbol: MaterialSymbolName;
+    labelJa: string;
+    labelEn: string;
+  }> = [
+    { id: 'browse', symbol: 'explore', labelJa: 'Browse', labelEn: 'Browse' },
+    { id: 'search', symbol: 'search', labelJa: '検索', labelEn: 'Search' },
+    { id: 'library', symbol: 'library_music', labelJa: 'ライブラリ', labelEn: 'Library' },
+    { id: 'import-export', symbol: 'import_export', labelJa: 'Import / Export', labelEn: 'Import / Export' },
   ];
 
   const surfaceBg = isDark
@@ -1422,31 +1741,35 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
         {/* Left Navigation Sidebar (Auto-hides smoothly on Search) */}
         <aside
           className={`shrink-0 border-r flex flex-col transition-all duration-200 ease-out overflow-hidden ${sidebarBg} ${
-            sidebarHidden ? 'w-0 opacity-0 border-r-0 pointer-events-none' : 'w-52 opacity-100'
+            sidebarHidden ? 'w-0 opacity-0 border-r-0 pointer-events-none' : 'w-48 opacity-100'
           }`}
         >
-          <div className="px-4 pt-4 pb-3 flex items-center justify-between gap-2">
+          <div className="px-3.5 pt-3.5 pb-2.5 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5 min-w-0">
               <div
                 className="w-8 h-8 rounded-xl flex items-center justify-center text-white shadow-md shrink-0"
                 style={{ backgroundColor: accentHex }}
               >
-                <Icon name="Music" size={16} fluent={false} />
+                <MaterialSymbol name="music_note" size={18} filled />
               </div>
               <div className="min-w-0">
-                <div className="text-sm font-extrabold tracking-tight truncate">Glassium Music</div>
-                <div className="text-[10px] opacity-50 font-mono">Hi-Fi · Connect</div>
+                <div className="text-sm font-extrabold tracking-tight truncate">Music</div>
+                <div className="text-[10px] opacity-50 font-mono">Hi-Fi</div>
               </div>
             </div>
           </div>
 
-          <nav className="px-2.5 py-2 space-y-1">
+          {/* Material Symbols Icon-First 4-Page Navigation Rail */}
+          <nav className="px-2.5 py-2 grid grid-cols-4 gap-1" aria-label="Music navigation">
             {navItems.map((item) => {
               const active = activePage === item.id && drillView.kind === 'none';
+              const label = isJa ? item.labelJa : item.labelEn;
               return (
                 <button
                   key={item.id}
                   type="button"
+                  title={label}
+                  aria-label={label}
                   onClick={() => {
                     setDrillView({ kind: 'none' });
                     setActivePage(item.id);
@@ -1454,35 +1777,35 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                       window.setTimeout(() => searchInputRef.current?.focus(), 60);
                     }
                   }}
-                  style={active ? { backgroundColor: `${accentHex}22`, color: accentHex } : undefined}
-                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+                  style={active ? { backgroundColor: `${accentHex}28`, color: accentHex } : undefined}
+                  className={`h-10 rounded-xl flex items-center justify-center transition cursor-pointer ${
                     active
-                      ? ''
+                      ? 'ring-1 ring-white/15 shadow-sm'
                       : isDark
-                      ? 'text-white/70 hover:text-white hover:bg-white/[0.06]'
-                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-900/[0.05]'
+                      ? 'text-white/65 hover:text-white hover:bg-white/[0.08]'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-900/[0.06]'
                   }`}
                 >
-                  <Icon name={item.icon} size={16} fluent={false} />
-                  <span className="truncate">{isJa ? item.labelJa : item.labelEn}</span>
+                  <MaterialSymbol name={item.symbol} size={20} filled={active} />
                 </button>
               );
             })}
           </nav>
 
           {/* Quick Playlists in Sidebar */}
-          <div className="mt-4 px-3 flex-1 min-h-0 flex flex-col">
+          <div className="mt-3 px-3 flex-1 min-h-0 flex flex-col">
             <div className="flex items-center justify-between px-1 mb-2">
-              <span className="text-[10px] font-bold uppercase tracking-wider opacity-45">
-                {isJa ? 'プレイリスト' : 'Playlists'}
+              <span className="inline-flex items-center gap-1.5 opacity-55" title={isJa ? 'プレイリスト' : 'Playlists'}>
+                <MaterialSymbol name="queue_music" size={15} />
               </span>
               <button
                 type="button"
                 onClick={() => setNewPlaylistModalOpen(true)}
                 title={isJa ? '新規プレイリスト' : 'New Playlist'}
-                className="p-1 rounded-lg opacity-60 hover:opacity-100 hover:bg-white/10 transition cursor-pointer"
+                aria-label={isJa ? '新規プレイリスト' : 'New Playlist'}
+                className="w-7 h-7 rounded-lg flex items-center justify-center opacity-65 hover:opacity-100 hover:bg-white/10 transition cursor-pointer"
               >
-                <Icon name="Plus" size={13} fluent={false} />
+                <MaterialSymbol name="playlist_add" size={17} />
               </button>
             </div>
             <div className="flex-1 overflow-y-auto space-y-0.5 pr-1">
@@ -1527,7 +1850,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
             } backdrop-blur-xl z-10`}
           >
             <div className="flex items-center gap-2 min-w-0 flex-1">
-              {/* Top-left custom icon sidebar toggle button */}
+              {/* Top-left Material Symbols sidebar toggle button */}
               <button
                 type="button"
                 onClick={() => setSidebarHidden((v) => !v)}
@@ -1540,23 +1863,25 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                     ? 'サイドバーを隠す'
                     : 'Hide Sidebar'
                 }
+                aria-label={sidebarHidden ? 'Show Sidebar' : 'Hide Sidebar'}
                 className={`w-8 h-8 rounded-lg flex items-center justify-center transition cursor-pointer shrink-0 ${
                   isDark ? 'hover:bg-white/10 text-white/80' : 'hover:bg-slate-900/10 text-slate-700'
                 }`}
               >
-                <Icon name="PanelLeft" size={17} fluent={false} />
+                <MaterialSymbol name="dock_to_left" size={19} />
               </button>
 
               {drillView.kind !== 'none' && (
                 <button
                   type="button"
                   onClick={() => setDrillView({ kind: 'none' })}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer shrink-0 ${
+                  title={isJa ? '戻る' : 'Back'}
+                  aria-label={isJa ? '戻る' : 'Back'}
+                  className={`w-8 h-8 rounded-lg inline-flex items-center justify-center transition cursor-pointer shrink-0 ${
                     isDark ? 'bg-white/[0.07] hover:bg-white/15' : 'bg-slate-900/[0.06] hover:bg-slate-900/10'
                   }`}
                 >
-                  <Icon name="ArrowLeft" size={14} fluent={false} />
-                  <span>{isJa ? '戻る' : 'Back'}</span>
+                  <MaterialSymbol name="arrow_back" size={18} />
                 </button>
               )}
 
@@ -1569,7 +1894,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                       : 'bg-slate-100 border-slate-300/80 focus-within:border-slate-500'
                   }`}
                 >
-                  <Icon name="Search" size={15} fluent={false} className="opacity-55 shrink-0" />
+                  <MaterialSymbol name="search" size={17} className="opacity-55 shrink-0" />
                   <input
                     ref={searchInputRef}
                     type="text"
@@ -1592,9 +1917,11 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                     <button
                       type="button"
                       onClick={() => setSearchQuery('')}
+                      title={isJa ? '検索をクリア' : 'Clear search'}
+                      aria-label={isJa ? '検索をクリア' : 'Clear search'}
                       className="p-0.5 rounded-full opacity-55 hover:opacity-100 cursor-pointer"
                     >
-                      <Icon name="X" size={14} fluent={false} />
+                      <MaterialSymbol name="close" size={16} />
                     </button>
                   )}
                 </div>
@@ -1628,11 +1955,12 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                     window.setTimeout(() => searchInputRef.current?.focus(), 60);
                   }}
                   title={isJa ? '検索を開く' : 'Open Search'}
+                  aria-label={isJa ? '検索を開く' : 'Open Search'}
                   className={`w-8 h-8 rounded-lg flex items-center justify-center transition cursor-pointer ${
                     isDark ? 'hover:bg-white/10 text-white/75' : 'hover:bg-slate-900/10 text-slate-700'
                   }`}
                 >
-                  <Icon name="Search" size={16} fluent={false} />
+                  <MaterialSymbol name="search" size={18} />
                 </button>
               )}
               {!activeDisplayTrack && (
@@ -1640,11 +1968,12 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                   type="button"
                   onClick={() => togglePopover('settings')}
                   title={isJa ? '設定' : 'Settings'}
+                  aria-label={isJa ? '設定' : 'Settings'}
                   className={`w-8 h-8 rounded-lg flex items-center justify-center transition cursor-pointer ${
                     isDark ? 'hover:bg-white/10 text-white/75' : 'hover:bg-slate-900/10 text-slate-700'
                   }`}
                 >
-                  <Icon name="Settings" size={16} fluent={false} />
+                  <MaterialSymbol name="settings" size={18} />
                 </button>
               )}
             </div>
@@ -1997,6 +2326,129 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                ---------------------------------------------------------------- */}
             {drillView.kind === 'none' && activePage === 'browse' && (
               <div className="space-y-8 max-w-6xl mx-auto">
+                {/* Personalized Reasoned Recommendations Shelf (shown ONLY when local listening taste exists) */}
+                {(isLoadingRecommendations || recommendedItems.length > 0) && (
+                  <section
+                    className={`rounded-2xl border p-4 sm:p-5 space-y-4 ${
+                      isDark
+                        ? 'border-white/12 bg-white/[0.03]'
+                        : 'border-slate-200/90 bg-white/85 shadow-sm'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <Icon name="Sparkles" size={16} fluent={false} className="shrink-0 text-cyan-400" />
+                          <h2 className="text-base sm:text-lg font-extrabold tracking-tight">
+                            {isJa ? 'あなたへのおすすめ' : 'Recommended for You'}
+                          </h2>
+                        </div>
+                        <p className="text-[11px] opacity-65 mt-0.5 leading-snug">
+                          {isJa
+                            ? 'この端末の再生履歴・お気に入りからローカル算出（外部送信なし）'
+                            : 'Computed locally from your listening history & favorites (never uploaded)'}
+                        </p>
+                      </div>
+                      {recommendedItems.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            playListFromStart(
+                              recommendedItems.map((it) => it.track),
+                              false
+                            )
+                          }
+                          className="text-xs font-bold opacity-80 hover:opacity-100 inline-flex items-center gap-1 cursor-pointer shrink-0"
+                        >
+                          <Icon name="Play" size={12} fluent={false} />
+                          <span>{isJa ? 'おすすめを再生' : 'Play Picks'}</span>
+                        </button>
+                      )}
+                    </div>
+
+                    {isLoadingRecommendations && recommendedItems.length === 0 ? (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                        {Array.from({ length: 3 }).map((_, idx) => (
+                          <div
+                            key={idx}
+                            className={`rounded-xl border p-3 animate-pulse flex items-center gap-3 ${
+                              isDark ? 'border-white/10 bg-white/[0.03]' : 'border-slate-200 bg-slate-100/60'
+                            }`}
+                          >
+                            <div className="w-12 h-12 rounded-lg bg-white/15 shrink-0" />
+                            <div className="flex-1 space-y-2">
+                              <div className="h-3 w-3/4 rounded bg-white/15" />
+                              <div className="h-2.5 w-1/2 rounded bg-white/10" />
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                        {recommendedItems.map((item) => {
+                          const isCurrent = activeDisplayTrack?.id === item.track.id;
+                          return (
+                            <button
+                              key={item.track.id}
+                              type="button"
+                              onClick={() =>
+                                playTrackDirect(
+                                  item.track,
+                                  recommendedItems.map((r) => r.track)
+                                )
+                              }
+                              className={`rounded-xl border p-3 text-left transition cursor-pointer flex flex-col gap-2 ${
+                                isCurrent
+                                  ? isDark
+                                    ? 'border-cyan-400/50 bg-cyan-500/12'
+                                    : 'border-cyan-500/50 bg-cyan-50'
+                                  : isDark
+                                  ? 'border-white/10 bg-white/[0.04] hover:bg-white/[0.08]'
+                                  : 'border-slate-200 bg-slate-50/80 hover:bg-slate-100'
+                              }`}
+                            >
+                              <div className="flex items-center gap-3 min-w-0">
+                                <div className="w-12 h-12 rounded-lg overflow-hidden bg-white/10 shrink-0 relative flex items-center justify-center">
+                                  {item.track.artworkUrl ? (
+                                    <img
+                                      src={item.track.artworkUrl}
+                                      alt={item.track.title}
+                                      className="w-full h-full object-cover"
+                                    />
+                                  ) : (
+                                    <Icon name="Music" size={20} fluent={false} className="opacity-50" />
+                                  )}
+                                </div>
+                                <div className="min-w-0 flex-1">
+                                  <div className="text-xs font-bold truncate">{item.track.title}</div>
+                                  <div className="text-[11px] opacity-65 truncate mt-0.5">
+                                    {item.track.artist}
+                                  </div>
+                                </div>
+                                <Icon
+                                  name={isCurrent && audioState.isPlaying ? 'Pause' : 'Play'}
+                                  size={14}
+                                  fluent={false}
+                                  className="shrink-0 opacity-75"
+                                />
+                              </div>
+                              <div
+                                className={`text-[11px] leading-snug whitespace-normal break-words rounded-lg px-2 py-1 ${
+                                  isDark
+                                    ? 'bg-cyan-500/12 text-cyan-200 border border-cyan-400/20'
+                                    : 'bg-cyan-50 text-cyan-900 border border-cyan-200'
+                                }`}
+                              >
+                                {isJa ? item.reasonJa : item.reasonEn}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </section>
+                )}
+
                 {/* Category Selector Row */}
                 <section className="space-y-4">
                   <div className="flex flex-wrap items-end justify-between gap-3">
@@ -2217,14 +2669,65 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                   </div>
                 ) : (
                   <>
+                    {/* Search Reranking Status & Quick Toggle */}
+                    <div
+                      className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-[11px] ${
+                        isDark
+                          ? 'border-white/10 bg-white/[0.03] text-white/80'
+                          : 'border-slate-200 bg-slate-50 text-slate-700'
+                      }`}
+                    >
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <Icon name="Sparkles" size={13} fluent={false} className="shrink-0 text-cyan-400" />
+                        <span className="leading-snug whitespace-normal break-words">
+                          {musicSettings.tasteRerankEnabled
+                            ? tasteProfile.totalSignals > 0
+                              ? isJa
+                                ? '嗜好スコアで関連度同点圏を最適化中（関連度優先・公式照合維持）'
+                                : 'Taste tie-break reranking active (relevance first, strict official filter kept)'
+                              : isJa
+                              ? '嗜好順の最適化はONです（再生履歴が貯まると反映されます）'
+                              : 'Taste reranking ON (adapts as you listen)'
+                            : isJa
+                            ? '標準の検索順で表示中（嗜好の並び替えはOFF）'
+                            : 'Showing default search order (taste reranking OFF)'}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = saveMusicSettings({
+                            tasteRerankEnabled: !musicSettings.tasteRerankEnabled,
+                          });
+                          setMusicSettings(next);
+                        }}
+                        style={
+                          musicSettings.tasteRerankEnabled
+                            ? { backgroundColor: accentHex, color: '#020617' }
+                            : undefined
+                        }
+                        className={`px-2.5 py-1 rounded-lg text-[10px] font-bold transition cursor-pointer shrink-0 ${
+                          musicSettings.tasteRerankEnabled
+                            ? ''
+                            : isDark
+                            ? 'bg-white/10 text-white/75 hover:bg-white/15'
+                            : 'bg-slate-200 text-slate-700 hover:bg-slate-300'
+                        }`}
+                      >
+                        {isJa
+                          ? `嗜好順: ${musicSettings.tasteRerankEnabled ? 'ON' : 'OFF'}`
+                          : `Taste Rank: ${musicSettings.tasteRerankEnabled ? 'ON' : 'OFF'}`}
+                      </button>
+                    </div>
+
                     {/* 1. Top Row: Artists (Horizontal Circular Cards) */}
-                    {searchResults.artists.length > 0 && (
+                    {displayedSearchResults.artists.length > 0 && (
                       <section className="space-y-3">
                         <h3 className="text-base font-extrabold tracking-tight">
                           {isJa ? 'アーティスト' : 'Artists'}
                         </h3>
                         <div className="flex gap-4 overflow-x-auto pb-2">
-                          {searchResults.artists.map((artist) => {
+                          {displayedSearchResults.artists.map((artist) => {
                             const isFav = favoriteArtistKeySet.has(artist.name.toLowerCase());
                             return (
                               <button
@@ -2263,13 +2766,13 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                     )}
 
                     {/* 2. Middle Row: Albums / Singles & EPs (Square Carousel) */}
-                    {searchResults.albums.length > 0 && (
+                    {displayedSearchResults.albums.length > 0 && (
                       <section className="space-y-3">
                         <h3 className="text-base font-extrabold tracking-tight">
                           {isJa ? 'アルバム・シングル & EP' : 'Albums, Singles & EPs'}
                         </h3>
                         <div className="flex gap-4 overflow-x-auto pb-2">
-                          {searchResults.albums.map((al) => (
+                          {displayedSearchResults.albums.map((al) => (
                             <button
                               key={al.id}
                               type="button"
@@ -2308,14 +2811,14 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                       <h3 className="text-base font-extrabold tracking-tight">
                         {isJa ? '楽曲' : 'Songs'}
                       </h3>
-                      {searchResults.tracks.length === 0 ? (
+                      {displayedSearchResults.tracks.length === 0 ? (
                         <div className="rounded-2xl border border-dashed border-white/15 p-10 text-center text-sm opacity-60">
                           {isJa ? '該当する公式楽曲が見つかりませんでした' : 'No matching official songs found'}
                         </div>
                       ) : (
                         <div className="space-y-1">
-                          {searchResults.tracks.map((tr, i) =>
-                            renderTrackRow(tr, i, searchResults.tracks)
+                          {displayedSearchResults.tracks.map((tr, i) =>
+                            renderTrackRow(tr, i, displayedSearchResults.tracks)
                           )}
                         </div>
                       )}
@@ -2798,9 +3301,63 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
             </div>
           )}
 
+          {/* Official Track Not Found / Strict Verification Failure Banner */}
+          {audioState.playbackFailure && !isRemoteMode && (
+            <div className="px-4 py-2 border-b border-rose-500/25 bg-rose-950/85 text-rose-50 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-start gap-2 min-w-0 flex-1">
+                <Icon
+                  name="AlertTriangle"
+                  size={15}
+                  fluent={false}
+                  className="text-rose-300 shrink-0 mt-0.5"
+                />
+                <div className="min-w-0">
+                  <div className="font-semibold text-[11px] sm:text-xs leading-snug text-rose-50">
+                    {isJa
+                      ? audioState.playbackFailure.messageJa
+                      : audioState.playbackFailure.messageEn}
+                  </div>
+                  {audioState.playbackFailure.attemptedSources.length > 0 && (
+                    <div className="text-[10px] text-rose-200/75 truncate mt-0.5">
+                      {isJa ? '照合先: ' : 'Checked: '}
+                      {audioState.playbackFailure.attemptedSources
+                        .map((s) => `${s.source} (${s.detail || s.status})`)
+                        .join(' · ')}
+                    </div>
+                  )}
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void globalAudio.retryCurrentTrack(true)}
+                  className="px-2.5 py-1 rounded-lg bg-rose-500/30 hover:bg-rose-500/45 border border-rose-300/35 text-[11px] font-bold text-white flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer transition"
+                >
+                  <Icon name="RefreshCw" size={12} fluent={false} />
+                  <span>{isJa ? '再試行' : 'Retry'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => togglePopover('settings')}
+                  className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 text-[11px] font-semibold text-white whitespace-nowrap shrink-0 cursor-pointer transition"
+                >
+                  {isJa ? 'プロキシ設定' : 'Proxy Settings'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => globalAudio.clearPlaybackFailure()}
+                  title={isJa ? '閉じる' : 'Dismiss'}
+                  className="p-1 rounded-lg text-rose-200/75 hover:text-white hover:bg-white/10 shrink-0 cursor-pointer"
+                >
+                  <Icon name="X" size={13} fluent={false} />
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="px-4 py-2.5 flex items-center justify-between gap-4">
-            {/* Left: Artwork + Track Info + Favorite + Quality Badge */}
-            <div className="flex items-center gap-3 min-w-0 w-[28%] max-w-[300px]">
+            {/* Left: Artwork + Track Info + Favorite + Quality Badge + Always-Visible Active Source */}
+            <div className="flex items-center gap-3 min-w-0 w-[33%] max-w-[370px]">
               <button
                 type="button"
                 onClick={() => setLyricsOpen(true)}
@@ -2815,11 +3372,11 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                   />
                 ) : (
                   <div className="w-full h-full flex items-center justify-center">
-                    <Icon name="Music" size={20} fluent={false} className="opacity-50" />
+                    <MaterialSymbol name="music_note" size={20} className="opacity-50" />
                   </div>
                 )}
                 <div className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 transition flex items-center justify-center">
-                  <Icon name="Maximize2" size={14} fluent={false} className="text-white" />
+                  <MaterialSymbol name="open_in_full" size={16} className="text-white" />
                 </div>
               </button>
 
@@ -2832,21 +3389,26 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                     type="button"
                     onClick={() => toggleFavoriteTrack(activeDisplayTrack)}
                     title={isJa ? 'お気に入り切替' : 'Toggle Favorite'}
+                    aria-label={isJa ? 'お気に入り切替' : 'Toggle Favorite'}
                     className={`shrink-0 p-0.5 rounded transition cursor-pointer ${
                       favoriteTrackIdSet.has(activeDisplayTrack.id)
                         ? 'text-rose-400'
                         : 'opacity-40 hover:opacity-100'
                     }`}
                   >
-                    <Icon name="Heart" size={13} fluent={false} />
+                    <MaterialSymbol
+                      name="favorite"
+                      size={15}
+                      filled={favoriteTrackIdSet.has(activeDisplayTrack.id)}
+                    />
                   </button>
                 </div>
 
-                <div className="flex items-center gap-2 min-w-0">
+                <div className="flex items-center gap-1.5 min-w-0">
                   <button
                     type="button"
                     onClick={() => openArtistView(activeDisplayTrack.artist)}
-                    className="text-[11px] opacity-65 hover:opacity-100 hover:underline truncate cursor-pointer"
+                    className="text-[11px] opacity-65 hover:opacity-100 hover:underline truncate cursor-pointer min-w-0"
                   >
                     {activeDisplayTrack.artist}
                   </button>
@@ -2856,45 +3418,90 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                     onClick={() => togglePopover('quality')}
                     title={isJa ? 'クリックして音質診断を表示' : 'Click for Audio Quality Diagnostics'}
                   />
+                  {/* Compact Icon-First Active Playback Source Button (3-Axis Official Verification) */}
+                  <button
+                    type="button"
+                    onClick={() => togglePopover('source')}
+                    title={
+                      audioState.playbackFailure
+                        ? isJa
+                          ? '公式未検出 — クリックして詳細・再試行'
+                          : 'Unverified — click for details & retry'
+                        : audioState.activeStreamInfo
+                        ? `${audioState.activeStreamInfo.sourceLabel} · ${audioState.activeStreamInfo.codec}`
+                        : isJa
+                        ? '再生ソース・公式3軸照合の詳細'
+                        : 'Playback source & official verification details'
+                    }
+                    aria-label={isJa ? '再生ソース詳細' : 'Playback source details'}
+                    className={`inline-flex items-center justify-center w-6 h-6 rounded-md border transition cursor-pointer shrink-0 ${
+                      audioState.playbackFailure
+                        ? isDark
+                          ? 'border-rose-400/40 bg-rose-500/15 text-rose-300 hover:bg-rose-500/25'
+                          : 'border-rose-500/40 bg-rose-50 text-rose-700 hover:bg-rose-100'
+                        : audioState.activeStreamInfo
+                        ? isDark
+                          ? 'border-emerald-400/35 bg-emerald-500/12 text-emerald-300 hover:bg-emerald-500/20'
+                          : 'border-emerald-600/35 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                        : isDark
+                        ? 'border-white/15 bg-white/[0.06] text-white/75 hover:bg-white/12'
+                        : 'border-slate-300 bg-slate-100 text-slate-700 hover:bg-slate-200'
+                    }`}
+                  >
+                    <MaterialSymbol
+                      name={
+                        audioState.playbackFailure
+                          ? 'warning'
+                          : audioState.isBuffering
+                          ? 'sync'
+                          : 'verified'
+                      }
+                      size={14}
+                      className={audioState.isBuffering && !audioState.playbackFailure ? 'animate-spin' : ''}
+                    />
+                  </button>
                 </div>
               </div>
             </div>
 
-            {/* Center: Transport Controls + Precision Seek Bar */}
+            {/* Center: Material Symbols Transport Controls + Precision Seek Bar */}
             <div className="flex-1 max-w-xl flex flex-col items-center gap-1.5">
               <div className="flex items-center gap-3">
                 <button
                   type="button"
                   onClick={() => setShuffleMode((v) => !v)}
                   title={isJa ? 'シャッフル' : 'Shuffle'}
+                  aria-label={isJa ? 'シャッフル' : 'Shuffle'}
                   style={shuffleMode ? { color: accentHex } : undefined}
                   className={`p-1.5 rounded-lg transition cursor-pointer ${
                     shuffleMode ? '' : 'opacity-55 hover:opacity-100'
                   }`}
                 >
-                  <Icon name="Shuffle" size={15} fluent={false} />
+                  <MaterialSymbol name="shuffle" size={18} />
                 </button>
 
                 <button
                   type="button"
                   onClick={handlePrevTrack}
                   title={isJa ? '前の曲' : 'Previous'}
+                  aria-label={isJa ? '前の曲' : 'Previous'}
                   className="p-1.5 rounded-lg opacity-80 hover:opacity-100 transition cursor-pointer"
                 >
-                  <Icon name="SkipBack" size={18} fluent={false} />
+                  <MaterialSymbol name="skip_previous" size={21} filled />
                 </button>
 
                 <button
                   type="button"
                   onClick={handleTogglePlay}
                   title={barPlaying ? (isJa ? '一時停止' : 'Pause') : isJa ? '再生' : 'Play'}
+                  aria-label={barPlaying ? (isJa ? '一時停止' : 'Pause') : isJa ? '再生' : 'Play'}
                   style={{ backgroundColor: accentHex }}
                   className="w-9 h-9 rounded-full text-white flex items-center justify-center shadow-md hover:scale-105 transition cursor-pointer"
                 >
                   {audioState.isBuffering && !isRemoteMode ? (
-                    <Icon name="Loader2" size={17} fluent={false} className="animate-spin" />
+                    <MaterialSymbol name="sync" size={19} className="animate-spin" />
                   ) : (
-                    <Icon name={barPlaying ? 'Pause' : 'Play'} size={17} fluent={false} />
+                    <MaterialSymbol name={barPlaying ? 'pause' : 'play_arrow'} size={20} filled />
                   )}
                 </button>
 
@@ -2902,9 +3509,10 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                   type="button"
                   onClick={handleNextTrack}
                   title={isJa ? '次の曲' : 'Next'}
+                  aria-label={isJa ? '次の曲' : 'Next'}
                   className="p-1.5 rounded-lg opacity-80 hover:opacity-100 transition cursor-pointer"
                 >
-                  <Icon name="SkipForward" size={18} fluent={false} />
+                  <MaterialSymbol name="skip_next" size={21} filled />
                 </button>
 
                 <button
@@ -2925,17 +3533,13 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                       ? 'リピートOFF'
                       : 'Repeat Off'
                   }
+                  aria-label={isJa ? 'リピート切替' : 'Toggle repeat'}
                   style={repeatMode !== 'off' ? { color: accentHex } : undefined}
                   className={`relative p-1.5 rounded-lg transition cursor-pointer ${
                     repeatMode !== 'off' ? '' : 'opacity-55 hover:opacity-100'
                   }`}
                 >
-                  <Icon name="Repeat" size={15} fluent={false} />
-                  {repeatMode === 'one' && (
-                    <span className="absolute -top-0.5 -right-0.5 text-[8px] font-black font-mono">
-                      1
-                    </span>
-                  )}
+                  <MaterialSymbol name={repeatMode === 'one' ? 'repeat_one' : 'repeat'} size={18} />
                 </button>
               </div>
 
@@ -2996,17 +3600,18 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
               </div>
             </div>
 
-            {/* Right: Minimal Compact Custom Icon Cluster */}
+            {/* Right: Minimal Compact Material Symbols Icon Cluster */}
             <div className="flex items-center justify-end gap-1 w-[28%] max-w-[300px]">
               {/* 1. Lyrics Fullscreen */}
               <button
                 type="button"
                 onClick={() => setLyricsOpen((v) => !v)}
                 title={isJa ? 'リアルタイム歌詞' : 'Realtime Lyrics'}
+                aria-label={isJa ? 'リアルタイム歌詞' : 'Realtime Lyrics'}
                 style={lyricsOpen ? { color: accentHex } : undefined}
                 className="w-8 h-8 rounded-lg hover:bg-white/10 flex items-center justify-center transition cursor-pointer opacity-80 hover:opacity-100"
               >
-                <Icon name="Mic2" size={16} fluent={false} />
+                <MaterialSymbol name="lyrics" size={19} />
               </button>
 
               {/* 2. Unified Queue & History Drawer */}
@@ -3014,10 +3619,11 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                 type="button"
                 onClick={() => setQueueDrawerOpen((v) => !v)}
                 title={isJa ? 'キュー & 履歴' : 'Queue & History'}
+                aria-label={isJa ? 'キュー & 履歴' : 'Queue & History'}
                 style={queueDrawerOpen ? { color: accentHex } : undefined}
                 className="w-8 h-8 rounded-lg hover:bg-white/10 flex items-center justify-center transition cursor-pointer opacity-80 hover:opacity-100"
               >
-                <Icon name="ListMusic" size={16} fluent={false} />
+                <MaterialSymbol name="queue_music" size={19} />
               </button>
 
               {/* 3. Glassium Connect / Cast */}
@@ -3025,6 +3631,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                 type="button"
                 onClick={() => togglePopover('connect')}
                 title="Glassium Connect / Cast"
+                aria-label="Glassium Connect / Cast"
                 style={
                   popovers.connect || isRemoteMode
                     ? { color: accentHex }
@@ -3032,7 +3639,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                 }
                 className="relative w-8 h-8 rounded-lg hover:bg-white/10 flex items-center justify-center transition cursor-pointer opacity-80 hover:opacity-100"
               >
-                <Icon name="Radio" size={16} fluent={false} />
+                <MaterialSymbol name="cast" size={18} />
                 {connectSnapshot.devices.length > 1 && (
                   <span
                     className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full"
@@ -3046,10 +3653,11 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                 type="button"
                 onClick={() => togglePopover('eq')}
                 title={isJa ? '10バンド イコライザー' : '10-Band Equalizer'}
+                aria-label={isJa ? '10バンド イコライザー' : '10-Band Equalizer'}
                 style={popovers.eq ? { color: accentHex } : undefined}
                 className="w-8 h-8 rounded-lg hover:bg-white/10 flex items-center justify-center transition cursor-pointer opacity-80 hover:opacity-100"
               >
-                <Icon name="SlidersHorizontal" size={16} fluent={false} />
+                <MaterialSymbol name="equalizer" size={19} filled={popovers.eq} />
               </button>
 
               {/* 5. Sleep Timer */}
@@ -3057,10 +3665,11 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                 type="button"
                 onClick={() => togglePopover('sleep')}
                 title={isJa ? 'スリープタイマー' : 'Sleep Timer'}
+                aria-label={isJa ? 'スリープタイマー' : 'Sleep Timer'}
                 style={sleepTimerMode !== 'off' || popovers.sleep ? { color: accentHex } : undefined}
                 className="w-8 h-8 rounded-lg hover:bg-white/10 flex items-center justify-center transition cursor-pointer opacity-80 hover:opacity-100"
               >
-                <Icon name="Timer" size={16} fluent={false} />
+                <MaterialSymbol name="timer" size={18} />
               </button>
 
               {/* 6. Volume Mute + Compact Slider */}
@@ -3069,18 +3678,18 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                   type="button"
                   onClick={() => globalAudio.setMuted(!audioState.isMuted)}
                   title={audioState.isMuted ? (isJa ? 'ミュート解除' : 'Unmute') : isJa ? 'ミュート' : 'Mute'}
+                  aria-label={audioState.isMuted ? 'Unmute' : 'Mute'}
                   className="w-7 h-7 rounded-lg hover:bg-white/10 flex items-center justify-center opacity-75 hover:opacity-100 cursor-pointer"
                 >
-                  <Icon
+                  <MaterialSymbol
                     name={
                       audioState.isMuted || audioState.volume === 0
-                        ? 'VolumeX'
+                        ? 'volume_off'
                         : audioState.volume < 0.45
-                        ? 'Volume1'
-                        : 'Volume2'
+                        ? 'volume_down'
+                        : 'volume_up'
                     }
-                    size={15}
-                    fluent={false}
+                    size={18}
                   />
                 </button>
                 <input
@@ -3104,10 +3713,11 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
                 type="button"
                 onClick={() => togglePopover('settings')}
                 title={isJa ? '設定' : 'Settings'}
+                aria-label={isJa ? '設定' : 'Settings'}
                 style={popovers.settings ? { color: accentHex } : undefined}
                 className="w-8 h-8 rounded-lg hover:bg-white/10 flex items-center justify-center transition cursor-pointer opacity-80 hover:opacity-100"
               >
-                <Icon name="Settings" size={16} fluent={false} />
+                <MaterialSymbol name="settings" size={18} />
               </button>
             </div>
           </div>
@@ -3115,8 +3725,27 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
       )}
 
       {/* ====================================================================
-          ANCHORED POPOVERS (Quality Diagnostics / Connect / EQ / Sleep / Settings)
+          ANCHORED POPOVERS (Source Verification / Quality / Connect / EQ / Sleep / Settings)
          ==================================================================== */}
+      {popovers.source && (
+        <div className="absolute bottom-20 left-4 z-50">
+          <SourceVerificationPopover
+            isOpen={popovers.source}
+            onClose={closeAllPopovers}
+            isJa={isJa}
+            accentHex={accentHex}
+            streamInfo={audioState.activeStreamInfo}
+            playbackFailure={audioState.playbackFailure}
+            isBuffering={audioState.isBuffering}
+            onRetry={() => {
+              closeAllPopovers();
+              void globalAudio.retryCurrentTrack(true);
+            }}
+            onOpenSettings={() => togglePopover('settings')}
+          />
+        </div>
+      )}
+
       {popovers.quality && (
         <div className="absolute bottom-20 left-4 z-50">
           <AudioQualityDiagnosticsPopover
@@ -3212,7 +3841,7 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
       )}
 
       {popovers.settings && (
-        <div className="absolute bottom-20 right-4 z-50 w-80 max-w-[92vw] rounded-2xl border border-white/15 bg-zinc-950/94 backdrop-blur-2xl shadow-2xl p-4 space-y-4 text-white">
+        <div className="absolute bottom-20 right-4 z-50 w-[370px] max-w-[94vw] max-h-[76vh] overflow-y-auto rounded-2xl border border-white/15 bg-zinc-950/94 backdrop-blur-2xl shadow-2xl p-4 space-y-4 text-white">
           <div className="flex items-center justify-between border-b border-white/10 pb-2.5">
             <div className="flex items-center gap-2">
               <Icon name="Settings" size={15} fluent={false} style={{ color: accentHex }} />
@@ -3331,6 +3960,118 @@ export function SynthVisualizerApp({ initialTab }: { initialTab?: string } = {})
               {musicSettings.strictOfficialOnly ? 'ON' : 'OFF'}
             </button>
           </div>
+
+          {/* Taste-Aware Search Reranking & Privacy Controls (Step 9) */}
+          <div className="space-y-2.5 pt-2 border-t border-white/10">
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-xs font-semibold">
+                  {isJa ? '嗜好による検索順位の最適化' : 'Taste-Aware Search Reranking'}
+                </div>
+                <div className="text-[10px] text-white/50 leading-snug">
+                  {isJa
+                    ? '関連度同点圏でよく聴くアーティスト・ジャンルを上位へ（OFFで標準順）'
+                    : 'Boosts preferred artists/genres within tie-break relevance (OFF = default order)'}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = saveMusicSettings({
+                    tasteRerankEnabled: !musicSettings.tasteRerankEnabled,
+                  });
+                  setMusicSettings(next);
+                }}
+                style={musicSettings.tasteRerankEnabled ? { backgroundColor: accentHex } : undefined}
+                className={`px-2.5 py-1 rounded-lg text-[10px] font-bold transition cursor-pointer shrink-0 ${
+                  musicSettings.tasteRerankEnabled ? 'text-slate-950' : 'bg-white/10 text-white/70'
+                }`}
+              >
+                {musicSettings.tasteRerankEnabled ? 'ON' : 'OFF'}
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-xs font-semibold">
+                  {isJa ? '嗜好設定のアカウント同期（任意）' : 'Sync Taste Settings (Opt-in)'}
+                </div>
+                <div className="text-[10px] text-white/50 leading-snug">
+                  {isJa
+                    ? '既定は端末ローカル保存のみ・外部AIへ履歴は送信しません'
+                    : 'Local-only by default; listening history is never sent to external AI'}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = saveMusicSettings({
+                    tasteCloudSyncOptIn: !musicSettings.tasteCloudSyncOptIn,
+                  });
+                  setMusicSettings(next);
+                }}
+                style={musicSettings.tasteCloudSyncOptIn ? { backgroundColor: accentHex } : undefined}
+                className={`px-2.5 py-1 rounded-lg text-[10px] font-bold transition cursor-pointer shrink-0 ${
+                  musicSettings.tasteCloudSyncOptIn ? 'text-slate-950' : 'bg-white/10 text-white/70'
+                }`}
+              >
+                {musicSettings.tasteCloudSyncOptIn ? 'ON' : 'OFF'}
+              </button>
+            </div>
+
+            <div className="rounded-xl border border-white/10 bg-white/[0.04] p-2.5 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-[10px] text-white/70 leading-snug">
+                  {isJa
+                    ? `学習済みシグナル: ${tasteProfile.totalSignals}件（上位アーティスト ${tasteProfile.topArtists.length}組）`
+                    : `Local signals: ${tasteProfile.totalSignals} (${tasteProfile.topArtists.length} top artists)`}
+                </div>
+                {!confirmTasteReset && (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmTasteReset(true)}
+                    className="px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/30 text-rose-200 text-[10px] font-bold transition cursor-pointer shrink-0"
+                  >
+                    {isJa ? '嗜好をリセット' : 'Reset Taste'}
+                  </button>
+                )}
+              </div>
+              {confirmTasteReset && (
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-white/10">
+                  <span className="text-[10px] text-amber-200 leading-snug">
+                    {isJa
+                      ? '再生履歴と嗜好学習データを消去して既定へ戻しますか？'
+                      : 'Clear listening history and reset taste recommendations?'}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setConfirmTasteReset(false)}
+                      className="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-[10px] font-semibold cursor-pointer"
+                    >
+                      {isJa ? 'キャンセル' : 'Cancel'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleResetTasteProfile}
+                      className="px-2.5 py-1 rounded-lg bg-rose-500 hover:bg-rose-400 text-white text-[10px] font-bold cursor-pointer"
+                    >
+                      {isJa ? 'リセット実行' : 'Confirm Reset'}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Tidal Proxy Discovery, Custom Nodes & Routing Manager */}
+          <TidalProxyManagerSection
+            isJa={isJa}
+            accentHex={accentHex}
+            musicSettings={musicSettings}
+            onSettingsUpdated={setMusicSettings}
+            onStatusToast={showToast}
+          />
         </div>
       )}
 

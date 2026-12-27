@@ -1,6 +1,16 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import { Icon, type IconName } from '../Icon';
-import type { AudioQualityTier, MonochromeTrack } from '../proxyService';
+import { MaterialSymbol } from '../MaterialSymbols';
+import {
+  type AudioQualityTier,
+  type MonochromeTrack,
+  type ActiveStreamVerificationInfo,
+  type PlaybackFailureInfo,
+  type TidalProxyNodeHealth,
+  type MusicSettingsConfig,
+  testTidalProxyHealth,
+  saveMusicSettings,
+} from '../proxyService';
 import {
   globalAudio,
   type AudioQualityDiagnostics,
@@ -498,9 +508,11 @@ export const GlassiumConnectPopover: React.FC<{
                           <span>{badge.label}</span>
                         </span>
                         {dev.track && (
-                          <span className="text-[10px] text-white/55 truncate max-w-[110px]">
-                            {dev.isPlaying ? '▶ ' : ''}
-                            {dev.track.title}
+                          <span className="inline-flex items-center gap-1 text-[10px] text-white/55 truncate max-w-[120px]">
+                            {dev.isPlaying && (
+                              <MaterialSymbol name="play_arrow" size={11} filled className="text-emerald-400" />
+                            )}
+                            <span className="truncate">{dev.track.title}</span>
                           </span>
                         )}
                       </div>
@@ -902,3 +914,561 @@ export const QueueHistoryDrawer: React.FC<{
     </div>
   );
 };
+
+/* ============================================================================
+   5. Active Playback Source & 3-Axis Official Verification Inspector Popover
+   ============================================================================ */
+function formatSecClock(sec?: number): string {
+  if (!sec || !Number.isFinite(sec) || sec <= 0) return '--:--';
+  const s = Math.round(sec);
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${m}:${String(rem).padStart(2, '0')}`;
+}
+
+export const SourceVerificationPopover: React.FC<{
+  isOpen: boolean;
+  onClose: () => void;
+  isJa: boolean;
+  accentHex: string;
+  streamInfo: ActiveStreamVerificationInfo | null;
+  playbackFailure: PlaybackFailureInfo | null;
+  isBuffering: boolean;
+  onRetry: () => void;
+  onOpenSettings: () => void;
+}> = ({
+  isOpen,
+  onClose,
+  isJa,
+  accentHex,
+  streamInfo,
+  playbackFailure,
+  isBuffering,
+  onRetry,
+  onOpenSettings,
+}) => {
+  if (!isOpen) return null;
+
+  const deltaLabel =
+    typeof streamInfo?.durationDeltaSec === 'number'
+      ? streamInfo.durationDeltaSec === 0
+        ? '±0s'
+        : `${streamInfo.durationDeltaSec > 0 ? '+' : ''}${streamInfo.durationDeltaSec}s`
+      : null;
+
+  return (
+    <div className="w-[360px] max-w-[92vw] rounded-2xl border border-white/15 bg-zinc-950/95 backdrop-blur-2xl shadow-2xl p-4 space-y-3.5 text-white select-none">
+      {/* Header */}
+      <div className="flex items-center justify-between border-b border-white/10 pb-2.5">
+        <div className="flex items-center gap-2 min-w-0">
+          <Icon
+            name={playbackFailure ? 'AlertTriangle' : 'ShieldCheck'}
+            size={16}
+            fluent={false}
+            className={playbackFailure ? 'text-rose-400 shrink-0' : 'text-emerald-400 shrink-0'}
+          />
+          <span className="text-xs font-bold tracking-tight truncate">
+            {isJa ? '再生ソース・公式3軸照合詳細' : 'Active Source & Verification'}
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          className="p-1 rounded-lg text-white/55 hover:text-white hover:bg-white/10 transition cursor-pointer shrink-0"
+        >
+          <Icon name="X" size={14} fluent={false} />
+        </button>
+      </div>
+
+      {isBuffering && !streamInfo ? (
+        <div className="py-6 flex flex-col items-center justify-center gap-2 text-center">
+          <Icon name="Loader2" size={20} fluent={false} className="animate-spin text-white/70" />
+          <p className="text-xs text-white/75">
+            {isJa
+              ? 'タイトル・アーティスト・曲長を厳密照合しています...'
+              : 'Verifying Title, Artist, and Duration...'}
+          </p>
+        </div>
+      ) : streamInfo ? (
+        <>
+          {/* Active Source Summary */}
+          <div className="rounded-xl bg-white/[0.05] border border-white/10 p-3 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-bold text-white truncate">
+                {streamInfo.sourceLabel}
+              </span>
+              <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-300 whitespace-nowrap shrink-0">
+                <Icon name="CheckCircle2" size={12} fluent={false} />
+                <span>{isJa ? '公式3軸照合済' : 'Official Verified'}</span>
+              </span>
+            </div>
+
+            <div className="grid grid-cols-[88px_1fr] gap-y-1.5 gap-x-2 text-[11px] pt-1 border-t border-white/10">
+              <span className="text-white/50">{isJa ? '接続ノード' : 'Provider Node'}</span>
+              <span className="font-mono text-white/90 truncate" title={streamInfo.providerNode}>
+                {streamInfo.providerNode}
+              </span>
+
+              <span className="text-white/50">{isJa ? '音質・コーデック' : 'Stream Format'}</span>
+              <span className="font-mono tabular-nums text-white/90">
+                {streamInfo.qualityLabel}
+                {streamInfo.codec ? ` · ${streamInfo.codec}` : ''}
+              </span>
+
+              <span className="text-white/50">{isJa ? '取得経路' : 'Resolution'}</span>
+              <span className="text-white/80">
+                {streamInfo.resolutionOrigin === 'browser-direct'
+                  ? isJa
+                    ? 'ブラウザ直接接続 (Tidal Proxy)'
+                    : 'Direct Browser (Tidal Proxy)'
+                  : streamInfo.resolutionOrigin === 'local'
+                  ? isJa
+                    ? 'ローカルファイル'
+                    : 'Local File'
+                  : isJa
+                  ? 'サーバー検証済トークン経由'
+                  : 'Server Verified Token'}
+              </span>
+            </div>
+          </div>
+
+          {/* 3-Axis Official Verification Audit */}
+          <div className="rounded-xl bg-white/[0.03] border border-white/10 p-3 space-y-2">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-white/55">
+              {isJa ? '3軸照合結果（タイトル・アーティスト・曲長）' : '3-Axis Official Match Audit'}
+            </div>
+            <div className="space-y-1.5 text-[11px]">
+              <div className="flex items-start justify-between gap-2 border-b border-white/[0.07] pb-1.5">
+                <span className="text-white/50 shrink-0">{isJa ? '一致タイトル' : 'Matched Title'}</span>
+                <span className="text-right font-semibold text-white/95 break-words">
+                  {streamInfo.matchedTitle}
+                </span>
+              </div>
+              <div className="flex items-start justify-between gap-2 border-b border-white/[0.07] pb-1.5">
+                <span className="text-white/50 shrink-0">{isJa ? '一致アーティスト' : 'Matched Artist'}</span>
+                <span className="text-right font-semibold text-white/95 break-words">
+                  {streamInfo.matchedArtist || '—'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-white/50 shrink-0">{isJa ? '曲長照合' : 'Duration Match'}</span>
+                <span className="font-mono tabular-nums text-white/90">
+                  {formatSecClock(streamInfo.matchedDurationSec)}
+                  {streamInfo.expectedDurationSec
+                    ? ` / ${isJa ? '期待' : 'Ref'} ${formatSecClock(streamInfo.expectedDurationSec)}`
+                    : ''}
+                  {deltaLabel && (
+                    <span className="ml-1.5 text-emerald-300 font-semibold">({deltaLabel})</span>
+                  )}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Attempted Fallback Trace (if any) */}
+          {streamInfo.attemptedSources && streamInfo.attemptedSources.length > 0 && (
+            <div className="space-y-1">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-white/45 px-0.5">
+                {isJa ? '解決ルート履歴' : 'Resolution Path'}
+              </div>
+              <div className="space-y-1 max-h-24 overflow-y-auto">
+                {streamInfo.attemptedSources.map((entry, idx) => (
+                  <div
+                    key={`${entry.source}-${idx}`}
+                    className="flex items-start justify-between gap-2 text-[10px] py-1 px-2 rounded-lg bg-white/[0.03]"
+                  >
+                    <span className="font-semibold text-white/80 shrink-0">{entry.source}</span>
+                    <span
+                      className={`text-right truncate ${
+                        entry.status === 'ok'
+                          ? 'text-emerald-300'
+                          : entry.status === 'skipped'
+                          ? 'text-white/45'
+                          : 'text-amber-300/85'
+                      }`}
+                      title={entry.detail}
+                    >
+                      {entry.detail}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </>
+      ) : playbackFailure ? (
+        <div className="rounded-xl bg-rose-500/10 border border-rose-400/25 p-3 space-y-2">
+          <div className="text-xs font-bold text-rose-200">
+            {isJa ? '公式音源が一致せず再生を中止しました' : 'Official Track Not Found'}
+          </div>
+          <p className="text-[11px] text-white/80 leading-relaxed">
+            {isJa ? playbackFailure.messageJa : playbackFailure.messageEn}
+          </p>
+          {playbackFailure.attemptedSources.length > 0 && (
+            <div className="space-y-1 pt-1.5 border-t border-white/10">
+              {playbackFailure.attemptedSources.map((s, idx) => (
+                <div key={`${s.source}-${idx}`} className="flex items-start justify-between gap-2 text-[10px]">
+                  <span className="text-white/65 shrink-0">{s.source}</span>
+                  <span className="text-right text-amber-200/85">{s.detail}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="py-4 text-center text-xs text-white/55">
+          {isJa ? '再生中のソース情報はありません。' : 'No active stream source yet.'}
+        </div>
+      )}
+
+      {/* Footer Actions */}
+      <div className="flex items-center gap-2 pt-1 border-t border-white/10">
+        <button
+          type="button"
+          onClick={() => {
+            onRetry();
+            onClose();
+          }}
+          style={{ backgroundColor: accentHex }}
+          className="flex-1 py-2 px-3 rounded-xl text-[11px] font-bold text-slate-950 hover:opacity-90 transition flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+        >
+          <Icon name="RefreshCw" size={12} fluent={false} />
+          <span>{isJa ? '再照合・再取得' : 'Re-verify & Retry'}</span>
+        </button>
+        <button
+          type="button"
+          onClick={onOpenSettings}
+          className="py-2 px-3 rounded-xl bg-white/10 hover:bg-white/15 text-[11px] font-semibold text-white transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+        >
+          <Icon name="Settings" size={12} fluent={false} />
+          <span>{isJa ? 'プロキシ設定' : 'Proxy Settings'}</span>
+        </button>
+      </div>
+    </div>
+  );
+};
+
+/* ============================================================================
+   6. Tidal Proxy Auto-Discovery, Health Test & Custom Node Manager
+   ============================================================================ */
+export const TidalProxyManagerSection: React.FC<{
+  isJa: boolean;
+  accentHex: string;
+  musicSettings: MusicSettingsConfig;
+  onSettingsUpdated: (next: MusicSettingsConfig) => void;
+  onStatusToast: (msg: string) => void;
+}> = ({ isJa, accentHex, musicSettings, onSettingsUpdated, onStatusToast }) => {
+  const [nodes, setNodes] = useState<TidalProxyNodeHealth[]>([]);
+  const [isTesting, setIsTesting] = useState(false);
+  const [newProxyUrl, setNewProxyUrl] = useState('');
+  const [isAdding, setIsAdding] = useState(false);
+  const [lastCheckedAt, setLastCheckedAt] = useState<number | null>(null);
+
+  const runHealthCheck = useCallback(
+    async (customList?: string[], forceRefresh = false) => {
+      setIsTesting(true);
+      try {
+        const res = await testTidalProxyHealth(
+          customList ?? musicSettings.customTidalProxies,
+          forceRefresh
+        );
+        setNodes(res.nodes);
+        setLastCheckedAt(res.checkedAt);
+        const onlineCount = res.nodes.filter((n) => n.ok).length;
+        onStatusToast(
+          isJa
+            ? `Tidal Proxy 検査完了: 稼働中 ${onlineCount} / ${res.nodes.length} ノード`
+            : `Tidal Proxy check done: ${onlineCount} / ${res.nodes.length} online`
+        );
+      } catch {
+        onStatusToast(isJa ? 'ノード接続テストに失敗しました' : 'Node health check failed');
+      } finally {
+        setIsTesting(false);
+      }
+    },
+    [musicSettings.customTidalProxies, isJa, onStatusToast]
+  );
+
+  useEffect(() => {
+    void runHealthCheck(musicSettings.customTidalProxies, false);
+    // Run once on settings panel mount
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const handleAddCustomProxy = async () => {
+    const raw = newProxyUrl.trim();
+    if (!raw) return;
+    const normalized = (/^https?:\/\//i.test(raw) ? raw : `https://${raw}`).replace(/\/+$/, '');
+    try {
+      const u = new URL(normalized);
+      if (u.protocol !== 'https:' && u.protocol !== 'http:') throw new Error('invalid');
+    } catch {
+      onStatusToast(
+        isJa ? '有効な http(s):// URL を入力してください' : 'Enter a valid http(s):// URL'
+      );
+      return;
+    }
+
+    setIsAdding(true);
+    try {
+      const updatedProxies = Array.from(
+        new Set([normalized, ...musicSettings.customTidalProxies])
+      ).slice(0, 8);
+      const next = saveMusicSettings({ customTidalProxies: updatedProxies });
+      onSettingsUpdated(next);
+      setNewProxyUrl('');
+      await runHealthCheck(updatedProxies, false);
+    } finally {
+      setIsAdding(false);
+    }
+  };
+
+  const handleRemoveCustomProxy = (url: string) => {
+    const updated = musicSettings.customTidalProxies.filter((u) => u !== url);
+    const next = saveMusicSettings({ customTidalProxies: updated });
+    onSettingsUpdated(next);
+    setNodes((prev) => prev.filter((n) => !(n.custom && n.url === url)));
+  };
+
+  const handleMoveCustomProxy = (index: number, delta: -1 | 1) => {
+    const target = index + delta;
+    if (target < 0 || target >= musicSettings.customTidalProxies.length) return;
+    const copy = [...musicSettings.customTidalProxies];
+    [copy[index], copy[target]] = [copy[target], copy[index]];
+    const next = saveMusicSettings({ customTidalProxies: copy });
+    onSettingsUpdated(next);
+  };
+
+  const onlineCount = nodes.filter((n) => n.ok).length;
+
+  return (
+    <div className="space-y-3 pt-2 border-t border-white/10">
+      {/* Source Routing Mode */}
+      <div className="space-y-1.5">
+        <div className="text-[11px] font-semibold text-white/75">
+          {isJa ? '再生ソース優先ルート' : 'Playback Source Routing'}
+        </div>
+        <div className="grid grid-cols-1 gap-1">
+          {(
+            [
+              {
+                id: 'tidal-auto',
+                labelJa: '自動 (Tidal Proxy 優先 → 公式フォールバック)',
+                labelEn: 'Auto (Tidal Proxy → Verified Official Fallback)',
+              },
+              {
+                id: 'tidal-strict',
+                labelJa: 'Tidal Proxy 専用 (他のソースを使わない)',
+                labelEn: 'Tidal Proxy Only (No Fallback)',
+              },
+              {
+                id: 'official-piped',
+                labelJa: 'Piped / Invidious 公式チャンネル優先',
+                labelEn: 'Piped / Invidious Official Channels',
+              },
+            ] as const
+          ).map((opt) => {
+            const active = musicSettings.sourceSite === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => {
+                  const next = saveMusicSettings({ sourceSite: opt.id });
+                  onSettingsUpdated(next);
+                }}
+                className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[11px] text-left transition cursor-pointer ${
+                  active
+                    ? 'bg-white/15 text-white font-semibold border border-white/20'
+                    : 'bg-white/[0.04] text-white/70 hover:bg-white/[0.08] border border-transparent'
+                }`}
+              >
+                <span className="truncate">{isJa ? opt.labelJa : opt.labelEn}</span>
+                {active && (
+                  <Icon
+                    name="Check"
+                    size={12}
+                    fluent={false}
+                    style={{ color: accentHex }}
+                    className="shrink-0 ml-1"
+                  />
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Tidal Proxy Auto-Discovery & Health Test */}
+      <div className="space-y-2 pt-1">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <div className="text-[11px] font-semibold text-white/85">
+              {isJa ? 'Tidal Proxy 稼働ノード管理' : 'Tidal Proxy Nodes'}
+            </div>
+            <div className="text-[10px] font-mono tabular-nums text-white/50">
+              {lastCheckedAt
+                ? isJa
+                  ? `稼働中 ${onlineCount} / ${nodes.length} 件`
+                  : `${onlineCount} / ${nodes.length} online`
+                : isJa
+                ? '未検査'
+                : 'Not tested'}
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={isTesting}
+            onClick={() => void runHealthCheck(musicSettings.customTidalProxies, true)}
+            className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 disabled:opacity-50 text-[10px] font-bold text-white flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <Icon
+              name={isTesting ? 'Loader2' : 'RefreshCw'}
+              size={11}
+              fluent={false}
+              className={isTesting ? 'animate-spin' : ''}
+            />
+            <span>{isJa ? '再取得・テスト' : 'Refresh & Test'}</span>
+          </button>
+        </div>
+
+        {/* Add Custom Proxy Input */}
+        <div className="flex items-center gap-1.5">
+          <input
+            type="text"
+            value={newProxyUrl}
+            onChange={(e) => setNewProxyUrl(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') void handleAddCustomProxy();
+            }}
+            placeholder="https://your-hifi-api.example.com"
+            className="flex-1 min-w-0 bg-white/[0.06] border border-white/15 rounded-lg px-2.5 py-1.5 text-[11px] font-mono text-white placeholder:text-white/35 outline-none focus:border-white/35"
+          />
+          <button
+            type="button"
+            disabled={isAdding || !newProxyUrl.trim()}
+            onClick={() => void handleAddCustomProxy()}
+            style={{ backgroundColor: accentHex }}
+            className="px-2.5 py-1.5 rounded-lg text-[10px] font-bold text-slate-950 disabled:opacity-40 transition cursor-pointer whitespace-nowrap shrink-0"
+          >
+            {isJa ? 'テスト追加' : 'Test & Add'}
+          </button>
+        </div>
+
+        {/* Custom Proxy Priority List */}
+        {musicSettings.customTidalProxies.length > 0 && (
+          <div className="space-y-1">
+            <div className="text-[10px] font-semibold text-white/50">
+              {isJa ? 'カスタムプロキシ（優先順）' : 'Custom Proxies (Priority Order)'}
+            </div>
+            {musicSettings.customTidalProxies.map((url, idx) => {
+              const health = nodes.find((n) => n.url === url);
+              let hostLabel = url;
+              try {
+                hostLabel = new URL(url).hostname;
+              } catch {
+                // keep raw
+              }
+              return (
+                <div
+                  key={url}
+                  className="flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-lg bg-white/[0.06] border border-white/12 text-[10px]"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="font-mono text-white truncate" title={url}>
+                      {hostLabel}
+                    </div>
+                    <div className="text-[9px] font-mono tabular-nums text-white/55">
+                      {health
+                        ? health.ok
+                          ? `${isJa ? '稼働中' : 'Online'} · ${health.latencyMs}ms`
+                          : `${isJa ? '接続不可' : 'Offline'} (${health.error || 'err'})`
+                        : isJa
+                        ? 'テスト待ち'
+                        : 'Pending'}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-0.5 shrink-0">
+                    <button
+                      type="button"
+                      disabled={idx === 0}
+                      onClick={() => handleMoveCustomProxy(idx, -1)}
+                      className="p-1 rounded hover:bg-white/15 disabled:opacity-25 cursor-pointer"
+                      title={isJa ? '優先度を上げる' : 'Move up'}
+                    >
+                      <Icon name="ChevronUp" size={11} fluent={false} />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={idx === musicSettings.customTidalProxies.length - 1}
+                      onClick={() => handleMoveCustomProxy(idx, 1)}
+                      className="p-1 rounded hover:bg-white/15 disabled:opacity-25 cursor-pointer"
+                      title={isJa ? '優先度を下げる' : 'Move down'}
+                    >
+                      <Icon name="ChevronDown" size={11} fluent={false} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveCustomProxy(url)}
+                      className="p-1 rounded hover:bg-rose-500/25 text-white/60 hover:text-rose-300 cursor-pointer"
+                      title={isJa ? '削除' : 'Remove'}
+                    >
+                      <Icon name="X" size={11} fluent={false} />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Auto-Discovered Public Pool Status */}
+        <div className="space-y-1 max-h-36 overflow-y-auto pr-0.5">
+          {nodes
+            .filter((n) => !n.custom)
+            .map((node) => {
+              let host = node.url;
+              try {
+                host = new URL(node.url).hostname;
+              } catch {
+                // keep raw
+              }
+              return (
+                <div
+                  key={node.url}
+                  className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg bg-white/[0.03] border border-white/[0.07] text-[10px]"
+                >
+                  <span className="font-mono text-white/85 truncate" title={node.url}>
+                    {host}
+                  </span>
+                  <div className="flex items-center gap-1.5 shrink-0 font-mono tabular-nums">
+                    {node.ok ? (
+                      <span className="text-emerald-300 font-semibold">
+                        {isJa ? '稼働' : 'OK'} {node.latencyMs}ms
+                      </span>
+                    ) : node.searchOk ? (
+                      <span className="text-amber-300" title={node.error}>
+                        {isJa ? '検索のみ' : 'Search only'}
+                      </span>
+                    ) : (
+                      <span className="text-rose-300/80" title={node.error}>
+                        {isJa ? '応答なし' : 'Offline'}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          {!isTesting && nodes.length === 0 && (
+            <div className="text-[10px] text-white/45 py-2 text-center">
+              {isJa
+                ? '「再取得・テスト」を押して稼働ノードを確認してください。'
+                : 'Click Refresh & Test to discover live Tidal Proxy nodes.'}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
+

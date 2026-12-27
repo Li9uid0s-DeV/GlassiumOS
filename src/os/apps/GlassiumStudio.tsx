@@ -5,6 +5,7 @@ import {
   requestAIChat,
   loadAIProviderConfig,
   saveAIProviderConfig,
+  purgeLegacyAiKeysFromStorage,
 } from '../aiClient';
 import { JsonFormatView, RegexView, Base64MorseView, PassGenView } from './ExtraAppsSuite';
 
@@ -64,20 +65,11 @@ function encodeUtf8ToBase64(input: string): string {
   return btoa(binary);
 }
 
-/** Migrate legacy glassium_ai_key / gemini_api_key into unified AIProviderConfig */
+/** Load unified Gemini BYOK key (loadAIProviderConfig migrates and purges legacy keys once) */
 function loadUnifiedGeminiKey(): string {
   const cfg = loadAIProviderConfig();
-  if (cfg.geminiKey.trim()) return cfg.geminiKey;
-  const legacy = (
-    localStorage.getItem('glassium_ai_key') ||
-    localStorage.getItem('gemini_api_key') ||
-    ''
-  ).trim();
-  if (legacy) {
-    saveAIProviderConfig({ ...cfg, geminiKey: legacy });
-    return legacy;
-  }
-  return '';
+  purgeLegacyAiKeysFromStorage();
+  return cfg.geminiKey.trim();
 }
 
 export function GlassiumStudioApp({ initialTab }: { initialTab?: string }) {
@@ -117,6 +109,14 @@ export function GlassiumStudioApp({ initialTab }: { initialTab?: string }) {
     }
   });
   const [lastSavedAt, setLastSavedAt] = useState<number | null>(null);
+  const [autosaveError, setAutosaveError] = useState<string | null>(null);
+  const [previousCode, setPreviousCode] = useState<string | null>(null);
+  const [pendingOverwriteAction, setPendingOverwriteAction] = useState<{
+    kind: 'reset' | 'generate';
+    generatedCode?: string;
+    model?: string;
+  } | null>(null);
+  const autosaveErrorNotifiedRef = useRef<boolean>(false);
 
   const [activeTab, setActiveTab] = useState<'preview' | 'code'>('preview');
   const [repoTarget, setRepoTarget] = useState<string>(() => {
@@ -159,18 +159,33 @@ export function GlassiumStudioApp({ initialTab }: { initialTab?: string }) {
   } | null>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
 
-  // Auto-save code to localStorage (debounced) so closing the window never loses work
+  // Auto-save code to localStorage (debounced) and surface quota/storage errors visibly
   useEffect(() => {
     const timer = window.setTimeout(() => {
       try {
         localStorage.setItem(STUDIO_CODE_STORAGE_KEY, code);
         setLastSavedAt(Date.now());
-      } catch {
-        // Ignore storage quota errors
+        setAutosaveError(null);
+        autosaveErrorNotifiedRef.current = false;
+      } catch (err) {
+        const detail = err instanceof Error ? err.message : 'Storage quota exceeded';
+        const msg = isJa
+          ? `自動保存に失敗しました（ブラウザ容量上限または保存制限: ${detail.slice(0, 80)}）。HTMLダウンロードで退避してください。`
+          : `Auto-save failed (storage quota or access restricted: ${detail.slice(0, 80)}). Download the HTML file to back up your work.`;
+        setAutosaveError(msg);
+        if (!autosaveErrorNotifiedRef.current) {
+          autosaveErrorNotifiedRef.current = true;
+          addNotification({
+            title: isJa ? 'Glassium Studio 自動保存エラー' : 'Glassium Studio Auto-save Error',
+            message: msg,
+            app: 'Glassium Studio',
+            icon: 'AlertTriangle',
+          });
+        }
       }
     }, 350);
     return () => window.clearTimeout(timer);
-  }, [code]);
+  }, [addNotification, code, isJa]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -188,12 +203,8 @@ export function GlassiumStudioApp({ initialTab }: { initialTab?: string }) {
     setApiKey(trimmed);
     const cfg = loadAIProviderConfig();
     saveAIProviderConfig({ ...cfg, geminiKey: trimmed });
-    // Remove stale legacy key once migrated into unified BYOK config
-    try {
-      localStorage.removeItem('glassium_ai_key');
-    } catch {
-      // ignore
-    }
+    // Remove all stale legacy AI keys (glassium_ai_key & gemini_api_key) so cleared BYOK never resurrects
+    purgeLegacyAiKeysFromStorage();
     addNotification({
       title: isJa ? 'BYOK 設定' : 'BYOK Settings',
       message: trimmed
@@ -229,16 +240,72 @@ export function GlassiumStudioApp({ initialTab }: { initialTab?: string }) {
     });
   };
 
+  const applyCodeWithUndo = (nextCode: string, switchToPreview = true) => {
+    if (nextCode !== code) {
+      setPreviousCode(code);
+      setCode(nextCode);
+    }
+    if (switchToPreview) {
+      setActiveTab('preview');
+    }
+  };
+
+  const handleUndoOverwrite = () => {
+    if (previousCode === null) return;
+    playSound('click');
+    const restored = previousCode;
+    setPreviousCode(code);
+    setCode(restored);
+    setPendingOverwriteAction(null);
+    addNotification({
+      title: 'Glassium Studio',
+      message: isJa ? '直前のコード（1世代前）を復元しました。' : 'Restored previous code snapshot.',
+      app: 'Glassium Studio',
+      icon: 'RotateCcw',
+    });
+  };
+
   const handleResetCode = () => {
     playSound('click');
-    setCode(DEFAULT_STUDIO_HTML);
-    setActiveTab('preview');
+    if (code.trim() === DEFAULT_STUDIO_HTML.trim()) {
+      setActiveTab('preview');
+      return;
+    }
+    setPendingOverwriteAction({ kind: 'reset' });
+  };
+
+  const handleConfirmPendingOverwrite = () => {
+    if (!pendingOverwriteAction) return;
+    playSound('click');
+    if (pendingOverwriteAction.kind === 'reset') {
+      applyCodeWithUndo(DEFAULT_STUDIO_HTML, true);
+      addNotification({
+        title: 'Glassium Studio',
+        message: isJa
+          ? 'コードを初期テンプレートへ戻しました。「直前のコードへ戻す」から復元できます。'
+          : 'Reset to default template. Use Undo to restore your previous code.',
+        app: 'Glassium Studio',
+        icon: 'RotateCcw',
+      });
+    } else if (pendingOverwriteAction.kind === 'generate' && pendingOverwriteAction.generatedCode) {
+      applyCodeWithUndo(pendingOverwriteAction.generatedCode, true);
+      addNotification({
+        title: 'Glassium Studio',
+        message: isJa
+          ? `AI生成コードを適用しました${pendingOverwriteAction.model ? ` (${pendingOverwriteAction.model})` : ''}。「直前のコードへ戻す」から元コードへ戻せます。`
+          : `Applied AI-generated code${pendingOverwriteAction.model ? ` (${pendingOverwriteAction.model})` : ''}. Use Undo to restore your previous code.`,
+        app: 'Glassium Studio',
+        icon: 'Code2',
+      });
+    }
+    setPendingOverwriteAction(null);
   };
 
   const handleGenerate = async () => {
     if (!prompt.trim() || isGenerating) return;
     playSound('click');
     setIsGenerating(true);
+    setPendingOverwriteAction(null);
 
     try {
       // Ensure any entered API key is synced into unified BYOK config before calling requestAIChat
@@ -254,16 +321,32 @@ export function GlassiumStudioApp({ initialTab }: { initialTab?: string }) {
       let generated = data.reply || '';
       generated = generated.replace(/^```html\s*/i, '').replace(/^```\s*/i, '').replace(/\s*```$/, '').trim();
       if (generated.includes('<!DOCTYPE html>') || generated.includes('<html')) {
-        setCode(generated);
-        setActiveTab('preview');
-        addNotification({
-          title: 'Glassium Studio',
-          message: isJa
-            ? `AIコード生成が完了しました${data.model ? ` (${data.model})` : ''}。自動保存済みです。`
-            : `AI code generation completed${data.model ? ` (${data.model})` : ''}. Auto-saved.`,
-          app: 'Glassium Studio',
-          icon: 'Code2',
-        });
+        const hasCustomCode = code.trim() !== DEFAULT_STUDIO_HTML.trim() && code.trim() !== generated.trim();
+        if (hasCustomCode) {
+          setPendingOverwriteAction({
+            kind: 'generate',
+            generatedCode: generated,
+            model: data.model,
+          });
+          addNotification({
+            title: 'Glassium Studio',
+            message: isJa
+              ? 'AIコード生成が完了しました。現在のコードを上書きする前に確認バーから適用を選んでください。'
+              : 'AI code generated. Confirm in the banner before overwriting your current code.',
+            app: 'Glassium Studio',
+            icon: 'Code2',
+          });
+        } else {
+          applyCodeWithUndo(generated, true);
+          addNotification({
+            title: 'Glassium Studio',
+            message: isJa
+              ? `AIコード生成が完了しました${data.model ? ` (${data.model})` : ''}。直前のコードは1世代保持されています。`
+              : `AI code generation completed${data.model ? ` (${data.model})` : ''}. Previous code saved for undo.`,
+            app: 'Glassium Studio',
+            icon: 'Code2',
+          });
+        }
       } else {
         addNotification({
           title: 'Glassium Studio',
@@ -613,10 +696,28 @@ export function GlassiumStudioApp({ initialTab }: { initialTab?: string }) {
                 </button>
               </div>
               <div className="flex items-center gap-3 text-[11px] text-white/45">
-                {lastSavedAt && (
-                  <span className="text-emerald-300/80">
-                    {isJa ? '自動保存済み' : 'Auto-saved'}
+                {autosaveError ? (
+                  <span className="text-rose-300 font-medium flex items-center gap-1">
+                    <Icon name="AlertTriangle" size={12} fluent={false} />
+                    <span>{isJa ? '自動保存失敗' : 'Auto-save failed'}</span>
                   </span>
+                ) : (
+                  lastSavedAt && (
+                    <span className="text-emerald-300/80">
+                      {isJa ? '自動保存済み' : 'Auto-saved'}
+                    </span>
+                  )
+                )}
+                {previousCode !== null && (
+                  <button
+                    type="button"
+                    onClick={handleUndoOverwrite}
+                    className="text-amber-300 hover:text-amber-200 transition cursor-pointer flex items-center gap-1"
+                    title={isJa ? '直前のコード（1世代前）へ戻す' : 'Restore previous code snapshot'}
+                  >
+                    <Icon name="RotateCcw" size={12} fluent={false} />
+                    <span>{isJa ? '直前のコードへ戻す' : 'Undo'}</span>
+                  </button>
                 )}
                 <button
                   type="button"
@@ -627,6 +728,61 @@ export function GlassiumStudioApp({ initialTab }: { initialTab?: string }) {
                 </button>
               </div>
             </div>
+
+            {autosaveError && (
+              <div className="px-5 py-2 bg-rose-500/15 border-b border-rose-400/30 text-xs text-rose-100 flex flex-wrap items-center justify-between gap-2 shrink-0">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Icon name="AlertTriangle" size={14} fluent={false} className="text-rose-300 shrink-0" />
+                  <span className="truncate">{autosaveError}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleDownloadHtml}
+                  className="px-2.5 py-1 rounded bg-rose-500 hover:bg-rose-400 text-white text-[11px] font-semibold cursor-pointer shrink-0"
+                >
+                  {isJa ? 'HTMLを保存して退避' : 'Download HTML Backup'}
+                </button>
+              </div>
+            )}
+
+            {pendingOverwriteAction && (
+              <div className="px-5 py-2.5 bg-amber-500/15 border-b border-amber-400/35 text-xs text-amber-100 flex flex-wrap items-center justify-between gap-2 shrink-0">
+                <div className="flex items-center gap-2">
+                  <Icon name="AlertCircle" size={14} fluent={false} className="text-amber-300 shrink-0" />
+                  <span>
+                    {pendingOverwriteAction.kind === 'reset'
+                      ? isJa
+                        ? '現在のコードを初期テンプレートで上書きしますか？（直前のコードは1世代保持されます）'
+                        : 'Overwrite current code with the default template? (1 previous snapshot is kept for Undo.)'
+                      : isJa
+                      ? '新しいAI生成コードで現在のコードを上書きしますか？（直前のコードは1世代保持されます）'
+                      : 'Overwrite your current code with the new AI-generated HTML? (1 previous snapshot is kept for Undo.)'}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleConfirmPendingOverwrite}
+                    className="px-3 py-1 rounded bg-amber-400 hover:bg-amber-300 text-slate-950 text-[11px] font-bold cursor-pointer"
+                  >
+                    {pendingOverwriteAction.kind === 'reset'
+                      ? isJa
+                        ? '初期化する'
+                        : 'Reset Code'
+                      : isJa
+                      ? '上書き適用する'
+                      : 'Apply & Overwrite'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPendingOverwriteAction(null)}
+                    className="px-2.5 py-1 rounded bg-white/10 hover:bg-white/20 text-white text-[11px] font-semibold cursor-pointer"
+                  >
+                    {isJa ? 'キャンセル' : 'Cancel'}
+                  </button>
+                </div>
+              </div>
+            )}
 
             {activeTab === 'preview' ? (
               <div className="flex-1 w-full bg-black">

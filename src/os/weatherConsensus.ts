@@ -21,7 +21,11 @@ export interface WeatherModelPrediction {
   condition: WeatherConditionKey;
   conditionLabelJa: string;
   temp: number;
+  high?: number;
+  low?: number;
   humidity?: number;
+  windSpeed?: number;
+  pressure?: number;
   iconName: string;
   rawCode: number;
 }
@@ -151,6 +155,11 @@ export async function fetchMultiSourceWeatherConsensus(
       if (res.ok) {
         const data = await res.json();
 
+        const toFiniteNum = (val: unknown): number | undefined => {
+          const n = typeof val === 'number' ? val : typeof val === 'string' && val.trim() !== '' ? Number(val) : Number.NaN;
+          return Number.isFinite(n) ? n : undefined;
+        };
+
         const modelConfigs = [
           {
             id: 'jma',
@@ -158,6 +167,7 @@ export async function fetchMultiSourceWeatherConsensus(
             agency: '気象庁',
             country: '日本',
             key: 'current_jma_seamless',
+            dailyKey: 'daily_jma_seamless',
           },
           {
             id: 'ecmwf',
@@ -165,6 +175,7 @@ export async function fetchMultiSourceWeatherConsensus(
             agency: '欧州中期予報センター',
             country: '欧州',
             key: 'current_ecmwf_ifs025',
+            dailyKey: 'daily_ecmwf_ifs025',
           },
           {
             id: 'gfs',
@@ -172,6 +183,7 @@ export async function fetchMultiSourceWeatherConsensus(
             agency: '米国海洋大気庁',
             country: 'アメリカ',
             key: 'current_gfs_seamless',
+            dailyKey: 'daily_gfs_seamless',
           },
           {
             id: 'dwd',
@@ -179,6 +191,7 @@ export async function fetchMultiSourceWeatherConsensus(
             agency: 'ドイツ気象局',
             country: 'ドイツ',
             key: 'current_dwd_icon',
+            dailyKey: 'daily_dwd_icon',
           },
           {
             id: 'meteofrance',
@@ -186,27 +199,43 @@ export async function fetchMultiSourceWeatherConsensus(
             agency: 'フランス気象局',
             country: 'フランス',
             key: 'current_meteofrance_seamless',
+            dailyKey: 'daily_meteofrance_seamless',
           },
         ];
 
         for (const m of modelConfigs) {
           const mData = data[m.key] || data.current;
-          if (mData) {
-            const rawCode = mData.weather_code ?? data.current?.weather_code ?? 0;
-            const { condition, labelJa, icon } = wmoCodeToCondition(rawCode);
-            predictions.push({
-              sourceId: m.id,
-              sourceName: m.name,
-              agencyLabel: m.agency,
-              country: m.country,
-              condition,
-              conditionLabelJa: labelJa,
-              temp: Math.round(mData.temperature_2m ?? data.current?.temperature_2m ?? (preset.defaultTemp || 20)),
-              humidity: Math.round(mData.relative_humidity_2m ?? data.current?.relative_humidity_2m ?? 50),
-              iconName: icon,
-              rawCode,
-            });
-          }
+          const mDaily = data[m.dailyKey] || data.daily;
+          if (!mData) continue;
+
+          const tempVal = toFiniteNum(mData.temperature_2m ?? data.current?.temperature_2m);
+          const rawCodeVal = toFiniteNum(mData.weather_code ?? data.current?.weather_code);
+          if (tempVal === undefined || rawCodeVal === undefined) continue;
+
+          const rawCode = Math.round(rawCodeVal);
+          const { condition, labelJa, icon } = wmoCodeToCondition(rawCode);
+          const humVal = toFiniteNum(mData.relative_humidity_2m ?? data.current?.relative_humidity_2m);
+          const windVal = toFiniteNum(mData.wind_speed_10m ?? data.current?.wind_speed_10m);
+          const pressVal = toFiniteNum(mData.surface_pressure ?? data.current?.surface_pressure);
+          const highVal = toFiniteNum(mDaily?.temperature_2m_max?.[0] ?? data.daily?.temperature_2m_max?.[0]);
+          const lowVal = toFiniteNum(mDaily?.temperature_2m_min?.[0] ?? data.daily?.temperature_2m_min?.[0]);
+
+          predictions.push({
+            sourceId: m.id,
+            sourceName: m.name,
+            agencyLabel: m.agency,
+            country: m.country,
+            condition,
+            conditionLabelJa: labelJa,
+            temp: Math.round(tempVal),
+            high: highVal !== undefined ? Math.round(highVal) : undefined,
+            low: lowVal !== undefined ? Math.round(lowVal) : undefined,
+            humidity: humVal !== undefined ? Math.round(humVal) : undefined,
+            windSpeed: windVal !== undefined ? Math.round(windVal * 10) / 10 : undefined,
+            pressure: pressVal !== undefined ? Math.round(pressVal) : undefined,
+            iconName: icon,
+            rawCode,
+          });
         }
       }
     } catch {
@@ -220,42 +249,56 @@ export async function fetchMultiSourceWeatherConsensus(
       if (wttrRes.ok) {
         const wttrData = await wttrRes.json();
         const current = wttrData.current_condition?.[0];
+        const todayForecast = wttrData.weather?.[0];
         if (current) {
-          const desc = (current.weatherDesc?.[0]?.value || '').toLowerCase();
-          let cond: WeatherConditionKey = 'Sunny';
-          let lbl = '晴れ';
-          let ic = 'Sun';
+          const parsedTemp = Number(current.temp_C);
+          if (Number.isFinite(parsedTemp)) {
+            const desc = (current.weatherDesc?.[0]?.value || '').toLowerCase();
+            let cond: WeatherConditionKey = 'Sunny';
+            let lbl = '晴れ';
+            let ic = 'Sun';
 
-          if (desc.includes('thunder') || desc.includes('storm')) {
-            cond = 'Thunderstorm';
-            lbl = '雷雨';
-            ic = 'Zap';
-          } else if (desc.includes('rain') || desc.includes('drizzle') || desc.includes('shower')) {
-            cond = 'Rainy';
-            lbl = '雨';
-            ic = 'CloudRain';
-          } else if (desc.includes('snow') || desc.includes('ice') || desc.includes('sleet')) {
-            cond = 'Snow';
-            lbl = '雪';
-            ic = 'Sparkles';
-          } else if (desc.includes('cloud') || desc.includes('overcast') || desc.includes('fog')) {
-            cond = 'Cloudy';
-            lbl = '曇り';
-            ic = 'Cloud';
+            if (desc.includes('thunder') || desc.includes('storm')) {
+              cond = 'Thunderstorm';
+              lbl = '雷雨';
+              ic = 'Zap';
+            } else if (desc.includes('rain') || desc.includes('drizzle') || desc.includes('shower')) {
+              cond = 'Rainy';
+              lbl = '雨';
+              ic = 'CloudRain';
+            } else if (desc.includes('snow') || desc.includes('ice') || desc.includes('sleet')) {
+              cond = 'Snow';
+              lbl = '雪';
+              ic = 'Sparkles';
+            } else if (desc.includes('cloud') || desc.includes('overcast') || desc.includes('fog')) {
+              cond = 'Cloudy';
+              lbl = '曇り';
+              ic = 'Cloud';
+            }
+
+            const parsedHumidity = Number(current.humidity);
+            const parsedWind = Number(current.windspeedKmph);
+            const parsedPressure = Number(current.pressure);
+            const parsedHigh = Number(todayForecast?.maxtempC);
+            const parsedLow = Number(todayForecast?.mintempC);
+
+            predictions.push({
+              sourceId: 'wttr',
+              sourceName: 'wttr.in Global Weather',
+              agencyLabel: 'wttr.in / WMO グローバル大気観測網',
+              country: 'グローバル',
+              condition: cond,
+              conditionLabelJa: lbl,
+              temp: Math.round(parsedTemp),
+              high: Number.isFinite(parsedHigh) ? Math.round(parsedHigh) : undefined,
+              low: Number.isFinite(parsedLow) ? Math.round(parsedLow) : undefined,
+              humidity: Number.isFinite(parsedHumidity) ? Math.round(parsedHumidity) : undefined,
+              windSpeed: Number.isFinite(parsedWind) ? Math.round(parsedWind * 10) / 10 : undefined,
+              pressure: Number.isFinite(parsedPressure) ? Math.round(parsedPressure) : undefined,
+              iconName: ic,
+              rawCode: 0,
+            });
           }
-
-          predictions.push({
-            sourceId: 'wttr',
-            sourceName: 'wttr.in Global Weather',
-            agencyLabel: 'wttr.in / WMO グローバル大気観測網',
-            country: 'グローバル',
-            condition: cond,
-            conditionLabelJa: lbl,
-            temp: parseInt(current.temp_C, 10) || (preset.defaultTemp ?? 20),
-            humidity: parseInt(current.humidity, 10) || 50,
-            iconName: ic,
-            rawCode: 0,
-          });
         }
       }
     } catch {
@@ -325,18 +368,37 @@ export async function fetchMultiSourceWeatherConsensus(
 
   const confidence = Math.round((maxVotes / predictions.length) * 100);
 
-  // Average temperature & humidity across fetched predictions only
-  const avgTemp = Math.round(
-    predictions.reduce((acc, p) => acc + p.temp, 0) / predictions.length
+  // Average real measured metrics across fetched predictions only (return NaN when unavailable; never fabricate constants)
+  const averageOrNaN = (values: number[], decimals = 0): number => {
+    const finite = values.filter((v) => Number.isFinite(v));
+    if (finite.length === 0) return Number.NaN;
+    const mean = finite.reduce((acc, v) => acc + v, 0) / finite.length;
+    if (decimals <= 0) return Math.round(mean);
+    const factor = Math.pow(10, decimals);
+    return Math.round(mean * factor) / factor;
+  };
+
+  const avgTemp = averageOrNaN(predictions.map((p) => p.temp), 0);
+  const avgHigh = averageOrNaN(
+    predictions.map((p) => p.high).filter((v): v is number => typeof v === 'number'),
+    0
   );
-  const humiditySamples = predictions.filter((p) => typeof p.humidity === 'number');
-  const avgHumidity =
-    humiditySamples.length > 0
-      ? Math.round(
-          humiditySamples.reduce((acc, p) => acc + (p.humidity as number), 0) /
-            humiditySamples.length
-        )
-      : 50;
+  const avgLow = averageOrNaN(
+    predictions.map((p) => p.low).filter((v): v is number => typeof v === 'number'),
+    0
+  );
+  const avgHumidity = averageOrNaN(
+    predictions.map((p) => p.humidity).filter((v): v is number => typeof v === 'number'),
+    0
+  );
+  const avgWindSpeed = averageOrNaN(
+    predictions.map((p) => p.windSpeed).filter((v): v is number => typeof v === 'number'),
+    1
+  );
+  const avgPressure = averageOrNaN(
+    predictions.map((p) => p.pressure).filter((v): v is number => typeof v === 'number'),
+    0
+  );
 
   const metaWinner = conditionToMeta(winner);
 
@@ -347,11 +409,11 @@ export async function fetchMultiSourceWeatherConsensus(
     consensusLabelJa: metaWinner.labelJa,
     consensusIcon: metaWinner.icon,
     consensusTemp: avgTemp,
-    high: avgTemp + 3,
-    low: Math.max(-30, avgTemp - 6),
+    high: avgHigh,
+    low: avgLow,
     humidity: avgHumidity,
-    windSpeed: 12,
-    pressure: 1014,
+    windSpeed: avgWindSpeed,
+    pressure: avgPressure,
     confidencePercent: confidence,
     voteTally: tally,
     totalSourcesQueried: predictions.length,

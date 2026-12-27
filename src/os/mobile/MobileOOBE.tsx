@@ -141,7 +141,7 @@ export const MobileOOBE: React.FC<MobileOOBEProps> = ({ onFinish, canCancel = fa
                 </div>
                 <div className="space-y-2">
                   <div className="text-xs font-medium tracking-wide text-white/65">
-                    GlassiumOS 6 U1 · Mobile
+                    GlassiumOS 6 U1 FIX 1 · Mobile
                   </div>
                   <h1 className="text-3xl font-bold tracking-tight text-white [text-wrap:balance]">
                     {isJa ? 'こんにちは' : 'Hello'}

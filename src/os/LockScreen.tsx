@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Icon } from './Icon';
+import { DesktopUniqueIcon } from './DesktopUniqueIcons';
 import { soundService } from './soundService';
 import { requestAIChat } from './aiClient';
 import { backendFetch } from './backendConfig';
@@ -32,6 +33,7 @@ import {
 import {
   getStoredSecurityPinRecord,
   saveHashedSecurityPinToStorage,
+  verifySecurityPassword,
   verifySecurityPin,
 } from './pinSecurity';
 
@@ -79,6 +81,7 @@ export interface LockScreenProps {
   expectedPassword?: string;
   expectedPin?: string;
   onMigratePinHash?: (hashedPin: string) => void;
+  onMigratePasswordHash?: (hashedPassword: string) => void;
   userName?: string;
   userEmail?: string;
   userAvatar?: string;
@@ -91,6 +94,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({
   expectedPassword,
   expectedPin,
   onMigratePinHash,
+  onMigratePasswordHash,
   userName = 'Glassium User',
   userEmail,
   userAvatar,
@@ -369,7 +373,14 @@ export const LockScreen: React.FC<LockScreenProps> = ({
 
   const handlePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const matchesPassword = Boolean(expectedPassword && pinInput === expectedPassword);
+    let matchesPassword = false;
+    if (expectedPassword) {
+      const pwdResult = await verifySecurityPassword(pinInput, expectedPassword);
+      matchesPassword = pwdResult.matched;
+      if (pwdResult.matched && pwdResult.migratedHash) {
+        onMigratePasswordHash?.(pwdResult.migratedHash);
+      }
+    }
     let matchesPin = false;
     if (activePinRecord) {
       const pinResult = await verifySecurityPin(pinInput, activePinRecord);
@@ -733,28 +744,44 @@ export const LockScreen: React.FC<LockScreenProps> = ({
                     mode: lockWallCfg.mode === 'bing' ? 'sync-desktop' : 'bing',
                   })
                 }
-                className="px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white/90 text-[11px] font-bold cursor-pointer"
+                className="px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white/90 text-[11px] font-bold cursor-pointer inline-flex items-center gap-1.5"
                 title={isJa ? 'Bing自然壁紙 / デスクトップ同期背景 切替' : 'Toggle Bing / Desktop wallpaper'}
               >
-                {lockWallCfg.mode === 'bing'
-                  ? isJa
-                    ? '🏞️ Bing自然'
-                    : '🏞️ Bing Daily'
-                  : lockWallCfg.mode === 'sync-desktop'
-                  ? isJa
-                    ? '🖥️ デスクトップ同期'
-                    : '🖥️ Desktop Sync'
-                  : lockWallCfg.mode === 'custom'
-                  ? isJa
-                    ? '🖼️ カスタム壁紙'
-                    : '🖼️ Custom'
-                  : lockWallCfg.mode === 'preset'
-                  ? isJa
-                    ? '🎨 プリセット'
-                    : '🎨 Preset'
-                  : isJa
-                  ? '🌌 オーロラ深度'
-                  : '🌌 Aurora Depth'}
+                <DesktopUniqueIcon
+                  id={
+                    lockWallCfg.mode === 'bing'
+                      ? 'lock-bing-valley'
+                      : lockWallCfg.mode === 'sync-desktop'
+                      ? 'lock-sync-mirror'
+                      : lockWallCfg.mode === 'custom'
+                      ? 'lock-custom-frame'
+                      : lockWallCfg.mode === 'preset'
+                      ? 'lock-preset-prism'
+                      : 'lock-aurora-curtain'
+                  }
+                  size={14}
+                />
+                <span>
+                  {lockWallCfg.mode === 'bing'
+                    ? isJa
+                      ? 'Bing自然'
+                      : 'Bing Daily'
+                    : lockWallCfg.mode === 'sync-desktop'
+                    ? isJa
+                      ? 'デスクトップ同期'
+                      : 'Desktop Sync'
+                    : lockWallCfg.mode === 'custom'
+                    ? isJa
+                      ? 'カスタム壁紙'
+                      : 'Custom'
+                    : lockWallCfg.mode === 'preset'
+                    ? isJa
+                      ? 'プリセット'
+                      : 'Preset'
+                    : isJa
+                    ? 'オーロラ深度'
+                    : 'Aurora Depth'}
+                </span>
               </button>
               <button
                 type="button"
@@ -934,10 +961,13 @@ export const LockScreen: React.FC<LockScreenProps> = ({
                   </div>
 
                   <label className="flex items-center justify-between pt-1 cursor-pointer">
-                    <span className="text-[11px] text-cyan-200 font-bold">
-                      {isJa
-                        ? '🏔️ 深度効果（前景シルエットとの重なり）'
-                        : '🏔️ Depth Effect (Foreground Layering)'}
+                    <span className="text-[11px] text-cyan-200 font-bold inline-flex items-center gap-1.5">
+                      <DesktopUniqueIcon id="lock-depth-parallax" size={14} />
+                      <span>
+                        {isJa
+                          ? '深度効果（前景シルエットとの重なり）'
+                          : 'Depth Effect (Foreground Layering)'}
+                      </span>
                     </span>
                     <input
                       type="checkbox"
@@ -1042,20 +1072,21 @@ export const LockScreen: React.FC<LockScreenProps> = ({
                 [
                   { id: 'both', label: isJa ? '通知・AIチャット' : 'Notifications & AI' },
                   { id: 'notifications', label: isJa ? `通知 (${notifications.length})` : `Alerts (${notifications.length})` },
-                  { id: 'ai', label: isJa ? '💬 純粋AIチャット' : '💬 AI Chat' },
+                  { id: 'ai', label: isJa ? '純粋AIチャット' : 'AI Chat' },
                 ] as const
               ).map((t) => (
                 <button
                   key={t.id}
                   type="button"
                   onClick={() => setRightTab(t.id)}
-                  className={`px-2.5 py-1 rounded-xl text-[11px] font-bold transition cursor-pointer ${
+                  className={`px-2.5 py-1 rounded-xl text-[11px] font-bold transition cursor-pointer inline-flex items-center gap-1 ${
                     rightTab === t.id
                       ? 'bg-white text-slate-950 shadow'
                       : 'text-white/70 hover:text-white hover:bg-white/10'
                   }`}
                 >
-                  {t.label}
+                  {t.id === 'ai' && <DesktopUniqueIcon id="lock-ai-dialogue" size={13} />}
+                  <span>{t.label}</span>
                 </button>
               ))}
             </div>
