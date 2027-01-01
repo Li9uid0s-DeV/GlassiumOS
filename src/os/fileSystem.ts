@@ -11,6 +11,7 @@ export interface VirtualFile {
   description?: string;
   sizeBytes?: number;
   localAssetId?: string;
+  contentInIdb?: boolean;
   storageUrl?: string;
   syncStatus?: 'local' | 'syncing' | 'synced';
 }

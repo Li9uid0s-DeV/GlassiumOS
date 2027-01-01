@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import { useOS } from '../OSContext';
 import { VirtualFile, VirtualFolder, VirtualNode } from '../fileSystem';
 import { Icon } from '../Icon';
@@ -14,6 +15,7 @@ import {
 } from '../cloudSyncService';
 import { renderPdfBlobToPageImages } from './noteInkEngine';
 import { auth, onAuthStateChanged } from '../firebaseService';
+import { findMissingLocalFileIds } from '../idbMigrationService';
 
 interface Props {
   payload?: { folderPath?: string[] };
@@ -200,8 +202,33 @@ function GlassFileIcon({
 }
 
 // Cloud sync badge pill
-function SyncStatusBadge({ status, isJa }: { status?: 'local' | 'syncing' | 'synced'; isJa: boolean }) {
+function SyncStatusBadge({
+  status,
+  isJa,
+}: {
+  status?: 'local' | 'syncing' | 'synced' | 'missing-local';
+  isJa: boolean;
+}) {
   const s = status || 'synced';
+  if (s === 'missing-local') {
+    return (
+      <span
+        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium text-rose-200"
+        style={{
+          background: 'rgba(244,63,94,0.20)',
+          boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.14)',
+        }}
+        title={
+          isJa
+            ? 'メタ情報のみ存在し、この端末の保存領域およびクラウドにファイル実体が見つかりません'
+            : 'Metadata only — file body is not available on this device or in cloud storage'
+        }
+      >
+        <Icon name="AlertTriangle" size={10} fluent={false} />
+        <span>{isJa ? 'この端末に実体なし' : 'Missing locally'}</span>
+      </span>
+    );
+  }
   if (s === 'syncing') {
     return (
       <span
@@ -502,6 +529,17 @@ export function FileExplorerApp({ payload }: Props) {
 
   // Cloud metadata map synced from Firestore
   const [cloudMetaMap, setCloudMetaMap] = useState<Record<string, CloudFileMetaRecord>>({});
+  const [missingLocalIds, setMissingLocalIds] = useState<Set<string>>(() => new Set());
+
+  useEffect(() => {
+    let active = true;
+    void findMissingLocalFileIds(fileSystem).then((ids) => {
+      if (active) setMissingLocalIds(ids);
+    });
+    return () => {
+      active = false;
+    };
+  }, [fileSystem]);
   const fileUploadInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -1308,6 +1346,9 @@ export function FileExplorerApp({ payload }: Props) {
   ];
   useWindowMorphDock({
     subtitle: `${path[path.length - 1]} · ${viewMode.toUpperCase()}`,
+    controlledMode: sidebarCollapsed ? 'pill' : 'left',
+    onModeChange: (m) => setSidebarCollapsed(m === 'pill'),
+    hideOverlayWhenLeft: true,
     pillQuickActions: [
       {
         id: 'fe-q-upload',
@@ -1386,8 +1427,9 @@ export function FileExplorerApp({ payload }: Props) {
     if (activeTabId === id) setActiveTabId(remaining[0].id);
   };
 
-  // Effective sync status merging local + Firestore meta
-  const resolveSyncStatus = (file: VirtualFile): 'local' | 'syncing' | 'synced' => {
+  // Effective sync status merging local + Firestore meta + local body availability
+  const resolveSyncStatus = (file: VirtualFile): 'local' | 'syncing' | 'synced' | 'missing-local' => {
+    if (missingLocalIds.has(file.id)) return 'missing-local';
     const meta = cloudMetaMap[sanitizeDocId(file.id)];
     if (meta?.syncStatus) return meta.syncStatus;
     return file.syncStatus || 'synced';
@@ -1449,24 +1491,25 @@ export function FileExplorerApp({ payload }: Props) {
       {/* Mobile backdrop when sidebar drawer is expanded */}
       {isMobileUI && !sidebarCollapsed && (
         <div
-          className="absolute inset-0 z-30 bg-black/55 backdrop-blur-sm"
+          className="os-hyper-drawer-backdrop absolute inset-0 z-30 bg-black/55 backdrop-blur-sm"
           onClick={() => setSidebarCollapsed(true)}
         />
       )}
 
       {/* ================================================================= */}
-      {/* 1. COLLAPSIBLE VERTICAL LIQUID GLASS SIDEBAR DOCK                  */}
+      {/* 1. COLLAPSIBLE VERTICAL LIQUID GLASS SIDEBAR DOCK (HyperOS Morph) */}
       {/* ================================================================= */}
       <aside
         style={surfaceGlassStyle}
-        className={`shrink-0 flex flex-col justify-between overflow-hidden transition-[width] duration-300 ease-out ${
+        aria-hidden={sidebarCollapsed}
+        className={`shrink-0 flex flex-col justify-between overflow-hidden os-hyper-sidebar-panel ${
           isMobileUI
             ? sidebarCollapsed
-              ? 'w-[52px] my-2 ml-2 mb-2 rounded-[20px] px-1.5 py-2.5 relative z-20'
-              : 'absolute inset-y-2 left-2 z-40 w-[min(252px,calc(100%-24px))] rounded-[24px] px-3 py-3'
+              ? 'pointer-events-none absolute inset-y-2 left-2 z-40 w-[min(252px,calc(100%-24px))] rounded-[24px] px-3 py-3 -translate-x-6 scale-[0.96] opacity-0'
+              : 'absolute inset-y-2 left-2 z-40 w-[min(252px,calc(100%-24px))] rounded-[24px] px-3 py-3 translate-x-0 scale-100 opacity-100'
             : sidebarCollapsed
-            ? 'w-[68px] my-3 ml-3 mb-14 rounded-[26px] px-2 py-3 relative z-20'
-            : 'w-[252px] my-3 ml-3 mb-14 rounded-[26px] px-3 py-3 relative z-20'
+            ? 'pointer-events-none w-0 my-3 ml-0 mr-0 mb-14 rounded-[26px] px-0 py-3 -translate-x-5 scale-[0.96] opacity-0 relative z-20'
+            : 'w-[252px] my-3 ml-3 mb-14 rounded-[26px] px-3 py-3 translate-x-0 scale-100 opacity-100 relative z-20'
         }`}
         onMouseLeave={() => setCompactTooltip(null)}
       >
@@ -1503,7 +1546,7 @@ export function FileExplorerApp({ payload }: Props) {
                   y: e.currentTarget.getBoundingClientRect().top,
                 })
               }
-              className="w-8 h-8 rounded-xl flex items-center justify-center text-white/75 hover:text-white transition cursor-pointer shrink-0"
+              className="os-hyper-dock-btn w-8 h-8 rounded-xl flex items-center justify-center text-white/75 hover:text-white cursor-pointer shrink-0"
               style={{
                 background: 'rgba(255,255,255,0.06)',
                 boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.12)',
@@ -1586,7 +1629,7 @@ export function FileExplorerApp({ payload }: Props) {
                         ? activeAccentPill
                         : { background: 'rgba(255,255,255,0.03)' }
                     }
-                    className={`group flex items-center rounded-xl transition-all cursor-pointer ${
+                    className={`group flex items-center rounded-xl transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.97] cursor-pointer ${
                       sidebarCollapsed ? 'justify-center p-2' : 'justify-between px-2.5 py-1.5 gap-2'
                     } ${!isActive && !isDragTarget ? 'hover:bg-white/[0.08] text-white/75' : ''}`}
                   >
@@ -1660,7 +1703,7 @@ export function FileExplorerApp({ payload }: Props) {
                       ? activeAccentPill
                       : undefined
                   }
-                  className={`w-full flex items-center rounded-xl text-xs transition-all cursor-pointer ${
+                  className={`w-full flex items-center rounded-xl text-xs transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.97] cursor-pointer ${
                     sidebarCollapsed ? 'justify-center p-2.5' : 'gap-2.5 px-2.5 py-2'
                   } ${!active && !isDropHover ? 'text-white/75 hover:bg-white/[0.08] hover:text-white' : 'font-medium'}`}
                 >
@@ -1856,7 +1899,7 @@ export function FileExplorerApp({ payload }: Props) {
               </div>
               <div className="h-1.5 w-full rounded-full overflow-hidden bg-white/10">
                 <div
-                  className="h-full rounded-full transition-all duration-500"
+                  className="h-full rounded-full transition-[width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
                   style={{
                     width: `${storageStats.pct}%`,
                     background: 'linear-gradient(90deg, var(--os-accent, #38bdf8), #a855f7)',
@@ -1971,22 +2014,33 @@ export function FileExplorerApp({ payload }: Props) {
             ).map((m) => {
               const active = viewMode === m.id;
               return (
-                <button
+                <motion.button
                   key={m.id}
                   type="button"
+                  whileTap={{ scale: 0.94 }}
+                  transition={{ type: 'spring', stiffness: 620, damping: 32 }}
                   onClick={() => {
                     playSound('click');
                     setViewModeForCurrentFolder(m.id);
                   }}
-                  style={active ? activeAccentPill : undefined}
-                  className={`px-2.5 py-1 rounded-xl text-[11px] font-medium flex items-center gap-1.5 transition cursor-pointer ${
-                    active ? 'text-white' : 'text-white/60 hover:text-white hover:bg-white/[0.06]'
+                  className={`relative px-2.5 py-1 rounded-xl text-[11px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
+                    active ? 'text-white' : 'text-white/60 hover:text-white'
                   }`}
                   title={m.label}
                 >
-                  <Icon name={m.icon} size={13} fluent={false} />
-                  <span className="hidden xl:inline">{m.label}</span>
-                </button>
+                  {active && (
+                    <motion.span
+                      layoutId="explorer-viewmode-pill"
+                      transition={{ type: 'spring', stiffness: 540, damping: 38, mass: 0.62 }}
+                      style={activeAccentPill}
+                      className="absolute inset-0 rounded-xl"
+                    />
+                  )}
+                  <span className="relative z-10 flex items-center gap-1.5">
+                    <Icon name={m.icon} size={13} fluent={false} />
+                    <span className="hidden xl:inline">{m.label}</span>
+                  </span>
+                </motion.button>
               );
             })}
           </div>
@@ -2064,48 +2118,64 @@ export function FileExplorerApp({ payload }: Props) {
         </header>
 
         {/* INLINE NEW FOLDER BAR */}
-        {showNewFolderInput && !isRecycleBin && (
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (newFolderName.trim()) {
-                createFolder(path.slice(1), newFolderName.trim());
-                setShowNewFolderInput(false);
-                setNewFolderName(isJa ? '新しいフォルダ' : 'New Folder');
-              }
-            }}
-            style={surfaceGlassStyle}
-            className="rounded-2xl px-3.5 py-2 flex items-center gap-2 text-xs shrink-0"
-          >
-            <Icon name="FolderPlus" size={14} fluent={false} className="text-amber-300" />
-            <span className="text-white/70">{isJa ? '新規フォルダ名:' : 'Folder name:'}</span>
-            <input
-              type="text"
-              value={newFolderName}
-              onChange={(e) => setNewFolderName(e.target.value)}
-              autoFocus
-              className="flex-1 max-w-xs rounded-xl px-2.5 py-1 bg-white/10 text-white focus:outline-none"
-            />
-            <button
-              type="submit"
-              className="px-3 py-1 rounded-xl text-slate-950 font-semibold cursor-pointer"
-              style={{ background: 'var(--os-accent, #38bdf8)' }}
+        <AnimatePresence initial={false}>
+          {showNewFolderInput && !isRecycleBin && (
+            <motion.form
+              key="explorer-new-folder-bar"
+              initial={{ opacity: 0, y: -10, scale: 0.985 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -8, scale: 0.985 }}
+              transition={{ type: 'spring', stiffness: 520, damping: 36, mass: 0.7 }}
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (newFolderName.trim()) {
+                  createFolder(path.slice(1), newFolderName.trim());
+                  setShowNewFolderInput(false);
+                  setNewFolderName(isJa ? '新しいフォルダ' : 'New Folder');
+                }
+              }}
+              style={surfaceGlassStyle}
+              className="os-fps-layer rounded-2xl px-3.5 py-2 flex items-center gap-2 text-xs shrink-0"
             >
-              {isJa ? '作成' : 'Create'}
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowNewFolderInput(false)}
-              className="px-2.5 py-1 rounded-xl bg-white/10 text-white/80 hover:bg-white/15 cursor-pointer"
-            >
-              {isJa ? 'キャンセル' : 'Cancel'}
-            </button>
-          </form>
-        )}
+              <Icon name="FolderPlus" size={14} fluent={false} className="text-amber-300" />
+              <span className="text-white/70">{isJa ? '新規フォルダ名:' : 'Folder name:'}</span>
+              <input
+                type="text"
+                value={newFolderName}
+                onChange={(e) => setNewFolderName(e.target.value)}
+                autoFocus
+                className="flex-1 max-w-xs rounded-xl px-2.5 py-1 bg-white/10 text-white focus:outline-none"
+              />
+              <button
+                type="submit"
+                className="px-3 py-1 rounded-xl text-slate-950 font-semibold cursor-pointer active:scale-95 transition-transform"
+                style={{ background: 'var(--os-accent, #38bdf8)' }}
+              >
+                {isJa ? '作成' : 'Create'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowNewFolderInput(false)}
+                className="px-2.5 py-1 rounded-xl bg-white/10 text-white/80 hover:bg-white/15 cursor-pointer active:scale-95 transition-transform"
+              >
+                {isJa ? 'キャンセル' : 'Cancel'}
+              </button>
+            </motion.form>
+          )}
+        </AnimatePresence>
 
         {/* COLLAPSIBLE AI SEMANTIC SEARCH & BATCH ACTION BAR */}
-        {aiBarVisible && (
-          <div style={surfaceGlassStyle} className="rounded-[20px] px-3 py-2.5 flex flex-col gap-2 shrink-0">
+        <AnimatePresence initial={false}>
+          {aiBarVisible && (
+            <motion.div
+              key="explorer-ai-search-bar"
+              initial={{ opacity: 0, y: -12, scale: 0.985 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -10, scale: 0.985 }}
+              transition={{ type: 'spring', stiffness: 520, damping: 36, mass: 0.7 }}
+              style={surfaceGlassStyle}
+              className="os-fps-layer rounded-[20px] px-3 py-2.5 flex flex-col gap-2 shrink-0"
+            >
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -2208,19 +2278,26 @@ export function FileExplorerApp({ payload }: Props) {
                 </button>
               </div>
             )}
-          </div>
-        )}
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         {/* FLOATING MULTI-SELECTION ACTION BAR */}
-        {selectedEntries.length > 0 && (
-          <div
-            style={{
-              background: 'color-mix(in srgb, var(--os-accent, #38bdf8) 18%, rgba(14, 20, 34, 0.78))',
-              backdropFilter: 'blur(20px) saturate(180%)',
-              boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.20), 0 10px 26px -10px rgba(0,0,0,0.6)',
-            }}
-            className="rounded-2xl px-3 py-1.5 flex items-center justify-between gap-2 text-xs shrink-0 flex-wrap"
-          >
+        <AnimatePresence initial={false}>
+          {selectedEntries.length > 0 && (
+            <motion.div
+              key="explorer-selection-bar"
+              initial={{ opacity: 0, y: -8, scale: 0.985 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -6, scale: 0.985 }}
+              transition={{ type: 'spring', stiffness: 540, damping: 38, mass: 0.65 }}
+              style={{
+                background: 'color-mix(in srgb, var(--os-accent, #38bdf8) 18%, rgba(14, 20, 34, 0.78))',
+                backdropFilter: 'blur(20px) saturate(180%)',
+                boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.20), 0 10px 26px -10px rgba(0,0,0,0.6)',
+              }}
+              className="os-fps-layer rounded-2xl px-3 py-1.5 flex items-center justify-between gap-2 text-xs shrink-0 flex-wrap"
+            >
             <div className="flex items-center gap-2">
               <span className="font-semibold tabular-nums">
                 {isJa ? `${selectedEntries.length} 件を選択中` : `${selectedEntries.length} selected`}
@@ -2332,8 +2409,9 @@ export function FileExplorerApp({ payload }: Props) {
                 </>
               )}
             </div>
-          </div>
-        )}
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         {/* ================================================================= */}
         {/* 3. MAIN VIEWPORT (4 VIEW MODES) + OPTIONAL DROP ZONE DRAWER        */}
@@ -2377,7 +2455,10 @@ export function FileExplorerApp({ payload }: Props) {
         >
           {/* VIEW MODE 1: LIST VIEW (Sortable + Resizable Columns + Cloud Sync Status) */}
           {viewMode === 'list' && (
-            <div className="flex-1 overflow-auto p-3">
+            <div
+              key={`list-${folderKey}-${activeTagBinder ?? ''}`}
+              className="os-fps-layer music-glass-row-enter flex-1 overflow-auto p-3"
+            >
               <div className="min-w-[680px]">
                 {/* Header Row */}
                 <div
@@ -2575,7 +2656,10 @@ export function FileExplorerApp({ payload }: Props) {
 
           {/* VIEW MODE 2: GRID VIEW (Glass Icons + Live Icon Size Slider) */}
           {viewMode === 'grid' && (
-            <div className="flex-1 overflow-y-auto p-4">
+            <div
+              key={`grid-${folderKey}-${activeTagBinder ?? ''}`}
+              className="os-fps-layer music-glass-row-enter flex-1 overflow-y-auto p-4"
+            >
               <div
                 className="grid gap-3"
                 style={{
@@ -2659,21 +2743,32 @@ export function FileExplorerApp({ payload }: Props) {
                       </button>
 
                       {/* Sync dot indicator */}
-                      {node.kind === 'file' && (
-                        <span
-                          className="absolute top-2.5 right-2.5 w-2 h-2 rounded-full"
-                          style={{
-                            background:
-                              resolveSyncStatus(node) === 'synced'
-                                ? '#34d399'
-                                : resolveSyncStatus(node) === 'syncing'
-                                ? '#38bdf8'
-                                : '#fbbf24',
-                            boxShadow: '0 0 8px currentColor',
-                          }}
-                          title={resolveSyncStatus(node)}
-                        />
-                      )}
+                      {node.kind === 'file' && (() => {
+                        const st = resolveSyncStatus(node);
+                        return (
+                          <span
+                            className="absolute top-2.5 right-2.5 w-2 h-2 rounded-full"
+                            style={{
+                              background:
+                                st === 'missing-local'
+                                  ? '#fb7185'
+                                  : st === 'synced'
+                                  ? '#34d399'
+                                  : st === 'syncing'
+                                  ? '#38bdf8'
+                                  : '#fbbf24',
+                              boxShadow: '0 0 8px currentColor',
+                            }}
+                            title={
+                              st === 'missing-local'
+                                ? isJa
+                                  ? 'この端末に実体なし（メタ情報のみ）'
+                                  : 'Missing locally (metadata only)'
+                                : st
+                            }
+                          />
+                        );
+                      })()}
 
                       <div className="w-full flex flex-col items-center mt-1">
                         {node.kind === 'file' && node.type === 'image' && (node.storageUrl || (node.content && !node.content.startsWith('blob:'))) ? (
@@ -2741,7 +2836,10 @@ export function FileExplorerApp({ payload }: Props) {
 
           {/* VIEW MODE 3: GALLERY VIEW (Large Preview Stage + Horizontal Thumbnail Strip) */}
           {viewMode === 'gallery' && (
-            <div className="flex-1 flex flex-col min-w-0 min-h-0 p-4 gap-3">
+            <div
+              key={`gallery-${folderKey}-${activeTagBinder ?? ''}`}
+              className="os-fps-layer music-glass-row-enter flex-1 flex flex-col min-w-0 min-h-0 p-4 gap-3"
+            >
               {/* Large Focus Preview Stage */}
               <div
                 className="flex-1 min-h-0 rounded-2xl p-4 flex flex-col items-center justify-center relative overflow-hidden"
@@ -2877,7 +2975,10 @@ export function FileExplorerApp({ payload }: Props) {
 
           {/* VIEW MODE 4: PREVIEW COLUMN VIEW (Hierarchy List + Live Right Preview Pane) */}
           {viewMode === 'preview' && (
-            <div className="flex-1 flex min-w-0 min-h-0">
+            <div
+              key={`preview-${folderKey}-${activeTagBinder ?? ''}`}
+              className="os-fps-layer music-glass-row-enter flex-1 flex min-w-0 min-h-0"
+            >
               {/* Left File Column */}
               <div
                 className="w-72 shrink-0 overflow-y-auto p-3 space-y-1"
@@ -3235,8 +3336,9 @@ export function FileExplorerApp({ payload }: Props) {
             background: 'rgba(13, 19, 32, 0.88)',
             backdropFilter: 'blur(26px) saturate(190%)',
             boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.18), 0 18px 42px rgba(0,0,0,0.72)',
+            transformOrigin: 'top left',
           }}
-          className="z-50 w-56 rounded-2xl p-1.5 text-xs space-y-0.5"
+          className="music-glass-pop-enter z-50 w-56 rounded-2xl p-1.5 text-xs space-y-0.5"
           onClick={(e) => e.stopPropagation()}
         >
           <button

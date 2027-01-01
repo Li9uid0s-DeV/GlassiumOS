@@ -191,11 +191,11 @@ export function WeatherApp() {
   }, [isJa]);
 
   const fetchWeatherDirectFallback = useCallback(
-    async (loc: SavedWeatherLocation): Promise<WeatherApiResponse> => {
+    async (loc: SavedWeatherLocation, signal?: AbortSignal): Promise<WeatherApiResponse> => {
       const meteoUrl = `https://api.open-meteo.com/v1/forecast?latitude=${encodeURIComponent(loc.lat)}&longitude=${encodeURIComponent(loc.lon)}&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,weather_code,cloud_cover,surface_pressure,wind_speed_10m,wind_direction_10m&hourly=temperature_2m,precipitation_probability,precipitation,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,sunrise,sunset,uv_index_max&timezone=auto&forecast_days=7`;
       const [meteoRes, radarRes] = await Promise.all([
-        fetch(meteoUrl),
-        fetch('https://api.rainviewer.com/public/weather-maps.json').catch(() => null),
+        fetch(meteoUrl, { signal }),
+        fetch('https://api.rainviewer.com/public/weather-maps.json', { signal }).catch(() => null),
       ]);
       if (!meteoRes.ok) {
         throw new Error(`Open-Meteo HTTP ${meteoRes.status}`);
@@ -275,17 +275,24 @@ export function WeatherApp() {
         };
       });
 
+      const optNum = (raw: unknown, decimals = 0): number => {
+        if (raw === null || raw === undefined || raw === '') return Number.NaN;
+        const n = Number(raw);
+        if (!Number.isFinite(n)) return Number.NaN;
+        const factor = Math.pow(10, decimals);
+        return Math.round(n * factor) / factor;
+      };
       const nowMs = Date.now();
       return {
         location: { lat: loc.lat, lon: loc.lon, name: loc.name },
         temp: curTemp,
         feelsLike: Math.round(Number(meteo?.current?.apparent_temperature ?? curTemp) * 10) / 10,
-        humidity: Math.round(Number(meteo?.current?.relative_humidity_2m ?? 0)),
-        wind: Math.round(Number(meteo?.current?.wind_speed_10m ?? 0) * 10) / 10,
-        windDirection: Math.round(Number(meteo?.current?.wind_direction_10m ?? 0)),
-        pressure: Math.round(Number(meteo?.current?.surface_pressure ?? 0)),
-        precipitation: Math.round(Number(meteo?.current?.precipitation ?? 0) * 10) / 10,
-        uvIndex: Math.round(Number(meteo?.daily?.uv_index_max?.[0] ?? 0)),
+        humidity: optNum(meteo?.current?.relative_humidity_2m, 0),
+        wind: optNum(meteo?.current?.wind_speed_10m, 1),
+        windDirection: optNum(meteo?.current?.wind_direction_10m, 0),
+        pressure: optNum(meteo?.current?.surface_pressure, 0),
+        precipitation: optNum(meteo?.current?.precipitation, 1),
+        uvIndex: optNum(meteo?.daily?.uv_index_max?.[0], 0),
         sunrise: String(meteo?.daily?.sunrise?.[0] || '').slice(11, 16) || '--:--',
         sunset: String(meteo?.daily?.sunset?.[0] || '').slice(11, 16) || '--:--',
         condition: curInfo.condition,
@@ -309,9 +316,13 @@ export function WeatherApp() {
   const nextSyncAtRef = useRef<number>(Date.now() + FIVE_MINUTES_MS);
   const fetchInFlightRef = useRef<boolean>(false);
   const fetchGenRef = useRef<number>(0);
+  const weatherAbortRef = useRef<AbortController | null>(null);
 
   const fetchWeatherForLocation = useCallback(
     async (loc: SavedWeatherLocation, force = false) => {
+      weatherAbortRef.current?.abort();
+      const controller = new AbortController();
+      weatherAbortRef.current = controller;
       const gen = ++fetchGenRef.current;
       fetchInFlightRef.current = true;
       setLoading(true);
@@ -320,7 +331,12 @@ export function WeatherApp() {
         let data: WeatherApiResponse | null = null;
         try {
           const url = `/api/weather?lat=${encodeURIComponent(loc.lat)}&lon=${encodeURIComponent(loc.lon)}&name=${encodeURIComponent(loc.name)}${force ? '&force=1' : ''}`;
-          const res = await backendFetch(url, { signal: AbortSignal.timeout(8000) });
+          const backendSignal =
+            typeof AbortSignal.any === 'function'
+              ? AbortSignal.any([controller.signal, AbortSignal.timeout(8000)])
+              : controller.signal;
+          const res = await backendFetch(url, { signal: backendSignal });
+          if (controller.signal.aborted || fetchGenRef.current !== gen) return;
           if (res.ok) {
             const ct = res.headers.get('content-type') || '';
             if (ct.includes('json')) {
@@ -331,14 +347,19 @@ export function WeatherApp() {
             }
           }
         } catch {
+          if (controller.signal.aborted || fetchGenRef.current !== gen) return;
           // Fall through to direct Open-Meteo + RainViewer fetch
         }
 
         if (!data) {
-          data = await fetchWeatherDirectFallback(loc);
+          const fallbackSignal =
+            typeof AbortSignal.any === 'function'
+              ? AbortSignal.any([controller.signal, AbortSignal.timeout(10000)])
+              : controller.signal;
+          data = await fetchWeatherDirectFallback(loc, fallbackSignal);
         }
 
-        if (fetchGenRef.current !== gen) return;
+        if (controller.signal.aborted || fetchGenRef.current !== gen) return;
 
         // Ensure current slot ("現在") in hourly list matches the fetched current reading from the same response
         if (data && Array.isArray(data.hourly) && data.hourly.length > 0) {
@@ -390,10 +411,13 @@ export function WeatherApp() {
     [fetchWeatherDirectFallback, isJa]
   );
 
-  // Initial fetch whenever the selected location changes
+  // Initial fetch whenever the selected location changes (cancels any superseded fetch)
   useEffect(() => {
     nextSyncAtRef.current = Date.now() + FIVE_MINUTES_MS;
-    fetchWeatherForLocation(activeLoc, false);
+    void fetchWeatherForLocation(activeLoc, false);
+    return () => {
+      weatherAbortRef.current?.abort();
+    };
   }, [activeLoc, fetchWeatherForLocation]);
 
   // Single 1-second scheduler driving both the countdown display and 5-minute refresh
@@ -1040,34 +1064,45 @@ export function WeatherApp() {
                 {[
                   {
                     label: isJa ? '湿度' : 'Humidity',
-                    value: weather ? `${weather.humidity}%` : '—',
+                    value: weather && Number.isFinite(weather.humidity) ? `${weather.humidity}%` : '—',
                     sub: isJa ? '相対湿度' : 'Relative',
                   },
                   {
                     label: isJa ? '風速' : 'Wind',
-                    value: weather ? `${weather.wind} km/h` : '—',
-                    sub: weather
-                      ? isJa ? `風向 ${weather.windDirection}°` : `Dir ${weather.windDirection}°`
-                      : '—',
+                    value: weather && Number.isFinite(weather.wind) ? `${weather.wind} km/h` : '—',
+                    sub:
+                      weather && Number.isFinite(weather.windDirection)
+                        ? isJa
+                          ? `風向 ${weather.windDirection}°`
+                          : `Dir ${weather.windDirection}°`
+                        : '—',
                   },
                   {
                     label: isJa ? '気圧' : 'Pressure',
-                    value: weather ? `${weather.pressure} hPa` : '—',
+                    value: weather && Number.isFinite(weather.pressure) ? `${weather.pressure} hPa` : '—',
                     sub: isJa ? '海面更正気圧' : 'Sea Level',
                   },
                   {
                     label: isJa ? '降水量' : 'Precipitation',
-                    value: weather ? `${weather.precipitation} mm` : '—',
+                    value:
+                      weather && Number.isFinite(weather.precipitation)
+                        ? `${weather.precipitation} mm`
+                        : '—',
                     sub: isJa ? '直近1時間' : 'Last 1h',
                   },
                   {
                     label: isJa ? 'UV指数' : 'UV Index',
-                    value: weather ? `${weather.uvIndex}` : '—',
-                    sub: weather
-                      ? weather.uvIndex >= 6
-                        ? isJa ? '強い' : 'High'
-                        : isJa ? '中程度' : 'Moderate'
-                      : '—',
+                    value: weather && Number.isFinite(weather.uvIndex) ? `${weather.uvIndex}` : '—',
+                    sub:
+                      weather && Number.isFinite(weather.uvIndex)
+                        ? weather.uvIndex >= 6
+                          ? isJa
+                            ? '強い'
+                            : 'High'
+                          : isJa
+                          ? '中程度'
+                          : 'Moderate'
+                        : '—',
                   },
                   {
                     label: isJa ? '日の出 / 日の入り' : 'Sunrise / Sunset',
@@ -1318,17 +1353,32 @@ export function WeatherApp() {
                   {showWindOverlay && (
                     <div className="weather-map-hud absolute top-3 left-3 z-20 p-3 rounded-xl bg-slate-950/85 backdrop-blur-md border border-white/15 text-white text-xs space-y-1 pointer-events-none">
                       <div className="font-bold flex items-center gap-1.5">
-                        <span>🌧️ {isJa ? '降水量' : 'Precip'}: {weather ? `${weather.precipitation} mm/h` : '—'}</span>
+                        <span>
+                          🌧️ {isJa ? '降水量' : 'Precip'}:{' '}
+                          {weather && Number.isFinite(weather.precipitation)
+                            ? `${weather.precipitation} mm/h`
+                            : '—'}
+                        </span>
                       </div>
                       <div className="opacity-85">
-                        💨 {weather
-                          ? isJa ? `風速: ${weather.wind} km/h (風向 ${weather.windDirection}°)` : `Wind: ${weather.wind} km/h (Dir ${weather.windDirection}°)`
-                          : isJa ? '風速: —' : 'Wind: —'}
+                        💨{' '}
+                        {weather && Number.isFinite(weather.wind)
+                          ? isJa
+                            ? `風速: ${weather.wind} km/h (${Number.isFinite(weather.windDirection) ? `風向 ${weather.windDirection}°` : '風向 —'})`
+                            : `Wind: ${weather.wind} km/h (${Number.isFinite(weather.windDirection) ? `Dir ${weather.windDirection}°` : 'Dir —'})`
+                          : isJa
+                          ? '風速: —'
+                          : 'Wind: —'}
                       </div>
                       <div className="opacity-85">
-                        💧 {weather
-                          ? isJa ? `湿度: ${weather.humidity}% / 気圧: ${weather.pressure} hPa` : `Humidity: ${weather.humidity}% / Pressure: ${weather.pressure} hPa`
-                          : isJa ? '湿度: — / 気圧: —' : 'Humidity: — / Pressure: —'}
+                        💧{' '}
+                        {weather
+                          ? isJa
+                            ? `湿度: ${Number.isFinite(weather.humidity) ? `${weather.humidity}%` : '—'} / 気圧: ${Number.isFinite(weather.pressure) ? `${weather.pressure} hPa` : '—'}`
+                            : `Humidity: ${Number.isFinite(weather.humidity) ? `${weather.humidity}%` : '—'} / Pressure: ${Number.isFinite(weather.pressure) ? `${weather.pressure} hPa` : '—'}`
+                          : isJa
+                          ? '湿度: — / 気圧: —'
+                          : 'Humidity: — / Pressure: —'}
                       </div>
                     </div>
                   )}

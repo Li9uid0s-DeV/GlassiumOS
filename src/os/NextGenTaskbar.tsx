@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ClipboardCopy, Newspaper, Plus, Check, RotateCcw, ArrowLeft, ArrowRight, ArrowUp, ArrowDown, Trash2, Pin } from 'lucide-react';
+import { ClipboardCopy, Newspaper, Plus, Check, RotateCcw, ArrowLeft, ArrowRight, ArrowUp, ArrowDown, Trash2, Pin, Sun } from 'lucide-react';
 import { useOS } from './OSContext';
+import { formatWakeLockReasonLabel } from './wakeLockManager';
 import { AppId, TASKBAR_APPS, WindowState, getLocalizedAppTitle } from './types';
 import { Icon } from './Icon';
 import { AppLogo } from './AppLogo';
@@ -256,6 +257,7 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
     taskViewOpen,
     toggleTaskView,
     triggerDynamicIsland,
+    wakeLockState,
   } = useOS();
 
   const isJa = language === 'ja';
@@ -1701,6 +1703,41 @@ export const NextGenTaskbar: React.FC<NextGenTaskbarProps> = ({
             >
               <ClipboardCopy size={14} />
             </button>
+
+            {wakeLockState.active && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  if (e.ctrlKey) return;
+                  playTactileClick();
+                  openApp('settings');
+                }}
+                title={
+                  isJa
+                    ? `画面スリープ防止中（${wakeLockState.activeReasons
+                        .map((r) => formatWakeLockReasonLabel(r, true))
+                        .join(' / ')}）${
+                        wakeLockState.mode === 'fallback-video' ? ' [無音動画フォールバック]' : ''
+                      } — クリックで設定を開く`
+                    : `Screen Wake Lock Active (${wakeLockState.activeReasons
+                        .map((r) => formatWakeLockReasonLabel(r, false))
+                        .join(' / ')})${
+                        wakeLockState.mode === 'fallback-video' ? ' [Silent Video Fallback]' : ''
+                      } — Click to open Settings`
+                }
+                aria-label={isJa ? '画面スリープ防止中' : 'Screen Wake Lock Active'}
+                className={`relative flex items-center justify-center gap-1 rounded-xl border transition cursor-pointer ${
+                  isVertical ? 'w-10 h-9' : 'h-9 px-2'
+                } ${
+                  isLight
+                    ? 'bg-amber-500/15 border-amber-500/35 text-amber-700 hover:bg-amber-500/25'
+                    : 'bg-amber-400/18 border-amber-300/35 text-amber-200 hover:bg-amber-400/25'
+                }`}
+              >
+                <Sun size={13} className="shrink-0" />
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse shrink-0" />
+              </button>
+            )}
 
             <button
               type="button"

@@ -8,11 +8,15 @@ import {
   fetchGameRatingSummary,
   submitGameVote,
   subscribeUserGameFavorites,
+  subscribeUserGameHistory,
   toggleCloudGameFavorite,
   recordGameHistory,
   getLocalGameHistory,
   syncGameCloudSave,
   restoreGameCloudSave,
+  deleteGameCloudSave,
+  saveGameSessionRecord,
+  isRealGameSaveEnvelope,
 } from '../cloudSyncService';
 import {
   GameCategory,
@@ -246,7 +250,15 @@ export function GlassiumGameHub({
   initialGameId,
   renderNativeViewport,
 }: GlassiumGameHubProps) {
-  const { language, theme, resolvedAccentHex, resolvedAccentRgb, triggerDynamicIsland } = useOS();
+  const {
+    language,
+    theme,
+    resolvedAccentHex,
+    resolvedAccentRgb,
+    triggerDynamicIsland,
+    acquireWakeLock,
+    releaseWakeLock,
+  } = useOS();
   const isJa = language === 'ja';
   const isLight = theme === 'light';
 
@@ -307,6 +319,9 @@ export function GlassiumGameHub({
   const launchGenRef = useRef(0);
   const probeAbortRef = useRef<AbortController | null>(null);
   const directIframeRef = useRef<HTMLIFrameElement | null>(null);
+  const srcDocIframeRef = useRef<HTMLIFrameElement | null>(null);
+  const adapterIframeRef = useRef<HTMLIFrameElement | null>(null);
+  const hasRealGameSaveRef = useRef<boolean>(false);
   const directMountAtRef = useRef<number>(0);
   const attemptedSourceMirrorsRef = useRef<Set<number>>(new Set());
   const mirrorBannerTimerRef = useRef<number | null>(null);
@@ -316,6 +331,16 @@ export function GlassiumGameHub({
       probeAbortRef.current?.abort();
     };
   }, []);
+
+  // Screen Wake Lock: keep screen awake while actively on the gameplay screen (incl. Flash/Ruffle)
+  const isActivelyPlayingGame = screen === 'play' && Boolean(playingGame);
+  useEffect(() => {
+    if (!isActivelyPlayingGame) return;
+    acquireWakeLock('game');
+    return () => {
+      releaseWakeLock('game');
+    };
+  }, [isActivelyPlayingGame, acquireWakeLock, releaseWakeLock]);
 
   // Dismiss direct-iframe verification hint once the user clicks/interacts inside the game frame
   useEffect(() => {
@@ -433,6 +458,10 @@ export function GlassiumGameHub({
 
   useEffect(() => {
     return subscribeUserGameFavorites(authUid, setFavorites);
+  }, [authUid]);
+
+  useEffect(() => {
+    return subscribeUserGameHistory(authUid, setHistoryMap);
   }, [authUid]);
 
   // Fetch initial ratings for catalog games (bounded, cached)
@@ -1270,13 +1299,31 @@ export function GlassiumGameHub({
       });
 
       void recordGameHistory(game.id, game.title, 0, true).then(() => setHistoryMap(getLocalGameHistory()));
+      hasRealGameSaveRef.current = false;
       const restored = await restoreGameCloudSave(game.id);
       if (restored) {
-        triggerDynamicIsland(
-          isJa ? 'クラウドセーブを復元しました' : 'Cloud Save Restored',
-          game.title,
-          'Cloud'
-        );
+        if (isRealGameSaveEnvelope(restored)) {
+          hasRealGameSaveRef.current = true;
+          triggerDynamicIsland(
+            isJa
+              ? restored.kind === 'flash-so'
+                ? 'Flashセーブデータを復元しました'
+                : 'ゲームセーブを復元しました'
+              : restored.kind === 'flash-so'
+              ? 'Flash Save Restored'
+              : 'Game Save Restored',
+            game.title,
+            'Cloud'
+          );
+        } else {
+          triggerDynamicIsland(
+            isJa
+              ? '前回のプレイ記録を読み込みました（実セーブデータではありません）'
+              : 'Last play record loaded (not a real game save)',
+            game.title,
+            'History'
+          );
+        }
       }
     },
     [isJa, launchSourceMirror, preferredMirrors, triggerDynamicIsland]
@@ -1303,10 +1350,10 @@ export function GlassiumGameHub({
       void recordGameHistory(playingGame.id, playingGame.title, elapsedSec, false).then(() =>
         setHistoryMap(getLocalGameHistory())
       );
-      void syncGameCloudSave(playingGame.id, {
-        lastExitAt: Date.now(),
-        elapsedSec,
-      });
+      // Only write a play session record when the game does NOT already have a real save payload
+      if (!hasRealGameSaveRef.current) {
+        void saveGameSessionRecord(playingGame.id, elapsedSec);
+      }
     }
     if (mirrorBannerTimerRef.current) {
       window.clearTimeout(mirrorBannerTimerRef.current);
@@ -1331,6 +1378,118 @@ export function GlassiumGameHub({
       }
     };
   }, []);
+
+  // Real postMessage Save API for own / compatible HTML5 games (never grants allow-same-origin)
+  useEffect(() => {
+    if (screen !== 'play' || !playingGame) return;
+    const gameId = playingGame.id;
+    const gameTitle = playingGame.title;
+
+    const onSaveMessage = (event: MessageEvent) => {
+      const msg = event.data;
+      if (!msg || typeof msg !== 'object') return;
+      const type = (msg as { type?: unknown }).type;
+      if (
+        type !== 'glassium:save-write' &&
+        type !== 'glassium:save-load' &&
+        type !== 'glassium:save-delete'
+      ) {
+        return;
+      }
+
+      const activeWindows = [
+        srcDocIframeRef.current?.contentWindow,
+        adapterIframeRef.current?.contentWindow,
+        directIframeRef.current?.contentWindow,
+      ].filter(Boolean) as Window[];
+
+      if (!event.source || !activeWindows.includes(event.source as Window)) {
+        return;
+      }
+
+      const replyTarget = event.source as Window;
+      const requestId = (msg as { requestId?: unknown }).requestId;
+      const reply = (payload: Record<string, unknown>) => {
+        try {
+          replyTarget.postMessage(
+            {
+              type: 'glassium:save-result',
+              requestId,
+              op: type,
+              ...payload,
+            },
+            '*'
+          );
+        } catch {
+          // ignore closed frame
+        }
+      };
+
+      if (type === 'glassium:save-load') {
+        void restoreGameCloudSave(gameId).then((raw) => {
+          if (raw && isRealGameSaveEnvelope(raw) && raw.kind === 'game-save') {
+            hasRealGameSaveRef.current = true;
+            reply({ ok: true, data: raw.data, updatedAt: raw.updatedAt });
+          } else {
+            reply({ ok: true, data: null });
+          }
+        });
+        return;
+      }
+
+      if (type === 'glassium:save-delete') {
+        void deleteGameCloudSave(gameId).then((res) => {
+          hasRealGameSaveRef.current = false;
+          reply({ ok: res.ok, deletedCloud: res.deletedCloud });
+        });
+        return;
+      }
+
+      if (type === 'glassium:save-write') {
+        const data = (msg as { data?: unknown }).data;
+        if (!data || typeof data !== 'object' || Array.isArray(data)) {
+          reply({
+            ok: false,
+            errorCode: 'invalid-payload',
+            message: 'data must be a plain JSON object.',
+          });
+          return;
+        }
+        const now = Date.now();
+        void syncGameCloudSave(gameId, {
+          __glassiumSaveVersion: 1,
+          kind: 'game-save',
+          data: data as Record<string, unknown>,
+          updatedAt: now,
+        }).then((res) => {
+          if (res.ok) {
+            hasRealGameSaveRef.current = true;
+            triggerDynamicIsland(
+              isJa
+                ? res.storedCloud
+                  ? 'ゲームセーブをクラウド保存しました'
+                  : 'ゲームセーブを端末に保存しました'
+                : res.storedCloud
+                ? 'Game Save Synced to Cloud'
+                : 'Game Save Stored Locally',
+              gameTitle,
+              'Save'
+            );
+          } else {
+            triggerDynamicIsland(
+              isJa ? res.message || 'セーブ上限超過のため保存できません' : res.message || 'Save rejected',
+              gameTitle,
+              'AlertTriangle'
+            );
+          }
+          reply({ ...res });
+        });
+      }
+    };
+
+    window.addEventListener('message', onSaveMessage);
+    return () => window.removeEventListener('message', onSaveMessage);
+  }, [screen, playingGame, isJa, triggerDynamicIsland]);
 
   // Keyboard shortcut: Shift+Tab toggles In-Game Overlay while playing
   useEffect(() => {
@@ -2439,10 +2598,17 @@ export function GlassiumGameHub({
 
             {selectedDetailGame.catalogSourceId !== 'builtin' && (
               <div className="mb-4 space-y-2">
-                <div className="px-3.5 py-2 rounded-xl bg-purple-500/15 border border-purple-400/30 text-[11px] text-purple-100 leading-relaxed">
-                  {isJa
-                    ? '外部カタログ由来のタイトルです。権利は GlassiumOS では保証されず、配信元の変更により再生できなくなる場合があります。親オリジン権限なしの隔離 iframe（allow-same-origin なし）で実行されます。'
-                    : 'External catalog title. Rights are not guaranteed by GlassiumOS and upstream hosts may change. Runs inside an isolated sandboxed iframe without allow-same-origin.'}
+                <div className="px-3.5 py-2 rounded-xl bg-purple-500/15 border border-purple-400/30 text-[11px] text-purple-100 leading-relaxed space-y-1">
+                  <div>
+                    {isJa
+                      ? '外部カタログ由来のタイトルです。権利は GlassiumOS では保証されず、配信元の変更により再生できなくなる場合があります。親オリジン権限なしの隔離 iframe（allow-same-origin なし）で実行されます。'
+                      : 'External catalog title. Rights are not guaranteed by GlassiumOS and upstream hosts may change. Runs inside an isolated sandboxed iframe without allow-same-origin.'}
+                  </div>
+                  <div className="text-sky-200/90">
+                    {isJa
+                      ? 'セーブ仕様：クロスオリジン隔離のため、外部 iframe ゲーム内部のセーブデータは GlassiumOS 側からは取得・同期できません（プレイ記録のみ保存）。GlassiumOS 対応 API を持つ自作ゲームおよび Flash (Ruffle) のみ実セーブを保持します。'
+                      : 'Save behavior: Due to cross-origin isolation, external iframe games cannot expose internal saves to GlassiumOS (only play records are stored). Only GlassiumOS Save API titles and Flash (Ruffle) games persist real save data.'}
+                  </div>
                 </div>
                 {selectedDetailGame.normalizedEntry.engineType === 'Emulator' && (
                   <div className="px-3.5 py-2 rounded-xl bg-amber-500/15 border border-amber-400/35 text-[11px] text-amber-100 leading-relaxed">
@@ -2700,6 +2866,7 @@ export function GlassiumGameHub({
           ) : activeMirrorEntry?.playMode === 'ruffle-swf' && activeMirrorEntry.swfUrl ? (
             <RuffleIsolatedPlayer
               key={`${playingGame.catalogUid}-${activeMirrorEntry.uid}-${iframeKey}`}
+              gameId={playingGame.id}
               title={isJa ? playingGame.titleJa || playingGame.title : playingGame.title}
               sourceLabel={getSourceBadgeForEntry(activeMirrorEntry, isJa).label}
               sourceColor={getSourceBadgeForEntry(activeMirrorEntry, isJa).color}
@@ -2722,6 +2889,7 @@ export function GlassiumGameHub({
             /* Security: srcDoc runs on the parent origin if allow-same-origin is granted, which would expose
                parent DOM and localStorage (PIN hashes / BYOK keys). Keep srcDoc opaque with minimal permissions. */
             <iframe
+              ref={srcDocIframeRef}
               key={`${playingGame.id}-${activeSourceMirrorIdx}-${iframeKey}`}
               srcDoc={activeMirrorEntry.htmlContent}
               title={playingGame.title}
@@ -2842,6 +3010,7 @@ export function GlassiumGameHub({
           ) : adapterSrcDoc ? (
             /* Security: Single-file external HTML runs strictly in an opaque srcDoc sandbox WITHOUT allow-same-origin. */
             <iframe
+              ref={adapterIframeRef}
               key={`${playingGame.id}-adapter-doc-${iframeKey}`}
               srcDoc={adapterSrcDoc}
               title={playingGame.title}

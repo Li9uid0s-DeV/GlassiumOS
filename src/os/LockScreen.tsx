@@ -32,8 +32,6 @@ import {
 } from './musicBridge';
 import {
   getStoredSecurityPinRecord,
-  saveHashedSecurityPinToStorage,
-  verifySecurityPassword,
   verifySecurityPin,
 } from './pinSecurity';
 
@@ -78,10 +76,6 @@ interface LockNotification {
 export interface LockScreenProps {
   locked?: boolean;
   onUnlock: () => void;
-  expectedPassword?: string;
-  expectedPin?: string;
-  onMigratePinHash?: (hashedPin: string) => void;
-  onMigratePasswordHash?: (hashedPassword: string) => void;
   userName?: string;
   userEmail?: string;
   userAvatar?: string;
@@ -91,10 +85,6 @@ export interface LockScreenProps {
 export const LockScreen: React.FC<LockScreenProps> = ({
   locked = true,
   onUnlock,
-  expectedPassword,
-  expectedPin,
-  onMigratePinHash,
-  onMigratePasswordHash,
   userName = 'Glassium User',
   userEmail,
   userAvatar,
@@ -248,13 +238,13 @@ export const LockScreen: React.FC<LockScreenProps> = ({
       id: 'n-1',
       app: 'Glassium System',
       title: isJa ? '上にスライドしてロック解除' : 'Slide up to unlock',
-      body: expectedPassword
+      body: getStoredSecurityPinRecord()
         ? isJa
-          ? '画面を上にスライドすると背景がボケてパスワード入力欄が表示されます'
-          : 'Slide up to reveal the password prompt'
+          ? '画面を上にスライドすると背景がボケてセキュリティPIN入力欄が表示されます'
+          : 'Slide up to reveal the Security PIN prompt'
         : isJa
-        ? 'パスワード未設定のため、上にスライドするとそのままデスクトップへ移動します'
-        : 'No password set; slide up to go directly to the desktop',
+        ? 'PIN未設定のため、上にスライドするとそのままデスクトップへ移動します'
+        : 'No PIN set; slide up to go directly to the desktop',
       time: isJa ? '今' : 'Now',
       accent: 'from-cyan-400 to-sky-500',
     },
@@ -354,18 +344,18 @@ export const LockScreen: React.FC<LockScreenProps> = ({
     }
   };
 
-  const activePinRecord = getStoredSecurityPinRecord(expectedPin);
-  const hasLockCredential = Boolean(expectedPassword || activePinRecord);
+  const activePinRecord = getStoredSecurityPinRecord();
+  const hasLockCredential = Boolean(activePinRecord);
 
   // Triggered when the user slides up or clicks unlock
   const triggerSlideUpAction = () => {
     if (!hasLockCredential) {
-      // No password/PIN configured -> go straight to desktop!
+      // No PIN configured -> go straight to desktop!
       setPassError(false);
       soundService.playOpen();
       onUnlock();
     } else {
-      // Password or PIN configured -> blur background and reveal input field!
+      // PIN configured -> blur background and reveal input field!
       setPasswordMode(true);
       soundService.playClick();
     }
@@ -373,25 +363,12 @@ export const LockScreen: React.FC<LockScreenProps> = ({
 
   const handlePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    let matchesPassword = false;
-    if (expectedPassword) {
-      const pwdResult = await verifySecurityPassword(pinInput, expectedPassword);
-      matchesPassword = pwdResult.matched;
-      if (pwdResult.matched && pwdResult.migratedHash) {
-        onMigratePasswordHash?.(pwdResult.migratedHash);
-      }
-    }
     let matchesPin = false;
     if (activePinRecord) {
       const pinResult = await verifySecurityPin(pinInput, activePinRecord);
       matchesPin = pinResult.matched;
-      if (pinResult.matched && pinResult.migratedHash) {
-        // Transparently migrate legacy plaintext PIN to salted SHA-256 hash on first successful unlock
-        saveHashedSecurityPinToStorage(pinResult.migratedHash);
-        onMigratePinHash?.(pinResult.migratedHash);
-      }
     }
-    if (hasLockCredential && !matchesPassword && !matchesPin) {
+    if (hasLockCredential && !matchesPin) {
       setPassError(true);
       soundService.playNotify();
       return;
@@ -608,7 +585,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({
                     </div>
                   )}
                   <div className="text-[11px] text-cyan-200 mt-0.5">
-                    {isJa ? 'パスワードを入力してロック解除' : 'Enter your password to unlock'}
+                    {isJa ? 'セキュリティPINを入力してロック解除' : 'Enter your Security PIN to unlock'}
                   </div>
                 </div>
 
@@ -620,12 +597,13 @@ export const LockScreen: React.FC<LockScreenProps> = ({
                   <Icon name="Lock" size={14} className="text-cyan-300 shrink-0" />
                   <input
                     type="password"
+                    inputMode="numeric"
                     value={pinInput}
                     onChange={(e) => {
                       setPinInput(e.target.value);
                       setPassError(false);
                     }}
-                    placeholder={isJa ? 'パスワードを入力...' : 'Enter password...'}
+                    placeholder={isJa ? 'セキュリティPINを入力...' : 'Enter Security PIN...'}
                     className="flex-1 bg-transparent text-xs text-white outline-none placeholder:text-white/45"
                     autoFocus
                   />
@@ -640,8 +618,8 @@ export const LockScreen: React.FC<LockScreenProps> = ({
                 {passError && (
                   <div className="text-xs text-rose-300 font-bold">
                     {isJa
-                      ? 'パスワードが正しくありません。もう一度お試しください。'
-                      : 'Incorrect password. Please try again.'}
+                      ? 'PINが正しくありません。もう一度お試しください。'
+                      : 'Incorrect PIN. Please try again.'}
                   </div>
                 )}
 
@@ -670,10 +648,10 @@ export const LockScreen: React.FC<LockScreenProps> = ({
             <div className="flex items-center gap-1.5 text-xs font-bold text-cyan-200 group-hover:-translate-y-0.5 transition-transform">
               <Icon name="ChevronUp" size={14} />
               <span>
-                {expectedPassword
+                {hasLockCredential
                   ? isJa
-                    ? '上にスライドしてパスワード入力'
-                    : 'Slide up to enter password'
+                    ? '上にスライドしてPIN入力'
+                    : 'Slide up to enter PIN'
                   : isJa
                   ? '上にスライドしてデスクトップへ進む'
                   : 'Slide up to go to desktop'}

@@ -17,6 +17,7 @@ import {
   removeSharedStickyNote,
   sanitizeDocId,
 } from '../cloudSyncService';
+import { emitCloudSyncAlert } from '../cloudSyncDomains';
 import {
   InkStroke,
   InkPoint,
@@ -444,7 +445,9 @@ export function NotepadApp({ initialTab, payload }: Props) {
         }
         if (cloudDebounceRef.current) window.clearTimeout(cloudDebounceRef.current);
         cloudDebounceRef.current = window.setTimeout(() => {
-          void syncNoteToCloud(snapshotNote).catch(() => {});
+          void syncNoteToCloud(snapshotNote).catch((err) => {
+            emitCloudSyncAlert('notes', err);
+          });
         }, 1400);
       }
     },
@@ -504,7 +507,9 @@ export function NotepadApp({ initialTab, payload }: Props) {
       });
       setActiveNoteId(newId);
       setEditorMode(imp.type === 'text' ? 'text' : 'pen');
-      void syncNoteToCloud(newNote).catch(() => {});
+      void syncNoteToCloud(newNote).catch((err) => {
+        emitCloudSyncAlert('notes', err);
+      });
       return;
     }
     if (payload.fileName && payload.content !== undefined) {
@@ -658,7 +663,9 @@ export function NotepadApp({ initialTab, payload }: Props) {
     setActiveNoteId(id);
     setNavSection('home');
     setEditorMode(tpl.id === 'brainstorm' ? 'pen' : 'text');
-    void syncNoteToCloud(created).catch(() => {});
+    void syncNoteToCloud(created).catch((err) => {
+      emitCloudSyncAlert('notes', err);
+    });
   };
 
   // Send Note -> Floating Liquid Glass Sticky (One-Click)

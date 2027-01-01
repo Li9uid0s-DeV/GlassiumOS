@@ -963,7 +963,9 @@ export function MusicEqualizerPanel({
             type="submit"
             disabled={!speakerInput.trim() || isGeneratingAiEq}
             title={isJa ? 'AI EQで自動調整' : 'Apply AI Auto-EQ'}
-            className="lg:col-span-3 py-2.5 px-4 rounded-xl bg-gradient-to-r from-cyan-400 via-sky-400 to-fuchsia-400 hover:brightness-110 text-slate-950 font-black text-xs flex items-center justify-center gap-1.5 shadow-[0_0_24px_rgba(34,211,238,0.4)] disabled:opacity-40 transition cursor-pointer whitespace-nowrap"
+            className={`lg:col-span-3 py-2.5 px-4 rounded-xl aieq-gradient-btn font-black text-xs flex items-center justify-center gap-1.5 disabled:opacity-70 cursor-pointer whitespace-nowrap ${
+              isGeneratingAiEq ? 'is-applying' : ''
+            }`}
           >
             <MaterialSymbol
               name={isGeneratingAiEq ? 'sync' : 'magic_button'}
@@ -972,8 +974,8 @@ export function MusicEqualizerPanel({
             />
             <span>
               {isGeneratingAiEq
-                ? (isJa ? '解析中...' : 'Analyzing...')
-                : 'AI Auto-EQ'}
+                ? (isJa ? 'AI最適化を適用中...' : 'Applying AI EQ...')
+                : 'AIEQを実行'}
             </span>
           </button>
         </form>

@@ -10,6 +10,8 @@ import {
   normalizeTrackCore,
   isUnofficialTrackCandidate,
 } from './proxyService';
+import { safeSetJson } from './storageGuard';
+import { scheduleDomainSyncPush } from './cloudSyncDomains';
 
 export const MUSIC_TASTE_EVENTS_KEY = 'glassium_music_taste_events_v1';
 export const MUSIC_TASTE_CLEARED_KEY = 'glassium_music_taste_cleared_v1';
@@ -182,14 +184,8 @@ export function loadTasteEvents(): MusicTasteEvent[] {
 
 export function saveTasteEvents(events: MusicTasteEvent[]): void {
   if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(
-      MUSIC_TASTE_EVENTS_KEY,
-      JSON.stringify(events.slice(0, MAX_STORED_EVENTS))
-    );
-  } catch {
-    // ignore storage quota error
-  }
+  safeSetJson(MUSIC_TASTE_EVENTS_KEY, events.slice(0, MAX_STORED_EVENTS));
+  scheduleDomainSyncPush('music_taste_events');
 }
 
 export function appendTasteEvent(
@@ -647,3 +643,225 @@ export function getArtistRecommendationSummary(
   }
   return { ja: 'よく聴くアーティスト', en: 'Frequently played' };
 }
+
+/* ============================================================================
+   Blended Home Mix Engine (Discovery + Same Artist + Collaborations)
+   ============================================================================ */
+
+export type MixedHomeFeedKind = 'discovery' | 'same-artist' | 'collab' | 'trending';
+
+export interface MixedHomeFeedItem {
+  track: MonochromeTrack;
+  mixKind: MixedHomeFeedKind;
+  captionJa: string;
+  captionEn: string;
+}
+
+const COLLAB_TITLE_RE = /\b(?:feat\.?|ft\.?|with|featuring|vs\.?)\b|[×x＆&]/i;
+const COLLAB_ARTIST_SPLIT_RE = /[,、/&×]|\b(?:feat\.?|ft\.?|with|and)\b/i;
+
+export function isCollabTrack(track: MonochromeTrack): boolean {
+  const title = String(track.title || '');
+  const artist = String(track.artist || '');
+  if (COLLAB_TITLE_RE.test(title)) return true;
+  if (COLLAB_ARTIST_SPLIT_RE.test(artist)) {
+    // Avoid false positives for single band names like "Simon & Garfunkel" if short
+    const parts = artist.split(/[,、/×]|\b(?:feat\.?|ft\.?|with)\b/i).filter((p) => p.trim().length > 0);
+    if (parts.length >= 2) return true;
+    if (/\b(?:feat\.?|ft\.?|with)\b/i.test(artist)) return true;
+  }
+  return false;
+}
+
+/**
+ * Returns diversified seed queries for the Home mixed feed:
+ * - Same-artist queries (top artists from local taste)
+ * - Collaboration queries (`<artist> feat`)
+ * - Discovery / similar vibe queries (top genre or fresh curated vibes)
+ */
+export function getBlendedMixSeedQueries(profile: MusicTasteProfile): {
+  artistSeeds: string[];
+  collabSeeds: string[];
+  discoverySeeds: string[];
+} {
+  const artistSeeds: string[] = [];
+  for (const art of profile.topArtists.slice(0, 3)) {
+    if (art.score > 0.4 && art.name) {
+      artistSeeds.push(art.name);
+    }
+  }
+
+  const collabSeeds: string[] = [];
+  if (artistSeeds.length > 0) {
+    collabSeeds.push(`${artistSeeds[0]} feat`);
+    if (artistSeeds[1]) collabSeeds.push(`${artistSeeds[1]} feat`);
+  } else {
+    collabSeeds.push('feat pop 2025');
+  }
+
+  const discoverySeeds: string[] = [];
+  for (const g of profile.topGenres.slice(0, 2)) {
+    if (g.score > 0.4 && g.label) {
+      discoverySeeds.push(`${g.label} hits`);
+    }
+  }
+  const fallbackDiscoveries = ['J-Pop 2025', 'City Pop Chill', 'Global Pop Hits', 'Indie Pop'];
+  for (const fb of fallbackDiscoveries) {
+    if (discoverySeeds.length >= 2) break;
+    if (!discoverySeeds.some((q) => q.toLowerCase() === fb.toLowerCase())) {
+      discoverySeeds.push(fb);
+    }
+  }
+
+  return { artistSeeds, collabSeeds, discoverySeeds };
+}
+
+/**
+ * Interleaves same-artist tracks, collaboration tracks, and similar-vibe discovery tracks
+ * into a single seamless Home feed (no siloed separate shelf), guarding against duplicate
+ * tracks and avoiding back-to-back repetition of the exact same primary artist.
+ */
+export function buildBlendedHomeMix(input: {
+  sameArtistPool: MonochromeTrack[];
+  collabPool: MonochromeTrack[];
+  discoveryPool: MonochromeTrack[];
+  fallbackPool: MonochromeTrack[];
+  profile: MusicTasteProfile;
+  strictOfficialOnly: boolean;
+  limit?: number;
+  shuffleSalt?: number;
+}): MixedHomeFeedItem[] {
+  const limit = input.limit ?? 24;
+  const seenKeys = new Set<string>();
+
+  const filterAndDedup = (tracks: MonochromeTrack[]): MonochromeTrack[] => {
+    const out: MonochromeTrack[] = [];
+    for (const tr of tracks) {
+      if (!tr || !tr.title) continue;
+      if (
+        input.strictOfficialOnly &&
+        isUnofficialTrackCandidate(`${tr.title} ${tr.artist} ${tr.album}`)
+      ) {
+        continue;
+      }
+      const key = `${normalizeTrackCore(tr.title)}::${normalizeArtistKey(tr.artist)}`;
+      if (!key || seenKeys.has(key)) continue;
+      seenKeys.add(key);
+      out.push(tr);
+    }
+    return out;
+  };
+
+  // Partition combined candidates into clean semantic buckets
+  const allRaw = [
+    ...input.collabPool,
+    ...input.sameArtistPool,
+    ...input.discoveryPool,
+    ...input.fallbackPool,
+  ];
+  const uniqueTracks = filterAndDedup(allRaw);
+
+  const collabBucket: MixedHomeFeedItem[] = [];
+  const sameArtistBucket: MixedHomeFeedItem[] = [];
+  const discoveryBucket: MixedHomeFeedItem[] = [];
+  const trendingBucket: MixedHomeFeedItem[] = [];
+
+  for (const tr of uniqueTracks) {
+    const aKey = normalizeArtistKey(tr.artist);
+    const aEntry = aKey ? input.profile.artistScores[aKey] : undefined;
+    const gNorm = normalizeGenre(tr.genre);
+    const gEntry = gNorm ? input.profile.genreScores[gNorm.key] : undefined;
+    const alreadyHeard = input.profile.heardTrackIds.has(tr.id);
+
+    if (isCollabTrack(tr)) {
+      collabBucket.push({
+        track: tr,
+        mixKind: 'collab',
+        captionJa: aEntry && aEntry.score > 0.4 ? `${aEntry.name} 参加コラボ` : 'コラボ楽曲',
+        captionEn: aEntry && aEntry.score > 0.4 ? `Collab with ${aEntry.name}` : 'Collaboration',
+      });
+    } else if (aEntry && aEntry.score > 0.4) {
+      sameArtistBucket.push({
+        track: tr,
+        mixKind: 'same-artist',
+        captionJa: alreadyHeard ? `${aEntry.name}` : `${aEntry.name} の別の曲`,
+        captionEn: alreadyHeard ? aEntry.name : `More from ${aEntry.name}`,
+      });
+    } else if (gEntry && gEntry.score > 0.4) {
+      discoveryBucket.push({
+        track: tr,
+        mixKind: 'discovery',
+        captionJa: `${gEntry.label} 系の新しい発見`,
+        captionEn: `Similar vibe · ${gEntry.label}`,
+      });
+    } else if (!alreadyHeard) {
+      discoveryBucket.push({
+        track: tr,
+        mixKind: 'discovery',
+        captionJa: '雰囲気が近い新着・発見',
+        captionEn: 'Fresh discovery',
+      });
+    } else {
+      trendingBucket.push({
+        track: tr,
+        mixKind: 'trending',
+        captionJa: 'ピックアップ',
+        captionEn: 'Featured',
+      });
+    }
+  }
+
+  // Deterministic lightweight rotation when user taps Refresh
+  const rotate = <T,>(arr: T[], salt: number): T[] => {
+    if (arr.length <= 1 || !salt) return arr;
+    const offset = ((salt * 3) % arr.length + arr.length) % arr.length;
+    return [...arr.slice(offset), ...arr.slice(0, offset)];
+  };
+
+  const salt = input.shuffleSalt ?? 0;
+  const qDiscovery = rotate(discoveryBucket, salt);
+  const qSame = rotate(sameArtistBucket, salt);
+  const qCollab = rotate(collabBucket, salt);
+  const qTrending = rotate(trendingBucket, salt);
+
+  // Interleave pattern: Discovery -> Same Artist -> Collab -> Discovery -> Same Artist -> Discovery
+  const pattern: MixedHomeFeedItem[][] = [
+    qDiscovery,
+    qSame,
+    qCollab,
+    qDiscovery,
+    qSame,
+    qCollab,
+    qTrending,
+  ];
+
+  const mixed: MixedHomeFeedItem[] = [];
+  const artistCount = new Map<string, number>();
+  let lastArtistKey = '';
+  let safety = 0;
+
+  while (mixed.length < limit && safety < 240) {
+    let addedThisRound = false;
+    for (const bucket of pattern) {
+      if (mixed.length >= limit) break;
+      if (bucket.length === 0) continue;
+      // Pick first item whose primary artist isn't identical to previous & doesn't exceed 3 tracks
+      let chosenIdx = bucket.findIndex((item) => {
+        const ak = normalizeArtistKey(item.track.artist);
+        return ak !== lastArtistKey && (artistCount.get(ak) || 0) < 3;
+      });
+      if (chosenIdx < 0) chosenIdx = 0;
+      const [picked] = bucket.splice(chosenIdx, 1);
+      const ak = normalizeArtistKey(picked.track.artist);
+      artistCount.set(ak, (artistCount.get(ak) || 0) + 1);
+      lastArtistKey = ak;
+      mixed.push(picked);
+      addedThisRound = true;
+    }
+    if (!addedThisRound) break;
+    safety += 1;
+  }
+
+  return mixed;
+}
+

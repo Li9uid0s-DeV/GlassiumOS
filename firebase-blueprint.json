@@ -7,9 +7,11 @@
       "properties": {
         "profile": {
           "type": "object",
+          "description": "Strict non-secret user profile allowlist (explicitly excludes PIN, password, API keys, OAuth tokens, and cookies).",
           "properties": {
             "name": { "type": "string", "minLength": 1, "maxLength": 80 },
             "avatar": { "type": "string", "minLength": 1, "maxLength": 200000 },
+            "email": { "type": "string", "maxLength": 160 },
             "createdAt": { "type": "number" }
           },
           "required": ["name", "avatar"]
@@ -37,6 +39,7 @@
             },
             "dockPinnedApps": {
               "type": "array",
+              "maxItems": 24,
               "items": { "type": "string", "maxLength": 48 }
             },
             "musicTaste": {
@@ -210,6 +213,28 @@
         "updatedAt": { "type": "number" }
       },
       "required": ["id", "name", "folderPath", "fileType", "updatedAt"]
+    },
+    "SyncDomainDocument": {
+      "title": "SyncDomainDocument",
+      "description": "Strict allowlisted cross-device sync container for music library/history, entertainment watchlist, and opt-in music taste events or AI conversations (never stores window state, liteMode, PIN, passwords, API keys, tokens, cookies, or proxies).",
+      "type": "object",
+      "properties": {
+        "domainId": {
+          "type": "string",
+          "enum": [
+            "music_library",
+            "music_history",
+            "entertainment_watchlist",
+            "music_taste_events",
+            "ai_conversations"
+          ]
+        },
+        "version": { "type": "number" },
+        "updatedAt": { "type": "number" },
+        "payload": { "type": "string", "maxLength": 250000 },
+        "itemCount": { "type": "number" }
+      },
+      "required": ["domainId", "version", "updatedAt", "payload", "itemCount"]
     }
   },
   "firestore": {
@@ -240,6 +265,10 @@
     "/users/{userId}/fileMeta/{fileId}": {
       "schema": "FileMetadata",
       "description": "Stores synced metadata for GlassiumOS Files entries."
+    },
+    "/users/{userId}/syncDomains/{domainId}": {
+      "schema": "SyncDomainDocument",
+      "description": "Stores strictly allowlisted per-domain cross-device sync snapshots (music library/history, entertainment watchlist, opt-in taste events and AI history)."
     },
     "/ratings/{gameId}/votes/{voteUid}": {
       "schema": "GameVote",

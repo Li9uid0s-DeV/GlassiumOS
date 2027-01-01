@@ -315,8 +315,6 @@ export interface UserProfile {
   name: string;
   email?: string;
   avatar: string;
-  password?: string;
-  pin?: string;
   createdAt?: number;
 }
 
@@ -440,7 +438,7 @@ export const STORE_CATALOG: StoreApp[] = [
     author: 'Glassium Audio',
     rating: 5.0,
     size: '3.1 MB',
-    version: '5.0 u5',
+    version: '6.0.0',
     builtInAppId: 'synth',
   },
   {

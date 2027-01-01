@@ -11,11 +11,14 @@ import {
 import { Theme, useOS } from './OSContext';
 import { Icon } from './Icon';
 import { AppLogo } from './AppLogo';
+import { requestPersistentStorage } from './storageGuard';
 import {
   auth,
   signInWithGoogleSmart,
   consumeRedirectSignInResult,
   ensureUserDocument,
+  buildCloudUserProfilePayload,
+  scrubLegacyCloudProfileSecrets,
   formatFirebaseAuthError,
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
@@ -30,8 +33,8 @@ import {
 } from './glasispectMaterialEngine';
 import { triggerLiquidGlassWave, setOobeGoldenAmbient } from './LiquidGlassWaveEngine';
 import {
+  getStoredSecurityPinRecord,
   hashSecurityPin,
-  isHashedPin,
   saveHashedSecurityPinToStorage,
 } from './pinSecurity';
 
@@ -1055,8 +1058,9 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [avatar, setAvatar] = useState(initialUser?.avatar || '💎');
-  const [existingPinRecord, setExistingPinRecord] = useState(initialUser?.pin || '');
-  // Never restore an existing plaintext PIN into the input field; input is only for setting a new PIN
+  // Device-local salted PIN hash status (never read from or synced to Firestore)
+  const [existingPinRecord] = useState(() => getStoredSecurityPinRecord());
+  // Never restore an existing PIN into the input field; input is only for setting a new device-local PIN
   const [pin, setPin] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
@@ -1126,24 +1130,18 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
     setStep(1);
   };
 
-  // Persist profile into Firestore if signed in (strictly matches isValidUserDoc rules)
+  // Persist non-secret profile into Firestore if signed in (strict allowlist; never includes PIN/password)
   const syncProfileToCloud = async (uid: string, profile: UserProfile) => {
     try {
       const userRef = doc(db, 'users', uid);
-      const safeName = (profile.name || 'Glassium User').trim().slice(0, 80) || 'Glassium User';
-      const safeAvatar =
-        profile.avatar && profile.avatar.length <= 200000 ? profile.avatar : 'avatar-1';
+      const safeProfile = buildCloudUserProfilePayload(profile);
       await setDoc(
         userRef,
         {
-          profile: {
-            ...profile,
-            name: safeName,
-            avatar: safeAvatar,
-          },
+          profile: safeProfile,
           updatedAt: Date.now(),
         },
-        { merge: true }
+        { mergeFields: ['profile', 'updatedAt'] }
       );
     } catch {
       // Cloud sync optional if offline
@@ -1221,7 +1219,7 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
             email: userEmail,
           });
           const data = ensured.data as {
-            profile?: { name?: string; email?: string; avatar?: string; pin?: string };
+            profile?: { name?: string; email?: string; avatar?: string };
             settings?: { theme?: Theme; accentColor?: AccentColor; uiStyle?: UIStyle };
             preferences?: { theme?: Theme; accentColor?: AccentColor; uiStyle?: UIStyle };
           };
@@ -1229,9 +1227,6 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
             if (data.profile?.name) setName(data.profile.name);
             if (data.profile?.email) setEmail(data.profile.email);
             if (data.profile?.avatar) setAvatar(data.profile.avatar);
-            if (data.profile?.pin) {
-              setExistingPinRecord(data.profile.pin);
-            }
             const prefs = data.settings || data.preferences;
             if (prefs?.theme) setTheme(prefs.theme);
             if (prefs?.accentColor) setAccentColor(prefs.accentColor);
@@ -1319,33 +1314,38 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
         const derivedName = trimmedName || trimmedEmail.split('@')[0] || (isJa ? 'ユーザー' : 'User');
         if (!trimmedName) setName(derivedName);
 
-        // Restore existing preferences on sign-in
+        // Restore existing preferences on sign-in (and scrub any legacy profile.pin/password in Firestore)
         if (emailAction === 'signin') {
           try {
             const snap = await getDoc(doc(db, 'users', uid));
             if (snap.exists()) {
-              const data = snap.data();
-              if (data.profile?.name && !trimmedName) setName(data.profile.name);
-              if (data.profile?.avatar) setAvatar(data.profile.avatar);
-              if (data.preferences?.theme) setTheme(data.preferences.theme);
-              if (data.preferences?.accentColor) setAccentColor(data.preferences.accentColor);
+              const data = snap.data() as Record<string, unknown>;
+              void scrubLegacyCloudProfileSecrets(uid, data, {
+                name: derivedName,
+                avatar,
+                email: trimmedEmail,
+              });
+              const prof = data.profile as { name?: string; avatar?: string } | undefined;
+              const prefs = (data.settings || data.preferences) as
+                | { theme?: Theme; accentColor?: AccentColor }
+                | undefined;
+              if (prof?.name && !trimmedName) setName(prof.name);
+              if (prof?.avatar) setAvatar(prof.avatar);
+              if (prefs?.theme) setTheme(prefs.theme);
+              if (prefs?.accentColor) setAccentColor(prefs.accentColor);
             }
           } catch {
             // Optional restore
           }
         } else {
-          const hashedPin = pin.trim()
-            ? await hashSecurityPin(pin.trim())
-            : existingPinRecord
-            ? isHashedPin(existingPinRecord)
-              ? existingPinRecord
-              : await hashSecurityPin(existingPinRecord)
-            : undefined;
+          if (pin.trim()) {
+            const hashedPin = await hashSecurityPin(pin.trim());
+            saveHashedSecurityPinToStorage(hashedPin);
+          }
           await syncProfileToCloud(uid, {
             name: derivedName,
             email: trimmedEmail,
             avatar,
-            pin: hashedPin,
             createdAt: Date.now(),
           });
         }
@@ -1458,6 +1458,9 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
       (trimmedEmail ? trimmedEmail.split('@')[0] : '') ||
       (isJa ? 'ユーザー' : 'User');
 
+    // Request persistent browser storage once during initial setup (non-blocking)
+    void requestPersistentStorage();
+
     // Persist Glassium 6 Material / Glass mode config cleanly with Ruby flagship default
     const prevBeta = loadGlassium6BetaConfig();
     saveGlassium6BetaConfig({
@@ -1472,23 +1475,18 @@ export const InitialSetupWizard: React.FC<InitialSetupWizardProps> = ({
       barPosition: preset.uiStyle === 'glasispect2-material' ? 'bottom' : prevBeta.barPosition,
     });
 
-    const hashedPin = pin.trim()
-      ? await hashSecurityPin(pin.trim())
-      : existingPinRecord
-      ? isHashedPin(existingPinRecord)
-        ? existingPinRecord
-        : await hashSecurityPin(existingPinRecord)
-      : undefined;
-
-    if (hashedPin) {
+    // Persist Security PIN strictly as a device-local salted hash (never synced to Firestore)
+    if (pin.trim()) {
+      const hashedPin = await hashSecurityPin(pin.trim());
       saveHashedSecurityPinToStorage(hashedPin);
+    } else if (existingPinRecord) {
+      saveHashedSecurityPinToStorage(existingPinRecord);
     }
 
     const userProfile: UserProfile = {
       name: finalName,
       email: trimmedEmail,
       avatar,
-      pin: hashedPin,
       createdAt: initialUser?.createdAt || Date.now(),
     };
 

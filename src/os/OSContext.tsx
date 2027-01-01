@@ -43,6 +43,27 @@ import { VirtualFolder, getInitialFileSystem, VirtualNode } from './fileSystem';
 import { WALLPAPERS } from './wallpapers';
 import { soundService } from './soundService';
 import { getCachedBingWallpapers, getDesktopBingIndex } from './bingWallpaperService';
+import {
+  STORAGE_GUARD_EVENT,
+  formatStorageBytes,
+  safeSetJson,
+  type StorageGuardEventDetail,
+} from './storageGuard';
+import {
+  findMissingLocalFileIds,
+  getWallpaperIdbKey,
+  hydrateFileNodeContent,
+  migrateCustomWallpapersToIdb,
+  migrateFileSystemContentToIdb,
+  saveIdbMigrationStatus,
+} from './idbMigrationService';
+import { loadLocalTextAsset, saveLocalTextAsset } from './cloudSyncService';
+import {
+  CLOUD_SYNC_ALERT_EVENT,
+  startCloudSyncDomains,
+  stopCloudSyncDomains,
+  type CloudSyncAlertDetail,
+} from './cloudSyncDomains';
 
 export interface StartMenuAnchor {
   x: number;
@@ -74,7 +95,11 @@ import {
   syncShellLayoutCssVars,
   updateShellLayoutForMode,
 } from './shellLayout';
-import { migrateLegacyCredentialsOnBoot, purgeLegacyGlassbloxSessions } from './pinSecurity';
+import {
+  migrateLegacyCredentialsOnBoot,
+  purgeLegacyGlassbloxSessions,
+  sanitizeLocalUserProfile,
+} from './pinSecurity';
 import { loadAIProviderConfig } from './aiClient';
 import {
   checkForOtaUpdate,
@@ -84,6 +109,13 @@ import {
 } from './otaUpdateService';
 import { auth, onAuthStateChanged, type FirebaseUser } from './firebaseService';
 import { getMusicSettings, saveMusicSettings } from './proxyService';
+import { globalAudio } from './globalAudioManager';
+import {
+  wakeLockManager,
+  type WakeLockPolicy,
+  type WakeLockReason,
+  type WakeLockRuntimeState,
+} from './wakeLockManager';
 import {
   DOCK_PINNED_APPS_EVENT_NAME,
   MUSIC_SETTINGS_CHANGED_EVENT,
@@ -153,6 +185,7 @@ export interface CustomWallpaper {
   id: string;
   name: string;
   dataUrl: string;
+  idbAssetId?: string;
 }
 
 export interface OpenOptions {
@@ -348,6 +381,14 @@ export interface OSContextValue {
   unlockSystem: () => void;
   autoLockMinutes: number;
   setAutoLockMinutes: (mins: number) => void;
+
+  // Screen Wake Lock
+  wakeLockState: WakeLockRuntimeState;
+  acquireWakeLock: (reason: WakeLockReason) => void;
+  releaseWakeLock: (reason: WakeLockReason) => void;
+  setWakeLockManualHold: (hold: boolean) => void;
+  updateWakeLockPolicy: (patch: Partial<WakeLockPolicy>) => void;
+  retryWakeLock: () => Promise<void>;
 
   // User Profile & Setup State
   user: UserProfile | null;
@@ -1286,11 +1327,68 @@ export function OSProvider({ children }: { children: ReactNode }) {
   const [autoLockMinutes, setAutoLockMinutes] = useState<number>(
     typeof persistedSettings.autoLockMinutes === 'number' ? persistedSettings.autoLockMinutes : 5
   );
+  const [wakeLockState, setWakeLockState] = useState<WakeLockRuntimeState>(() =>
+    wakeLockManager.getState()
+  );
+
+  useEffect(() => {
+    return wakeLockManager.subscribe(setWakeLockState);
+  }, []);
+
+  // Suspend Screen Wake Lock while OS is manually locked; re-acquire automatically on unlock if reasons remain
+  useEffect(() => {
+    wakeLockManager.setSuspended(locked);
+  }, [locked]);
+
+  // Hook GlobalAudioManager playback for audio-only Wake Lock ('music', default OFF in WakeLockPolicy)
+  useEffect(() => {
+    let musicHeld = false;
+    const unsub = globalAudio.subscribe((st) => {
+      const playing = Boolean(st.isPlaying);
+      if (playing && !musicHeld) {
+        musicHeld = true;
+        wakeLockManager.acquire('music');
+      } else if (!playing && musicHeld) {
+        musicHeld = false;
+        wakeLockManager.release('music');
+      }
+    });
+    return () => {
+      unsub();
+      if (musicHeld) {
+        musicHeld = false;
+        wakeLockManager.release('music');
+      }
+    };
+  }, []);
+
+  const acquireWakeLock = useCallback((reason: WakeLockReason) => {
+    wakeLockManager.acquire(reason);
+  }, []);
+
+  const releaseWakeLock = useCallback((reason: WakeLockReason) => {
+    wakeLockManager.release(reason);
+  }, []);
+
+  const setWakeLockManualHold = useCallback((hold: boolean) => {
+    wakeLockManager.setManualHold(hold);
+  }, []);
+
+  const updateWakeLockPolicy = useCallback((patch: Partial<WakeLockPolicy>) => {
+    wakeLockManager.setPolicy(patch);
+  }, []);
+
+  const retryWakeLock = useCallback(async () => {
+    await wakeLockManager.retryAcquire();
+  }, []);
+
   const [lockScreenStyle, setLockScreenStyle] = useState<LockScreenStyle>(
     (persistedSettings.lockScreenStyle as LockScreenStyle) ?? 'hyperos3'
   );
   const [touchMode, setTouchMode] = useState<boolean>(persistedSettings.touchMode === true);
-  const [user, setUserState] = useState<UserProfile | null>(persistedSettings.user ?? null);
+  const [user, setUserState] = useState<UserProfile | null>(
+    (persistedSettings.user as (UserProfile & { pin?: string; password?: string }) | undefined) ?? null
+  );
   const [showWelcome, setWelcome] = useState(false);
 
   // Proactive boot-time secret hygiene:
@@ -1302,12 +1400,15 @@ export function OSProvider({ children }: { children: ReactNode }) {
     purgeLegacyGlassbloxSessions();
   }, []);
 
-  // 2. Proactively hash any legacy plaintext PIN (glassium_security_pin or user.pin) and user.password on boot / profile restore.
+  // 2. Proactively migrate any legacy PIN to local salted hash storage and strip legacy `pin` / `password`
+  //    from `user` so neither localStorage settings JSON nor cloud sync ever holds credentials.
   useEffect(() => {
     let cancelled = false;
-    void migrateLegacyCredentialsOnBoot(user).then((res) => {
+    void migrateLegacyCredentialsOnBoot(
+      user as (UserProfile & { pin?: string; password?: string }) | null
+    ).then((res) => {
       if (cancelled) return;
-      if (res.changed && res.nextUser) {
+      if (res.changed) {
         setUserState(res.nextUser);
       }
     });
@@ -1485,6 +1586,136 @@ export function OSProvider({ children }: { children: ReactNode }) {
       window.removeEventListener('glasis-dynamic-env-changed', onWorldUpdate);
       window.removeEventListener('glassium-desktop-bing-changed', onWorldUpdate);
     };
+  }, []);
+
+  // Surface localStorage quota pruning & write failures visibly instead of failing silently
+  useEffect(() => {
+    const onStorageGuard = (e: Event) => {
+      const detail = (e as CustomEvent<StorageGuardEventDetail>).detail;
+      if (!detail) return;
+      const isJaNow = language === 'ja';
+      const sizeLabel = formatStorageBytes(detail.bytes);
+      if (detail.kind === 'pruned') {
+        const msg = isJaNow
+          ? `保存容量が上限に近づいたため、古い履歴（${detail.prunedKeys.length}件の領域）を自動整理して「${detail.key}」（${sizeLabel}）を保存しました。`
+          : `Storage was nearly full. Older history (${detail.prunedKeys.length} stores) was trimmed to save "${detail.key}" (${sizeLabel}).`;
+        addNotification({
+          title: isJaNow ? 'ストレージを自動整理しました' : 'Storage Auto-Trimmed',
+          message: msg,
+          time: isJaNow ? 'たった今' : 'Just now',
+          app: isJaNow ? 'ストレージ' : 'Storage',
+          icon: 'HardDrive',
+        });
+        triggerDynamicIsland(
+          isJaNow ? 'ストレージを自動整理' : 'Storage Auto-Trimmed',
+          isJaNow ? '古い履歴を整理して保存しました' : 'Trimmed old history to save',
+          'HardDrive',
+          3800
+        );
+      } else {
+        const msg = isJaNow
+          ? detail.quotaExceeded
+            ? `容量上限を超えたため「${detail.key}」（${sizeLabel}）を保存できませんでした。設定 → システムのストレージ項目から確認してください。`
+            : `「${detail.key}」（${sizeLabel}）の保存に失敗しました: ${detail.reason}`
+          : detail.quotaExceeded
+          ? `Storage quota exceeded — could not save "${detail.key}" (${sizeLabel}). Check Settings → System → Storage.`
+          : `Failed to save "${detail.key}" (${sizeLabel}): ${detail.reason}`;
+        addNotification({
+          title: isJaNow ? 'データの保存に失敗しました' : 'Storage Save Failed',
+          message: msg,
+          time: isJaNow ? 'たった今' : 'Just now',
+          app: isJaNow ? 'ストレージ' : 'Storage',
+          icon: 'AlertTriangle',
+        });
+        triggerDynamicIsland(
+          isJaNow ? '保存容量不足' : 'Storage Full',
+          isJaNow ? 'データの保存に失敗しました' : 'Failed to save data',
+          'AlertTriangle',
+          4800
+        );
+      }
+    };
+    window.addEventListener(STORAGE_GUARD_EVENT, onStorageGuard as EventListener);
+    const onCloudSyncAlert = (e: Event) => {
+      const detail = (e as CustomEvent<CloudSyncAlertDetail>).detail;
+      if (!detail) return;
+      const isJaNow = language === 'ja';
+      const label = isJaNow ? detail.labelJa : detail.labelEn;
+      addNotification({
+        title: detail.offline
+          ? isJaNow
+            ? `オフライン動作中: ${label}`
+            : `Offline Mode: ${label}`
+          : isJaNow
+          ? `クラウド同期エラー: ${label}`
+          : `Cloud Sync Failed: ${label}`,
+        message: detail.offline
+          ? isJaNow
+            ? 'ローカル保存で動作中です。再接続後に自動で同期します。'
+            : 'Continuing locally. Will retry automatically once online.'
+          : isJaNow
+          ? `ローカルデータは保持されています（${detail.code}）。${detail.message}`
+          : `Local data is safe (${detail.code}). ${detail.message}`,
+        time: isJaNow ? 'たった今' : 'Just now',
+        app: isJaNow ? 'クラウド同期' : 'Cloud Sync',
+        icon: 'CloudOff',
+      });
+      if (!detail.offline) {
+        triggerDynamicIsland(
+          isJaNow ? '同期エラー' : 'Sync Failed',
+          label,
+          'AlertTriangle',
+          4200
+        );
+      }
+    };
+    window.addEventListener(CLOUD_SYNC_ALERT_EVENT, onCloudSyncAlert as EventListener);
+    return () => {
+      window.removeEventListener(STORAGE_GUARD_EVENT, onStorageGuard as EventListener);
+      window.removeEventListener(CLOUD_SYNC_ALERT_EVENT, onCloudSyncAlert as EventListener);
+    };
+  }, [addNotification, language, triggerDynamicIsland]);
+
+  // Step 8-3: Safely auto-migrate custom wallpaper data URLs and virtual FS text bodies to IndexedDB
+  // Only strips inline localStorage payload AFTER read-back verification succeeds.
+  const idbMigrationStartedRef = useRef(false);
+  useEffect(() => {
+    if (idbMigrationStartedRef.current) return;
+    idbMigrationStartedRef.current = true;
+    let cancelled = false;
+    void (async () => {
+      const wpRes = await migrateCustomWallpapersToIdb(customWallpapers);
+      if (!cancelled && wpRes.migratedCount > 0) {
+        setCustomWallpapers(wpRes.hydratedList);
+      } else if (!cancelled && wpRes.hydratedList.some((w, i) => w.dataUrl !== customWallpapers[i]?.dataUrl)) {
+        setCustomWallpapers(wpRes.hydratedList);
+      }
+
+      const fsRes = await migrateFileSystemContentToIdb(fileSystem);
+      if (!cancelled && fsRes.migratedCount > 0) {
+        setFileSystem(fsRes.sanitizedTree);
+      }
+
+      const missingIds = await findMissingLocalFileIds(
+        fsRes.migratedCount > 0 ? fsRes.sanitizedTree : fileSystem
+      );
+
+      if (!cancelled) {
+        saveIdbMigrationStatus({
+          lastRunAt: Date.now(),
+          wallpapersMigrated: wpRes.migratedCount,
+          wallpapersFailed: wpRes.failedCount,
+          filesMigrated: fsRes.migratedCount,
+          filesFailed: fsRes.failedCount,
+          missingLocalFiles: missingIds.size,
+          lastError: wpRes.lastError || fsRes.lastError,
+        });
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Automatically sample custom wallpaper luminance and dominant vibrant color
@@ -2184,58 +2415,56 @@ export function OSProvider({ children }: { children: ReactNode }) {
     }
   }, [theme, themeMode, accentColor, customThemeHex, darkModeColorHex, lightModeColorHex, activeThemeRgb, resolvedAccentHex, resolvedAccentRgb, wallpaperBaseRgb, language, uiStyle, shellMode, designEngine, isWallpaperBright, blurAmount, transparency, cornerRadius, glassCurvature, glassSpecular, glassWobble, liteMode]);
 
-  // Persist Settings
+  // Persist Settings (strip inline dataUrl for custom wallpapers already verified in IndexedDB)
   useEffect(() => {
-    try {
-      localStorage.setItem(
-        LS_KEY,
-        JSON.stringify({
-          uiStyle,
-          wallpaper,
-          customWallpapers,
-          selectedCustomId,
-          theme,
-          themeMode,
-          accentColor,
-          customThemeHex,
-          darkModeColorHex,
-          lightModeColorHex,
-          language,
-          desktopIconSize,
-          gridSnapEnabled,
-          shellMode,
-          taskbarStyle,
-          designEngine,
-          autoHideTaskbar,
-          nebulaPreset,
-          blurAmount,
-          cornerRadius,
-          transparency,
-          animSpeed,
-          glassCurvature,
-          glassSpecular,
-          glassWobble,
-          glassDispersion,
-          glassNoise,
-          auroraColor,
-          auroraSpeed,
-          auroraIntensity,
-          auroraParticles,
-          quickSettings,
-          liteMode,
-          taskbarAlign,
-          user,
-          lockScreenStyle,
-          touchMode,
-          volume,
-          brightness,
-          soundEnabled,
-          autoLockMinutes,
-        })
-      );
-    } catch {
-      // Ignore quota error
-    }
+    const persistedWallpapers = customWallpapers.map((wp) =>
+      wp.idbAssetId ? { id: wp.id, name: wp.name, dataUrl: '', idbAssetId: wp.idbAssetId } : wp
+    );
+    safeSetJson(LS_KEY, {
+      uiStyle,
+      wallpaper,
+      customWallpapers: persistedWallpapers,
+      selectedCustomId,
+      theme,
+      themeMode,
+      accentColor,
+      customThemeHex,
+      darkModeColorHex,
+      lightModeColorHex,
+      language,
+      desktopIconSize,
+      gridSnapEnabled,
+      shellMode,
+      taskbarStyle,
+      designEngine,
+      autoHideTaskbar,
+      nebulaPreset,
+      blurAmount,
+      cornerRadius,
+      transparency,
+      animSpeed,
+      glassCurvature,
+      glassSpecular,
+      glassWobble,
+      glassDispersion,
+      glassNoise,
+      auroraColor,
+      auroraSpeed,
+      auroraIntensity,
+      auroraParticles,
+      quickSettings,
+      liteMode,
+      taskbarAlign,
+      user: sanitizeLocalUserProfile(
+        user as (UserProfile & { pin?: string; password?: string }) | null
+      ),
+      lockScreenStyle,
+      touchMode,
+      volume,
+      brightness,
+      soundEnabled,
+      autoLockMinutes,
+    });
   }, [
     uiStyle,
     wallpaper,
@@ -2461,6 +2690,19 @@ export function OSProvider({ children }: { children: ReactNode }) {
     },
     []
   );
+
+  // Step 8-4: Start/stop allowlisted cross-device domain sync (music library/history,
+  // entertainment watchlist, and opt-in music taste events / AI conversations).
+  useEffect(() => {
+    if (!firebaseUser) {
+      stopCloudSyncDomains();
+      return;
+    }
+    startCloudSyncDomains(firebaseUser);
+    return () => {
+      stopCloudSyncDomains();
+    };
+  }, [firebaseUser]);
 
   // Subscribe to live Firestore `users/{uid}` updates when signed in & sync enabled
   useEffect(() => {
@@ -3335,21 +3577,47 @@ export function OSProvider({ children }: { children: ReactNode }) {
         openApp('explorer', { payload: { folderPath: [node.name] } });
         return;
       }
-      if (node.type === 'text') {
-        openApp('notepad', {
-          title: node.name,
-          payload: { fileName: node.name, content: node.content },
-          width: 640,
-          height: 500,
-        });
-      } else {
-        openApp('browser', {
-          title: node.name,
-          payload: { url: node.content, isImage: true },
-        });
+
+      const launchWithContent = (resolvedContent: string) => {
+        if (node.type === 'text') {
+          openApp('notepad', {
+            title: node.name,
+            payload: { fileName: node.name, content: resolvedContent },
+            width: 640,
+            height: 500,
+          });
+        } else {
+          openApp('browser', {
+            title: node.name,
+            payload: { url: resolvedContent, isImage: true },
+          });
+        }
+      };
+
+      if (node.content && node.content.trim().length > 0) {
+        launchWithContent(node.content);
+        return;
       }
+
+      void (async () => {
+        const result = await hydrateFileNodeContent(node);
+        if (result.content !== null) {
+          launchWithContent(result.content);
+          return;
+        }
+        const isJa = language === 'ja';
+        addNotification({
+          title: isJa ? 'この端末に実体がありません' : 'File Body Missing Locally',
+          message: isJa
+            ? `「${node.name}」の本体データがこの端末のストレージまたはクラウドに存在しないため開けません。`
+            : `"${node.name}" has no stored content on this device or remote storage.`,
+          time: isJa ? 'たった今' : 'Just now',
+          app: isJa ? 'ファイル' : 'Files',
+          icon: 'AlertTriangle',
+        });
+      })();
     },
-    [openApp]
+    [openApp, addNotification, language]
   );
 
   const quickSettingsRef = useRef(quickSettings);
@@ -3369,8 +3637,24 @@ export function OSProvider({ children }: { children: ReactNode }) {
 
   const addCustomWallpaper = useCallback((name: string, dataUrl: string) => {
     const id = `custom-${Date.now()}`;
+    const idbKey = getWallpaperIdbKey(id);
     setCustomWallpapers((list) => [...list, { id, name, dataUrl }]);
     setSelectedCustomId(id);
+    if (dataUrl.startsWith('data:')) {
+      void (async () => {
+        try {
+          await saveLocalTextAsset(idbKey, name, dataUrl, 'text/plain;charset=utf-8');
+          const verified = await loadLocalTextAsset(idbKey);
+          if (verified === dataUrl) {
+            setCustomWallpapers((list) =>
+              list.map((wp) => (wp.id === id ? { ...wp, idbAssetId: idbKey } : wp))
+            );
+          }
+        } catch {
+          // Keep inline dataUrl intact on IDB failure (storageGuard already notified user)
+        }
+      })();
+    }
   }, []);
 
   const toggleStart = useCallback(() => setStartOpen((v) => !v), []);
@@ -3494,15 +3778,33 @@ export function OSProvider({ children }: { children: ReactNode }) {
   }, [playSound]);
 
   const setUser = useCallback((u: UserProfile | null) => {
-    setUserState(u);
-    if (u) {
+    const clean = sanitizeLocalUserProfile(
+      u as (UserProfile & { pin?: string; password?: string }) | null
+    );
+    setUserState(clean);
+    if (clean) {
       setWelcome(true);
     }
   }, []);
 
-  // System auto-lock / sleep after autoLockMinutes of idle (0 = Off, paused during initial setup)
+  // Notify user when Option C Wake Lock continuous hold cap automatically releases Wake Lock
+  const prevWakeLockCapReachedRef = useRef<boolean>(false);
   useEffect(() => {
-    if (!autoLockMinutes || autoLockMinutes <= 0 || locked || setupWizardActive) return;
+    if (wakeLockState.capReached && !prevWakeLockCapReachedRef.current) {
+      addNotification({
+        title: language === 'ja' ? '画面スリープ防止を自動解除しました' : 'Screen Wake Lock Auto-Released',
+        message:
+          language === 'ja'
+            ? `バッテリー保護のため、連続保持の上限（${wakeLockState.policy.maxHoldMinutes}分）に達して Wake Lock を解除しました。設定から延長または上限変更できます。`
+            : `Wake Lock was released after reaching the ${wakeLockState.policy.maxHoldMinutes}-minute battery safeguard limit. Extend or adjust the cap in Settings.`,
+      });
+    }
+    prevWakeLockCapReachedRef.current = wakeLockState.capReached;
+  }, [wakeLockState.capReached, wakeLockState.policy.maxHoldMinutes, addNotification, language]);
+
+  // System auto-lock / sleep after autoLockMinutes of idle (0 = Off, paused during initial setup or active Wake Lock)
+  useEffect(() => {
+    if (!autoLockMinutes || autoLockMinutes <= 0 || locked || setupWizardActive || wakeLockState.active) return;
     let timer: number;
     const timeoutMs = autoLockMinutes * 60 * 1000;
     const resetIdle = () => {
@@ -3529,7 +3831,7 @@ export function OSProvider({ children }: { children: ReactNode }) {
       window.removeEventListener('wheel', resetIdle);
       window.removeEventListener('touchstart', resetIdle);
     };
-  }, [locked, autoLockMinutes, setupWizardActive, lockSystem]);
+  }, [locked, autoLockMinutes, setupWizardActive, wakeLockState.active, lockSystem]);
 
   // Global Keyboard Shortcuts (e.g. Win+L to lock system)
   useEffect(() => {
@@ -3722,6 +4024,12 @@ export function OSProvider({ children }: { children: ReactNode }) {
     unlockSystem,
     autoLockMinutes,
     setAutoLockMinutes,
+    wakeLockState,
+    acquireWakeLock,
+    releaseWakeLock,
+    setWakeLockManualHold,
+    updateWakeLockPolicy,
+    retryWakeLock,
     user,
     setUser,
     showWelcome,

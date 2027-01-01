@@ -132,8 +132,6 @@ export default function GlassiumChatApp() {
           name: profile.name,
           avatar: profile.avatar || user?.avatar || 'avatar-1',
           email: profile.email || fbUser.email || user?.email,
-          pin: user?.pin,
-          password: user?.password,
           createdAt: profile.createdAt || user?.createdAt || Date.now(),
         });
       }

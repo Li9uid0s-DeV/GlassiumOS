@@ -2535,19 +2535,26 @@ Only output <os_action> if the user is asking to change an OS setting or open an
     let resolved: ResolvedOfficialStream | null = null;
     let tidalAttempted = false;
 
-    // Stage 1: Tidal Proxy (Custom proxies -> Auto-discovered live public pool)
+    // Stage 1-3: Fast bounded resolution — try Tidal Proxy with a 4.2s budget, and if not strict Tidal-only,
+    // race Piped/Invidious + Official Studio in parallel when Tidal misses so playback starts reliably.
     if (source !== 'official-piped' && source !== 'piped') {
       tidalAttempted = true;
-      await getLiveTidalPublicPool(forceRefresh);
-      resolved = await resolveTidalProxyStream({
-        title,
-        artist: cleanArtist,
-        preferLossless,
-        customProxies,
-        expectedDurationSec,
-        strictOfficial,
-        forceRefresh,
-      });
+      await Promise.race([
+        getLiveTidalPublicPool(forceRefresh).catch(() => null),
+        new Promise<null>((r) => setTimeout(() => r(null), 2200)),
+      ]);
+      resolved = await Promise.race([
+        resolveTidalProxyStream({
+          title,
+          artist: cleanArtist,
+          preferLossless,
+          customProxies,
+          expectedDurationSec,
+          strictOfficial,
+          forceRefresh,
+        }).catch(() => null),
+        new Promise<null>((r) => setTimeout(() => r(null), 4500)),
+      ]);
       if (resolved) {
         attemptedSources.push({
           source: 'Tidal Proxy',
@@ -2561,7 +2568,7 @@ Only output <os_action> if the user is asking to change an OS setting or open an
           detail:
             customProxies.length > 0
               ? 'カスタムプロキシおよび公開ノードで一致・取得できませんでした'
-              : '稼働中の公開 Tidal Proxy ノードに接続できないか、3軸照合に一致する公式曲がありませんでした',
+              : '稼働中の公開 Tidal Proxy ノードに接続できないか、一致する公式曲がありませんでした',
         });
       }
     } else {
@@ -2572,20 +2579,51 @@ Only output <os_action> if the user is asking to change an OS setting or open an
       });
     }
 
-    // Stage 2: Strict Official-Only Piped & Invidious (Topic / Official Artist Channels, 3-axis checked)
-    if (!resolved && source !== 'tidal-strict' && queryTerm) {
+    if (!resolved && source !== 'tidal-strict') {
       const filterOpts: OfficialAudioFilterOptions = {
         title,
         artist: cleanArtist,
         expectedDurationSec,
         strictOfficial,
       };
-      const [piped, inv] = await Promise.all([
-        resolvePipedAudioStream(queryTerm, undefined, filterOpts),
-        resolveInvidiousAudioStream(queryTerm, undefined, filterOpts),
+      const [piped, inv, studioRes] = await Promise.all([
+        queryTerm
+          ? Promise.race([
+              resolvePipedAudioStream(queryTerm, undefined, filterOpts).catch(() => null),
+              new Promise<null>((r) => setTimeout(() => r(null), 4500)),
+            ])
+          : Promise.resolve(null),
+        queryTerm
+          ? Promise.race([
+              resolveInvidiousAudioStream(queryTerm, undefined, filterOpts).catch(() => null),
+              new Promise<null>((r) => setTimeout(() => r(null), 4500)),
+            ])
+          : Promise.resolve(null),
+        source !== 'official-piped' && title
+          ? Promise.race([
+              resolveOfficialStudioFallback({
+                title,
+                artist: cleanArtist,
+                expectedDurationSec,
+                strictOfficial,
+              }).catch(() => ({ stream: null, detail: '公式スタジオ照会タイムアウト', rejectedCount: 0 })),
+              new Promise<{ stream: null; detail: string; rejectedCount: number }>((r) =>
+                setTimeout(() => r({ stream: null, detail: '公式スタジオ照会タイムアウト', rejectedCount: 0 }), 5500)
+              ),
+            ])
+          : Promise.resolve({ stream: null, detail: '設定によりスキップ', rejectedCount: 0 }),
       ]);
+
       const pick = piped || inv;
-      if (pick?.url) {
+      if (studioRes?.stream) {
+        resolved = studioRes.stream;
+        attemptedSources.push({
+          source: '公式スタジオ',
+          status: 'ok',
+          detail: `${resolved.providerNode} (${resolved.qualityLabel})`,
+          rejectedCount: studioRes.rejectedCount,
+        });
+      } else if (pick?.url) {
         const isPiped = Boolean(piped);
         const matchedDur = pick.durationSec && pick.durationSec > 0 ? Math.round(pick.durationSec) : undefined;
         resolved = {
@@ -2613,8 +2651,16 @@ Only output <os_action> if the user is asking to change an OS setting or open an
         attemptedSources.push({
           source: 'Piped / Invidious 公式',
           status: 'no_match',
-          detail: '公式チャンネル上でタイトル・アーティスト・曲長が一致する原曲が見つかりませんでした',
+          detail: '公式チャンネル上で一致する音源が見つかりませんでした',
         });
+        if (source !== 'official-piped') {
+          attemptedSources.push({
+            source: '公式スタジオ',
+            status: 'no_match',
+            detail: studioRes?.detail || '一致候補なし',
+            rejectedCount: studioRes?.rejectedCount || 0,
+          });
+        }
       }
     } else if (!resolved && source === 'tidal-strict') {
       attemptedSources.push({
@@ -2622,32 +2668,6 @@ Only output <os_action> if the user is asking to change an OS setting or open an
         status: 'skipped',
         detail: 'Tidal専用モードのためスキップ',
       });
-    }
-
-    // Stage 3: Strict 3-Axis Official Studio Sources (NetEase Direct + JioSaavn)
-    if (!resolved && source !== 'tidal-strict' && source !== 'official-piped' && title) {
-      const studioRes = await resolveOfficialStudioFallback({
-        title,
-        artist: cleanArtist,
-        expectedDurationSec,
-        strictOfficial,
-      });
-      if (studioRes.stream) {
-        resolved = studioRes.stream;
-        attemptedSources.push({
-          source: '公式スタジオ',
-          status: 'ok',
-          detail: `${resolved.providerNode} (${resolved.qualityLabel})`,
-          rejectedCount: studioRes.rejectedCount,
-        });
-      } else {
-        attemptedSources.push({
-          source: '公式スタジオ',
-          status: 'no_match',
-          detail: studioRes.detail,
-          rejectedCount: studioRes.rejectedCount,
-        });
-      }
     }
 
     if (!resolved) {
@@ -3126,6 +3146,97 @@ Only output <os_action> if the user is asking to change an OS setting or open an
           };
         });
 
+      // Fetch official MusicBrainz url-rels (strictly real verified URLs only) & Deezer related artists
+      const [officialLinks, similarArtists] = await Promise.all([
+        (async (): Promise<Array<{ key: string; label: string; url: string }>> => {
+          try {
+            const mbHeaders = {
+              'User-Agent': 'GlassiumMusic/6.0 (contact: local-app)',
+              Accept: 'application/json',
+            };
+            const searchRes = await fetch(
+              `https://musicbrainz.org/ws/2/artist/?query=artist:${encodeURIComponent(primaryName)}&limit=1&fmt=json`,
+              { headers: mbHeaders, signal: AbortSignal.timeout(3000) }
+            );
+            if (!searchRes.ok) return [];
+            const searchData = (await searchRes.json()) as {
+              artists?: Array<{ id?: string; name?: string; score?: number }>;
+            };
+            const mbArtist = searchData.artists?.[0];
+            if (!mbArtist?.id || (mbArtist.score !== undefined && mbArtist.score < 85)) return [];
+            const relRes = await fetch(
+              `https://musicbrainz.org/ws/2/artist/${encodeURIComponent(mbArtist.id)}?inc=url-rels&fmt=json`,
+              { headers: mbHeaders, signal: AbortSignal.timeout(3000) }
+            );
+            if (!relRes.ok) return [];
+            const relData = (await relRes.json()) as {
+              relations?: Array<{ type?: string; url?: { resource?: string } }>;
+            };
+            const seen = new Set<string>();
+            const links: Array<{ key: string; label: string; url: string }> = [];
+            const classifyUrl = (rawUrl: string, relType: string): { key: string; label: string } | null => {
+              let host = '';
+              try {
+                host = new URL(rawUrl).hostname.toLowerCase();
+              } catch {
+                return null;
+              }
+              if (host.includes('youtube.com') || host.includes('youtu.be')) return { key: 'youtube', label: 'YouTube' };
+              if (host === 'x.com' || host.endsWith('.x.com') || host.includes('twitter.com')) return { key: 'x', label: 'X' };
+              if (host.includes('instagram.com')) return { key: 'instagram', label: 'Instagram' };
+              if (host.includes('facebook.com')) return { key: 'facebook', label: 'Facebook' };
+              if (host.includes('tiktok.com')) return { key: 'tiktok', label: 'TikTok' };
+              if (host.includes('open.spotify.com') || host.includes('spotify.com')) return { key: 'spotify', label: 'Spotify' };
+              if (host.includes('music.apple.com') || host.includes('itunes.apple.com')) return { key: 'apple-music', label: 'Apple Music' };
+              if (host.includes('deezer.com')) return { key: 'deezer', label: 'Deezer' };
+              if (host.includes('soundcloud.com')) return { key: 'soundcloud', label: 'SoundCloud' };
+              if (host.includes('vk.com')) return { key: 'vk', label: 'VK' };
+              if (host.includes('music.amazon')) return { key: 'amazon', label: 'Amazon Music' };
+              if (host.includes('qobuz.com')) return { key: 'qobuz', label: 'QOBUZ' };
+              if (host.includes('bandsintown.com')) return { key: 'bandsintown', label: 'Bandsintown' };
+              if (host.includes('songkick.com')) return { key: 'songkick', label: 'Songkick' };
+              if (host.includes('last.fm')) return { key: 'lastfm', label: 'Last.fm' };
+              if (host.includes('discogs.com')) return { key: 'discogs', label: 'DISCOGS' };
+              if (relType === 'official homepage') return { key: 'website', label: 'Website' };
+              return null;
+            };
+            for (const rel of relData.relations || []) {
+              const resource = rel.url?.resource;
+              if (!resource || !/^https?:\/\//i.test(resource)) continue;
+              const info = classifyUrl(resource, String(rel.type || ''));
+              if (!info || seen.has(info.key)) continue;
+              seen.add(info.key);
+              links.push({ key: info.key, label: info.label, url: resource });
+            }
+            return links;
+          } catch {
+            return [];
+          }
+        })(),
+        (async (): Promise<Array<{ id: string; name: string; artworkUrl?: string }>> => {
+          if (!dzArtist?.id) return [];
+          try {
+            const relRes = await fetch(
+              `https://api.deezer.com/artist/${encodeURIComponent(String(dzArtist.id))}/related?limit=12`,
+              { signal: AbortSignal.timeout(3000) }
+            );
+            if (!relRes.ok) return [];
+            const relData = (await relRes.json()) as {
+              data?: Array<{ id?: number; name?: string; picture_medium?: string; picture_big?: string }>;
+            };
+            return (relData.data || [])
+              .filter((r) => r && r.name)
+              .map((r, idx) => ({
+                id: String(r.id || `rel-${idx}`),
+                name: String(r.name),
+                artworkUrl: r.picture_medium || r.picture_big || undefined,
+              }));
+          } catch {
+            return [];
+          }
+        })(),
+      ]);
+
       res.json({
         name: primaryName,
         englishName: dzArtist?.name || primaryName,
@@ -3133,13 +3244,15 @@ Only output <os_action> if the user is asking to change an OS setting or open an
         bannerUrl,
         genre,
         monthlyListeners: fanCount,
-        bio: `${primaryName} の Monochrome Music 公式アーティストページ。${
+        bio: `${primaryName} の公式アーティストページ。${
           topAlbumTitles.length > 0 ? `代表アルバム: 『${topAlbumTitles.join('』『')}』。` : ''
-        }人気楽曲・アルバム・シングル・公式MVを高音質フル尺で収録。`,
+        }人気楽曲・アルバム・シングル・公式MVを収録。`,
         topTracks,
         albums: albums.slice(0, 12),
         singles: singles.slice(0, 12),
         mvs,
+        officialLinks,
+        similarArtists,
       });
     } catch {
       res.status(500).json({ error: 'Artist lookup failed' });
@@ -3985,6 +4098,569 @@ Only output <os_action> if the user is asking to change an OS setting or open an
       });
     } catch {
       res.json({ engine: 'DeepL Neural Translation', translations: [], translationsMap: {} });
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // Multi-Source Syllable Lyrics Proxy Endpoint (/api/lyrics/multi)
+  // Live-verified providers:
+  //   - lrc.red (match.json / search.json -> /s/{isrc}.ttml)
+  //   - Apple via lyricsplus.binimum.org (/v2/lyrics/get?source=apple)
+  // Clean-room implementation (no copied third-party code).
+  // -------------------------------------------------------------------------
+  interface MultiLyricWord {
+    text: string;
+    start: number;
+    end: number;
+    isBackground?: boolean;
+  }
+  interface MultiLyricLine {
+    time: number;
+    endTime?: number;
+    hasExplicitEndTime?: boolean;
+    hasTimedWords?: boolean;
+    isWordSynced?: boolean;
+    isBackground?: boolean;
+    agent?: 'v1' | 'v2';
+    text: string;
+    words?: MultiLyricWord[];
+    isUnsynced?: boolean;
+  }
+  interface MultiLyricsProxyPayload {
+    providerId: 'lrc-red' | 'apple';
+    sourceLabel: 'lrc.red' | 'Apple';
+    granularity: 'word' | 'line' | 'plain';
+    songWriters: string[];
+    isrc?: string;
+    providerOffsetSec?: number;
+    lines: MultiLyricLine[];
+  }
+
+  const multiLyricsCache = new Map<string, { ts: number; data: MultiLyricsProxyPayload | null; isrc?: string }>();
+  const MULTI_LYRICS_CACHE_TTL_MS = 15 * 60 * 1000;
+  const MULTI_LYRICS_MAX_CACHE = 180;
+  const MULTI_LYRICS_UA = 'GlassiumOS-Music/6.0.0 (+https://glassiumos.dpdns.org)';
+
+  const decodeXmlEntities = (raw: string): string =>
+    raw
+      .replace(/&#x([0-9a-f]+);/gi, (_, hex) => {
+        const cp = parseInt(hex, 16);
+        return Number.isFinite(cp) ? String.fromCodePoint(cp) : '';
+      })
+      .replace(/&#(\d+);/g, (_, dec) => {
+        const cp = parseInt(dec, 10);
+        return Number.isFinite(cp) ? String.fromCodePoint(cp) : '';
+      })
+      .replace(/&apos;/g, "'")
+      .replace(/&quot;/g, '"')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&amp;/g, '&');
+
+  const parseTtmlClockSec = (raw: string | undefined): number => {
+    if (!raw) return NaN;
+    const s = raw.trim();
+    if (!s) return NaN;
+    if (/^\d+(?:\.\d+)?s$/i.test(s)) {
+      return parseFloat(s.slice(0, -1));
+    }
+    if (/^\d+(?:\.\d+)?ms$/i.test(s)) {
+      return parseFloat(s.slice(0, -2)) / 1000;
+    }
+    const parts = s.split(':');
+    if (parts.length === 1) {
+      return parseFloat(parts[0]);
+    }
+    if (parts.length === 2) {
+      return parseFloat(parts[0]) * 60 + parseFloat(parts[1]);
+    }
+    if (parts.length === 3) {
+      return parseFloat(parts[0]) * 3600 + parseFloat(parts[1]) * 60 + parseFloat(parts[2]);
+    }
+    return NaN;
+  };
+
+  const normalizeMatchToken = (raw: string): string =>
+    (raw || '')
+      .normalize('NFKC')
+      .toLowerCase()
+      .replace(/\s*\([^)]*\)\s*/g, ' ')
+      .replace(/\s*\[[^\]]*\]\s*/g, ' ')
+      .replace(/[^\p{L}\p{N}]+/gu, '');
+
+  const extractTimedSpansFromFragment = (
+    fragment: string,
+    isBg: boolean
+  ): MultiLyricWord[] => {
+    const words: MultiLyricWord[] = [];
+    const spanRe = /<span\b([^>]*)>([\s\S]*?)<\/span>/gi;
+    let m: RegExpExecArray | null;
+    while ((m = spanRe.exec(fragment)) !== null) {
+      const attrs = m[1] || '';
+      const inner = decodeXmlEntities((m[2] || '').replace(/<[^>]+>/g, ''));
+      const beginM = attrs.match(/\bbegin=["']([^"']+)["']/i);
+      const endM = attrs.match(/\bend=["']([^"']+)["']/i);
+      const start = parseTtmlClockSec(beginM?.[1]);
+      const end = parseTtmlClockSec(endM?.[1]);
+      if (!Number.isFinite(start) || !inner.trim()) continue;
+      const afterIdx = m.index + m[0].length;
+      const trailingSpace = /^\s/.test(fragment.slice(afterIdx, afterIdx + 4)) ? ' ' : '';
+      const safeEnd = Number.isFinite(end) && end > start ? end : start + 0.25;
+      words.push({
+        text: inner + trailingSpace,
+        start,
+        end: safeEnd,
+        ...(isBg ? { isBackground: true } : {}),
+      });
+    }
+    return words;
+  };
+
+  const parseLrcRedTtml = (xml: string, isrc?: string): MultiLyricsProxyPayload | null => {
+    if (!xml || !xml.includes('<p')) return null;
+
+    const songWriters: string[] = [];
+    const swRe = /<songwriter\b[^>]*>([\s\S]*?)<\/songwriter>/gi;
+    let swM: RegExpExecArray | null;
+    while ((swM = swRe.exec(xml)) !== null) {
+      const name = decodeXmlEntities((swM[1] || '').replace(/<[^>]+>/g, '')).trim();
+      if (name && !songWriters.includes(name)) songWriters.push(name);
+    }
+
+    const offsetM = xml.match(/<audio\b[^>]*\blyricOffset=["']([^"']+)["']/i);
+    const parsedOffset = offsetM ? parseFloat(offsetM[1]) : NaN;
+    const providerOffsetSec =
+      Number.isFinite(parsedOffset) && Math.abs(parsedOffset) <= 5 ? parsedOffset : undefined;
+
+    const lines: MultiLyricLine[] = [];
+    let wordSyncedLineCount = 0;
+
+    const pRe = /<p\b([^>]*)>([\s\S]*?)<\/p>/gi;
+    let pM: RegExpExecArray | null;
+    while ((pM = pRe.exec(xml)) !== null) {
+      const pAttrs = pM[1] || '';
+      const pInner = pM[2] || '';
+      const pBegin = parseTtmlClockSec(pAttrs.match(/\bbegin=["']([^"']+)["']/i)?.[1]);
+      const pEnd = parseTtmlClockSec(pAttrs.match(/\bend=["']([^"']+)["']/i)?.[1]);
+      const agentRaw = (pAttrs.match(/\bttm:agent=["']([^"']+)["']/i)?.[1] || '').toLowerCase();
+      const agent: 'v1' | 'v2' | undefined =
+        agentRaw && agentRaw !== 'v1' && (agentRaw === 'v2' || agentRaw.includes('2'))
+          ? 'v2'
+          : agentRaw === 'v1'
+          ? 'v1'
+          : undefined;
+
+      // Separate background vocal spans (<span ttm:role="x-bg">...</span>) cleanly
+      const bgFragments: string[] = [];
+      const mainFragment = pInner.replace(
+        /<span\b[^>]*ttm:role=["']x-bg["'][^>]*>([\s\S]*?)<\/span>/gi,
+        (_, bgInner: string) => {
+          bgFragments.push(bgInner);
+          return '';
+        }
+      );
+
+      const mainWords = extractTimedSpansFromFragment(mainFragment, false);
+      const mainPlain = decodeXmlEntities(mainFragment.replace(/<[^>]+>/g, ''))
+        .replace(/\s+/g, ' ')
+        .trim();
+
+      if (mainPlain) {
+        const lineStart = Number.isFinite(pBegin)
+          ? pBegin
+          : mainWords.length > 0
+          ? mainWords[0].start
+          : NaN;
+        if (Number.isFinite(lineStart)) {
+          const lineEnd = Number.isFinite(pEnd)
+            ? pEnd
+            : mainWords.length > 0
+            ? mainWords[mainWords.length - 1].end
+            : undefined;
+          const isWordSynced = mainWords.length >= 2;
+          if (isWordSynced) wordSyncedLineCount++;
+          lines.push({
+            time: Math.max(0, lineStart),
+            endTime: lineEnd && lineEnd > lineStart ? lineEnd : undefined,
+            hasExplicitEndTime: Boolean(lineEnd && lineEnd > lineStart),
+            hasTimedWords: isWordSynced,
+            isWordSynced,
+            agent,
+            text: mainPlain,
+            words: isWordSynced ? mainWords : undefined,
+          });
+        }
+      }
+
+      for (const bgFrag of bgFragments) {
+        const bgWords = extractTimedSpansFromFragment(bgFrag, true);
+        const bgPlain = decodeXmlEntities(bgFrag.replace(/<[^>]+>/g, ''))
+          .replace(/\s+/g, ' ')
+          .trim();
+        if (!bgPlain) continue;
+        const bgStart = bgWords.length > 0 ? bgWords[0].start : pBegin;
+        if (!Number.isFinite(bgStart)) continue;
+        const bgEnd = bgWords.length > 0 ? bgWords[bgWords.length - 1].end : pEnd;
+        const isBgWordSynced = bgWords.length >= 2;
+        if (isBgWordSynced) wordSyncedLineCount++;
+        lines.push({
+          time: Math.max(0, bgStart),
+          endTime: bgEnd && bgEnd > bgStart ? bgEnd : undefined,
+          hasExplicitEndTime: Boolean(bgEnd && bgEnd > bgStart),
+          hasTimedWords: isBgWordSynced,
+          isWordSynced: isBgWordSynced,
+          isBackground: true,
+          agent,
+          text: bgPlain,
+          words: isBgWordSynced ? bgWords : undefined,
+        });
+      }
+    }
+
+    if (lines.length < 2) return null;
+    lines.sort((a, b) => a.time - b.time);
+
+    const granularity: 'word' | 'line' | 'plain' =
+      wordSyncedLineCount >= Math.max(2, Math.floor(lines.length * 0.25)) ? 'word' : 'line';
+
+    return {
+      providerId: 'lrc-red',
+      sourceLabel: 'lrc.red',
+      granularity,
+      songWriters,
+      isrc,
+      providerOffsetSec,
+      lines,
+    };
+  };
+
+  const fetchLrcRedLyricsServer = async (params: {
+    title: string;
+    artist: string;
+    durationSec: number;
+    isrc?: string;
+  }): Promise<{ payload: MultiLyricsProxyPayload | null; resolvedIsrc?: string }> => {
+    const fetchTtmlByIsrc = async (targetIsrc: string): Promise<MultiLyricsProxyPayload | null> => {
+      const cleanIsrc = targetIsrc.trim().toUpperCase();
+      if (!/^[A-Z0-9]{10,15}$/.test(cleanIsrc)) return null;
+      const resp = await fetch(`https://lrc.red/s/${encodeURIComponent(cleanIsrc)}.ttml`, {
+        headers: { 'User-Agent': MULTI_LYRICS_UA, Accept: 'application/ttml+xml, text/xml, */*' },
+        signal: AbortSignal.timeout(6500),
+      });
+      if (!resp.ok) return null;
+      const xml = await resp.text();
+      return parseLrcRedTtml(xml, cleanIsrc);
+    };
+
+    if (params.isrc) {
+      try {
+        const direct = await fetchTtmlByIsrc(params.isrc);
+        if (direct) return { payload: direct, resolvedIsrc: params.isrc.trim().toUpperCase() };
+      } catch {
+        // fallback to match.json
+      }
+    }
+
+    try {
+      const q = new URLSearchParams({ title: params.title, artist: params.artist });
+      if (params.durationSec > 15) q.set('duration', String(Math.round(params.durationSec)));
+      let hits: Array<{ isrc?: string; title?: string; artist?: string; duration?: number; score?: number }> = [];
+
+      const matchResp = await fetch(`https://lrc.red/match.json?${q.toString()}`, {
+        headers: { 'User-Agent': MULTI_LYRICS_UA, Accept: 'application/json' },
+        signal: AbortSignal.timeout(5500),
+      });
+      if (matchResp.ok) {
+        const data = (await matchResp.json()) as { hits?: typeof hits };
+        if (Array.isArray(data?.hits)) hits = data.hits;
+      }
+
+      if (hits.length === 0) {
+        const searchResp = await fetch(
+          `https://lrc.red/search.json?q=${encodeURIComponent(`${params.title} ${params.artist}`.trim())}`,
+          {
+            headers: { 'User-Agent': MULTI_LYRICS_UA, Accept: 'application/json' },
+            signal: AbortSignal.timeout(5500),
+          }
+        );
+        if (searchResp.ok) {
+          const data = (await searchResp.json()) as { hits?: typeof hits };
+          if (Array.isArray(data?.hits)) hits = data.hits;
+        }
+      }
+
+      if (hits.length === 0) return { payload: null };
+
+      const targetTitleNorm = normalizeMatchToken(params.title);
+      const targetArtistNorm = normalizeMatchToken(params.artist.split(/[,、/&×]/)[0] || params.artist);
+
+      let bestHit: (typeof hits)[number] | null = null;
+      let bestScore = -1;
+      for (const h of hits.slice(0, 8)) {
+        if (!h.isrc) continue;
+        const hTitle = normalizeMatchToken(h.title || '');
+        const hArtist = normalizeMatchToken(h.artist || '');
+        const titleOk =
+          !targetTitleNorm ||
+          hTitle === targetTitleNorm ||
+          hTitle.includes(targetTitleNorm) ||
+          targetTitleNorm.includes(hTitle);
+        if (!titleOk) continue;
+
+        const artistOk =
+          !targetArtistNorm ||
+          hArtist === targetArtistNorm ||
+          hArtist.includes(targetArtistNorm) ||
+          targetArtistNorm.includes(hArtist);
+
+        const durDiff =
+          params.durationSec > 30 && typeof h.duration === 'number' && h.duration > 20
+            ? Math.abs(h.duration - params.durationSec)
+            : 0;
+        if (params.durationSec > 30 && durDiff > 8) continue;
+
+        const score =
+          (hTitle === targetTitleNorm ? 40 : 20) +
+          (artistOk ? 30 : 0) +
+          Math.max(0, 15 - durDiff * 2) +
+          (typeof h.score === 'number' ? Math.min(10, h.score) : 0);
+        if (score > bestScore) {
+          bestScore = score;
+          bestHit = h;
+        }
+      }
+
+      if (!bestHit?.isrc) return { payload: null };
+      const parsed = await fetchTtmlByIsrc(bestHit.isrc);
+      return { payload: parsed, resolvedIsrc: bestHit.isrc.trim().toUpperCase() };
+    } catch {
+      return { payload: null };
+    }
+  };
+
+  const fetchAppleLyricsPlusServer = async (params: {
+    title: string;
+    artist: string;
+    album?: string;
+    durationSec: number;
+  }): Promise<{ payload: MultiLyricsProxyPayload | null; resolvedIsrc?: string }> => {
+    try {
+      const q = new URLSearchParams({
+        title: params.title,
+        artist: params.artist,
+        source: 'apple',
+      });
+      if (params.album && params.album !== 'Single / Album') {
+        q.set('album', params.album);
+      }
+      if (params.durationSec > 15) {
+        q.set('duration', String(Math.round(params.durationSec)));
+      }
+
+      const resp = await fetch(`https://lyricsplus.binimum.org/v2/lyrics/get?${q.toString()}`, {
+        headers: { 'User-Agent': MULTI_LYRICS_UA, Accept: 'application/json' },
+        signal: AbortSignal.timeout(6500),
+      });
+      if (!resp.ok) return { payload: null };
+
+      const data = (await resp.json()) as {
+        type?: string;
+        metadata?: {
+          source?: string;
+          sourceUrl?: string;
+          songWriters?: string[];
+          totalDuration?: string;
+        };
+        lyrics?: Array<{
+          time?: number;
+          duration?: number;
+          text?: string;
+          syllabus?: Array<{
+            time?: number;
+            duration?: number;
+            text?: string;
+            isBackground?: boolean;
+          }>;
+          element?: {
+            singer?: string;
+            isBackground?: boolean;
+          };
+        }>;
+      };
+
+      if (!Array.isArray(data?.lyrics) || data.lyrics.length < 2) {
+        return { payload: null };
+      }
+
+      const isrcMatch = (data.metadata?.sourceUrl || '').match(/\/s\/([A-Z0-9]{10,15})/i);
+      const resolvedIsrc = isrcMatch?.[1]?.toUpperCase();
+      const songWriters = Array.isArray(data.metadata?.songWriters)
+        ? data.metadata!.songWriters.map((s) => String(s).trim()).filter(Boolean)
+        : [];
+
+      const lines: MultiLyricLine[] = [];
+      let wordSyncedCount = 0;
+
+      for (const item of data.lyrics) {
+        const text = String(item.text || '').trim();
+        if (!text) continue;
+        const startSec = typeof item.time === 'number' ? Math.max(0, item.time / 1000) : NaN;
+        if (!Number.isFinite(startSec)) continue;
+        const durSec = typeof item.duration === 'number' && item.duration > 0 ? item.duration / 1000 : 0;
+        const endSec = durSec > 0 ? startSec + durSec : undefined;
+        const singerRaw = String(item.element?.singer || '').toLowerCase();
+        const agent: 'v1' | 'v2' | undefined =
+          singerRaw && singerRaw !== 'v1' && singerRaw.includes('2')
+            ? 'v2'
+            : singerRaw === 'v1'
+            ? 'v1'
+            : undefined;
+        const isBackground = Boolean(item.element?.isBackground);
+
+        const words: MultiLyricWord[] = [];
+        if (Array.isArray(item.syllabus) && item.syllabus.length > 0) {
+          for (const syl of item.syllabus) {
+            const sylText = String(syl.text || '');
+            if (!sylText) continue;
+            const sStart = typeof syl.time === 'number' ? Math.max(0, syl.time / 1000) : NaN;
+            if (!Number.isFinite(sStart)) continue;
+            const sDur = typeof syl.duration === 'number' && syl.duration > 0 ? syl.duration / 1000 : 0.2;
+            words.push({
+              text: sylText,
+              start: sStart,
+              end: sStart + Math.max(0.04, sDur),
+              ...(syl.isBackground || isBackground ? { isBackground: true } : {}),
+            });
+          }
+        }
+
+        const isWordSynced = words.length >= 2;
+        if (isWordSynced) wordSyncedCount++;
+
+        lines.push({
+          time: startSec,
+          endTime: endSec,
+          hasExplicitEndTime: Boolean(endSec && endSec > startSec),
+          hasTimedWords: isWordSynced,
+          isWordSynced,
+          isBackground: isBackground || undefined,
+          agent,
+          text,
+          words: isWordSynced ? words : undefined,
+        });
+      }
+
+      if (lines.length < 2) return { payload: null, resolvedIsrc };
+      lines.sort((a, b) => a.time - b.time);
+
+      const granularity: 'word' | 'line' | 'plain' =
+        data.type === 'Word' || wordSyncedCount >= Math.max(2, Math.floor(lines.length * 0.25))
+          ? 'word'
+          : 'line';
+
+      return {
+        payload: {
+          providerId: 'apple',
+          sourceLabel: 'Apple',
+          granularity,
+          songWriters,
+          isrc: resolvedIsrc,
+          lines,
+        },
+        resolvedIsrc,
+      };
+    } catch {
+      return { payload: null };
+    }
+  };
+
+  app.get('/api/lyrics/multi', async (req, res) => {
+    try {
+      const title = String(req.query.title || '').trim();
+      const artist = String(req.query.artist || '').trim();
+      const album = String(req.query.album || '').trim();
+      const isrc = String(req.query.isrc || '').trim();
+      const rawDur = Number(req.query.duration || 0);
+      const rawDurMs = Number(req.query.durationMs || 0);
+      const durationSec =
+        Number.isFinite(rawDur) && rawDur > 10
+          ? rawDur
+          : Number.isFinite(rawDurMs) && rawDurMs > 10000
+          ? rawDurMs / 1000
+          : 0;
+
+      if (!title) {
+        res.status(400).json({ error: 'title is required' });
+        return;
+      }
+
+      const requestedProvider = String(req.query.provider || 'auto').toLowerCase();
+      const allowedProviders: Array<'lrc-red' | 'apple'> = String(req.query.providers || 'lrc-red,apple')
+        .split(',')
+        .map((p) => p.trim().toLowerCase())
+        .filter((p): p is 'lrc-red' | 'apple' => p === 'lrc-red' || p === 'apple');
+
+      const forceRefresh = req.query.forceRefresh === '1' || req.query.forceRefresh === 'true';
+      const durBucket = durationSec > 20 ? Math.round(durationSec / 3) * 3 : 0;
+      const cacheKey = `${requestedProvider}::${allowedProviders.join(',')}::${normalizeMatchToken(title)}::${normalizeMatchToken(artist)}::${durBucket}::${isrc.toUpperCase()}`;
+
+      if (!forceRefresh) {
+        const hit = multiLyricsCache.get(cacheKey);
+        if (hit && Date.now() - hit.ts < MULTI_LYRICS_CACHE_TTL_MS) {
+          res.json({
+            found: Boolean(hit.data),
+            resolvedIsrc: hit.isrc || hit.data?.isrc,
+            bundle: hit.data,
+          });
+          return;
+        }
+      }
+
+      const order: Array<'lrc-red' | 'apple'> =
+        requestedProvider === 'lrc-red' || requestedProvider === 'apple'
+          ? [requestedProvider]
+          : allowedProviders.length > 0
+          ? allowedProviders
+          : ['lrc-red', 'apple'];
+
+      let bestBundle: MultiLyricsProxyPayload | null = null;
+      let resolvedIsrc: string | undefined = isrc ? isrc.toUpperCase() : undefined;
+      const rankOf = (g: 'word' | 'line' | 'plain') => (g === 'word' ? 3 : g === 'line' ? 2 : 1);
+
+      for (const prov of order) {
+        const result =
+          prov === 'lrc-red'
+            ? await fetchLrcRedLyricsServer({ title, artist, durationSec, isrc: resolvedIsrc })
+            : await fetchAppleLyricsPlusServer({ title, artist, album, durationSec });
+
+        if (result.resolvedIsrc && !resolvedIsrc) {
+          resolvedIsrc = result.resolvedIsrc;
+        }
+        if (result.payload) {
+          if (!bestBundle || rankOf(result.payload.granularity) > rankOf(bestBundle.granularity)) {
+            bestBundle = result.payload;
+          }
+          // Short-circuit as soon as a true word/syllable-synced result is found
+          if (result.payload.granularity === 'word') break;
+        }
+      }
+
+      if (multiLyricsCache.size >= MULTI_LYRICS_MAX_CACHE) {
+        const oldest = multiLyricsCache.keys().next().value;
+        if (oldest) multiLyricsCache.delete(oldest);
+      }
+      multiLyricsCache.set(cacheKey, { ts: Date.now(), data: bestBundle, isrc: resolvedIsrc });
+
+      res.json({
+        found: Boolean(bestBundle),
+        resolvedIsrc: resolvedIsrc || bestBundle?.isrc,
+        bundle: bestBundle,
+      });
+    } catch (err) {
+      res.status(500).json({
+        found: false,
+        error: err instanceof Error ? err.message : 'Multi-source lyrics lookup failed',
+      });
     }
   });
 

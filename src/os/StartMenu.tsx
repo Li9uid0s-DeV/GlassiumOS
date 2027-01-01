@@ -1794,7 +1794,7 @@ export function StartMenu({ open, onClose, startPos }: Props) {
         initial={{ y: '100%' }}
         animate={{ y: 0 }}
         exit={{ y: '100%' }}
-        transition={{ type: 'spring', stiffness: 360, damping: 34 }}
+        transition={{ type: 'spring', stiffness: 500, damping: 36, mass: 0.72 }}
         onClick={(e) => e.stopPropagation()}
         onTouchStart={(e) => {
           androidTouchStartYRef.current = e.touches[0]?.clientY ?? null;
@@ -2058,7 +2058,7 @@ export function StartMenu({ open, onClose, startPos }: Props) {
             initial={{ opacity: 0, scale: 0.95, x: placement.enterOffset.x, y: placement.enterOffset.y }}
             animate={{ opacity: 1, scale: 1, x: 0, y: 0 }}
             exit={{ opacity: 0, scale: 0.95, x: placement.enterOffset.x, y: placement.enterOffset.y }}
-            transition={{ type: 'spring', stiffness: 460, damping: 34, mass: 0.72 }}
+            transition={{ type: 'spring', stiffness: 500, damping: 36, mass: 0.72 }}
             style={{
               ...placement.style,
               transformOrigin: placement.transformOrigin,

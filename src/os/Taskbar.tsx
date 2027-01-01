@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { ClipboardCopy } from 'lucide-react';
+import { ClipboardCopy, Sun } from 'lucide-react';
 import { useOS } from './OSContext';
+import { formatWakeLockReasonLabel } from './wakeLockManager';
 import { TASKBAR_APPS, AppId, getLocalizedAppTitle } from './types';
 import { Icon } from './Icon';
 import { MaterialSymbol } from './MaterialSymbols';
@@ -20,7 +21,12 @@ import { Glassium6BetaConfig, loadGlassium6BetaConfig } from './glasispectMateri
 import { Glassium6TaskbarRenderer } from './Glassium6BetaOverlay';
 import { NextGenTaskbar, TaskbarEdgePosition } from './NextGenTaskbar';
 import { LiveClipTrayModal } from './LiveClipTrayModal';
-import { loadStealthCloakConfig, launchStealthAboutBlank } from './stealthLaunch';
+import {
+  loadStealthCloakConfig,
+  launchStealthAboutBlank,
+  isStealthNoticeAcknowledged,
+} from './stealthLaunch';
+import { StealthNoticeModal } from './StealthNoticeModal';
 import { doesWindowOverlapShellEdge } from './shellLayout';
 import { useShellEdgeReveal, getEdgeSensorPositionClass } from './useShellEdgeReveal';
 
@@ -122,10 +128,22 @@ export function Taskbar(_props?: TaskbarProps) {
     closeAllWindows,
     autoLockMinutes,
     setAutoLockMinutes,
+    wakeLockState,
+    setWakeLockManualHold,
     addNotification,
   } = useOS();
   const isLight = theme === 'light';
   const isJa = language === 'ja';
+  const wakeLockReasonsLabel = wakeLockState.activeReasons
+    .map((r) => formatWakeLockReasonLabel(r, isJa))
+    .join(isJa ? '・' : ', ');
+  const wakeLockTooltip = isJa
+    ? `画面スリープ防止中（${wakeLockReasonsLabel || '有効'}）${
+        wakeLockState.mode === 'fallback-video' ? ' [無音動画フォールバック]' : ''
+      } — クリックで設定を開く`
+    : `Screen Wake Lock Active (${wakeLockReasonsLabel || 'Active'})${
+        wakeLockState.mode === 'fallback-video' ? ' [Silent Video Fallback]' : ''
+      } — Click to open Settings`;
 
   const currentDesktopWindows = windows.filter(
     (w) => !w.closed && (!w.desktopId || w.desktopId === activeDesktopId)
@@ -159,6 +177,7 @@ export function Taskbar(_props?: TaskbarProps) {
 
   const [trayOpen, setTrayOpen] = useState(false);
   const [liveClipOpen, setLiveClipOpen] = useState(false);
+  const [stealthNoticeOpen, setStealthNoticeOpen] = useState(false);
   const [calendarFlyoutOpen, setCalendarFlyoutOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
@@ -645,6 +664,21 @@ export function Taskbar(_props?: TaskbarProps) {
               >
                 <ClipboardCopy size={14} />
               </button>
+              {wakeLockState.active && (
+                <button
+                  type="button"
+                  onClick={() => openApp('settings')}
+                  title={wakeLockTooltip}
+                  className={`flex items-center gap-1 px-2 py-1 rounded-xl border transition cursor-pointer ${
+                    isLight
+                      ? 'bg-amber-500/15 border-amber-500/35 text-amber-700 hover:bg-amber-500/25'
+                      : 'bg-amber-400/18 border-amber-300/35 text-amber-200 hover:bg-amber-400/25'
+                  }`}
+                >
+                  <Sun size={12} />
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -753,6 +787,17 @@ export function Taskbar(_props?: TaskbarProps) {
           </div>
 
           <div className="flex items-center h-full gap-1 shrink-0">
+            {wakeLockState.active && (
+              <button
+                type="button"
+                onClick={() => openApp('settings')}
+                title={wakeLockTooltip}
+                className="flex items-center gap-1 px-2 h-full bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 transition cursor-pointer"
+              >
+                <Sun size={12} />
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setTrayOpen((v) => !v)}
@@ -994,6 +1039,17 @@ export function Taskbar(_props?: TaskbarProps) {
             >
               <ClipboardCopy size={13} />
             </button>
+            {wakeLockState.active && (
+              <button
+                type="button"
+                onClick={() => openApp('settings')}
+                title={wakeLockTooltip}
+                className="flex items-center gap-1 px-2 py-1 rounded-full bg-amber-400/20 border border-amber-300/35 text-amber-200 hover:bg-amber-400/30 transition cursor-pointer"
+              >
+                <Sun size={12} />
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setTrayOpen((v) => !v)}
@@ -1094,6 +1150,17 @@ export function Taskbar(_props?: TaskbarProps) {
             >
               <ClipboardCopy size={13} />
             </button>
+            {wakeLockState.active && (
+              <button
+                type="button"
+                onClick={() => openApp('settings')}
+                title={wakeLockTooltip}
+                className="flex items-center gap-1 px-2 h-8 rounded-full bg-amber-400/20 border border-amber-300/35 text-amber-200 hover:bg-amber-400/30 transition cursor-pointer"
+              >
+                <Sun size={12} />
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setCalendarFlyoutOpen((v) => !v)}
@@ -1697,6 +1764,21 @@ export function Taskbar(_props?: TaskbarProps) {
             >
               <ClipboardCopy size={14} />
             </button>
+            {wakeLockState.active && (
+              <button
+                type="button"
+                onClick={() => openApp('settings')}
+                title={wakeLockTooltip}
+                className={`flex items-center gap-1 px-2 py-1 rounded-lg border transition cursor-pointer ${
+                  isLight
+                    ? 'bg-amber-500/15 border-amber-500/35 text-amber-700 hover:bg-amber-500/25'
+                    : 'bg-amber-400/18 border-amber-300/35 text-amber-200 hover:bg-amber-400/25'
+                }`}
+              >
+                <Sun size={12} />
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
+              </button>
+            )}
             <div className={`h-4 w-px mx-0.5 shrink-0 ${isLight ? 'bg-slate-900/15' : 'bg-white/10'}`} />
             <button
               onClick={() => setTrayOpen((v) => !v)}
@@ -1857,6 +1939,10 @@ export function Taskbar(_props?: TaskbarProps) {
                   <button
                     type="button"
                     onClick={() => {
+                      if (!isStealthNoticeAcknowledged()) {
+                        setStealthNoticeOpen(true);
+                        return;
+                      }
                       const res = launchStealthAboutBlank(loadStealthCloakConfig());
                       addNotification({
                         title: isJa ? 'ステルス起動' : 'Stealth Launch',
@@ -2130,6 +2216,71 @@ export function Taskbar(_props?: TaskbarProps) {
                 ))}
               </div>
 
+              {/* Screen Wake Lock Quick Status & Manual Hold */}
+              <div
+                className={`flex items-center justify-between gap-2 rounded-2xl px-3 py-2 border ${
+                  wakeLockState.active
+                    ? isLight
+                      ? 'bg-amber-500/12 border-amber-500/30 text-amber-900'
+                      : 'bg-amber-400/12 border-amber-300/30 text-amber-100'
+                    : isLight
+                    ? 'bg-slate-900/[0.03] border-slate-900/10 text-slate-700'
+                    : 'bg-white/[0.04] border-white/10 text-white/80'
+                }`}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <Sun
+                    size={15}
+                    className={wakeLockState.active ? 'text-amber-400 shrink-0' : 'opacity-50 shrink-0'}
+                  />
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-bold truncate">
+                      {isJa ? '画面スリープ防止 (Wake Lock)' : 'Screen Wake Lock'}
+                    </div>
+                    <div className="text-[9.5px] opacity-75 truncate">
+                      {wakeLockState.active
+                        ? isJa
+                          ? `保持中: ${wakeLockReasonsLabel || '有効'}`
+                          : `Active: ${wakeLockReasonsLabel || 'On'}`
+                        : !wakeLockState.secureContext
+                        ? isJa
+                          ? 'HTTPS 接続が必要'
+                          : 'HTTPS required'
+                        : !wakeLockState.supported
+                        ? isJa
+                          ? 'ブラウザ非対応'
+                          : 'Browser unsupported'
+                        : wakeLockState.policy.enabled
+                        ? isJa
+                          ? '待機中（自動制御）'
+                          : 'Standby (Auto)'
+                        : isJa
+                        ? '設定でオフ'
+                        : 'Disabled'}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setWakeLockManualHold(!wakeLockState.manualHold)}
+                  className={`shrink-0 px-2.5 py-1 rounded-xl text-[10.5px] font-bold transition cursor-pointer ${
+                    wakeLockState.manualHold
+                      ? 'bg-amber-500 text-black shadow-sm'
+                      : isLight
+                      ? 'bg-slate-900/10 hover:bg-slate-900/15 text-slate-800'
+                      : 'bg-white/10 hover:bg-white/15 text-white'
+                  }`}
+                >
+                  {wakeLockState.manualHold
+                    ? isJa
+                      ? '手動保持中'
+                      : 'Held'
+                    : isJa
+                    ? '常時ON'
+                    : 'Hold'}
+                </button>
+              </div>
+
               {/* Volume & Brightness Sliders */}
               <div
                 className={`rounded-2xl p-3 border space-y-3 ${
@@ -2390,6 +2541,23 @@ export function Taskbar(_props?: TaskbarProps) {
         isOpen={liveClipOpen}
         onClose={() => setLiveClipOpen(false)}
         edge={activeBarEdge}
+      />
+
+      <StealthNoticeModal
+        open={stealthNoticeOpen}
+        mode="about-blank"
+        isJa={isJa}
+        isLight={isLight}
+        onCancel={() => setStealthNoticeOpen(false)}
+        onConfirm={() => {
+          setStealthNoticeOpen(false);
+          const res = launchStealthAboutBlank(loadStealthCloakConfig());
+          addNotification({
+            title: isJa ? 'ステルス起動' : 'Stealth Launch',
+            message: isJa ? res.messageJa : res.messageEn,
+            icon: res.ok ? 'Shield' : 'AlertCircle',
+          });
+        }}
       />
     </>
   );

@@ -24,6 +24,9 @@ import {
 } from '../DynamicWorldWallpaper';
 import { WALLPAPERS, getWallpaperLabel } from '../wallpapers';
 import { Icon } from '../Icon';
+import { StoragePersistenceCard } from './StoragePersistenceCard';
+import { CloudSyncDomainsCard } from './CloudSyncDomainsCard';
+import { formatWakeLockReasonLabel, type WakeLockMaxHoldMinutes } from '../wakeLockManager';
 import { AvatarRenderer, DEFAULT_VECTOR_AVATARS } from '../avatarIcons';
 import { useWindowMorphDock } from '../WindowMorphDock';
 import {
@@ -35,6 +38,7 @@ import {
   DEFAULT_TIER_ORDER,
   DEFAULT_ENABLED_TIERS,
   OPENROUTER_FREE_MODEL_PRESETS,
+  isStrictOpenRouterFreeModel,
   loadAIProviderConfig,
   saveAIProviderConfig,
   resetAISessionHealth,
@@ -46,7 +50,12 @@ import {
   applyTabCloak,
   launchStealthAboutBlank,
   launchStealthBlob,
+  isStealthNoticeAcknowledged,
+  setStealthNoticeAcknowledged,
 } from '../stealthLaunch';
+import { StealthNoticeModal, type StealthLaunchMode } from '../StealthNoticeModal';
+import { executeCompleteDataWipe } from '../dataWipeService';
+import { auth } from '../firebaseService';
 import {
   DEFAULT_BACKEND_URL,
   getBackendBaseUrl,
@@ -69,7 +78,6 @@ import {
 } from '../proxyService';
 import {
   hashSecurityPin,
-  hashSecurityPassword,
   verifySecurityPin,
   getStoredSecurityPinRecord,
   saveHashedSecurityPinToStorage,
@@ -1421,6 +1429,10 @@ export function SettingsApp() {
     resetDesktopIconPositions,
     autoLockMinutes,
     setAutoLockMinutes,
+    wakeLockState,
+    setWakeLockManualHold,
+    updateWakeLockPolicy,
+    retryWakeLock,
     otaStatus,
     refreshOtaStatus,
     liteMode,
@@ -1455,6 +1467,9 @@ export function SettingsApp() {
   const [applyingOta, setApplyingOta] = useState(false);
   const [stealthCfg, setStealthCfg] = useState<StealthCloakConfig>(() => loadStealthCloakConfig());
   const [stealthStatusMsg, setStealthStatusMsg] = useState<string | null>(null);
+  const [stealthNoticeOpen, setStealthNoticeOpen] = useState(false);
+  const [pendingStealthMode, setPendingStealthMode] = useState<StealthLaunchMode>('about-blank');
+  const [stealthAckVersion, setStealthAckVersion] = useState(0);
   const [aiProviderCfg, setAiProviderCfg] = useState<AIProviderConfig>(() => loadAIProviderConfig());
   const [aiConfigSaved, setAiConfigSaved] = useState(false);
 
@@ -1731,8 +1746,6 @@ export function SettingsApp() {
 
   // Accounts state
   const [profileName, setProfileName] = useState(user?.name || 'Administrator');
-  // Never pre-fill the input with stored plaintext/hash; input accepts a new password to set/update
-  const [profilePassword, setProfilePassword] = useState('');
   const [profileEmail, setProfileEmail] = useState('user@glassium.os');
   const [profileRole, setProfileRole] = useState<'Administrator' | 'Developer' | 'Guest'>('Administrator');
   const [selectedAvatarIcon, setSelectedAvatarIcon] = useState(user?.avatar || 'User');
@@ -1743,11 +1756,14 @@ export function SettingsApp() {
   const [showEraseModal, setShowEraseModal] = useState(false);
   const [erasePinInput, setErasePinInput] = useState('');
   const [erasePinError, setErasePinError] = useState('');
+  const [eraseIncludeCloud, setEraseIncludeCloud] = useState(false);
+  const [eraseRunning, setEraseRunning] = useState(false);
+  const [eraseProgressMsg, setEraseProgressMsg] = useState('');
+  const [eraseErrorMsg, setEraseErrorMsg] = useState('');
   const [accountSaved, setAccountSaved] = useState(false);
 
-  const getConfiguredPinRecord = (): string => getStoredSecurityPinRecord(user?.pin);
+  const getConfiguredPinRecord = (): string => getStoredSecurityPinRecord();
   const configuredPin = Boolean(getConfiguredPinRecord() || pinVersion < 0);
-  const configuredPassword = Boolean(user?.password?.trim());
 
   // App search
   const [appSearch, setAppSearch] = useState('');
@@ -2003,18 +2019,10 @@ export function SettingsApp() {
 
   const handleSaveAccount = async (e: React.FormEvent) => {
     e.preventDefault();
-    const activePinRecord = getConfiguredPinRecord();
-    const typedPassword = profilePassword.trim();
-    const nextPasswordHash = typedPassword
-      ? await hashSecurityPassword(typedPassword)
-      : user?.password || undefined;
-    if (typedPassword) setProfilePassword('');
     setUser({
       name: profileName.trim() || 'Administrator',
       email: user?.email,
       avatar: customAvatarUrl || selectedAvatarIcon,
-      password: nextPasswordHash,
-      pin: activePinRecord || undefined,
       createdAt: user?.createdAt || Date.now(),
     });
     playSound('notify');
@@ -2024,32 +2032,6 @@ export function SettingsApp() {
       message: isJa ? 'アカウントプロファイルを更新しました。' : 'Account profile updated.',
     });
     setTimeout(() => setAccountSaved(false), 3000);
-  };
-
-  const handleSaveLoginPassword = async (nextPasswordRaw?: string) => {
-    const cleanPassword = (nextPasswordRaw !== undefined ? nextPasswordRaw : profilePassword).trim();
-    const activePinRecord = getConfiguredPinRecord();
-    const hashedPassword = cleanPassword ? await hashSecurityPassword(cleanPassword) : undefined;
-    setProfilePassword('');
-    setUser({
-      name: profileName.trim() || user?.name || 'Administrator',
-      email: user?.email,
-      avatar: customAvatarUrl || selectedAvatarIcon || user?.avatar || 'User',
-      password: hashedPassword,
-      pin: activePinRecord || undefined,
-      createdAt: user?.createdAt || Date.now(),
-    });
-    playSound('notify');
-    addNotification({
-      title: isJa ? 'セキュリティ' : 'Security',
-      message: hashedPassword
-        ? isJa
-          ? 'ログインパスワードをハッシュ化して保存しました。'
-          : 'Login password hashed and updated.'
-        : isJa
-        ? 'ログインパスワードを解除しました。'
-        : 'Login password removed.',
-    });
   };
 
   const handleSaveSecurityPin = async (nextPinRaw?: string) => {
@@ -2063,43 +2045,50 @@ export function SettingsApp() {
     }
 
     const hashedPin = cleanPin ? await hashSecurityPin(cleanPin) : '';
-    const typedPassword = profilePassword.trim();
-    const nextPasswordHash = typedPassword
-      ? await hashSecurityPassword(typedPassword)
-      : user?.password || undefined;
-    if (typedPassword) setProfilePassword('');
     saveHashedSecurityPinToStorage(hashedPin || null);
     setSecurityPin('');
     setPinVersion((v) => v + 1);
-    setUser({
-      name: profileName.trim() || user?.name || 'Administrator',
-      email: user?.email,
-      avatar: customAvatarUrl || selectedAvatarIcon || user?.avatar || 'User',
-      password: nextPasswordHash,
-      pin: hashedPin || undefined,
-      createdAt: user?.createdAt || Date.now(),
-    });
     playSound('notify');
     addNotification({
       title: isJa ? 'セキュリティ' : 'Security',
       message: hashedPin
         ? isJa
-          ? 'セキュリティPINをハッシュ化して保存しました。'
-          : 'Security PIN hashed and updated.'
+          ? 'セキュリティPINをこの端末にハッシュ化して保存しました（クラウド同期は行いません）。'
+          : 'Security PIN hashed and saved locally on this device (never synced to cloud).'
         : isJa
         ? 'セキュリティPINコードを解除しました。'
         : 'Security PIN removed.',
     });
   };
 
+  const runStealthLaunch = (mode: StealthLaunchMode) => {
+    const res =
+      mode === 'blob' ? launchStealthBlob(stealthCfg) : launchStealthAboutBlank(stealthCfg);
+    setStealthStatusMsg(isJa ? res.messageJa : res.messageEn);
+  };
+
+  const requestStealthLaunch = (mode: StealthLaunchMode) => {
+    if (!isStealthNoticeAcknowledged()) {
+      setPendingStealthMode(mode);
+      setStealthNoticeOpen(true);
+      return;
+    }
+    runStealthLaunch(mode);
+  };
+
   const openEraseDataModal = () => {
     playSound('click');
     setErasePinInput('');
     setErasePinError('');
+    setEraseIncludeCloud(false);
+    setEraseRunning(false);
+    setEraseProgressMsg('');
+    setEraseErrorMsg('');
     setShowEraseModal(true);
   };
 
   const executeEraseAllData = async () => {
+    if (eraseRunning) return;
     const activePinRecord = getConfiguredPinRecord();
     if (activePinRecord) {
       const result = await verifySecurityPin(erasePinInput.trim(), activePinRecord);
@@ -2108,35 +2097,34 @@ export function SettingsApp() {
         playSound('notify');
         return;
       }
-      if (result.migratedHash) {
-        saveHashedSecurityPinToStorage(result.migratedHash);
-      }
     }
     playSound('notify');
-    try {
-      localStorage.clear();
-    } catch {
-      // ignore
-    }
-    try {
-      sessionStorage.clear();
-    } catch {
-      // ignore
-    }
-    try {
-      if (typeof window !== 'undefined' && 'caches' in window) {
-        window.caches
-          .keys()
-          .then((keys) => Promise.all(keys.map((k) => window.caches.delete(k))))
-          .catch(() => {});
-      }
-    } catch {
-      // ignore
+    setEraseRunning(true);
+    setEraseErrorMsg('');
+    const result = await executeCompleteDataWipe({
+      includeCloud: eraseIncludeCloud && Boolean(auth.currentUser),
+      onProgress: (info) => {
+        setEraseProgressMsg(isJa ? info.labelJa : info.labelEn);
+      },
+    });
+    if (!result.ok) {
+      setEraseRunning(false);
+      setEraseProgressMsg('');
+      setEraseErrorMsg(
+        result.cloudError
+          ? isJa
+            ? `クラウドデータの消去に失敗したため中断しました: ${result.cloudError}`
+            : `Stopped because cloud deletion failed: ${result.cloudError}`
+          : isJa
+          ? '一部のローカルデータ消去に失敗しました。ブラウザ設定から再試行してください。'
+          : 'Failed to clear some local data. Please retry or clear site storage in your browser.'
+      );
+      return;
     }
     setShowEraseModal(false);
     setTimeout(() => {
       window.location.reload();
-    }, 120);
+    }, 140);
   };
 
   const handleSelectShellMode = (
@@ -3619,6 +3607,15 @@ export function SettingsApp() {
                     </div>
                   </div>
 
+                  {/* Step 8-1: Storage Usage, Persistence Request & History Bounds */}
+                  <StoragePersistenceCard
+                    isJa={isJa}
+                    isLight={isLight}
+                    cardSurfaceClass={cardSurfaceClass}
+                    onClickSound={() => playSound('click')}
+                    onNotify={(title, message) => addNotification({ title, message })}
+                  />
+
                   {/* Complete GlassiumOS 5 Update History Card (u5 -> u1) */}
                   <div className={`${cardSurfaceClass} p-4 space-y-3`}>
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2.5 border-white/10">
@@ -3968,21 +3965,15 @@ export function SettingsApp() {
                       <div className="flex flex-wrap items-center gap-2">
                         <button
                           type="button"
-                          onClick={() => {
-                            const res = launchStealthAboutBlank(stealthCfg);
-                            setStealthStatusMsg(isJa ? res.messageJa : res.messageEn);
-                          }}
-                          className="px-3 py-1.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white text-xs font-bold cursor-pointer transition whitespace-nowrap"
+                          onClick={() => requestStealthLaunch('about-blank')}
+                          className="os-hyper-dock-btn px-3 py-1.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white text-xs font-bold cursor-pointer whitespace-nowrap"
                         >
                           {isJa ? 'about:blank で起動' : 'Launch about:blank'}
                         </button>
                         <button
                           type="button"
-                          onClick={() => {
-                            const res = launchStealthBlob(stealthCfg);
-                            setStealthStatusMsg(isJa ? res.messageJa : res.messageEn);
-                          }}
-                          className={`px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition border whitespace-nowrap ${
+                          onClick={() => requestStealthLaunch('blob')}
+                          className={`os-hyper-dock-btn px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer border whitespace-nowrap ${
                             isLight
                               ? 'bg-white border-slate-300 text-slate-800 hover:bg-slate-100'
                               : 'bg-white/10 border-white/15 text-white hover:bg-white/20'
@@ -4074,6 +4065,26 @@ export function SettingsApp() {
                           placeholder={isJa ? 'ファビコンURL（省略可）' : 'Favicon URL (optional)'}
                           className="flex-1 min-w-[180px] os-glass-input rounded-xl px-3 py-1.5 text-xs outline-none"
                         />
+                      </div>
+                    )}
+
+                    {stealthAckVersion >= 0 && isStealthNoticeAcknowledged() && (
+                      <div className="flex items-center justify-end">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setStealthNoticeAcknowledged(false);
+                            setStealthAckVersion((v) => v + 1);
+                            setStealthStatusMsg(
+                              isJa
+                                ? '次回ステルス起動時に注意表示をもう一度表示します。'
+                                : 'The stealth notice will be shown again on next launch.'
+                            );
+                          }}
+                          className="text-[11px] opacity-60 hover:opacity-100 underline cursor-pointer"
+                        >
+                          {isJa ? '起動前の注意表示を再表示する' : 'Show launch notice again'}
+                        </button>
                       </div>
                     )}
 
@@ -5807,6 +5818,468 @@ export function SettingsApp() {
                       </div>
                     </div>
 
+                    {/* Screen Wake Lock Settings (Step 6) */}
+                    <div className={`pt-4 border-t space-y-3.5 ${isLight ? 'border-slate-300' : 'border-white/10'}`}>
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h3 className="text-[13px] font-bold tracking-tight">
+                              {isJa
+                                ? 'プレイ中・動画再生中は画面を消さない（Wake Lock）'
+                                : 'Keep Screen Awake During Play & Video (Wake Lock)'}
+                            </h3>
+                            <span
+                              className={`px-2 py-0.5 rounded-lg text-[10px] font-bold ${
+                                wakeLockState.active
+                                  ? wakeLockState.mode === 'fallback-video'
+                                    ? 'bg-amber-500/20 text-amber-400 border border-amber-400/30'
+                                    : 'bg-emerald-500/20 text-emerald-400 border border-emerald-400/30'
+                                  : !wakeLockState.policy.enabled
+                                  ? isLight
+                                    ? 'bg-slate-200 text-slate-600'
+                                    : 'bg-white/10 text-white/60'
+                                  : !wakeLockState.secureContext || !wakeLockState.supported
+                                  ? 'bg-rose-500/20 text-rose-400 border border-rose-400/30'
+                                  : 'bg-cyan-500/15 text-cyan-400 border border-cyan-400/25'
+                              }`}
+                            >
+                              {wakeLockState.active
+                                ? wakeLockState.mode === 'fallback-video'
+                                  ? isJa
+                                    ? '保持中（無音動画フォールバック）'
+                                    : 'Active (Silent Video Fallback)'
+                                  : isJa
+                                  ? '保持中（Screen Wake Lock）'
+                                  : 'Active (Screen Wake Lock)'
+                                : !wakeLockState.policy.enabled
+                                ? isJa
+                                  ? 'オフ'
+                                  : 'Off'
+                                : !wakeLockState.secureContext
+                                ? isJa
+                                  ? 'HTTP接続のため非対応'
+                                  : 'Unavailable (Non-HTTPS)'
+                                : !wakeLockState.supported
+                                ? isJa
+                                  ? 'ブラウザ非対応'
+                                  : 'Unsupported Browser'
+                                : isJa
+                                ? '待機中'
+                                : 'Standby'}
+                            </span>
+                          </div>
+                          <p className="text-[11px] opacity-60 mt-1 leading-relaxed">
+                            {isJa
+                              ? 'ゲームプレイ中や動画視聴中・歌詞フルスクリーン表示中の画面消灯を防止します。保持中は上記の OS 自動ロックタイマーも自動で一時停止します。'
+                              : 'Prevents screen sleep during gameplay, cinema playback, and fullscreen lyrics. OS auto-lock automatically pauses while held.'}
+                          </p>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playSound('click');
+                            const nextEnabled = !wakeLockState.policy.enabled;
+                            updateWakeLockPolicy({ enabled: nextEnabled });
+                            addNotification({
+                              title: isJa ? '画面スリープ防止' : 'Screen Wake Lock',
+                              message: isJa
+                                ? nextEnabled
+                                  ? 'Wake Lock（スリープ防止）を有効にしました。'
+                                  : 'Wake Lock（スリープ防止）を無効にしました。'
+                                : nextEnabled
+                                ? 'Screen Wake Lock enabled.'
+                                : 'Screen Wake Lock disabled.',
+                            });
+                          }}
+                          className={`shrink-0 px-3.5 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
+                            wakeLockState.policy.enabled
+                              ? 'bg-[var(--os-accent)] text-black shadow-md'
+                              : isLight
+                              ? 'bg-slate-200 hover:bg-slate-300 text-slate-700'
+                              : 'bg-white/10 hover:bg-white/15 text-white/75'
+                          }`}
+                        >
+                          {wakeLockState.policy.enabled
+                            ? isJa
+                              ? '有効 (ON)'
+                              : 'Enabled (ON)'
+                            : isJa
+                            ? '無効 (OFF)'
+                            : 'Disabled (OFF)'}
+                        </button>
+                      </div>
+
+                      {/* Environment & Runtime Status Grid */}
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px]">
+                        <div
+                          className={`p-2.5 rounded-xl border ${
+                            isLight ? 'bg-slate-100/80 border-slate-200' : 'bg-white/[0.04] border-white/10'
+                          }`}
+                        >
+                          <div className="opacity-55 text-[10px] font-semibold">
+                            {isJa ? 'セキュアコンテキスト (HTTPS)' : 'Secure Context (HTTPS)'}
+                          </div>
+                          <div
+                            className={`font-bold mt-0.5 ${
+                              wakeLockState.secureContext ? 'text-emerald-400' : 'text-rose-400'
+                            }`}
+                          >
+                            {wakeLockState.secureContext
+                              ? isJa
+                                ? `有効 (${wakeLockState.protocol || 'https:'})`
+                                : `Secure (${wakeLockState.protocol || 'https:'})`
+                              : isJa
+                              ? `非対応 (${wakeLockState.protocol || 'http:'})`
+                              : `Insecure (${wakeLockState.protocol || 'http:'})`}
+                          </div>
+                        </div>
+
+                        <div
+                          className={`p-2.5 rounded-xl border ${
+                            isLight ? 'bg-slate-100/80 border-slate-200' : 'bg-white/[0.04] border-white/10'
+                          }`}
+                        >
+                          <div className="opacity-55 text-[10px] font-semibold">
+                            {isJa ? 'Screen Wake Lock API' : 'Screen Wake Lock API'}
+                          </div>
+                          <div
+                            className={`font-bold mt-0.5 ${
+                              wakeLockState.supported ? 'text-emerald-400' : 'text-amber-400'
+                            }`}
+                          >
+                            {wakeLockState.supported
+                              ? isJa
+                                ? '対応ブラウザ'
+                                : 'Supported'
+                              : isJa
+                              ? '非対応ブラウザ'
+                              : 'Not Supported'}
+                          </div>
+                        </div>
+
+                        <div
+                          className={`p-2.5 rounded-xl border ${
+                            isLight ? 'bg-slate-100/80 border-slate-200' : 'bg-white/[0.04] border-white/10'
+                          }`}
+                        >
+                          <div className="opacity-55 text-[10px] font-semibold">
+                            {isJa ? '現在の保持理由' : 'Active Hold Reasons'}
+                          </div>
+                          <div className="font-bold mt-0.5 truncate">
+                            {wakeLockState.activeReasons.length > 0
+                              ? wakeLockState.activeReasons
+                                  .map((r) => formatWakeLockReasonLabel(r, isJa))
+                                  .join(isJa ? '・' : ', ')
+                              : isJa
+                              ? 'なし（待機中）'
+                              : 'None (Standby)'}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Honest Diagnostic / Error Display (never swallowed) */}
+                      {(!wakeLockState.secureContext || !wakeLockState.supported || wakeLockState.lastError) && (
+                        <div
+                          className={`p-3 rounded-xl border text-[11px] flex flex-wrap items-start justify-between gap-2 ${
+                            isLight
+                              ? 'bg-amber-50 border-amber-300 text-amber-900'
+                              : 'bg-amber-500/10 border-amber-400/30 text-amber-200'
+                          }`}
+                        >
+                          <div className="space-y-1 min-w-0 flex-1">
+                            <div className="font-bold">
+                              {!wakeLockState.secureContext
+                                ? isJa
+                                  ? 'HTTPS 環境が必要です（GitHub Pages では Enforce HTTPS を有効にしてください）'
+                                  : 'HTTPS Required (enable Enforce HTTPS on GitHub Pages)'
+                                : !wakeLockState.supported
+                                ? isJa
+                                  ? 'このブラウザは Screen Wake Lock API に非対応です'
+                                  : 'This browser does not support the Screen Wake Lock API'
+                                : isJa
+                                ? 'Wake Lock 診断メッセージ'
+                                : 'Wake Lock Diagnostic'}
+                            </div>
+                            {wakeLockState.lastError && (
+                              <div className="font-mono text-[10.5px] opacity-85 break-all">
+                                {wakeLockState.lastError}
+                              </div>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              playSound('click');
+                              void retryWakeLock();
+                            }}
+                            className={`shrink-0 px-2.5 py-1.5 rounded-lg text-[10.5px] font-bold transition cursor-pointer ${
+                              isLight
+                                ? 'bg-amber-200 hover:bg-amber-300 text-amber-950'
+                                : 'bg-amber-400/20 hover:bg-amber-400/30 text-amber-100'
+                            }`}
+                          >
+                            {isJa ? '再取得を試す' : 'Retry'}
+                          </button>
+                        </div>
+                      )}
+
+                      {/* Per-Target Toggles */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {[
+                          {
+                            key: 'game' as const,
+                            titleJa: 'ゲームプレイ画面',
+                            titleEn: 'Game Play Screen',
+                            descJa: 'Glassium Game Hub（HTML5 / iframe / Flash・Ruffle）',
+                            descEn: 'Glassium Game Hub (HTML5 / iframe / Flash & Ruffle)',
+                            active: wakeLockState.policy.game,
+                          },
+                          {
+                            key: 'video' as const,
+                            titleJa: '動画シネマ再生',
+                            titleEn: 'Cinema Video Playback',
+                            descJa: 'Entertainment の動画再生画面を開いている間',
+                            descEn: 'While Entertainment cinema player is open',
+                            active: wakeLockState.policy.video,
+                          },
+                          {
+                            key: 'musicLyrics' as const,
+                            titleJa: '音楽フルスクリーン歌詞',
+                            titleEn: 'Music Fullscreen Lyrics',
+                            descJa: '歌詞全画面オーバーレイ表示中（既定ON）',
+                            descEn: 'While fullscreen lyrics overlay is open (default ON)',
+                            active: wakeLockState.policy.musicLyrics,
+                          },
+                          {
+                            key: 'musicAudioOnly' as const,
+                            titleJa: '音楽再生のみ（歌詞画面外）',
+                            titleEn: 'Music Audio-Only Playback',
+                            descJa: '音声のみ再生中も画面を消さない（省電力のため既定OFF）',
+                            descEn: 'Keep awake during audio-only playback (default OFF)',
+                            active: wakeLockState.policy.musicAudioOnly,
+                          },
+                        ].map((item) => (
+                          <button
+                            key={item.key}
+                            type="button"
+                            disabled={!wakeLockState.policy.enabled}
+                            onClick={() => {
+                              playSound('click');
+                              updateWakeLockPolicy({ [item.key]: !item.active });
+                            }}
+                            className={`flex items-center justify-between gap-2 p-2.5 rounded-xl border text-left transition ${
+                              !wakeLockState.policy.enabled
+                                ? 'opacity-45 cursor-not-allowed'
+                                : 'cursor-pointer'
+                            } ${
+                              item.active && wakeLockState.policy.enabled
+                                ? isLight
+                                  ? 'bg-cyan-50 border-cyan-400/50 text-slate-900'
+                                  : 'bg-cyan-500/12 border-cyan-400/35 text-white'
+                                : isLight
+                                ? 'bg-slate-100/70 border-slate-200 text-slate-700 hover:bg-slate-200/70'
+                                : 'bg-white/[0.03] border-white/10 text-white/75 hover:bg-white/[0.07]'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="text-[11.5px] font-bold truncate">
+                                {isJa ? item.titleJa : item.titleEn}
+                              </div>
+                              <div className="text-[10px] opacity-60 leading-snug mt-0.5">
+                                {isJa ? item.descJa : item.descEn}
+                              </div>
+                            </div>
+                            <span
+                              className={`shrink-0 px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                                item.active && wakeLockState.policy.enabled
+                                  ? 'bg-cyan-500 text-black'
+                                  : isLight
+                                  ? 'bg-slate-300/80 text-slate-600'
+                                  : 'bg-white/10 text-white/55'
+                              }`}
+                            >
+                              {item.active ? 'ON' : 'OFF'}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+
+                      {/* Manual Hold + Opt-In Silent Video Fallback */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <div
+                          className={`p-3 rounded-xl border flex items-center justify-between gap-2 ${
+                            isLight ? 'bg-slate-100/70 border-slate-200' : 'bg-white/[0.03] border-white/10'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="text-[11.5px] font-bold">
+                              {isJa ? '手動で常時スリープ防止' : 'Manual Screen Wake Hold'}
+                            </div>
+                            <div className="text-[10px] opacity-60 mt-0.5">
+                              {isJa
+                                ? 'アプリに関係なく今すぐ画面を常時オンに保持します'
+                                : 'Keep screen awake right now regardless of active app'}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              playSound('click');
+                              setWakeLockManualHold(!wakeLockState.manualHold);
+                            }}
+                            className={`shrink-0 px-3 py-1.5 rounded-xl text-[11px] font-bold transition cursor-pointer ${
+                              wakeLockState.manualHold
+                                ? 'bg-amber-500 text-black shadow-sm'
+                                : isLight
+                                ? 'bg-slate-200 hover:bg-slate-300 text-slate-800'
+                                : 'bg-white/10 hover:bg-white/15 text-white'
+                            }`}
+                          >
+                            {wakeLockState.manualHold
+                              ? isJa
+                                ? '保持中'
+                                : 'Active'
+                              : isJa
+                              ? '開始'
+                              : 'Hold'}
+                          </button>
+                        </div>
+
+                        <div
+                          className={`p-3 rounded-xl border flex items-center justify-between gap-2 ${
+                            wakeLockState.policy.enableSilentVideoFallback
+                              ? isLight
+                                ? 'bg-amber-50 border-amber-300'
+                                : 'bg-amber-500/10 border-amber-400/35'
+                              : isLight
+                              ? 'bg-slate-100/70 border-slate-200'
+                              : 'bg-white/[0.03] border-white/10'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="text-[11.5px] font-bold">
+                              {isJa ? '無音動画フォールバック（既定OFF）' : 'Silent Video Fallback (Default OFF)'}
+                            </div>
+                            <div className="text-[10px] opacity-70 mt-0.5 leading-snug">
+                              {isJa
+                                ? '非対応ブラウザ向けの任意機能。バッテリー消費が増え、自動再生ポリシーにより画面操作が必要になる場合があります。'
+                                : 'Opt-in for unsupported browsers. Increases battery usage and may require user interaction due to autoplay policy.'}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              playSound('click');
+                              updateWakeLockPolicy({
+                                enableSilentVideoFallback: !wakeLockState.policy.enableSilentVideoFallback,
+                              });
+                            }}
+                            className={`shrink-0 px-3 py-1.5 rounded-xl text-[11px] font-bold transition cursor-pointer ${
+                              wakeLockState.policy.enableSilentVideoFallback
+                                ? 'bg-amber-500 text-black shadow-sm'
+                                : isLight
+                                ? 'bg-slate-200 hover:bg-slate-300 text-slate-700'
+                                : 'bg-white/10 hover:bg-white/15 text-white/75'
+                            }`}
+                          >
+                            {wakeLockState.policy.enableSilentVideoFallback ? 'ON' : 'OFF'}
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Option C: Max Continuous Hold Cap (Battery Protection) */}
+                      <div
+                        className={`p-3 rounded-xl border space-y-2.5 ${
+                          isLight ? 'bg-slate-100/70 border-slate-200' : 'bg-white/[0.03] border-white/10'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="text-[11.5px] font-bold">
+                              {isJa ? '連続保持の上限（バッテリー保護）' : 'Max Continuous Hold Limit (Battery Protection)'}
+                            </div>
+                            <div className="text-[10px] opacity-65 mt-0.5 leading-snug">
+                              {isJa
+                                ? 'ゲーム画面や動画画面を開いたまま長時間放置した際に、指定時間で自動的に Wake Lock を解除します。'
+                                : 'Automatically releases Wake Lock after the chosen continuous duration to protect battery life.'}
+                            </div>
+                          </div>
+                          <span className="px-2 py-0.5 rounded-lg bg-cyan-500/15 text-cyan-400 font-mono text-[10.5px] font-bold shrink-0">
+                            {wakeLockState.policy.maxHoldMinutes === 0
+                              ? isJa
+                                ? '無制限'
+                                : 'Unlimited'
+                              : isJa
+                              ? `${wakeLockState.policy.maxHoldMinutes}分`
+                              : `${wakeLockState.policy.maxHoldMinutes} min`}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-4 gap-2 text-[11px]">
+                          {(
+                            [
+                              { m: 0 as WakeLockMaxHoldMinutes, labelJa: '無制限', labelEn: 'Unlimited' },
+                              { m: 30 as WakeLockMaxHoldMinutes, labelJa: '30分', labelEn: '30m' },
+                              { m: 60 as WakeLockMaxHoldMinutes, labelJa: '60分', labelEn: '60m' },
+                              { m: 120 as WakeLockMaxHoldMinutes, labelJa: '120分', labelEn: '120m' },
+                            ] as const
+                          ).map((opt) => (
+                            <button
+                              key={opt.m}
+                              type="button"
+                              disabled={!wakeLockState.policy.enabled}
+                              onClick={() => {
+                                playSound('click');
+                                updateWakeLockPolicy({ maxHoldMinutes: opt.m });
+                                addNotification({
+                                  title: isJa ? '画面スリープ防止' : 'Screen Wake Lock',
+                                  message: isJa
+                                    ? opt.m === 0
+                                      ? 'Wake Lock の連続保持上限を「無制限」に設定しました。'
+                                      : `Wake Lock の連続保持上限を「${opt.m}分」に設定しました。`
+                                    : opt.m === 0
+                                    ? 'Wake Lock continuous hold limit set to Unlimited.'
+                                    : `Wake Lock continuous hold limit set to ${opt.m} min.`,
+                                });
+                              }}
+                              className={`py-2 px-2 rounded-xl font-bold text-center transition ${
+                                !wakeLockState.policy.enabled
+                                  ? 'opacity-45 cursor-not-allowed'
+                                  : 'cursor-pointer'
+                              } ${
+                                wakeLockState.policy.maxHoldMinutes === opt.m
+                                  ? 'bg-[var(--os-accent)] text-black shadow-sm'
+                                  : isLight
+                                  ? 'bg-slate-200/80 hover:bg-slate-300/80 text-slate-800'
+                                  : 'bg-white/5 hover:bg-white/10 text-white/80'
+                              }`}
+                            >
+                              {isJa ? opt.labelJa : opt.labelEn}
+                            </button>
+                          ))}
+                        </div>
+                        {wakeLockState.capReached && (
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[10.5px] text-amber-400 font-semibold">
+                            <span>
+                              {isJa
+                                ? `連続保持上限（${wakeLockState.policy.maxHoldMinutes}分）に達したため自動解除されました。`
+                                : `Auto-released after reaching the ${wakeLockState.policy.maxHoldMinutes}-minute continuous hold limit.`}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                playSound('click');
+                                void retryWakeLock();
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-amber-500 text-black font-bold cursor-pointer"
+                            >
+                              {isJa ? '延長して再保持' : 'Extend & Resume'}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
                     <div className="grid grid-cols-2 gap-4 pt-2">
                       <div>
                         <label className="block text-xs font-semibold mb-1">
@@ -6340,19 +6813,31 @@ export function SettingsApp() {
                           : 'Note: BYOK keys (including migrated legacy keys) are currently stored in plaintext in browser localStorage. Do not enter personal keys on shared devices.'}
                       </div>
 
-                      {/* OpenRouter :free Configurable Model ID (for both BYOK and Backend Shared route) */}
+                      {/* OpenRouter Configurable Model ID (BYOK supports all models w/ billing warning; Backend Shared strictly :free only) */}
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
                         <div className="space-y-1">
                           <label className="text-[10px] font-semibold opacity-70">
-                            {isJa ? 'OpenRouter モデルID（BYOK用）' : 'OpenRouter Model ID (BYOK)'}
+                            {isJa ? 'OpenRouter モデルID（BYOK用・全モデル可）' : 'OpenRouter Model ID (BYOK — All Models)'}
                           </label>
                           <input
                             type="text"
                             value={aiProviderCfg.openrouterModel}
                             onChange={(e) => setAiProviderCfg({ ...aiProviderCfg, openrouterModel: e.target.value })}
-                            placeholder="openrouter/free"
+                            placeholder="openrouter/free or anthropic/claude-..."
                             className="w-full os-glass-input rounded-xl px-2.5 py-1.5 text-xs font-mono outline-none"
                           />
+                          {aiProviderCfg.openrouterModel.trim() &&
+                            !isStrictOpenRouterFreeModel(aiProviderCfg.openrouterModel) && (
+                              <p
+                                className={`text-[10px] leading-snug ${
+                                  isLight ? 'text-amber-800' : 'text-amber-300'
+                                }`}
+                              >
+                                {isJa
+                                  ? '課金警告: :free 以外のモデルです。BYOKキー送信時に OpenRouter 残高へ課金されます。'
+                                  : 'Billing warning: Non-:free model will charge your personal OpenRouter credits.'}
+                              </p>
+                            )}
                         </div>
                         <div className="space-y-1">
                           <label className="text-[10px] font-semibold opacity-70">
@@ -6367,6 +6852,27 @@ export function SettingsApp() {
                             placeholder="openrouter/free"
                             className="w-full os-glass-input rounded-xl px-2.5 py-1.5 text-xs font-mono outline-none"
                           />
+                          {aiProviderCfg.openrouterBackendModel.trim() &&
+                            !isStrictOpenRouterFreeModel(aiProviderCfg.openrouterBackendModel) && (
+                              <div className="flex items-center justify-between gap-2 text-[10px] text-rose-400">
+                                <span>
+                                  {isJa
+                                    ? '共有キー経路は :free または openrouter/free のみ許可（送信時自動ブロック）'
+                                    : 'Shared key route allows :free / openrouter/free only (blocked on send)'}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const next = { ...aiProviderCfg, openrouterBackendModel: 'openrouter/free' };
+                                    setAiProviderCfg(next);
+                                    saveAIProviderConfig(next);
+                                  }}
+                                  className="underline font-semibold shrink-0 cursor-pointer"
+                                >
+                                  {isJa ? '戻す' : 'Reset'}
+                                </button>
+                              </div>
+                            )}
                         </div>
                       </div>
                       <div className="flex flex-wrap gap-1.5">
@@ -8393,6 +8899,16 @@ export function SettingsApp() {
                     </div>
                   </div>
 
+                  {/* Expanded App Data Cloud Sync Card (Step 8-4: Strict Allowlist & Opt-in) */}
+                  <CloudSyncDomainsCard
+                    isJa={isJa}
+                    isLight={isLight}
+                    isSignedIn={shellSyncStatus !== 'signed-out'}
+                    cardSurfaceClass={cardSurfaceClass}
+                    dividerClass={dividerClass}
+                    onClickSound={() => playSound('click')}
+                  />
+
                   {/* Data Reset / Erase Data Card */}
                   <div className={`${cardSurfaceClass} divide-y ${dividerClass}`}>
                     <div className="py-4 px-4 flex flex-wrap items-center justify-between gap-4">
@@ -8577,57 +9093,21 @@ export function SettingsApp() {
                   {renderBreadcrumbHeader('サインインとPINセキュリティ', 'Sign-In & PIN Security', () => setAccountsSubView('main'))}
 
                   <div className="space-y-4">
-                    <div>
-                      <label className="block text-xs font-semibold mb-1">
-                        {isJa ? 'ログインパスワード' : 'Login Password'}
-                      </label>
-                      <input
-                        type="password"
-                        value={profilePassword}
-                        onChange={(e) => setProfilePassword(e.target.value)}
-                        placeholder={
-                          configuredPassword
-                            ? isJa
-                              ? '設定済み（変更する場合のみ新しいパスワードを入力）'
-                              : 'Configured (enter a new password to change)'
-                            : isJa
-                            ? 'パスワードを入力'
-                            : 'Enter password'
-                        }
-                        className={`w-full p-2.5 text-xs rounded-xl border outline-none ${
-                          isLight ? 'bg-white border-slate-300 text-slate-900' : 'bg-black/40 border-white/15 text-white'
-                        }`}
-                      />
-                      <div className="text-[11px] opacity-55 mt-1">
-                        {configuredPassword
-                          ? isJa
-                            ? '現在ログインパスワードがハッシュ化して保護されています'
-                            : 'Login password is active and stored as a salted hash.'
-                          : isJa
-                          ? 'パスワードを設定すると、ロック解除時にパスワード認証が利用できます'
-                          : 'Set a password to protect unlock with salted hash verification.'}
+                    <div
+                      className={`p-3 rounded-xl border text-[11px] leading-relaxed ${
+                        isLight
+                          ? 'bg-slate-100 border-slate-200 text-slate-700'
+                          : 'bg-white/[0.04] border-white/10 text-white/75'
+                      }`}
+                    >
+                      <div className="font-bold mb-0.5">
+                        {isJa ? 'アカウント認証とローカルPINの分離について' : 'Account Auth & Device-Local PIN Isolation'}
                       </div>
-                      <div className="pt-2 flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => void handleSaveLoginPassword()}
-                          disabled={!profilePassword.trim()}
-                          className="px-4 py-2 rounded-xl bg-[var(--os-accent)] text-black text-xs font-bold shadow cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
-                        >
-                          {isJa ? 'パスワードを更新' : 'Update Password'}
-                        </button>
-                        {configuredPassword && (
-                          <button
-                            type="button"
-                            onClick={() => void handleSaveLoginPassword('')}
-                            className={`px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer ${
-                              isLight ? 'bg-slate-200 hover:bg-slate-300 text-slate-800' : 'bg-white/10 hover:bg-white/15 text-white'
-                            }`}
-                          >
-                            {isJa ? 'パスワードを解除' : 'Remove Password'}
-                          </button>
-                        )}
-                      </div>
+                      <p className="opacity-80">
+                        {isJa
+                          ? 'クラウドアカウントのログイン認証は Firebase Authentication が安全に管理しており、OS 側にはパスワードを一切保存しません。画面ロック解除およびデータ消去保護には下の端末ローカル PIN（ソルト付きハッシュ保存・クラウド非同期）をご利用ください。'
+                          : 'Cloud sign-in credentials are managed exclusively by Firebase Authentication — GlassiumOS never stores account passwords locally or in Firestore. Use the device-local Security PIN below (salted hash, never synced) for screen lock and erasure protection.'}
+                      </p>
                     </div>
 
                     <div>
@@ -8708,7 +9188,7 @@ export function SettingsApp() {
                 </div>
               )}
 
-              {/* Erase Data Confirmation & PIN Verification Modal */}
+              {/* Erase Data Confirmation & PIN Verification Modal (Step 8-6 Complete Wipe) */}
               {showEraseModal && (
                 <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
                   <form
@@ -8716,7 +9196,7 @@ export function SettingsApp() {
                       e.preventDefault();
                       void executeEraseAllData();
                     }}
-                    className={`w-full max-w-md rounded-2xl border p-5 space-y-4 shadow-2xl ${
+                    className={`os-fps-layer w-full max-w-md rounded-[24px] border p-5 space-y-4 shadow-2xl ${
                       isLight ? 'bg-white border-slate-200 text-slate-900' : 'bg-slate-900 border-white/15 text-white'
                     }`}
                   >
@@ -8727,22 +9207,51 @@ export function SettingsApp() {
                       </div>
                       <button
                         type="button"
+                        disabled={eraseRunning}
                         onClick={() => setShowEraseModal(false)}
-                        className="w-7 h-7 rounded-lg hover:bg-white/10 flex items-center justify-center opacity-60 hover:opacity-100 cursor-pointer"
+                        className="w-7 h-7 rounded-lg hover:bg-white/10 flex items-center justify-center opacity-60 hover:opacity-100 disabled:opacity-30 cursor-pointer"
                       >
                         <Icon name="X" size={16} />
                       </button>
                     </div>
 
                     <p className="text-xs opacity-75 leading-relaxed">
-                      {configuredPin
-                        ? isJa
-                          ? 'すべてのユーザーデータ・設定・保存されたファイルが完全に消去されます。続行するには設定済みのPINを入力してください。'
-                          : 'All saved user data and settings will be permanently erased. Enter your PIN to continue.'
-                        : isJa
-                        ? 'すべてのユーザーデータ・設定・保存されたファイルを消去して初期状態に戻します。この操作は元に戻せません。'
-                        : 'All saved user data and settings will be permanently erased. This action cannot be undone.'}
+                      {isJa
+                        ? '端末内の設定・履歴・保存ファイル・壁紙・ローカル音源・ゲームセーブデータ・キャッシュを完全に消去して初期状態に戻します。この操作は元に戻せません。'
+                        : 'All local settings, history, saved files, wallpapers, imported audio, game saves, and caches on this device will be permanently erased. This action cannot be undone.'}
                     </p>
+
+                    {auth.currentUser && (
+                      <label
+                        className={`flex items-start gap-2.5 rounded-xl border px-3 py-2.5 text-xs cursor-pointer select-none transition-colors ${
+                          eraseIncludeCloud
+                            ? 'bg-rose-500/12 border-rose-400/40'
+                            : isLight
+                            ? 'bg-slate-50 border-slate-200 hover:bg-slate-100'
+                            : 'bg-white/[0.04] border-white/10 hover:bg-white/[0.07]'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          disabled={eraseRunning}
+                          checked={eraseIncludeCloud}
+                          onChange={(e) => setEraseIncludeCloud(e.target.checked)}
+                          className="mt-0.5 w-4 h-4 accent-rose-500 rounded cursor-pointer shrink-0"
+                        />
+                        <span className="leading-relaxed">
+                          <span className="font-bold block">
+                            {isJa
+                              ? 'クラウド上のデータも消去する'
+                              : 'Also erase synced cloud data'}
+                          </span>
+                          <span className="opacity-65 text-[11px]">
+                            {isJa
+                              ? 'チェックしない場合、他端末やクラウド上のデータは保持されます。'
+                              : 'If unchecked, your cloud data stays safe for other devices.'}
+                          </span>
+                        </span>
+                      </label>
+                    )}
 
                     {configuredPin && (
                       <div className="space-y-1.5">
@@ -8753,6 +9262,7 @@ export function SettingsApp() {
                           type="password"
                           inputMode="numeric"
                           maxLength={8}
+                          disabled={eraseRunning}
                           autoFocus
                           value={erasePinInput}
                           onChange={(e) => {
@@ -8768,11 +9278,24 @@ export function SettingsApp() {
                       </div>
                     )}
 
+                    {eraseProgressMsg && (
+                      <div className="text-xs opacity-80 bg-white/[0.06] border border-white/10 rounded-xl px-3 py-2">
+                        {eraseProgressMsg}
+                      </div>
+                    )}
+
+                    {eraseErrorMsg && (
+                      <div className="text-xs text-rose-300 bg-rose-500/12 border border-rose-400/30 rounded-xl px-3 py-2">
+                        {eraseErrorMsg}
+                      </div>
+                    )}
+
                     <div className="flex items-center justify-end gap-2 pt-2">
                       <button
                         type="button"
+                        disabled={eraseRunning}
                         onClick={() => setShowEraseModal(false)}
-                        className={`px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer ${
+                        className={`os-hyper-dock-btn px-4 py-2 rounded-xl text-xs font-semibold disabled:opacity-40 cursor-pointer ${
                           isLight ? 'bg-slate-200 hover:bg-slate-300 text-slate-800' : 'bg-white/10 hover:bg-white/15 text-white'
                         }`}
                       >
@@ -8780,15 +9303,34 @@ export function SettingsApp() {
                       </button>
                       <button
                         type="submit"
-                        disabled={Boolean(configuredPin) && !erasePinInput.trim()}
-                        className="px-4 py-2 rounded-xl bg-rose-500 hover:bg-rose-400 disabled:opacity-40 text-white text-xs font-bold cursor-pointer"
+                        disabled={eraseRunning || (Boolean(configuredPin) && !erasePinInput.trim())}
+                        className="os-hyper-dock-btn px-4 py-2 rounded-xl bg-rose-500 hover:bg-rose-400 disabled:opacity-40 text-white text-xs font-bold cursor-pointer"
                       >
-                        {isJa ? 'データを消去する' : 'Erase Data'}
+                        {eraseRunning
+                          ? isJa
+                            ? '消去中...'
+                            : 'Erasing...'
+                          : isJa
+                          ? 'データを消去する'
+                          : 'Erase Data'}
                       </button>
                     </div>
                   </form>
                 </div>
               )}
+
+              <StealthNoticeModal
+                open={stealthNoticeOpen}
+                mode={pendingStealthMode}
+                isJa={isJa}
+                isLight={isLight}
+                onCancel={() => setStealthNoticeOpen(false)}
+                onConfirm={(mode) => {
+                  setStealthNoticeOpen(false);
+                  setStealthAckVersion((v) => v + 1);
+                  runStealthLaunch(mode);
+                }}
+              />
             </motion.div>
           )}
         </AnimatePresence>

@@ -189,6 +189,7 @@ export interface RuffleSrcDocOptions {
   initialMuted?: boolean;
   letterbox?: 'on' | 'off';
   backgroundColor?: string;
+  initialSharedObjectEntries?: Record<string, string>;
 }
 
 function safeJsonForScript(value: unknown): string {
@@ -215,6 +216,10 @@ export function buildRuffleSandboxSrcDoc(opts: RuffleSrcDocOptions): string {
     muted: Boolean(opts.initialMuted),
     letterbox: opts.letterbox === 'off' ? 'off' : 'on',
     backgroundColor: opts.backgroundColor || '#070a14',
+    initialSoEntries:
+      opts.initialSharedObjectEntries && typeof opts.initialSharedObjectEntries === 'object'
+        ? opts.initialSharedObjectEntries
+        : {},
   };
 
   return `<!DOCTYPE html>
@@ -268,7 +273,7 @@ export function buildRuffleSandboxSrcDoc(opts: RuffleSrcDocOptions): string {
     } catch (_e) {}
   }
 
-  // Confirm opaque origin cannot reach parent localStorage
+  // Confirm opaque origin cannot reach parent localStorage BEFORE installing virtual shim
   var storageIsolated = false;
   try {
     var _ls = window.localStorage;
@@ -278,7 +283,85 @@ export function buildRuffleSandboxSrcDoc(opts: RuffleSrcDocOptions): string {
   } catch (_err) {
     storageIsolated = true;
   }
-  emit('sandbox-check', { storageIsolated: storageIsolated, origin: String(window.origin || 'null') });
+
+  // Install virtual in-memory localStorage shim backed by parent-mediated IndexedDB/Firestore via nonce postMessage
+  var soStore = Object.create(null);
+  var initialSo = CFG.initialSoEntries || {};
+  for (var sk in initialSo) {
+    if (Object.prototype.hasOwnProperty.call(initialSo, sk) && typeof initialSo[sk] === 'string') {
+      soStore[sk] = initialSo[sk];
+    }
+  }
+  var soSyncTimer = null;
+  function snapshotSoStore() {
+    var copy = {};
+    var keys = Object.keys(soStore);
+    for (var i = 0; i < keys.length; i++) {
+      copy[keys[i]] = soStore[keys[i]];
+    }
+    return copy;
+  }
+  function scheduleSoSync(immediate) {
+    if (soSyncTimer) {
+      clearTimeout(soSyncTimer);
+      soSyncTimer = null;
+    }
+    if (immediate) {
+      emit('so-sync', { entries: snapshotSoStore() });
+      return;
+    }
+    soSyncTimer = setTimeout(function() {
+      soSyncTimer = null;
+      emit('so-sync', { entries: snapshotSoStore() });
+    }, 350);
+  }
+  var virtualLsInstalled = false;
+  try {
+    var virtualLocalStorage = {
+      getItem: function(k) {
+        var key = String(k);
+        return Object.prototype.hasOwnProperty.call(soStore, key) ? soStore[key] : null;
+      },
+      setItem: function(k, v) {
+        var key = String(k);
+        var val = String(v);
+        if (soStore[key] === val) return;
+        soStore[key] = val;
+        scheduleSoSync(false);
+      },
+      removeItem: function(k) {
+        var key = String(k);
+        if (!Object.prototype.hasOwnProperty.call(soStore, key)) return;
+        delete soStore[key];
+        scheduleSoSync(false);
+      },
+      clear: function() {
+        soStore = Object.create(null);
+        scheduleSoSync(false);
+      },
+      key: function(i) {
+        var keys = Object.keys(soStore);
+        return i >= 0 && i < keys.length ? keys[i] : null;
+      },
+      get length() {
+        return Object.keys(soStore).length;
+      }
+    };
+    Object.defineProperty(window, 'localStorage', {
+      configurable: true,
+      enumerable: true,
+      get: function() { return virtualLocalStorage; }
+    });
+    virtualLsInstalled = true;
+  } catch (_shimErr) {
+    virtualLsInstalled = false;
+  }
+
+  emit('sandbox-check', {
+    storageIsolated: storageIsolated,
+    virtualStorageReady: virtualLsInstalled,
+    origin: String(window.origin || 'null')
+  });
 
   // Forward Ruffle console warnings/errors cleanly so unsupported AS3/site-lock notices are never swallowed
   var origWarn = console.warn;
@@ -311,6 +394,9 @@ export function buildRuffleSandboxSrcDoc(opts: RuffleSrcDocOptions): string {
 
   function disposePlayer() {
     disposed = true;
+    try {
+      if (soSyncTimer) scheduleSoSync(true);
+    } catch (_e) {}
     try {
       if (player) {
         try { player.volume = 0; } catch (_e) {}

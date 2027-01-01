@@ -73,16 +73,20 @@ export function NotificationCenter({ isOpen, onClose }: NotificationCenterProps)
       {isOpen && (
         <>
           {/* Backdrop Click Dismiss */}
-          <div
-            className="fixed inset-0 z-[5250] bg-black/10 backdrop-blur-[2px]"
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+            className="fixed inset-0 z-[5250] bg-black/12 backdrop-blur-[2px]"
             onClick={onClose}
           />
 
           <motion.div
-            initial={{ opacity: 0, x: 380, scale: 0.98 }}
+            initial={{ opacity: 0, x: 380, scale: 0.97 }}
             animate={{ opacity: 1, x: 0, scale: 1 }}
-            exit={{ opacity: 0, x: 380, scale: 0.98 }}
-            transition={{ type: 'spring', damping: 26, stiffness: 280 }}
+            exit={{ opacity: 0, x: 380, scale: 0.97 }}
+            transition={{ type: 'spring', stiffness: 480, damping: 36, mass: 0.72 }}
             style={{
               top: Math.max(12, shellLayout.snapWorkArea.insets.top + 10),
               bottom: Math.max(12, shellLayout.snapWorkArea.insets.bottom + 10),
@@ -209,7 +213,7 @@ export function NotificationCenter({ isOpen, onClose }: NotificationCenterProps)
               <div className="grid grid-cols-2 gap-2">
                 <button
                   onClick={() => setDndActive(!dndActive)}
-                  className={`flex items-center gap-2 rounded-xl p-2.5 text-left text-xs font-medium transition-all ${
+                  className={`flex items-center gap-2 rounded-xl p-2.5 text-left text-xs font-medium transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.96] ${
                     dndActive
                       ? 'bg-sky-500/30 text-sky-200 ring-1 ring-sky-400/40'
                       : 'bg-white/5 text-white/70 hover:bg-white/10'
@@ -226,7 +230,7 @@ export function NotificationCenter({ isOpen, onClose }: NotificationCenterProps)
 
                 <button
                   onClick={() => setNightLight(!nightLight)}
-                  className={`flex items-center gap-2 rounded-xl p-2.5 text-left text-xs font-medium transition-all ${
+                  className={`flex items-center gap-2 rounded-xl p-2.5 text-left text-xs font-medium transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.96] ${
                     nightLight
                       ? 'bg-amber-500/30 text-amber-200 ring-1 ring-amber-400/40'
                       : 'bg-white/5 text-white/70 hover:bg-white/10'
@@ -243,7 +247,7 @@ export function NotificationCenter({ isOpen, onClose }: NotificationCenterProps)
 
                 <button
                   onClick={() => setSpatialAudio(!spatialAudio)}
-                  className={`flex items-center gap-2 rounded-xl p-2.5 text-left text-xs font-medium transition-all ${
+                  className={`flex items-center gap-2 rounded-xl p-2.5 text-left text-xs font-medium transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.96] ${
                     spatialAudio
                       ? 'bg-purple-500/30 text-purple-200 ring-1 ring-purple-400/40'
                       : 'bg-white/5 text-white/70 hover:bg-white/10'
@@ -260,7 +264,7 @@ export function NotificationCenter({ isOpen, onClose }: NotificationCenterProps)
 
                 <button
                   onClick={() => setBatterySaver(!batterySaver)}
-                  className={`flex items-center gap-2 rounded-xl p-2.5 text-left text-xs font-medium transition-all ${
+                  className={`flex items-center gap-2 rounded-xl p-2.5 text-left text-xs font-medium transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.96] ${
                     batterySaver
                       ? 'bg-emerald-500/30 text-emerald-200 ring-1 ring-emerald-400/40'
                       : 'bg-white/5 text-white/70 hover:bg-white/10'

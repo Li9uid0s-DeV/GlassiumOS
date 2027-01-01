@@ -607,11 +607,20 @@ input[type='range'].glass-slider::-moz-range-thumb {
 }
 
 .mac-dock-item {
-  transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+  transition:
+    transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 160ms ease,
+    border-color 160ms ease;
+  transform: translate3d(0, 0, 0);
 }
 
 .mac-dock-item:hover {
-  transform: translateY(-6px) scale(1.14);
+  transform: translate3d(0, -6px, 0) scale(1.13);
+}
+
+.mac-dock-item:active {
+  transform: translate3d(0, -1px, 0) scale(0.90);
+  transition-duration: 90ms;
 }
 
 .app-active-pip {
@@ -1040,7 +1049,7 @@ input[type='range'].glass-slider::-moz-range-thumb {
     opacity 0.5s cubic-bezier(0.22, 1, 0.36, 1),
     filter 0.5s cubic-bezier(0.22, 1, 0.36, 1),
     background-color 0.25s ease;
-  will-change: transform, opacity, filter;
+  will-change: transform, opacity;
 }
 
 .apple-lyric-line.is-active {
@@ -1086,7 +1095,7 @@ input[type='range'].glass-slider::-moz-range-thumb {
   transition:
     transform 0.14s cubic-bezier(0.22, 1, 0.36, 1),
     filter 0.14s ease;
-  will-change: transform, background-image, filter;
+  will-change: transform;
 }
 
 /* Vibrant Karaoke Color Themes (DAM / JOYSOUND style dynamic highlight) */
@@ -3143,4 +3152,330 @@ html[data-lite-mode='true'] .lg-seg-pill-rest {
   opacity: 1 !important;
 }
 
+/* ============================================================================
+   Glassium Music AIEQ Animated Gradient Button & Scoped Appearance Utilities
+   ============================================================================ */
+@keyframes aieqGradientFlow {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+.aieq-gradient-btn {
+  background-image: linear-gradient(
+    115deg,
+    #06b6d4 0%,
+    #3b82f6 28%,
+    #8b5cf6 56%,
+    #ec4899 82%,
+    #f59e0b 100%
+  );
+  background-size: 240% 240%;
+  background-position: 12% 50%;
+  color: #ffffff;
+  box-shadow:
+    0 6px 22px rgba(99, 102, 241, 0.34),
+    inset 0 1px 0 rgba(255, 255, 255, 0.32);
+  transition:
+    transform 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    filter 180ms ease,
+    box-shadow 180ms ease;
+}
+
+.aieq-gradient-btn:hover:not(:disabled) {
+  filter: brightness(1.08);
+  box-shadow:
+    0 8px 26px rgba(139, 92, 246, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.42);
+}
+
+.aieq-gradient-btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.aieq-gradient-btn.is-applying {
+  animation: aieqGradientFlow 1.4s ease-in-out infinite;
+  box-shadow:
+    0 0 28px rgba(56, 189, 248, 0.5),
+    0 0 42px rgba(236, 72, 153, 0.38),
+    inset 0 1px 0 rgba(255, 255, 255, 0.48);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aieq-gradient-btn.is-applying {
+    animation: none;
+    filter: brightness(1.12);
+  }
+}
+
+[data-music-blur='off'] .backdrop-blur-md,
+[data-music-blur='off'] .backdrop-blur-lg,
+[data-music-blur='off'] .backdrop-blur-xl,
+[data-music-blur='off'] .backdrop-blur-2xl {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* Monochrome Settings Range Slider */
+input[type='range'].mono-settings-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 9999px;
+  background: rgba(148, 163, 184, 0.35);
+  outline: none;
+  cursor: pointer;
+}
+input[type='range'].mono-settings-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background: var(--music-accent, #ffffff);
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+  transition: transform 120ms ease;
+}
+input[type='range'].mono-settings-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.15);
+}
+input[type='range'].mono-settings-slider::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border: none;
+  border-radius: 9999px;
+  background: var(--music-accent, #ffffff);
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+}
+
+/* ===== ROUNDED MUSIC TRANSPORT SLIDE SWAP ANIMATIONS ===== */
+@keyframes musicSkipExit {
+  0% {
+    transform: translateX(0px) scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(8px) scale(0.72);
+    opacity: 0;
+  }
+}
+
+@keyframes musicSkipShift {
+  0% {
+    transform: translateX(0px);
+  }
+  100% {
+    transform: translateX(8.4px);
+  }
+}
+
+@keyframes musicSkipEnter {
+  0% {
+    transform: translateX(-8px) scale(0.68);
+    opacity: 0;
+  }
+  100% {
+    transform: translateX(0px) scale(1);
+    opacity: 1;
+  }
+}
+
+.music-skip-exit {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: musicSkipExit 240ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.music-skip-shift {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: musicSkipShift 240ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.music-skip-enter {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: musicSkipEnter 240ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.music-transport-press {
+  transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1), opacity 140ms ease, background-color 140ms ease;
+}
+.music-transport-press:active {
+  transform: scale(0.86);
+}
+
+/* ===== LIVING LIQUID GLASS POP-OUT / SUCK-BACK MOTION (120fps GPU-COMPOSITED) ===== */
+@keyframes musicGlassPopOut {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -4px, 0) scale(0.84);
+  }
+  65% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1.028);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes musicGlassSuckBack {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, -4px, 0) scale(0.82);
+  }
+}
+
+@keyframes musicRowAliveEnter {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.music-glass-pop-enter {
+  animation: musicGlassPopOut 210ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  contain: layout style paint;
+  transform: translate3d(0, 0, 0);
+}
+
+.music-glass-pop-exit {
+  animation: musicGlassSuckBack 130ms cubic-bezier(0.4, 0, 0.85, 0.25) forwards;
+  contain: layout style paint;
+  pointer-events: none;
+}
+
+.music-glass-row-enter {
+  animation: musicRowAliveEnter 200ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.music-alive-btn {
+  transition:
+    transform 190ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 150ms ease,
+    border-color 150ms ease,
+    color 140ms ease;
+  transform: translate3d(0, 0, 0);
+}
+.music-alive-btn:hover:not(:disabled) {
+  transform: translate3d(0, -1px, 0) scale(1.018);
+}
+.music-alive-btn:active:not(:disabled) {
+  transform: translate3d(0, 0, 0) scale(0.935);
+  transition-duration: 85ms;
+}
+
+.music-accent-surface {
+  background-color: var(--music-accent, #fa243c);
+  color: var(--music-accent-fg, #ffffff);
+  transition:
+    background-color 240ms ease,
+    color 180ms ease,
+    transform 190ms cubic-bezier(0.22, 1, 0.36, 1);
+  transform: translate3d(0, 0, 0);
+}
+
+/* ===== HYPEROS-INSPIRED 120fps SPRING DOCK / SIDEBAR / CAPSULE MOTION ===== */
+:root {
+  --os-hyper-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --os-hyper-bounce: cubic-bezier(0.34, 1.38, 0.64, 1);
+}
+
+.os-hyper-spring {
+  transition-timing-function: var(--os-hyper-spring);
+}
+
+.os-fps-layer {
+  contain: layout style paint;
+  transform: translate3d(0, 0, 0);
+}
+
+.os-hyper-dock-btn {
+  transition:
+    transform 200ms var(--os-hyper-spring),
+    background-color 150ms ease,
+    border-color 150ms ease,
+    color 140ms ease;
+  transform: translate3d(0, 0, 0);
+}
+
+.os-hyper-dock-btn:hover:not(:disabled) {
+  transform: translate3d(0, -1px, 0) scale(1.04);
+}
+
+.os-hyper-dock-btn:active:not(:disabled) {
+  transform: translate3d(0, 0, 0) scale(0.89);
+  transition-duration: 85ms;
+}
+
+.os-hyper-sidebar-panel {
+  transition:
+    width 280ms var(--os-hyper-spring),
+    transform 280ms var(--os-hyper-spring),
+    opacity 200ms var(--os-hyper-spring);
+  contain: layout style;
+}
+
+.os-hyper-drawer-backdrop {
+  animation: osHyperFadeIn 190ms var(--os-hyper-spring) forwards;
+}
+
+@keyframes osHyperFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.os-hyper-dock-surface {
+  transition:
+    transform 290ms var(--os-hyper-spring),
+    opacity 210ms var(--os-hyper-spring);
+  transform: translate3d(0, 0, 0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .music-skip-exit,
+  .music-skip-shift,
+  .music-skip-enter,
+  .music-glass-pop-enter,
+  .music-glass-pop-exit,
+  .music-glass-row-enter,
+  .os-hyper-drawer-backdrop {
+    animation: none !important;
+  }
+  .music-transport-press:active,
+  .music-alive-btn:hover:not(:disabled),
+  .music-alive-btn:active:not(:disabled),
+  .os-hyper-dock-btn:hover:not(:disabled),
+  .os-hyper-dock-btn:active:not(:disabled),
+  .mac-dock-item:hover,
+  .mac-dock-item:active {
+    transform: none !important;
+  }
+  .os-hyper-sidebar-panel,
+  .os-hyper-dock-surface {
+    transition-duration: 0ms !important;
+  }
+}
 

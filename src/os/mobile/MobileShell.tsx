@@ -72,7 +72,6 @@ export const MobileShell: React.FC<MobileShellProps> = ({ renderApp, musicState 
     uiStyle,
     designEngine,
     user,
-    setUser,
     locked,
     lockSystem,
     unlockSystem,
@@ -1115,14 +1114,6 @@ export const MobileShell: React.FC<MobileShellProps> = ({ renderApp, musicState 
           <LockScreen
             locked={locked}
             onUnlock={unlockSystem}
-            expectedPassword={user?.password}
-            expectedPin={user?.pin}
-            onMigratePinHash={(hashedPin) => {
-              if (user) setUser({ ...user, pin: hashedPin });
-            }}
-            onMigratePasswordHash={(hashedPassword) => {
-              if (user) setUser({ ...user, password: hashedPassword });
-            }}
             userName={user?.name}
             userEmail={user?.email}
             userAvatar={user?.avatar}

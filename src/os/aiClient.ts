@@ -245,11 +245,22 @@ export const DEFAULT_TIER_ORDER: AITierId[] = [
 
 export const OPENROUTER_FREE_MODEL_PRESETS = [
   'openrouter/free',
-  'meta-llama/llama-3.3-70b-instruct:free',
-  'deepseek/deepseek-r1-0528:free',
-  'qwen/qwen3-32b:free',
-  'google/gemma-3-27b-it:free',
+  'google/gemma-4-31b-it:free',
+  'google/gemma-4-26b-a4b-it:free',
+  'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
+  'z-ai/glm-5.3:free',
+  'prime-intellect/intellect-4:free',
 ];
+
+/**
+ * Strict :free check for shared backend OpenRouter key protection.
+ * Only allows `openrouter/free` router or model IDs ending with `:free`.
+ */
+export function isStrictOpenRouterFreeModel(modelId?: string | null): boolean {
+  const id = (modelId || '').trim().toLowerCase();
+  if (!id) return true; // empty falls back to openrouter/free
+  return id === 'openrouter/free' || id.endsWith(':free');
+}
 
 /* ============================================================================
    Safe Math & Local OS Fallback Utilities
@@ -1042,6 +1053,7 @@ interface AdapterContext {
   systemPrompt: string;
   systemContext?: Record<string, unknown>;
   cfg: AIProviderConfig;
+  selection?: AIModelSelectionId;
   thinkLevel: AIThinkLevel;
   explicitApiKey?: string;
   /** Concrete pinned model ID in manual mode */
@@ -1318,11 +1330,52 @@ async function callOpenAICompatibleAdapter(params: {
     });
     clear();
 
-    if (res.status === 429 || res.status === 402) {
-      return { ok: false, errorReason: `HTTP ${res.status} (枠上限/レート制限)` };
-    }
     if (!res.ok) {
-      return { ok: false, errorReason: `HTTP ${res.status}` };
+      let upstreamDetail = '';
+      try {
+        const errBody = await res.text();
+        if (errBody.trim().startsWith('{')) {
+          const parsed = JSON.parse(errBody) as {
+            error?: { message?: string; code?: number | string } | string;
+            message?: string;
+          };
+          upstreamDetail =
+            typeof parsed.error === 'string'
+              ? parsed.error
+              : parsed.error?.message || parsed.message || '';
+        } else if (errBody.trim() && !errBody.trim().startsWith('<')) {
+          upstreamDetail = errBody.trim().slice(0, 180);
+        }
+      } catch {
+        // ignore body read error
+      }
+      const lowerDetail = upstreamDetail.toLowerCase();
+      if (res.status === 429 || res.status === 402) {
+        return {
+          ok: false,
+          errorReason: upstreamDetail
+            ? `HTTP ${res.status} (枠上限/残高不足: ${upstreamDetail})`
+            : `HTTP ${res.status} (枠上限/レート制限)`,
+        };
+      }
+      if (
+        res.status === 404 ||
+        lowerDetail.includes('no endpoints found') ||
+        lowerDetail.includes('not a valid model') ||
+        lowerDetail.includes('model not found') ||
+        lowerDetail.includes('deprecated')
+      ) {
+        return {
+          ok: false,
+          errorReason: `選択モデル「${params.model}」は廃止または利用不可です (HTTP ${res.status}${
+            upstreamDetail ? `: ${upstreamDetail}` : ''
+          })`,
+        };
+      }
+      return {
+        ok: false,
+        errorReason: upstreamDetail ? `HTTP ${res.status}: ${upstreamDetail}` : `HTTP ${res.status}`,
+      };
     }
 
     return await readOpenAICompatibleResponse(
@@ -1456,12 +1509,35 @@ async function runTierByok(ctx: AdapterContext): Promise<AdapterResult> {
     return { ok: false, errorReason: 'BYOK APIキー未設定' };
   }
 
+  const isExplicitOpenRouterRoute = ctx.selection === 'openrouter-free';
   const pinnedByokModel = resolveTierModel(ctx, 'byok', '');
   const pinnedOpenRouterModel =
     ctx.explicitModelId?.trim() ||
     ctx.savedRouteModels?.['openrouter-free']?.trim() ||
     cfg.openrouterModel ||
     'openrouter/free';
+
+  // When the user explicitly chose a model under the OpenRouter route with BYOK key,
+  // call OpenRouter exclusively with that exact model ID (never silently switch to Gemini/Groq).
+  if (isExplicitOpenRouterRoute) {
+    if (!effectiveOpenRouterKey) {
+      return { ok: false, errorReason: 'OpenRouter BYOK APIキーが未設定です' };
+    }
+    return callOpenAICompatibleAdapter({
+      endpoint: 'https://openrouter.ai/api/v1/chat/completions',
+      apiKey: effectiveOpenRouterKey,
+      model: pinnedOpenRouterModel,
+      routeId: 'byok',
+      routeLabel: 'OpenRouter (BYOK)',
+      ctx,
+      extraHeaders: {
+        'HTTP-Referer': typeof window !== 'undefined' ? window.location.origin : 'https://glassiumos.dpdns.org',
+        'X-Title': 'GlassiumOS 6',
+      },
+      stream: true,
+      sendReasoningEffort: ctx.thinkLevel !== 'off',
+    });
+  }
 
   // Respect explicit provider preference if set, otherwise infer from chosen model or try OpenRouter -> Gemini -> Groq
   const attempts: Array<() => Promise<AdapterResult>> = [];
@@ -1836,13 +1912,22 @@ async function runTierKiloOvh(ctx: AdapterContext): Promise<AdapterResult> {
    ============================================================================ */
 async function runTierOpenRouterBackend(ctx: AdapterContext): Promise<AdapterResult> {
   const startedAt = Date.now();
+  const model = resolveTierModel(
+    ctx,
+    'openrouter-free',
+    ctx.cfg.openrouterBackendModel.trim() || 'openrouter/free'
+  );
+
+  // Strict frontend billing-accident guard: shared backend key ONLY permits :free / openrouter/free
+  if (!isStrictOpenRouterFreeModel(model)) {
+    return {
+      ok: false,
+      errorReason: `バックエンド共有キー経路では課金事故防止のため :free モデル（または openrouter/free）のみ許可されています。有料モデル「${model}」を使うには設定で個人の OpenRouter APIキー（BYOK）を登録してください。`,
+    };
+  }
+
   const { controller, clear } = createTimeoutController(REMOTE_TTFB_TIMEOUT_MS, ctx.signal);
   try {
-    const model = resolveTierModel(
-      ctx,
-      'openrouter-free',
-      ctx.cfg.openrouterBackendModel.trim() || 'openrouter/free'
-    );
     const effort = mapThinkLevelToEffort(ctx.thinkLevel);
     const res = await backendFetch('/api/ai/openrouter', {
       method: 'POST',
@@ -1857,13 +1942,42 @@ async function runTierOpenRouterBackend(ctx: AdapterContext): Promise<AdapterRes
     clear();
 
     if (res.status === 404 || res.status === 501) {
+      let detail = '';
+      try {
+        const body = (await res.json()) as { error?: string; message?: string };
+        detail = body.error || body.message || '';
+      } catch {
+        // ignore
+      }
+      if (detail && /model|endpoint|deprecated/i.test(detail)) {
+        return {
+          ok: false,
+          errorReason: `選択モデル「${model}」は廃止または利用不可です (${detail})`,
+        };
+      }
       return { ok: false, errorReason: `OpenRouter バックエンド未実装 (HTTP ${res.status})`, markDead: true };
     }
     if (res.status === 429 || res.status === 402) {
       return { ok: false, errorReason: `OpenRouter 共有枠上限 (HTTP ${res.status})` };
     }
     if (!res.ok) {
-      return { ok: false, errorReason: `OpenRouter HTTP ${res.status}` };
+      let detail = '';
+      try {
+        const body = (await res.json()) as { error?: string; message?: string };
+        detail = body.error || body.message || '';
+      } catch {
+        // ignore
+      }
+      if (detail && /no endpoints|not a valid model|model not found|deprecated/i.test(detail)) {
+        return {
+          ok: false,
+          errorReason: `選択モデル「${model}」は廃止または利用不可です (HTTP ${res.status}: ${detail})`,
+        };
+      }
+      return {
+        ok: false,
+        errorReason: detail ? `OpenRouter HTTP ${res.status}: ${detail}` : `OpenRouter HTTP ${res.status}`,
+      };
     }
 
     const cType = (res.headers.get('content-type') || '').toLowerCase();
@@ -1905,7 +2019,8 @@ async function runTierOpenRouterBackend(ctx: AdapterContext): Promise<AdapterRes
       data.choices?.[0]?.message?.reasoning_content ||
       '';
     const combinedThinking = [rawThinking.trim(), extracted.thinking].filter(Boolean).join('\n\n');
-    const actualModel = typeof data.model === 'string' && data.model.trim() ? data.model.trim() : undefined;
+    const actualModel =
+      typeof data.model === 'string' && data.model.trim() ? data.model.trim() : model;
     ctx.onChunk?.(extracted.reply, extracted.reply);
     return {
       ok: true,
@@ -2550,6 +2665,7 @@ export async function requestAIChat(
     systemPrompt: buildSystemPrompt(systemContext),
     systemContext,
     cfg,
+    selection,
     thinkLevel,
     explicitApiKey,
     explicitModelId: strictManual ? explicitModelId : undefined,

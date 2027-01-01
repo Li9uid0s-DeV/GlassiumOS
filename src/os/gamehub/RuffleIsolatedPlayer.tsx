@@ -18,7 +18,14 @@ import {
   probeSwfReachability,
 } from './rufflePlayerConfig';
 
+import {
+  clearFlashSharedObject,
+  loadFlashSharedObject,
+  saveFlashSharedObject,
+} from './flashSaveStore';
+
 export interface RuffleIsolatedPlayerProps {
+  gameId: string;
   title: string;
   sourceLabel: string;
   sourceColor?: string;
@@ -40,6 +47,7 @@ type RufflePhase =
   | 'error';
 
 export function RuffleIsolatedPlayer({
+  gameId,
   title,
   sourceLabel,
   sourceColor = '#f59e0b',
@@ -68,7 +76,11 @@ export function RuffleIsolatedPlayer({
     typeof sizeBytes === 'number' ? sizeBytes : null
   );
   const [storageIsolated, setStorageIsolated] = useState<boolean | null>(null);
+  const [virtualStorageReady, setVirtualStorageReady] = useState<boolean>(false);
+  const [soSaveStatus, setSoSaveStatus] = useState<'none' | 'loaded' | 'saved-cloud' | 'saved-local' | 'oversized-cloud' | 'error'>('none');
+  const [soBytes, setSoBytes] = useState<number>(0);
   const [showControlsHint, setShowControlsHint] = useState<boolean>(false);
+  const pendingSoEntriesRef = useRef<Record<string, string> | null>(null);
 
   const validUrl = useMemo(() => isAllowedSwfUrl(swfUrl), [swfUrl]);
 
@@ -118,7 +130,20 @@ export function RuffleIsolatedPlayer({
     setSrcDoc(null);
     setNonce('');
     setPaused(false);
-  }, [swfUrl, sizeBytes]);
+    setSoSaveStatus('none');
+    setSoBytes(0);
+    let cancelled = false;
+    void loadFlashSharedObject(gameId).then((res) => {
+      if (cancelled) return;
+      if (res.source !== 'none' && Object.keys(res.entries).length > 0) {
+        setSoSaveStatus('loaded');
+        setSoBytes(res.bytes);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [gameId, swfUrl, sizeBytes]);
 
   // Sync fullscreen state
   useEffect(() => {
@@ -143,7 +168,42 @@ export function RuffleIsolatedPlayer({
           if (typeof d.storageIsolated === 'boolean') {
             setStorageIsolated(d.storageIsolated);
           }
+          if (typeof d.virtualStorageReady === 'boolean') {
+            setVirtualStorageReady(d.virtualStorageReady);
+          }
           break;
+        case 'so-sync': {
+          if (d.entries && typeof d.entries === 'object' && !Array.isArray(d.entries)) {
+            const entries: Record<string, string> = {};
+            for (const [k, v] of Object.entries(d.entries as Record<string, unknown>)) {
+              if (typeof k === 'string' && typeof v === 'string') {
+                entries[k] = v;
+              }
+            }
+            pendingSoEntriesRef.current = entries;
+            void saveFlashSharedObject(gameId, entries).then((res) => {
+              if (!res.ok) {
+                setSoSaveStatus('error');
+                setWarningMessage(
+                  res.message ||
+                    (isJa
+                      ? 'Flashセーブデータの保存に失敗しました。'
+                      : 'Failed to persist Flash SharedObject.')
+                );
+                return;
+              }
+              setSoBytes(res.bytes);
+              if (res.oversizedForCloud) {
+                setSoSaveStatus('oversized-cloud');
+              } else if (res.storedCloud) {
+                setSoSaveStatus('saved-cloud');
+              } else {
+                setSoSaveStatus('saved-local');
+              }
+            });
+          }
+          break;
+        }
         case 'loading-runtime':
           setPhase('loading-runtime');
           break;
@@ -177,7 +237,7 @@ export function RuffleIsolatedPlayer({
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [srcDoc, nonce, isJa]);
+  }, [srcDoc, nonce, isJa, gameId]);
 
   // Push volume/mute updates into sandbox
   useEffect(() => {
@@ -214,6 +274,13 @@ export function RuffleIsolatedPlayer({
       setDetectedSizeBytes(probe.contentLength);
     }
 
+    const savedSo = await loadFlashSharedObject(gameId);
+    if (controller.signal.aborted) return;
+    if (savedSo.source !== 'none' && Object.keys(savedSo.entries).length > 0) {
+      setSoSaveStatus('loaded');
+      setSoBytes(savedSo.bytes);
+    }
+
     const freshNonce = generateRuffleNonce();
     const doc = buildRuffleSandboxSrcDoc({
       swfUrl,
@@ -221,11 +288,19 @@ export function RuffleIsolatedPlayer({
       initialVolume: volume,
       initialMuted: muted,
       letterbox: 'on',
+      initialSharedObjectEntries: savedSo.entries,
     });
     setNonce(freshNonce);
     setPhase('loading-runtime');
     setSrcDoc(doc);
-  }, [validUrl, disposeSandbox, swfUrl, isJa, volume, muted]);
+  }, [validUrl, disposeSandbox, swfUrl, isJa, volume, muted, gameId]);
+
+  const handleClearFlashSave = useCallback(async () => {
+    await clearFlashSharedObject(gameId);
+    pendingSoEntriesRef.current = null;
+    setSoSaveStatus('none');
+    setSoBytes(0);
+  }, [gameId]);
 
   const handleTogglePause = () => {
     const next = !paused;
@@ -313,10 +388,28 @@ export function RuffleIsolatedPlayer({
                 </p>
               </div>
 
-              <div className="px-3.5 py-2.5 rounded-xl bg-sky-500/10 border border-sky-400/25 text-[11px] text-sky-100/90 leading-relaxed text-left">
-                {isJa
-                  ? 'セーブデータ（SharedObject）について：隔離実行のため親オリジンのストレージへはアクセスせず、セーブはセッション内メモリ限り（閉じると消去）となります。'
-                  : 'Saves (SharedObject): Inside the opaque sandbox without allow-same-origin, save data is session-only and cleared when closed.'}
+              <div className="px-3.5 py-2.5 rounded-xl bg-sky-500/10 border border-sky-400/25 text-[11px] text-sky-100/90 leading-relaxed text-left space-y-1">
+                <div>
+                  {isJa
+                    ? 'セーブデータ（SharedObject）：隔離実行（allow-same-origin 無し）を維持したまま、親アプリ経由の仮想ストレージで端末 IndexedDB に自動保存します。サインイン時は 195KB 以内のセーブをクラウドにも同期します。'
+                    : 'Saves (SharedObject): Sandbox isolation stays strict (no allow-same-origin). Virtual storage persists saves to parent IndexedDB automatically, and syncs payloads ≤195 KB to cloud when signed in.'}
+                </div>
+                {soBytes > 0 && (
+                  <div className="flex items-center justify-between gap-2 pt-1 border-t border-sky-300/20 text-[10.5px]">
+                    <span className="text-emerald-200 font-semibold">
+                      {isJa
+                        ? `保存済みセーブあり（${Math.max(1, Math.round(soBytes / 1024))} KB）`
+                        : `Saved data found (${Math.max(1, Math.round(soBytes / 1024))} KB)`}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void handleClearFlashSave()}
+                      className="text-rose-300 hover:text-rose-200 underline cursor-pointer"
+                    >
+                      {isJa ? '削除' : 'Reset'}
+                    </button>
+                  </div>
+                )}
               </div>
 
               <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5 pt-1">
@@ -425,13 +518,25 @@ export function RuffleIsolatedPlayer({
               className="px-2 py-0.5 rounded-md text-[10px] font-medium bg-emerald-500/15 text-emerald-200 border border-emerald-400/30 hidden sm:inline shrink-0"
               title={
                 isJa
-                  ? '親オリジンの localStorage は到達不能（隔離済み）'
-                  : 'Parent localStorage is unreachable from inside the sandbox'
+                  ? '親オリジンの localStorage は到達不能（隔離済み）。セーブは親アプリ調停の IndexedDB / クラウドに保存されます。'
+                  : 'Parent localStorage is unreachable (isolated). Saves persist via parent-mediated IndexedDB/cloud.'
               }
             >
-              {storageIsolated
-                ? isJa ? 'ストレージ隔離済み（セッション限り）' : 'Isolated (Session-only)'
-                : isJa ? '注意: ストレージ分離確認中' : 'Checking isolation'}
+              {!storageIsolated
+                ? isJa ? '注意: ストレージ分離確認中' : 'Checking isolation'
+                : !virtualStorageReady
+                ? isJa ? '隔離済み（メモリ限定）' : 'Isolated (Memory-only)'
+                : soSaveStatus === 'saved-cloud'
+                ? isJa ? '隔離維持・クラウド保存済み' : 'Isolated · Cloud Saved'
+                : soSaveStatus === 'oversized-cloud'
+                ? isJa ? '隔離維持・端末のみ保存（195KB超）' : 'Isolated · Local Only (>195KB)'
+                : soSaveStatus === 'saved-local'
+                ? isJa ? '隔離維持・端末保存済み' : 'Isolated · Saved Locally'
+                : soSaveStatus === 'loaded'
+                ? isJa ? '隔離維持・セーブ復元済み' : 'Isolated · Save Loaded'
+                : soSaveStatus === 'error'
+                ? isJa ? '隔離維持・セーブ失敗' : 'Isolated · Save Error'
+                : isJa ? '隔離維持・自動永続化対応' : 'Isolated · Persistent Save Ready'}
             </span>
           )}
           <span className="text-[11px] text-white/55 truncate hidden md:inline">

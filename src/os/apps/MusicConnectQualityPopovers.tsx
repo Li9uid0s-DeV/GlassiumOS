@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useCallback } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import { Icon, type IconName } from '../Icon';
 import { MaterialSymbol } from '../MaterialSymbols';
 import {
@@ -220,10 +221,14 @@ export const AudioQualityDiagnosticsPopover: React.FC<{
           <button
             type="button"
             onClick={() => globalAudio.setDolbyAtmos(!diag.spatialDspActive)}
-            style={diag.spatialDspActive ? { backgroundColor: accentHex } : undefined}
-            className={`px-2.5 py-1 rounded-lg text-[10px] font-bold transition cursor-pointer ${
+            style={
               diag.spatialDspActive
-                ? 'text-slate-950'
+                ? { backgroundColor: accentHex, color: 'var(--music-accent-fg, #09090b)' }
+                : undefined
+            }
+            className={`music-alive-btn px-2.5 py-1 rounded-lg text-[10px] font-bold cursor-pointer ${
+              diag.spatialDspActive
+                ? 'shadow-sm'
                 : 'bg-white/10 text-white/75 hover:bg-white/20'
             }`}
           >
@@ -627,40 +632,71 @@ export const QueueHistoryDrawer: React.FC<{
     null
   );
 
-  if (!isOpen) return null;
-
   const totalQueued = priorityQueue.length + upNextQueue.length;
 
   return (
-    <div className="absolute inset-y-0 right-0 z-40 w-[340px] max-w-[92vw] border-l border-white/12 bg-zinc-950/88 backdrop-blur-2xl shadow-2xl flex flex-col text-white select-none">
-      {/* Header + Segmented Queue / History Switch */}
-      <div className="p-3.5 border-b border-white/10 space-y-2.5 shrink-0">
-        <div className="flex items-center justify-between">
-          <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-white/[0.06] border border-white/10">
-            <button
-              type="button"
-              onClick={() => setTab('queue')}
-              className={`px-3 py-1 rounded-lg text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
-                tab === 'queue' ? 'bg-white text-slate-950' : 'text-white/70 hover:text-white'
-              }`}
-            >
-              <Icon name="ListMusic" size={13} fluent={false} />
-              <span>{isJa ? '次に再生' : 'Up Next'}</span>
-              {totalQueued > 0 && (
-                <span className="text-[10px] font-mono opacity-75">({totalQueued})</span>
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={() => setTab('history')}
-              className={`px-3 py-1 rounded-lg text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
-                tab === 'history' ? 'bg-white text-slate-950' : 'text-white/70 hover:text-white'
-              }`}
-            >
-              <Icon name="History" size={13} fluent={false} />
-              <span>{isJa ? '履歴' : 'History'}</span>
-            </button>
-          </div>
+    <AnimatePresence initial={false}>
+      {isOpen && (
+        <motion.div
+          key="queue-history-drawer"
+          initial={{ opacity: 0, x: 40, scale: 0.98 }}
+          animate={{ opacity: 1, x: 0, scale: 1 }}
+          exit={{ opacity: 0, x: 44, scale: 0.98 }}
+          transition={{ type: 'spring', stiffness: 420, damping: 32, mass: 0.78 }}
+          className="os-fps-layer absolute inset-y-0 right-0 z-40 w-[340px] max-w-[92vw] border-l border-white/12 bg-zinc-950/88 backdrop-blur-2xl shadow-2xl flex flex-col text-white select-none"
+        >
+          {/* Header + Floating Sliding Segmented Queue / History Switch */}
+          <div className="p-3.5 border-b border-white/10 space-y-2.5 shrink-0">
+            <div className="flex items-center justify-between">
+              <div className="inline-flex items-center gap-1 p-1 rounded-full bg-white/[0.07] border border-white/12">
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.94 }}
+                  transition={{ type: 'spring', stiffness: 560, damping: 32 }}
+                  onClick={() => setTab('queue')}
+                  className={`relative px-3 py-1 rounded-full text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer ${
+                    tab === 'queue' ? 'text-slate-950' : 'text-white/70 hover:text-white'
+                  }`}
+                >
+                  {tab === 'queue' && (
+                    <motion.span
+                      layoutId="music-queue-tab-pill"
+                      transition={{ type: 'spring', stiffness: 520, damping: 36, mass: 0.65 }}
+                      className="absolute inset-0 rounded-full bg-white shadow-sm"
+                    />
+                  )}
+                  <span className="relative z-10 flex items-center gap-1.5">
+                    <Icon name="ListMusic" size={13} fluent={false} />
+                    <span>{isJa ? '次に再生' : 'Up Next'}</span>
+                    {totalQueued > 0 && (
+                      <span className="text-[10px] font-mono tabular-nums opacity-75">
+                        ({totalQueued})
+                      </span>
+                    )}
+                  </span>
+                </motion.button>
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.94 }}
+                  transition={{ type: 'spring', stiffness: 560, damping: 32 }}
+                  onClick={() => setTab('history')}
+                  className={`relative px-3 py-1 rounded-full text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer ${
+                    tab === 'history' ? 'text-slate-950' : 'text-white/70 hover:text-white'
+                  }`}
+                >
+                  {tab === 'history' && (
+                    <motion.span
+                      layoutId="music-queue-tab-pill"
+                      transition={{ type: 'spring', stiffness: 520, damping: 36, mass: 0.65 }}
+                      className="absolute inset-0 rounded-full bg-white shadow-sm"
+                    />
+                  )}
+                  <span className="relative z-10 flex items-center gap-1.5">
+                    <Icon name="History" size={13} fluent={false} />
+                    <span>{isJa ? '履歴' : 'History'}</span>
+                  </span>
+                </motion.button>
+              </div>
 
           <button
             type="button"
@@ -712,8 +748,12 @@ export const QueueHistoryDrawer: React.FC<{
                   </span>
                 </div>
                 {priorityQueue.map((tr, idx) => (
-                  <div
+                  <motion.div
                     key={`prio-${tr.id}-${idx}`}
+                    layout="position"
+                    initial={{ opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ type: 'spring', stiffness: 460, damping: 32 }}
                     draggable
                     onDragStart={() => setDragInfo({ list: 'priority', index: idx })}
                     onDragOver={(e) => e.preventDefault()}
@@ -723,7 +763,7 @@ export const QueueHistoryDrawer: React.FC<{
                       }
                       setDragInfo(null);
                     }}
-                    className="group flex items-center gap-2.5 p-2 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 transition"
+                    className="group flex items-center gap-2.5 p-2 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 transition-colors"
                   >
                     <button
                       type="button"
@@ -769,7 +809,7 @@ export const QueueHistoryDrawer: React.FC<{
                         <Icon name="X" size={12} fluent={false} />
                       </button>
                     </div>
-                  </div>
+                  </motion.div>
                 ))}
               </div>
             )}
@@ -799,8 +839,12 @@ export const QueueHistoryDrawer: React.FC<{
                 </div>
               ) : (
                 upNextQueue.map((tr, idx) => (
-                  <div
+                  <motion.div
                     key={`upnext-${tr.id}-${idx}`}
+                    layout="position"
+                    initial={{ opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ type: 'spring', stiffness: 460, damping: 32 }}
                     draggable
                     onDragStart={() => setDragInfo({ list: 'upnext', index: idx })}
                     onDragOver={(e) => e.preventDefault()}
@@ -810,7 +854,7 @@ export const QueueHistoryDrawer: React.FC<{
                       }
                       setDragInfo(null);
                     }}
-                    className="group flex items-center gap-2.5 p-2 rounded-xl hover:bg-white/[0.08] transition"
+                    className="group flex items-center gap-2.5 p-2 rounded-xl hover:bg-white/[0.08] transition-colors"
                   >
                     <button
                       type="button"
@@ -856,7 +900,7 @@ export const QueueHistoryDrawer: React.FC<{
                         <Icon name="X" size={12} fluent={false} />
                       </button>
                     </div>
-                  </div>
+                  </motion.div>
                 ))
               )}
             </div>
@@ -911,7 +955,9 @@ export const QueueHistoryDrawer: React.FC<{
           </div>
         )}
       </div>
-    </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 };
 
@@ -997,10 +1043,25 @@ export const SourceVerificationPopover: React.FC<{
               <span className="text-[11px] font-bold text-white truncate">
                 {streamInfo.sourceLabel}
               </span>
-              <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-300 whitespace-nowrap shrink-0">
-                <Icon name="CheckCircle2" size={12} fluent={false} />
-                <span>{isJa ? '公式3軸照合済' : 'Official Verified'}</span>
-              </span>
+              {streamInfo.officialVerified ? (
+                <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-300 whitespace-nowrap shrink-0">
+                  <Icon name="CheckCircle2" size={12} fluent={false} />
+                  <span>{isJa ? '公式検証済み' : 'Official Verified'}</span>
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-300 whitespace-nowrap shrink-0">
+                  <Icon name="AlertTriangle" size={12} fluent={false} />
+                  <span>
+                    {streamInfo.verificationStatus === 'provisional-duration-match'
+                      ? isJa
+                        ? '未検証（実尺一致）'
+                        : 'Unverified (Duration Match)'
+                      : isJa
+                      ? '未検証（フル尺確認）'
+                      : 'Unverified (Full-Length)'}
+                  </span>
+                </span>
+              )}
             </div>
 
             <div className="grid grid-cols-[88px_1fr] gap-y-1.5 gap-x-2 text-[11px] pt-1 border-t border-white/10">
@@ -1019,15 +1080,19 @@ export const SourceVerificationPopover: React.FC<{
               <span className="text-white/80">
                 {streamInfo.resolutionOrigin === 'browser-direct'
                   ? isJa
-                    ? 'ブラウザ直接接続 (Tidal Proxy)'
-                    : 'Direct Browser (Tidal Proxy)'
+                    ? 'ブラウザ直接接続 (Custom Tidal)'
+                    : 'Direct Browser (Custom Tidal)'
                   : streamInfo.resolutionOrigin === 'local'
                   ? isJa
                     ? 'ローカルファイル'
                     : 'Local File'
+                  : streamInfo.officialVerified
+                  ? isJa
+                    ? 'サーバー公式検証済'
+                    : 'Server Official Verified'
                   : isJa
-                  ? 'サーバー検証済トークン経由'
-                  : 'Server Verified Token'}
+                  ? 'サーバー暫定取得（ミュート実尺照合通過）'
+                  : 'Server Provisional (Real Duration Checked)'}
               </span>
             </div>
           </div>
@@ -1099,7 +1164,30 @@ export const SourceVerificationPopover: React.FC<{
       ) : playbackFailure ? (
         <div className="rounded-xl bg-rose-500/10 border border-rose-400/25 p-3 space-y-2">
           <div className="text-xs font-bold text-rose-200">
-            {isJa ? '公式音源が一致せず再生を中止しました' : 'Official Track Not Found'}
+            {playbackFailure.reasonCode === 'no_verification_metadata'
+              ? isJa
+                ? '検証メタデータ無し'
+                : 'Missing Verification Metadata'
+              : playbackFailure.reasonCode === 'duration_mismatch'
+              ? isJa
+                ? `実尺不一致${
+                    playbackFailure.expectedDurationSec || playbackFailure.actualDurationSec
+                      ? `（期待 ${playbackFailure.expectedDurationSec ?? '—'}秒 / 実測 ${playbackFailure.actualDurationSec ?? '—'}秒）`
+                      : ''
+                  }`
+                : `Duration Mismatch (${playbackFailure.expectedDurationSec ?? '—'}s vs ${playbackFailure.actualDurationSec ?? '—'}s)`
+              : playbackFailure.reasonCode === 'unsupported_hls'
+              ? isJa
+                ? 'HLS (m3u8) 形式非対応'
+                : 'Unsupported HLS (.m3u8) Stream'
+              : playbackFailure.reasonCode === 'no_strict_match' ||
+                playbackFailure.reasonCode === 'unofficial_blocked'
+              ? isJa
+                ? '厳密一致なし'
+                : 'No Strict Match'
+              : isJa
+              ? '全ソース到達不可'
+              : 'All Sources Unreachable'}
           </div>
           <p className="text-[11px] text-white/80 leading-relaxed">
             {isJa ? playbackFailure.messageJa : playbackFailure.messageEn}
@@ -1129,8 +1217,8 @@ export const SourceVerificationPopover: React.FC<{
             onRetry();
             onClose();
           }}
-          style={{ backgroundColor: accentHex }}
-          className="flex-1 py-2 px-3 rounded-xl text-[11px] font-bold text-slate-950 hover:opacity-90 transition flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+          style={{ backgroundColor: accentHex, color: 'var(--music-accent-fg, #09090b)' }}
+          className="music-alive-btn flex-1 py-2 px-3 rounded-xl text-[11px] font-bold hover:opacity-90 flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
         >
           <Icon name="RefreshCw" size={12} fluent={false} />
           <span>{isJa ? '再照合・再取得' : 'Re-verify & Retry'}</span>
@@ -1166,19 +1254,22 @@ export const TidalProxyManagerSection: React.FC<{
 
   const runHealthCheck = useCallback(
     async (customList?: string[], forceRefresh = false) => {
+      const targetList = customList ?? musicSettings.customTidalProxies;
+      if (targetList.length === 0) {
+        setNodes([]);
+        setLastCheckedAt(null);
+        return;
+      }
       setIsTesting(true);
       try {
-        const res = await testTidalProxyHealth(
-          customList ?? musicSettings.customTidalProxies,
-          forceRefresh
-        );
+        const res = await testTidalProxyHealth(targetList, forceRefresh);
         setNodes(res.nodes);
         setLastCheckedAt(res.checkedAt);
         const onlineCount = res.nodes.filter((n) => n.ok).length;
         onStatusToast(
           isJa
-            ? `Tidal Proxy 検査完了: 稼働中 ${onlineCount} / ${res.nodes.length} ノード`
-            : `Tidal Proxy check done: ${onlineCount} / ${res.nodes.length} online`
+            ? `カスタム Tidal ノード検査完了: 稼働中 ${onlineCount} / ${res.nodes.length}`
+            : `Custom Tidal check done: ${onlineCount} / ${res.nodes.length} online`
         );
       } catch {
         onStatusToast(isJa ? 'ノード接続テストに失敗しました' : 'Node health check failed');
@@ -1189,9 +1280,14 @@ export const TidalProxyManagerSection: React.FC<{
     [musicSettings.customTidalProxies, isJa, onStatusToast]
   );
 
+  // Only probe custom Tidal nodes when explicitly configured; never probe dead public pools.
   useEffect(() => {
-    void runHealthCheck(musicSettings.customTidalProxies, false);
-    // Run once on settings panel mount
+    if (musicSettings.customTidalProxies.length > 0) {
+      void runHealthCheck(musicSettings.customTidalProxies, false);
+    } else {
+      setNodes([]);
+      setLastCheckedAt(null);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -1253,18 +1349,18 @@ export const TidalProxyManagerSection: React.FC<{
             [
               {
                 id: 'tidal-auto',
-                labelJa: '自動 (Tidal Proxy 優先 → 公式フォールバック)',
-                labelEn: 'Auto (Tidal Proxy → Verified Official Fallback)',
+                labelJa: '自動（バックエンド優先＋設定時のみカスタムノード）',
+                labelEn: 'Auto (Backend Primary + Optional Custom Tidal)',
               },
               {
                 id: 'tidal-strict',
-                labelJa: 'Tidal Proxy 専用 (他のソースを使わない)',
-                labelEn: 'Tidal Proxy Only (No Fallback)',
+                labelJa: 'カスタム Tidal ノード専用（自前ノード設定時）',
+                labelEn: 'Custom Tidal Node Only',
               },
               {
                 id: 'official-piped',
-                labelJa: 'Piped / Invidious 公式チャンネル優先',
-                labelEn: 'Piped / Invidious Official Channels',
+                labelJa: 'Piped / Invidious 補助ルートも試行',
+                labelEn: 'Include Piped / Invidious Route',
               },
             ] as const
           ).map((opt) => {
@@ -1299,37 +1395,43 @@ export const TidalProxyManagerSection: React.FC<{
         </div>
       </div>
 
-      {/* Tidal Proxy Auto-Discovery & Health Test */}
+      {/* Optional Custom Tidal Proxy Node Manager (no dead public pool probes or 0/N badges) */}
       <div className="space-y-2 pt-1">
         <div className="flex items-center justify-between gap-2">
           <div>
             <div className="text-[11px] font-semibold text-white/85">
-              {isJa ? 'Tidal Proxy 稼働ノード管理' : 'Tidal Proxy Nodes'}
+              {isJa ? 'カスタム Tidal ノード（任意）' : 'Custom Tidal Nodes (Optional)'}
             </div>
             <div className="text-[10px] font-mono tabular-nums text-white/50">
-              {lastCheckedAt
+              {musicSettings.customTidalProxies.length === 0
                 ? isJa
-                  ? `稼働中 ${onlineCount} / ${nodes.length} 件`
-                  : `${onlineCount} / ${nodes.length} online`
+                  ? '未設定（既定では使用しません）'
+                  : 'Not configured (unused by default)'
+                : lastCheckedAt
+                ? isJa
+                  ? `カスタム稼働 ${onlineCount} / ${musicSettings.customTidalProxies.length} 件`
+                  : `${onlineCount} / ${musicSettings.customTidalProxies.length} custom online`
                 : isJa
-                ? '未検査'
-                : 'Not tested'}
+                ? `${musicSettings.customTidalProxies.length} 件設定済（未検査）`
+                : `${musicSettings.customTidalProxies.length} configured`}
             </div>
           </div>
-          <button
-            type="button"
-            disabled={isTesting}
-            onClick={() => void runHealthCheck(musicSettings.customTidalProxies, true)}
-            className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 disabled:opacity-50 text-[10px] font-bold text-white flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <Icon
-              name={isTesting ? 'Loader2' : 'RefreshCw'}
-              size={11}
-              fluent={false}
-              className={isTesting ? 'animate-spin' : ''}
-            />
-            <span>{isJa ? '再取得・テスト' : 'Refresh & Test'}</span>
-          </button>
+          {musicSettings.customTidalProxies.length > 0 && (
+            <button
+              type="button"
+              disabled={isTesting}
+              onClick={() => void runHealthCheck(musicSettings.customTidalProxies, true)}
+              className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 disabled:opacity-50 text-[10px] font-bold text-white flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Icon
+                name={isTesting ? 'Loader2' : 'RefreshCw'}
+                size={11}
+                fluent={false}
+                className={isTesting ? 'animate-spin' : ''}
+              />
+              <span>{isJa ? '接続テスト' : 'Test Nodes'}</span>
+            </button>
+          )}
         </div>
 
         {/* Add Custom Proxy Input */}
@@ -1348,8 +1450,8 @@ export const TidalProxyManagerSection: React.FC<{
             type="button"
             disabled={isAdding || !newProxyUrl.trim()}
             onClick={() => void handleAddCustomProxy()}
-            style={{ backgroundColor: accentHex }}
-            className="px-2.5 py-1.5 rounded-lg text-[10px] font-bold text-slate-950 disabled:opacity-40 transition cursor-pointer whitespace-nowrap shrink-0"
+            style={{ backgroundColor: accentHex, color: 'var(--music-accent-fg, #09090b)' }}
+            className="music-alive-btn px-2.5 py-1.5 rounded-lg text-[10px] font-bold disabled:opacity-40 cursor-pointer whitespace-nowrap shrink-0"
           >
             {isJa ? 'テスト追加' : 'Test & Add'}
           </button>
@@ -1422,51 +1524,13 @@ export const TidalProxyManagerSection: React.FC<{
           </div>
         )}
 
-        {/* Auto-Discovered Public Pool Status */}
-        <div className="space-y-1 max-h-36 overflow-y-auto pr-0.5">
-          {nodes
-            .filter((n) => !n.custom)
-            .map((node) => {
-              let host = node.url;
-              try {
-                host = new URL(node.url).hostname;
-              } catch {
-                // keep raw
-              }
-              return (
-                <div
-                  key={node.url}
-                  className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg bg-white/[0.03] border border-white/[0.07] text-[10px]"
-                >
-                  <span className="font-mono text-white/85 truncate" title={node.url}>
-                    {host}
-                  </span>
-                  <div className="flex items-center gap-1.5 shrink-0 font-mono tabular-nums">
-                    {node.ok ? (
-                      <span className="text-emerald-300 font-semibold">
-                        {isJa ? '稼働' : 'OK'} {node.latencyMs}ms
-                      </span>
-                    ) : node.searchOk ? (
-                      <span className="text-amber-300" title={node.error}>
-                        {isJa ? '検索のみ' : 'Search only'}
-                      </span>
-                    ) : (
-                      <span className="text-rose-300/80" title={node.error}>
-                        {isJa ? '応答なし' : 'Offline'}
-                      </span>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          {!isTesting && nodes.length === 0 && (
-            <div className="text-[10px] text-white/45 py-2 text-center">
-              {isJa
-                ? '「再取得・テスト」を押して稼働ノードを確認してください。'
-                : 'Click Refresh & Test to discover live Tidal Proxy nodes.'}
-            </div>
-          )}
-        </div>
+        {musicSettings.customTidalProxies.length === 0 && (
+          <div className="text-[10px] text-white/45 leading-relaxed">
+            {isJa
+              ? '公開 Tidal ノードプールは廃止済みです。自前ノードをお持ちの場合のみ URL を追加してください。'
+              : 'Public Tidal pool was removed. Add your own node URL only if you run a custom server.'}
+          </div>
+        )}
       </div>
     </div>
   );

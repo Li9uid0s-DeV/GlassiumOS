@@ -2,11 +2,23 @@ import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react'
 import { Icon } from '../Icon';
 import { useOS } from '../OSContext';
 import {
+  STORAGE_LIMITS,
+  safeSetItem,
+  safeSetJson,
+  trimArrayByCountAndBytes,
+} from '../storageGuard';
+import {
+  CLOUD_DOMAIN_UPDATED_EVENT,
+  scheduleDomainSyncPush,
+  type CloudDomainUpdatedDetail,
+} from '../cloudSyncDomains';
+import {
   requestAIChat,
   loadAIProviderConfig,
   saveAIProviderConfig,
   getAIUsageStats,
   getUsageResetTimeLabel,
+  isStrictOpenRouterFreeModel,
   triggerPuterSignIn,
   type AIChatAttachment,
   type AIModelSelectionId,
@@ -19,6 +31,8 @@ import {
   AI_ROUTE_TABS,
   evaluateModelThinkCapability,
   evaluateModelVisionCapability,
+  fetchRouteModels,
+  formatUsdPerMillion,
   getCachedRouteCatalog,
   getDefaultModelForRoute,
   loadSelectedRouteModels,
@@ -345,11 +359,12 @@ function AIAssistantWorkspace() {
   }, [activeConvId, conversations]);
 
   useEffect(() => {
-    try {
-      // Strip large base64 preview images before saving to localStorage so quota isn't exhausted
-      const serializable = conversations.slice(0, 30).map((c) => ({
+    // Strip large base64 preview images and enforce explicit count & byte caps
+    const rawSerializable = conversations
+      .slice(0, STORAGE_LIMITS.aiConversationsMaxCount)
+      .map((c) => ({
         ...c,
-        messages: c.messages.slice(-50).map((m) => ({
+        messages: c.messages.slice(-STORAGE_LIMITS.aiMessagesPerConvMax).map((m) => ({
           ...m,
           attachments: m.attachments?.map((a) => ({
             id: a.id,
@@ -359,14 +374,31 @@ function AIAssistantWorkspace() {
           })),
         })),
       }));
-      localStorage.setItem(CONVERSATIONS_KEY, JSON.stringify(serializable));
-      if (activeConversation?.id) {
-        localStorage.setItem(ACTIVE_CONVERSATION_KEY, activeConversation.id);
-      }
-    } catch {
-      // ignore storage quota errors
+    const bounded = trimArrayByCountAndBytes(
+      rawSerializable,
+      STORAGE_LIMITS.aiConversationsMaxCount,
+      STORAGE_LIMITS.aiStorageMaxBytes,
+      true
+    );
+    safeSetJson(CONVERSATIONS_KEY, bounded);
+    scheduleDomainSyncPush('ai_conversations');
+    if (activeConversation?.id) {
+      safeSetItem(ACTIVE_CONVERSATION_KEY, activeConversation.id, { silent: true });
     }
   }, [conversations, activeConversation?.id]);
+
+  // Step 8-4: Hydrate merged AI conversations when opt-in cloud sync updates remotely
+  useEffect(() => {
+    const onDomainUpdated = (e: Event) => {
+      const detail = (e as CustomEvent<CloudDomainUpdatedDetail>).detail;
+      if (!detail || detail.domainId !== 'ai_conversations') return;
+      setConversations(loadInitialConversations(isJa));
+    };
+    window.addEventListener(CLOUD_DOMAIN_UPDATED_EVENT, onDomainUpdated as EventListener);
+    return () => {
+      window.removeEventListener(CLOUD_DOMAIN_UPDATED_EVENT, onDomainUpdated as EventListener);
+    };
+  }, [isJa]);
 
   // Empty-state random English greeting (re-rolls whenever starting/opening an empty chat)
   const [greeting, setGreeting] = useState<string>(() => pickRandomGreeting(user?.name));
@@ -517,6 +549,39 @@ function AIAssistantWorkspace() {
     if (activeRoute === 'auto') return '';
     return routeModels[activeRoute] ?? getDefaultModelForRoute(activeRoute, providerCfg);
   }, [activeRoute, providerCfg, routeModels]);
+
+  // Hydrate selectedModelMeta from live/cached catalog on mount or model change so
+  // Think Level support, Vision support, and pricing warnings stay accurate across reloads.
+  useEffect(() => {
+    if (activeRoute === 'auto') {
+      setSelectedModelMeta(undefined);
+      return;
+    }
+    const cached = getCachedRouteCatalog(activeRoute);
+    const cachedHit = cached?.models.find((m) => m.id === activeModelId);
+    if (cachedHit) {
+      setSelectedModelMeta(cachedHit);
+      return;
+    }
+    const tabMeta = AI_ROUTE_TABS.find((t) => t.key === activeRoute);
+    if (!tabMeta?.supportsDynamicList) return;
+    let mounted = true;
+    void fetchRouteModels(activeRoute, { forceRefresh: false }).then((res) => {
+      if (!mounted) return;
+      const hit = res.models.find((m) => m.id === activeModelId);
+      if (hit) setSelectedModelMeta(hit);
+    });
+    return () => {
+      mounted = false;
+    };
+  }, [activeModelId, activeRoute]);
+
+  const hasOpenRouterByokKey = Boolean(providerCfg.openrouterKey.trim());
+  const isPaidOpenRouterActive =
+    activeRoute === 'openrouter-free' &&
+    Boolean(activeModelId) &&
+    !isStrictOpenRouterFreeModel(activeModelId);
+  const isPaidOpenRouterBlockedBySharedKey = isPaidOpenRouterActive && !hasOpenRouterByokKey;
 
   const thinkCapability = useMemo(
     () => evaluateModelThinkCapability(activeRoute, activeModelId, selectedModelMeta, providerCfg),
@@ -1359,6 +1424,7 @@ function AIAssistantWorkspace() {
                 activeRoute={activeRoute}
                 selectedModelId={activeModelId}
                 selectedModelMeta={selectedModelMeta}
+                hasOpenRouterByokKey={hasOpenRouterByokKey}
                 onSelect={handleSelectRouteModel}
                 onResetNotice={(msg) => setModelResetNotice(msg)}
                 onOpenSettings={() => openApp('settings')}
@@ -1460,6 +1526,72 @@ function AIAssistantWorkspace() {
               >
                 <Icon name="X" size={13} />
               </button>
+            </div>
+          </div>
+        )}
+
+        {/* OpenRouter BYOK Paid Billing Warning OR Shared-Key :free Guard Banner */}
+        {isPaidOpenRouterActive && (
+          <div className="px-3 pb-1.5 shrink-0">
+            <div
+              className="rounded-2xl border px-3.5 py-2 text-[11px] flex flex-wrap items-center justify-between gap-2"
+              style={
+                isPaidOpenRouterBlockedBySharedKey
+                  ? {
+                      background: isLight ? 'rgba(254, 242, 242, 0.94)' : 'rgba(185, 28, 28, 0.16)',
+                      borderColor: isLight ? 'rgba(220, 38, 38, 0.35)' : 'rgba(248, 113, 113, 0.35)',
+                      color: isLight ? '#991b1b' : 'var(--ai-error)',
+                    }
+                  : {
+                      background: isLight ? 'rgba(255, 251, 235, 0.94)' : 'rgba(217, 119, 6, 0.16)',
+                      borderColor: isLight ? 'rgba(217, 119, 6, 0.35)' : 'rgba(251, 191, 36, 0.34)',
+                      color: isLight ? '#92400e' : 'var(--ai-tertiary)',
+                    }
+              }
+            >
+              <div className="flex items-start gap-2 min-w-0 flex-1 leading-snug">
+                <Icon name="AlertTriangle" size={14} className="shrink-0 mt-0.5" />
+                <span>
+                  {isPaidOpenRouterBlockedBySharedKey
+                    ? isJa
+                      ? `共有キー経路では課金事故防止のため :free モデルのみ許可されています（選択中: ${activeModelId}）。BYOKキーを設定するか無料モデルへ切り替えてください。`
+                      : `Shared backend key allows :free models only (selected: ${activeModelId}). Configure a personal OpenRouter BYOK key or switch to a :free model.`
+                    : isJa
+                    ? `BYOK 有料モデル選択中（${activeModelId}${
+                        selectedModelMeta?.pricing && !selectedModelMeta.pricing.isDynamic
+                          ? ` · 入力 ${formatUsdPerMillion(selectedModelMeta.pricing.promptPerMillion)} / 出力 ${formatUsdPerMillion(selectedModelMeta.pricing.completionPerMillion)} per 1M tok`
+                          : ''
+                      }）— 送信時に個人の OpenRouter 残高へ課金されます。`
+                    : `Paid BYOK model active (${activeModelId}${
+                        selectedModelMeta?.pricing && !selectedModelMeta.pricing.isDynamic
+                          ? ` · In ${formatUsdPerMillion(selectedModelMeta.pricing.promptPerMillion)} / Out ${formatUsdPerMillion(selectedModelMeta.pricing.completionPerMillion)} per 1M tok`
+                          : ''
+                      }) — sending messages bills your personal OpenRouter credits.`}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => handleSelectRouteModel('openrouter-free', 'openrouter/free')}
+                  className="px-2.5 py-1 rounded-lg font-semibold cursor-pointer border"
+                  style={{ borderColor: 'currentColor', background: 'transparent' }}
+                >
+                  {isJa ? 'openrouter/free へ' : 'Use openrouter/free'}
+                </button>
+                {isPaidOpenRouterBlockedBySharedKey && (
+                  <button
+                    type="button"
+                    onClick={() => openApp('settings')}
+                    className="px-2.5 py-1 rounded-lg font-semibold cursor-pointer"
+                    style={{
+                      background: 'var(--ai-primary)',
+                      color: 'var(--ai-on-primary)',
+                    }}
+                  >
+                    {isJa ? 'BYOK設定' : 'BYOK Settings'}
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         )}

@@ -2,6 +2,7 @@ import {
   checkChromeNanoAvailability,
   checkWebGPUAvailability,
   hasAnyBYOKKey,
+  isStrictOpenRouterFreeModel,
   loadAIProviderConfig,
   type AIModelSelectionId,
   type AIProviderConfig,
@@ -21,14 +22,39 @@ export type AIModelRouteKey =
   | 'backend'
   | 'g4f';
 
+export interface AIModelPricing {
+  /** USD per 1M input (prompt) tokens */
+  promptPerMillion?: number;
+  /** USD per 1M output (completion) tokens */
+  completionPerMillion?: number;
+  /** True when router uses dynamic per-target pricing (e.g., negative sentinel like -1) */
+  isDynamic?: boolean;
+}
+
 export interface AIModelEntry {
   id: string;
   label: string;
   routeKey: AIModelRouteKey;
-  /** True only when confirmed free (:free or free route) */
+  /** Upstream provider slug (e.g., 'anthropic', 'openai', 'google', 'openrouter') */
+  providerId?: string;
+  /** Human-readable provider display name */
+  providerLabel?: string;
+  /** True only when confirmed free (:free, openrouter/free, $0/$0, or free route) */
   isFree?: boolean;
+  /** True only when model ID is openrouter/free or ends with :free (required for shared backend key) */
+  isStrictFreeSuffix?: boolean;
+  /** True when confirmed paid or dynamically billed */
+  isPaid?: boolean;
+  /** Pricing in USD per 1M tokens (parsed strictly from API pricing.prompt / pricing.completion) */
+  pricing?: AIModelPricing;
   /** Context length in tokens — omitted when API does not provide it */
   contextLength?: number;
+  /** Raw architecture modality string (e.g., "text+image->text") */
+  modality?: string;
+  /** Explicit input modalities (e.g., ["text", "image", "file"]) */
+  inputModalities?: string[];
+  /** Explicit output modalities (e.g., ["text"]) */
+  outputModalities?: string[];
   /** True/false only when confirmed by API or verified model metadata */
   supportsVision?: boolean;
   supportsReasoning?: boolean;
@@ -62,11 +88,49 @@ export interface AIRouteTabMeta {
   shortLabel: string;
   supportsDynamicList: boolean;
   allowCustomModelId?: boolean;
+  /** True when this provider supports free/paid toggle, provider grouping & pricing display */
+  supportsRichCatalogFilters?: boolean;
+}
+
+/**
+ * Extensible OpenAI-compatible catalog provider adapter interface.
+ * Optional third-party routers (such as OrcaRouter) can be added to the exact same
+ * model picker UI by registering an adapter here, without hardcoding or requiring them.
+ */
+export interface OptionalCatalogProviderAdapter {
+  id: string;
+  labelJa: string;
+  labelEn: string;
+  shortLabel: string;
+  modelsEndpoint: string;
+  chatEndpoint: string;
+  requiresByokKey: boolean;
+  fetchModels: () => Promise<AIModelEntry[]>;
+}
+
+const optionalCatalogProviders: OptionalCatalogProviderAdapter[] = [];
+
+export function registerOptionalCatalogProvider(adapter: OptionalCatalogProviderAdapter): void {
+  if (!optionalCatalogProviders.some((p) => p.id === adapter.id)) {
+    optionalCatalogProviders.push(adapter);
+  }
+}
+
+export function getRegisteredOptionalCatalogProviders(): readonly OptionalCatalogProviderAdapter[] {
+  return optionalCatalogProviders;
 }
 
 export const AI_ROUTE_TABS: AIRouteTabMeta[] = [
   { key: 'auto', selectionId: 'auto', labelJa: '自動（フォールバック）', labelEn: 'Auto (Fallback)', shortLabel: 'Auto', supportsDynamicList: false },
-  { key: 'openrouter-free', selectionId: 'openrouter-free', labelJa: 'OpenRouter :free', labelEn: 'OpenRouter :free', shortLabel: 'OpenRouter', supportsDynamicList: true },
+  {
+    key: 'openrouter-free',
+    selectionId: 'openrouter-free',
+    labelJa: 'OpenRouter（全モデル）',
+    labelEn: 'OpenRouter (All Models)',
+    shortLabel: 'OpenRouter',
+    supportsDynamicList: true,
+    supportsRichCatalogFilters: true,
+  },
   { key: 'llm7', selectionId: 'llm7', labelJa: 'LLM7（無料）', labelEn: 'LLM7 (Free)', shortLabel: 'LLM7', supportsDynamicList: true },
   { key: 'pollinations', selectionId: 'pollinations', labelJa: 'Pollinations', labelEn: 'Pollinations', shortLabel: 'Pollinations', supportsDynamicList: true },
   { key: 'kilo-ovh', selectionId: 'kilo-ovh', labelJa: 'Kilo / OVH', labelEn: 'Kilo / OVH', shortLabel: 'Kilo/OVH', supportsDynamicList: true },
@@ -82,16 +146,17 @@ const ROUTE_MODELS_STORAGE_KEY = 'glasis_ai_route_models_v1';
 const STATIC_FALLBACK_STORAGE_KEY = 'glasis_ai_static_fallback_catalog_v1';
 
 /**
- * Editable static fallback models (verified real model IDs ONLY).
+ * Editable static fallback models (verified real live model IDs ONLY).
  * Used only when a route's live model-list API cannot be reached (e.g., offline/CORS).
  */
 export const DEFAULT_STATIC_FALLBACK_MODELS: Partial<Record<AIModelRouteKey, string[]>> = {
   'openrouter-free': [
     'openrouter/free',
-    'meta-llama/llama-3.3-70b-instruct:free',
-    'deepseek/deepseek-r1-0528:free',
-    'qwen/qwen3-32b:free',
-    'google/gemma-3-27b-it:free',
+    'google/gemma-4-31b-it:free',
+    'google/gemma-4-26b-a4b-it:free',
+    'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
+    'z-ai/glm-5.3:free',
+    'prime-intellect/intellect-4:free',
   ],
   llm7: ['default'],
   pollinations: ['openai'],
@@ -230,21 +295,128 @@ const KNOWN_REASONING_PATTERN =
 const KNOWN_VISION_PATTERN =
   /(gemini-2\.|gemini-1\.5|gpt-4o|gpt-4\.1|claude-3|claude-4|llama-3\.2-11b-vision|llama-3\.2-90b-vision|qwen2\.5-vl|gemma-3-27b|gemma-3-12b|vision|vl\b)/i;
 
+function parseProviderFromModelId(id: string, name?: string): { providerId: string; providerLabel: string } {
+  const slashIdx = id.indexOf('/');
+  const rawSlug = slashIdx > 0 ? id.slice(0, slashIdx).replace(/^~/, '').toLowerCase() : 'other';
+  const nameColonIdx = typeof name === 'string' ? name.indexOf(':') : -1;
+  if (nameColonIdx > 0 && nameColonIdx <= 32) {
+    const extracted = name!.slice(0, nameColonIdx).trim();
+    if (extracted) return { providerId: rawSlug, providerLabel: extracted };
+  }
+  const niceMap: Record<string, string> = {
+    openrouter: 'OpenRouter',
+    openai: 'OpenAI',
+    anthropic: 'Anthropic',
+    google: 'Google',
+    'meta-llama': 'Meta',
+    deepseek: 'DeepSeek',
+    qwen: 'Qwen',
+    mistralai: 'Mistral',
+    nvidia: 'NVIDIA',
+    'x-ai': 'xAI',
+    cohere: 'Cohere',
+    perplexity: 'Perplexity',
+    microsoft: 'Microsoft',
+    amazon: 'Amazon',
+    'z-ai': 'Z.AI',
+  };
+  const fallbackLabel =
+    niceMap[rawSlug] ||
+    rawSlug
+      .split(/[-_]+/)
+      .filter(Boolean)
+      .map((s) => s.charAt(0).toUpperCase() + s.slice(1))
+      .join(' ');
+  return { providerId: rawSlug, providerLabel: fallbackLabel || 'Other' };
+}
+
+function parseOpenRouterPricing(
+  rawPricing?: { prompt?: string | number; completion?: string | number },
+  strictFree?: boolean
+): { pricing?: AIModelPricing; isFree: boolean; isPaid: boolean } {
+  if (strictFree) {
+    return {
+      pricing: { promptPerMillion: 0, completionPerMillion: 0 },
+      isFree: true,
+      isPaid: false,
+    };
+  }
+  const pRaw = rawPricing?.prompt !== undefined ? Number(rawPricing.prompt) : NaN;
+  const cRaw = rawPricing?.completion !== undefined ? Number(rawPricing.completion) : NaN;
+
+  if ((Number.isFinite(pRaw) && pRaw < 0) || (Number.isFinite(cRaw) && cRaw < 0)) {
+    return {
+      pricing: { isDynamic: true },
+      isFree: false,
+      isPaid: true,
+    };
+  }
+
+  const promptPerMillion = Number.isFinite(pRaw) && pRaw >= 0 ? pRaw * 1_000_000 : undefined;
+  const completionPerMillion = Number.isFinite(cRaw) && cRaw >= 0 ? cRaw * 1_000_000 : undefined;
+
+  if (promptPerMillion === 0 && completionPerMillion === 0) {
+    return {
+      pricing: { promptPerMillion: 0, completionPerMillion: 0 },
+      isFree: true,
+      isPaid: false,
+    };
+  }
+  if (promptPerMillion !== undefined || completionPerMillion !== undefined) {
+    return {
+      pricing: { promptPerMillion, completionPerMillion },
+      isFree: false,
+      isPaid: true,
+    };
+  }
+  return { pricing: undefined, isFree: false, isPaid: true };
+}
+
+export function formatUsdPerMillion(usd?: number): string {
+  if (usd === undefined || !Number.isFinite(usd)) return '—';
+  if (usd === 0) return '$0';
+  if (usd < 0.01) return `$${usd.toFixed(4)}`;
+  if (usd < 1) return `$${usd.toFixed(3).replace(/0+$/, '').replace(/\.$/, '')}`;
+  return `$${usd.toFixed(2).replace(/\.00$/, '')}`;
+}
+
+export function formatModalityLabel(entry: Pick<AIModelEntry, 'modality' | 'inputModalities' | 'outputModalities'>): string | null {
+  if (entry.inputModalities?.length || entry.outputModalities?.length) {
+    const ins = entry.inputModalities?.length ? entry.inputModalities.join('+') : 'text';
+    const outs = entry.outputModalities?.length ? entry.outputModalities.join('+') : 'text';
+    return `${ins} → ${outs}`;
+  }
+  if (entry.modality && entry.modality.trim()) {
+    return entry.modality.replace('->', ' → ');
+  }
+  return null;
+}
+
 function inferStaticEntry(routeKey: AIModelRouteKey, id: string): AIModelEntry {
+  const strictFree = isStrictOpenRouterFreeModel(id);
   const isFree =
-    routeKey === 'openrouter-free' ||
     routeKey === 'llm7' ||
     routeKey === 'pollinations' ||
     routeKey === 'kilo-ovh' ||
     routeKey === 'webllm' ||
     routeKey === 'gemini-nano' ||
-    id.endsWith(':free');
+    (routeKey === 'openrouter-free' ? strictFree : id.endsWith(':free'));
+  const provider =
+    routeKey === 'openrouter-free' ? parseProviderFromModelId(id) : undefined;
 
   return {
     id,
-    label: id,
+    label: id === 'openrouter/free' ? 'Free Models Router (openrouter/free)' : id,
     routeKey,
+    providerId: provider?.providerId,
+    providerLabel: provider?.providerLabel,
     isFree: isFree || undefined,
+    isStrictFreeSuffix: routeKey === 'openrouter-free' ? strictFree : undefined,
+    isPaid: routeKey === 'openrouter-free' ? !isFree : undefined,
+    pricing:
+      routeKey === 'openrouter-free' && isFree
+        ? { promptPerMillion: 0, completionPerMillion: 0 }
+        : undefined,
     vramMB: routeKey === 'webllm' ? KNOWN_WEBLLM_VRAM_MB[id] : undefined,
     supportsReasoning: KNOWN_REASONING_PATTERN.test(id) ? true : undefined,
     supportsVision: KNOWN_VISION_PATTERN.test(id) ? true : undefined,
@@ -387,52 +559,113 @@ export async function fetchRouteModels(
 
   if (routeKey === 'openrouter-free') {
     try {
-      const data = (await fetchJsonWithTimeout('https://openrouter.ai/api/v1/models')) as {
+      const data = (await fetchJsonWithTimeout('https://openrouter.ai/api/v1/models', undefined, 9000)) as {
         data?: Array<{
           id?: string;
           name?: string;
           context_length?: number;
-          architecture?: { modality?: string; input_modalities?: string[] };
+          pricing?: { prompt?: string | number; completion?: string | number };
+          architecture?: {
+            modality?: string;
+            input_modalities?: string[];
+            output_modalities?: string[];
+          };
           supported_parameters?: string[];
+          reasoning?: { mandatory?: boolean; supported_efforts?: string[] } | null;
         }>;
       };
       const items = Array.isArray(data?.data) ? data.data : [];
-      const freeModels: AIModelEntry[] = [
-        {
-          id: 'openrouter/free',
-          label: 'openrouter/free (自動無料ルーター)',
-          routeKey: 'openrouter-free',
-          isFree: true,
-          noteJa: '利用可能な OpenRouter :free モデルを自動選択',
-          noteEn: 'Automatically routes to an available OpenRouter :free model',
-        },
-      ];
+      const seenIds = new Set<string>();
+      const allModels: AIModelEntry[] = [];
+
       for (const m of items) {
-        if (!m?.id || !m.id.endsWith(':free')) continue;
-        const inputMods = m.architecture?.input_modalities || [];
-        const modStr = (m.architecture?.modality || '').toLowerCase();
-        const params = m.supported_parameters || [];
-        const hasVision = inputMods.includes('image') || modStr.includes('image');
+        const rawId = typeof m?.id === 'string' ? m.id.trim() : '';
+        if (!rawId || seenIds.has(rawId)) continue;
+        seenIds.add(rawId);
+
+        const strictFree = isStrictOpenRouterFreeModel(rawId);
+        const { pricing, isFree, isPaid } = parseOpenRouterPricing(m.pricing, strictFree);
+        const inputMods = Array.isArray(m.architecture?.input_modalities)
+          ? m.architecture!.input_modalities.filter((x): x is string => typeof x === 'string')
+          : undefined;
+        const outputMods = Array.isArray(m.architecture?.output_modalities)
+          ? m.architecture!.output_modalities.filter((x): x is string => typeof x === 'string')
+          : undefined;
+        const modality = typeof m.architecture?.modality === 'string' ? m.architecture.modality : undefined;
+        const modStr = (modality || '').toLowerCase();
+        const params = Array.isArray(m.supported_parameters) ? m.supported_parameters : [];
+        const hasVision =
+          Boolean(inputMods?.includes('image')) ||
+          modStr.split('->')[0]?.includes('image') ||
+          false;
         const hasReasoning =
           params.includes('reasoning') ||
+          params.includes('reasoning_effort') ||
           params.includes('include_reasoning') ||
-          KNOWN_REASONING_PATTERN.test(m.id);
+          Boolean(m.reasoning);
         const hasTools = params.includes('tools');
-        freeModels.push({
-          id: m.id,
-          label: m.name ? `${m.name}` : m.id,
+        const { providerId, providerLabel } = parseProviderFromModelId(rawId, m.name);
+
+        allModels.push({
+          id: rawId,
+          label: m.name ? m.name : rawId,
           routeKey: 'openrouter-free',
-          isFree: true,
-          contextLength: typeof m.context_length === 'number' && m.context_length > 0 ? m.context_length : undefined,
-          supportsVision: hasVision ? true : undefined,
-          supportsReasoning: hasReasoning ? true : undefined,
-          supportsTools: hasTools ? true : undefined,
+          providerId,
+          providerLabel,
+          isFree,
+          isStrictFreeSuffix: strictFree,
+          isPaid,
+          pricing,
+          contextLength:
+            typeof m.context_length === 'number' && m.context_length > 0 ? m.context_length : undefined,
+          modality,
+          inputModalities: inputMods,
+          outputModalities: outputMods,
+          supportsVision: hasVision,
+          supportsReasoning: hasReasoning,
+          supportsTools: hasTools,
+          noteJa:
+            rawId === 'openrouter/free'
+              ? '利用可能な OpenRouter :free モデルを自動ルーティング'
+              : undefined,
+          noteEn:
+            rawId === 'openrouter/free'
+              ? 'Automatically routes to an available OpenRouter :free model'
+              : undefined,
         });
       }
-      if (freeModels.length > 1) {
-        return finalize({ routeKey, models: freeModels, source: 'live', fetchedAt: Date.now() });
+
+      // Pin openrouter/free at the very top if present (or add if live list omitted it), then keep :free models before paid
+      if (!seenIds.has('openrouter/free')) {
+        allModels.unshift({
+          id: 'openrouter/free',
+          label: 'Free Models Router (openrouter/free)',
+          routeKey: 'openrouter-free',
+          providerId: 'openrouter',
+          providerLabel: 'OpenRouter',
+          isFree: true,
+          isStrictFreeSuffix: true,
+          isPaid: false,
+          pricing: { promptPerMillion: 0, completionPerMillion: 0 },
+          supportsReasoning: true,
+          noteJa: '利用可能な OpenRouter :free モデルを自動ルーティング',
+          noteEn: 'Automatically routes to an available OpenRouter :free model',
+        });
+      } else {
+        allModels.sort((a, b) => {
+          if (a.id === 'openrouter/free') return -1;
+          if (b.id === 'openrouter/free') return 1;
+          if (Boolean(a.isStrictFreeSuffix) !== Boolean(b.isStrictFreeSuffix)) {
+            return a.isStrictFreeSuffix ? -1 : 1;
+          }
+          return a.label.localeCompare(b.label);
+        });
       }
-      throw new Error('No :free models returned');
+
+      if (allModels.length > 0) {
+        return finalize({ routeKey, models: allModels, source: 'live', fetchedAt: Date.now() });
+      }
+      throw new Error('Empty OpenRouter model list');
     } catch (err) {
       const fallbackIds = fallbackCatalog['openrouter-free'] || [];
       return finalize({

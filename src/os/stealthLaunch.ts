@@ -25,7 +25,25 @@ export interface StealthLaunchResult {
 }
 
 const STORAGE_KEY = 'glassium_os6_stealth_cloak_v1';
+export const STEALTH_NOTICE_ACK_KEY = 'glassium_os6_stealth_notice_ack_v1';
 const DEFAULT_OS_TITLE = 'GlassiumOS 6';
+
+export function isStealthNoticeAcknowledged(): boolean {
+  try {
+    return localStorage.getItem(STEALTH_NOTICE_ACK_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function setStealthNoticeAcknowledged(ack: boolean): void {
+  try {
+    if (ack) localStorage.setItem(STEALTH_NOTICE_ACK_KEY, '1');
+    else localStorage.removeItem(STEALTH_NOTICE_ACK_KEY);
+  } catch {
+    // ignore
+  }
+}
 
 function makeSvgFavicon(bg: string, symbol: string, fg = '#ffffff'): string {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="${bg}"/><text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" font-family="system-ui,sans-serif" font-weight="700" font-size="34" fill="${fg}">${symbol}</text></svg>`;

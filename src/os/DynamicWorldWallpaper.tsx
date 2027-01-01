@@ -423,6 +423,7 @@ export function DynamicWorldWallpaper({
         if (!active || !res || res.totalSourcesQueried === 0) return;
         const cond = res.consensusCondition;
         if (
+          cond === 'Sunny' ||
           cond === 'Cloudy' ||
           cond === 'Rainy' ||
           cond === 'Thunderstorm' ||

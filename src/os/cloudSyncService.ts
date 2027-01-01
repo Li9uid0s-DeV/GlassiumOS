@@ -17,6 +17,17 @@ import {
   OperationType,
   handleFirestoreError,
 } from './firebaseService';
+import {
+  STORAGE_GUARD_EVENT,
+  STORAGE_LIMITS,
+  safeSetJson,
+  trimGameHistoryMap,
+  type StorageGuardEventDetail,
+} from './storageGuard';
+import {
+  emitCloudSyncAlert,
+  loadCloudSyncDomainPrefs,
+} from './cloudSyncDomains';
 
 // =========================================================================
 // 1. IndexedDB Local Asset Store (Automatic Fallback for Large Blobs)
@@ -54,35 +65,116 @@ function openAssetDB(): Promise<IDBDatabase> {
 export async function saveLocalAssetBlob(id: string, name: string, blob: Blob): Promise<void> {
   try {
     const idb = await openAssetDB();
-    await new Promise<void>((resolve, reject) => {
-      const tx = idb.transaction(IDB_STORE, 'readwrite');
-      tx.objectStore(IDB_STORE).put({
-        id,
-        name,
-        mimeType: blob.type || 'application/octet-stream',
-        blob,
-        updatedAt: Date.now(),
-      } satisfies StoredAssetRecord);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
-    idb.close();
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const tx = idb.transaction(IDB_STORE, 'readwrite');
+        tx.objectStore(IDB_STORE).put({
+          id,
+          name,
+          mimeType: blob.type || 'application/octet-stream',
+          blob,
+          updatedAt: Date.now(),
+        } satisfies StoredAssetRecord);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error || new Error('IndexedDB write transaction failed'));
+        tx.onabort = () => reject(tx.error || new Error('IndexedDB write transaction aborted'));
+      });
+    } finally {
+      idb.close();
+    }
   } catch (err) {
-    console.warn('IndexedDB save fallback warning:', err);
+    const reason = err instanceof Error ? err.message : String(err || 'IndexedDB write failed');
+    const detail: StorageGuardEventDetail = {
+      kind: 'failed',
+      key: `idb:${id}`,
+      bytes: blob.size || 0,
+      quotaExceeded: /quota/i.test(reason),
+      prunedKeys: [],
+      reason,
+      timestamp: Date.now(),
+    };
+    try {
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent<StorageGuardEventDetail>(STORAGE_GUARD_EVENT, { detail }));
+      }
+    } catch {
+      // ignore dispatch error
+    }
+    throw err instanceof Error ? err : new Error(reason);
+  }
+}
+
+export async function saveLocalTextAsset(
+  id: string,
+  name: string,
+  text: string,
+  mimeType = 'text/plain;charset=utf-8'
+): Promise<void> {
+  const blob = new Blob([text], { type: mimeType });
+  await saveLocalAssetBlob(id, name, blob);
+}
+
+export async function loadLocalTextAsset(id: string): Promise<string | null> {
+  const record = await loadLocalAssetBlob(id);
+  if (!record || !record.blob) return null;
+  try {
+    return await record.blob.text();
+  } catch {
+    return null;
+  }
+}
+
+export async function hasLocalAssetBlob(id: string): Promise<boolean> {
+  try {
+    const idb = await openAssetDB();
+    try {
+      return await new Promise<boolean>((resolve, reject) => {
+        const tx = idb.transaction(IDB_STORE, 'readonly');
+        const req = tx.objectStore(IDB_STORE).count(id);
+        req.onsuccess = () => resolve(Number(req.result) > 0);
+        req.onerror = () => reject(req.error);
+      });
+    } finally {
+      idb.close();
+    }
+  } catch {
+    return false;
+  }
+}
+
+export async function listLocalAssetKeys(): Promise<Set<string>> {
+  try {
+    const idb = await openAssetDB();
+    try {
+      const keys = await new Promise<IDBValidKey[]>((resolve, reject) => {
+        const tx = idb.transaction(IDB_STORE, 'readonly');
+        const req = tx.objectStore(IDB_STORE).getAllKeys();
+        req.onsuccess = () => resolve(req.result || []);
+        req.onerror = () => reject(req.error);
+      });
+      return new Set(keys.map((k) => String(k)));
+    } finally {
+      idb.close();
+    }
+  } catch {
+    return new Set();
   }
 }
 
 export async function loadLocalAssetBlob(id: string): Promise<StoredAssetRecord | null> {
   try {
     const idb = await openAssetDB();
-    const record = await new Promise<StoredAssetRecord | null>((resolve, reject) => {
-      const tx = idb.transaction(IDB_STORE, 'readonly');
-      const req = tx.objectStore(IDB_STORE).get(id);
-      req.onsuccess = () => resolve((req.result as StoredAssetRecord | undefined) || null);
-      req.onerror = () => reject(req.error);
-    });
-    idb.close();
-    return record;
+    try {
+      const record = await new Promise<StoredAssetRecord | null>((resolve, reject) => {
+        const tx = idb.transaction(IDB_STORE, 'readonly');
+        const req = tx.objectStore(IDB_STORE).get(id);
+        req.onsuccess = () => resolve((req.result as StoredAssetRecord | undefined) || null);
+        req.onerror = () => reject(req.error);
+      });
+      return record;
+    } finally {
+      idb.close();
+    }
   } catch {
     return null;
   }
@@ -91,15 +183,18 @@ export async function loadLocalAssetBlob(id: string): Promise<StoredAssetRecord 
 export async function deleteLocalAssetBlob(id: string): Promise<void> {
   try {
     const idb = await openAssetDB();
-    await new Promise<void>((resolve, reject) => {
-      const tx = idb.transaction(IDB_STORE, 'readwrite');
-      tx.objectStore(IDB_STORE).delete(id);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
-    idb.close();
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const tx = idb.transaction(IDB_STORE, 'readwrite');
+        tx.objectStore(IDB_STORE).delete(id);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    } finally {
+      idb.close();
+    }
   } catch {
-    // ignore
+    // ignore delete failure on cleanup
   }
 }
 
@@ -316,6 +411,93 @@ export function getLocalGameHistory(): Record<string, GameHistoryRecord> {
   }
 }
 
+function mergeGameHistoryRecords(
+  localRec: GameHistoryRecord | undefined,
+  remoteRec: GameHistoryRecord | undefined,
+  safeId: string,
+  fallbackTitle: string
+): GameHistoryRecord {
+  const title = (
+    (localRec && remoteRec && localRec.lastPlayedAt >= remoteRec.lastPlayedAt
+      ? localRec.title
+      : remoteRec?.title || localRec?.title) || fallbackTitle
+  ).slice(0, 120);
+  return {
+    gameId: safeId,
+    title,
+    lastPlayedAt: Math.max(localRec?.lastPlayedAt || 0, remoteRec?.lastPlayedAt || 0, Date.now()),
+    totalPlaySec: Math.max(0, Math.max(localRec?.totalPlaySec || 0, remoteRec?.totalPlaySec || 0)),
+    playCount: Math.max(0, Math.max(localRec?.playCount || 0, remoteRec?.playCount || 0)),
+  };
+}
+
+export function subscribeUserGameHistory(
+  uid: string | null,
+  onChange: (historyMap: Record<string, GameHistoryRecord>) => void
+): () => void {
+  onChange(getLocalGameHistory());
+  if (!uid) return () => {};
+  const prefs = loadCloudSyncDomainPrefs();
+  if (!prefs.game_history_merge) return () => {};
+
+  const colPath = `users/${uid}/history`;
+  const q = query(collection(db, 'users', uid, 'history'), limit(200));
+  return onSnapshot(
+    q,
+    (snap) => {
+      if (snap.metadata.hasPendingWrites) return;
+      const merged = { ...getLocalGameHistory() };
+      let changed = false;
+      snap.forEach((d) => {
+        const remoteRec = d.data() as Partial<GameHistoryRecord>;
+        if (!remoteRec || typeof remoteRec.lastPlayedAt !== 'number') return;
+        const safeId = sanitizeDocId(d.id);
+        const normalizedRemote: GameHistoryRecord = {
+          gameId: safeId,
+          title: (remoteRec.title || safeId).slice(0, 120),
+          lastPlayedAt: remoteRec.lastPlayedAt,
+          totalPlaySec: Math.max(0, Math.round(Number(remoteRec.totalPlaySec) || 0)),
+          playCount: Math.max(0, Math.round(Number(remoteRec.playCount) || 0)),
+        };
+        const prevLocal = merged[safeId];
+        const nextRec: GameHistoryRecord = {
+          gameId: safeId,
+          title:
+            prevLocal && prevLocal.lastPlayedAt > normalizedRemote.lastPlayedAt
+              ? prevLocal.title
+              : normalizedRemote.title,
+          lastPlayedAt: Math.max(prevLocal?.lastPlayedAt || 0, normalizedRemote.lastPlayedAt),
+          totalPlaySec: Math.max(prevLocal?.totalPlaySec || 0, normalizedRemote.totalPlaySec),
+          playCount: Math.max(prevLocal?.playCount || 0, normalizedRemote.playCount),
+        };
+        if (
+          !prevLocal ||
+          prevLocal.lastPlayedAt !== nextRec.lastPlayedAt ||
+          prevLocal.totalPlaySec !== nextRec.totalPlaySec ||
+          prevLocal.playCount !== nextRec.playCount ||
+          prevLocal.title !== nextRec.title
+        ) {
+          merged[safeId] = nextRec;
+          changed = true;
+        }
+      });
+      if (changed) {
+        const bounded = trimGameHistoryMap(
+          merged,
+          STORAGE_LIMITS.gameHistoryMaxCount,
+          STORAGE_LIMITS.gameHistoryMaxBytes
+        );
+        safeSetJson(LS_GAME_HISTORY_CACHE, bounded);
+        onChange(bounded);
+      }
+    },
+    (err) => {
+      emitCloudSyncAlert('game_history', err);
+      handleFirestoreError(err, OperationType.LIST, colPath);
+    }
+  );
+}
+
 export async function recordGameHistory(
   gameId: string,
   title: string,
@@ -323,6 +505,9 @@ export async function recordGameHistory(
   incrementLaunch = false
 ): Promise<void> {
   const safeId = sanitizeDocId(gameId);
+  const deltaSec = Math.max(0, Math.round(addedPlaySec));
+  const deltaLaunch = incrementLaunch ? 1 : 0;
+
   const map = getLocalGameHistory();
   const prev = map[safeId] || {
     gameId: safeId,
@@ -331,41 +516,161 @@ export async function recordGameHistory(
     totalPlaySec: 0,
     playCount: 0,
   };
-  const next: GameHistoryRecord = {
+  let next: GameHistoryRecord = {
     gameId: safeId,
     title: title.slice(0, 120),
     lastPlayedAt: Date.now(),
-    totalPlaySec: Math.max(0, prev.totalPlaySec + Math.round(addedPlaySec)),
-    playCount: prev.playCount + (incrementLaunch ? 1 : 0),
+    totalPlaySec: Math.max(0, prev.totalPlaySec + deltaSec),
+    playCount: prev.playCount + deltaLaunch,
   };
   map[safeId] = next;
-  try {
-    localStorage.setItem(LS_GAME_HISTORY_CACHE, JSON.stringify(map));
-  } catch {
-    // ignore
-  }
+  const boundedMap = trimGameHistoryMap(
+    map,
+    STORAGE_LIMITS.gameHistoryMaxCount,
+    STORAGE_LIMITS.gameHistoryMaxBytes
+  );
+  safeSetJson(LS_GAME_HISTORY_CACHE, boundedMap);
 
   const uid = auth.currentUser?.uid;
   if (!uid) return;
+  const prefs = loadCloudSyncDomainPrefs();
+  if (!prefs.game_history_merge) return;
+
   const docPath = `users/${uid}/history/${safeId}`;
   try {
+    // Non-destructive cross-device merge: read remote before writing so we never overwrite another device's totals
+    const remoteSnap = await getDoc(doc(db, 'users', uid, 'history', safeId));
+    if (remoteSnap.exists()) {
+      const r = remoteSnap.data() as Partial<GameHistoryRecord>;
+      const remoteRec: GameHistoryRecord = {
+        gameId: safeId,
+        title: (r.title || title).slice(0, 120),
+        lastPlayedAt: typeof r.lastPlayedAt === 'number' ? r.lastPlayedAt : 0,
+        totalPlaySec: Math.max(0, Math.round(Number(r.totalPlaySec) || 0)),
+        playCount: Math.max(0, Math.round(Number(r.playCount) || 0)),
+      };
+      const baseMerged = mergeGameHistoryRecords(prev, remoteRec, safeId, title);
+      next = {
+        ...baseMerged,
+        title: title.slice(0, 120),
+        lastPlayedAt: Date.now(),
+        totalPlaySec: Math.max(prev.totalPlaySec, remoteRec.totalPlaySec) + deltaSec,
+        playCount: Math.max(prev.playCount, remoteRec.playCount) + deltaLaunch,
+      };
+      const latestMap = getLocalGameHistory();
+      latestMap[safeId] = next;
+      safeSetJson(
+        LS_GAME_HISTORY_CACHE,
+        trimGameHistoryMap(
+          latestMap,
+          STORAGE_LIMITS.gameHistoryMaxCount,
+          STORAGE_LIMITS.gameHistoryMaxBytes
+        )
+      );
+    }
     await setDoc(doc(db, 'users', uid, 'history', safeId), next);
   } catch (err) {
-    console.warn('Game history sync warning:', err);
+    emitCloudSyncAlert('game_history', err);
     handleFirestoreError(err, OperationType.WRITE, docPath);
   }
 }
 
-export async function syncGameCloudSave(gameId: string, payloadObj: Record<string, unknown>): Promise<void> {
+export const GAME_SAVE_MAX_CHARS = 195000;
+
+export interface GameSaveEnvelope {
+  __glassiumSaveVersion: 1;
+  kind: 'game-save' | 'flash-so';
+  data: Record<string, unknown>;
+  updatedAt: number;
+}
+
+export interface GameSaveResult {
+  ok: boolean;
+  storedLocal: boolean;
+  storedCloud: boolean;
+  bytes: number;
+  errorCode?: 'too-large' | 'invalid-payload' | 'storage-failed' | 'cloud-failed';
+  message?: string;
+}
+
+export function isRealGameSaveEnvelope(value: unknown): value is GameSaveEnvelope {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const v = value as Record<string, unknown>;
+  return (
+    v.__glassiumSaveVersion === 1 &&
+    (v.kind === 'game-save' || v.kind === 'flash-so') &&
+    Boolean(v.data) &&
+    typeof v.data === 'object' &&
+    !Array.isArray(v.data)
+  );
+}
+
+export async function syncGameCloudSave(
+  gameId: string,
+  payloadObj: Record<string, unknown>
+): Promise<GameSaveResult> {
   const safeId = sanitizeDocId(gameId);
-  const serialized = JSON.stringify(payloadObj).slice(0, 195000);
+  if (!payloadObj || typeof payloadObj !== 'object' || Array.isArray(payloadObj)) {
+    return {
+      ok: false,
+      storedLocal: false,
+      storedCloud: false,
+      bytes: 0,
+      errorCode: 'invalid-payload',
+      message: 'Save payload must be a plain JSON object.',
+    };
+  }
+
+  let serialized: string;
+  try {
+    serialized = JSON.stringify(payloadObj);
+  } catch {
+    return {
+      ok: false,
+      storedLocal: false,
+      storedCloud: false,
+      bytes: 0,
+      errorCode: 'invalid-payload',
+      message: 'Save payload could not be serialized to JSON.',
+    };
+  }
+
+  const bytes = serialized.length;
+  // Never silently truncate JSON — refuse oversized saves cleanly so data is never corrupted
+  if (bytes > GAME_SAVE_MAX_CHARS) {
+    const msg = `セーブデータが上限（${Math.round(GAME_SAVE_MAX_CHARS / 1000)}KB）を超えているため保存できません（現在 ${Math.round(bytes / 1000)}KB）。`;
+    emitCloudSyncAlert('game_save', { code: 'payload-too-large', message: msg }, msg);
+    return {
+      ok: false,
+      storedLocal: false,
+      storedCloud: false,
+      bytes,
+      errorCode: 'too-large',
+      message: msg,
+    };
+  }
+
+  let storedLocal = false;
   try {
     localStorage.setItem(`glassium_gamesave_${safeId}`, serialized);
-  } catch {
-    // ignore
+    storedLocal = true;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Local storage quota exceeded';
+    emitCloudSyncAlert('game_save', { code: 'storage-quota', message: msg }, msg);
   }
+
   const uid = auth.currentUser?.uid;
-  if (!uid) return;
+  if (!uid) {
+    return {
+      ok: storedLocal,
+      storedLocal,
+      storedCloud: false,
+      bytes,
+      errorCode: storedLocal ? undefined : 'storage-failed',
+      message: storedLocal ? undefined : 'Could not save to localStorage.',
+    };
+  }
+
   const docPath = `users/${uid}/saves/${safeId}`;
   try {
     await setDoc(doc(db, 'users', uid, 'saves', safeId), {
@@ -373,10 +678,57 @@ export async function syncGameCloudSave(gameId: string, payloadObj: Record<strin
       payload: serialized,
       updatedAt: Date.now(),
     });
+    return {
+      ok: true,
+      storedLocal,
+      storedCloud: true,
+      bytes,
+    };
   } catch (err) {
-    console.warn('Game cloud save warning:', err);
+    const cloudMsg = err instanceof Error ? err.message : 'Cloud save failed.';
+    emitCloudSyncAlert('game_save', err);
     handleFirestoreError(err, OperationType.WRITE, docPath);
+    return {
+      ok: storedLocal,
+      storedLocal,
+      storedCloud: false,
+      bytes,
+      errorCode: 'cloud-failed',
+      message: cloudMsg,
+    };
   }
+}
+
+export async function deleteGameCloudSave(gameId: string): Promise<{ ok: boolean; deletedCloud: boolean }> {
+  const safeId = sanitizeDocId(gameId);
+  let ok = true;
+  try {
+    localStorage.removeItem(`glassium_gamesave_${safeId}`);
+  } catch {
+    ok = false;
+  }
+  const uid = auth.currentUser?.uid;
+  if (!uid) return { ok, deletedCloud: false };
+  const docPath = `users/${uid}/saves/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'saves', safeId));
+    return { ok, deletedCloud: true };
+  } catch (err) {
+    emitCloudSyncAlert('game_save', err);
+    handleFirestoreError(err, OperationType.DELETE, docPath);
+    return { ok: false, deletedCloud: false };
+  }
+}
+
+export async function saveGameSessionRecord(
+  gameId: string,
+  elapsedSec: number
+): Promise<GameSaveResult> {
+  return syncGameCloudSave(gameId, {
+    kind: 'session-record',
+    lastExitAt: Date.now(),
+    elapsedSec: Math.max(1, Math.round(elapsedSec)),
+  });
 }
 
 export async function restoreGameCloudSave(gameId: string): Promise<Record<string, unknown> | null> {
@@ -389,12 +741,16 @@ export async function restoreGameCloudSave(gameId: string): Promise<Record<strin
       if (snap.exists()) {
         const data = snap.data() as { payload?: string };
         if (data.payload) {
-          localStorage.setItem(`glassium_gamesave_${safeId}`, data.payload);
+          try {
+            localStorage.setItem(`glassium_gamesave_${safeId}`, data.payload);
+          } catch {
+            // ignore quota warning on read cache
+          }
           return JSON.parse(data.payload) as Record<string, unknown>;
         }
       }
     } catch (err) {
-      console.warn('Game cloud restore warning:', err);
+      emitCloudSyncAlert('game_save', err);
       handleFirestoreError(err, OperationType.GET, docPath);
     }
   }
@@ -696,7 +1052,11 @@ export async function transferStickyToNewNote(sticky: SharedStickyNote): Promise
   const current = loadLocalNotesV2();
   saveLocalNotesV2([note, ...current]);
   upsertSharedStickyNote({ ...sticky, noteId });
-  await syncNoteToCloud(note).catch(() => {});
+  try {
+    await syncNoteToCloud(note);
+  } catch (err) {
+    emitCloudSyncAlert('notes', err);
+  }
   return note;
 }
 

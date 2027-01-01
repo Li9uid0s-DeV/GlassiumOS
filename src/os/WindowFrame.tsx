@@ -620,7 +620,7 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
       {/* Edge Drag Snap Preview Ghost Overlay */}
       {dragging && snapPreview && previewRect && (
         <div
-          className="pointer-events-none fixed z-[9998] bg-cyan-500/15 backdrop-blur-md transition-all duration-150"
+          className="pointer-events-none fixed z-[9998] bg-cyan-500/15 backdrop-blur-md transition-[left,top,width,height,opacity] duration-180 ease-[cubic-bezier(0.22,1,0.36,1)]"
           style={
             snapPreview === 'maximize'
               ? { ...getMaximizedBounds() }
@@ -674,7 +674,7 @@ export const WindowFrame: React.FC<Props> = ({ win, isHidden, children }) => {
         className={`liquid-glass-window fixed flex flex-col overflow-hidden select-none ${getWindowShapeClass()} ${
           dragging || resizing || liteMode
             ? 'is-dragging transition-none'
-            : 'transition-[left,top,width,height,box-shadow,background-color] duration-200 ease-out'
+            : 'transition-[left,top,width,height,box-shadow,background-color] duration-220 ease-[cubic-bezier(0.22,1,0.36,1)]'
         } ${isFocused ? 'is-focused' : 'opacity-95'} ${glassLensActive ? 'glass-lens-active' : ''}`}
       >
         {/* Glasispect UI 2: Material Real-Time WebGL 13-Material Physics Shader Layer (disabled in Lite Mode) */}

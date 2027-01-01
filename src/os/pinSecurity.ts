@@ -9,8 +9,6 @@ export const LEGACY_SECURITY_PIN_STORAGE_KEY = 'glassium_security_pin';
 
 const HASH_PREFIX = 'gpin_v1$';
 const HASH_PATTERN = /^gpin_v1\$([0-9a-f]{16,64})\$([0-9a-f]{64})$/i;
-const PASSWORD_HASH_PREFIX = 'gpwd_v1$';
-const PASSWORD_HASH_PATTERN = /^gpwd_v1\$([0-9a-f]{16,64})\$([0-9a-f]{64})$/i;
 const HASH_ITERATIONS = 12000;
 
 function bytesToHex(bytes: Uint8Array): string {
@@ -141,7 +139,7 @@ function sha256FallbackBytes(message: Uint8Array): Uint8Array {
 async function deriveSaltedSecretHex(
   secret: string,
   saltHex: string,
-  domain: 'glassium-pin-v1' | 'glassium-pwd-v1'
+  domain: 'glassium-pin-v1'
 ): Promise<string> {
   const encoder = new TextEncoder();
   const payload = encoder.encode(`${domain}:${saltHex}:${secret}`);
@@ -187,11 +185,6 @@ export function isHashedPin(value?: string | null): boolean {
   return HASH_PATTERN.test(value.trim());
 }
 
-export function isHashedPassword(value?: string | null): boolean {
-  if (!value || typeof value !== 'string') return false;
-  return PASSWORD_HASH_PATTERN.test(value.trim());
-}
-
 export async function hashSecurityPin(plainPin: string): Promise<string> {
   const clean = plainPin.trim();
   if (!clean) return '';
@@ -201,24 +194,14 @@ export async function hashSecurityPin(plainPin: string): Promise<string> {
   return `${HASH_PREFIX}${saltHex}$${digestHex}`;
 }
 
-export async function hashSecurityPassword(plainPassword: string): Promise<string> {
-  const clean = plainPassword.trim();
-  if (!clean) return '';
-  if (isHashedPassword(clean)) return clean;
-  const saltHex = generateSaltHex(16);
-  const digestHex = await deriveSaltedSecretHex(clean, saltHex, 'glassium-pwd-v1');
-  return `${PASSWORD_HASH_PREFIX}${saltHex}$${digestHex}`;
-}
-
 export interface PinVerificationResult {
   matched: boolean;
-  migratedHash?: string;
 }
 
 /**
- * Verifies a user-supplied PIN against a stored salted SHA-256 hash or legacy plaintext PIN.
- * When a legacy plaintext PIN matches, returns `migratedHash` so callers can atomically
- * replace the plaintext record with a salted hash.
+ * Verifies a user-supplied PIN strictly against a stored salted SHA-256/PBKDF2 hash (`gpin_v1$...`).
+ * Plaintext PIN records are no longer accepted for read-back verification (legacy records are
+ * proactively hashed & purged on boot by `migrateLegacyCredentialsOnBoot`).
  */
 export async function verifySecurityPin(
   inputPin: string,
@@ -229,114 +212,59 @@ export async function verifySecurityPin(
   if (!candidate || !stored) return { matched: false };
 
   const match = stored.match(HASH_PATTERN);
-  if (match) {
-    const [, saltHex, expectedDigest] = match;
-    const computed = await deriveSaltedSecretHex(candidate, saltHex, 'glassium-pin-v1');
-    if (constantTimeEqual(computed.toLowerCase(), expectedDigest.toLowerCase())) {
-      return { matched: true };
-    }
-    // Also verify plain SHA-256 fallback digest if stored was created under non-PBKDF2 context
-    if (typeof crypto !== 'undefined' && crypto.subtle) {
-      try {
-        const encoder = new TextEncoder();
-        const fallbackDigest = bytesToHex(
-          new Uint8Array(
-            await crypto.subtle.digest(
-              'SHA-256',
-              encoder.encode(`glassium-pin-v1:${saltHex}:${candidate}`)
-            )
-          )
-        );
-        if (constantTimeEqual(fallbackDigest.toLowerCase(), expectedDigest.toLowerCase())) {
-          return { matched: true };
-        }
-      } catch {
-        // ignore
-      }
-    }
+  if (!match) {
     return { matched: false };
   }
 
-  // Legacy plaintext PIN support: verify and return migrated salted hash on success
-  if (constantTimeEqual(candidate, stored)) {
-    const migratedHash = await hashSecurityPin(candidate);
-    return { matched: true, migratedHash };
+  const [, saltHex, expectedDigest] = match;
+  const computed = await deriveSaltedSecretHex(candidate, saltHex, 'glassium-pin-v1');
+  if (constantTimeEqual(computed.toLowerCase(), expectedDigest.toLowerCase())) {
+    return { matched: true };
   }
-
+  // Also verify plain SHA-256 fallback digest if stored was created under non-PBKDF2 context
+  if (typeof crypto !== 'undefined' && crypto.subtle) {
+    try {
+      const encoder = new TextEncoder();
+      const fallbackDigest = bytesToHex(
+        new Uint8Array(
+          await crypto.subtle.digest(
+            'SHA-256',
+            encoder.encode(`glassium-pin-v1:${saltHex}:${candidate}`)
+          )
+        )
+      );
+      if (constantTimeEqual(fallbackDigest.toLowerCase(), expectedDigest.toLowerCase())) {
+        return { matched: true };
+      }
+    } catch {
+      // ignore
+    }
+  }
   return { matched: false };
 }
 
 /**
- * Verifies a user-supplied login password against a stored salted SHA-256 hash (`gpwd_v1$...`)
- * or a legacy plaintext password (returning `migratedHash` when matched).
+ * Returns the device-local salted PIN hash from `glassium_security_pin_hash`.
+ * Never reads legacy plaintext `glassium_security_pin` or cloud profile records.
  */
-export async function verifySecurityPassword(
-  inputPassword: string,
-  storedValue?: string | null
-): Promise<PinVerificationResult> {
-  const candidate = inputPassword.trim();
-  const stored = (storedValue || '').trim();
-  if (!candidate || !stored) return { matched: false };
-
-  const match = stored.match(PASSWORD_HASH_PATTERN);
-  if (match) {
-    const [, saltHex, expectedDigest] = match;
-    const computed = await deriveSaltedSecretHex(candidate, saltHex, 'glassium-pwd-v1');
-    if (constantTimeEqual(computed.toLowerCase(), expectedDigest.toLowerCase())) {
-      return { matched: true };
-    }
-    if (typeof crypto !== 'undefined' && crypto.subtle) {
-      try {
-        const encoder = new TextEncoder();
-        const fallbackDigest = bytesToHex(
-          new Uint8Array(
-            await crypto.subtle.digest(
-              'SHA-256',
-              encoder.encode(`glassium-pwd-v1:${saltHex}:${candidate}`)
-            )
-          )
-        );
-        if (constantTimeEqual(fallbackDigest.toLowerCase(), expectedDigest.toLowerCase())) {
-          return { matched: true };
-        }
-      } catch {
-        // ignore
-      }
-    }
-    return { matched: false };
-  }
-
-  // Legacy plaintext password support: verify and return migrated salted hash on success
-  if (constantTimeEqual(candidate, stored)) {
-    const migratedHash = await hashSecurityPassword(candidate);
-    return { matched: true, migratedHash };
-  }
-
-  return { matched: false };
-}
-
-export function getStoredSecurityPinRecord(userPin?: string | null): string {
-  const fromUser = (userPin || '').trim();
-  if (isHashedPin(fromUser)) return fromUser;
+export function getStoredSecurityPinRecord(): string {
   try {
     const hashed = (localStorage.getItem(SECURITY_PIN_HASH_STORAGE_KEY) || '').trim();
-    if (hashed) return hashed;
-    if (fromUser) return fromUser;
-    return (localStorage.getItem(LEGACY_SECURITY_PIN_STORAGE_KEY) || '').trim();
+    return isHashedPin(hashed) ? hashed : '';
   } catch {
-    return fromUser;
+    return '';
   }
 }
 
-export function hasConfiguredSecurityPin(userPin?: string | null): boolean {
-  return Boolean(getStoredSecurityPinRecord(userPin));
+export function hasConfiguredSecurityPin(): boolean {
+  return Boolean(getStoredSecurityPinRecord());
 }
 
 export function saveHashedSecurityPinToStorage(hashedPin: string | null): void {
   try {
     // Always purge legacy plaintext PIN key from localStorage
     localStorage.removeItem(LEGACY_SECURITY_PIN_STORAGE_KEY);
-    if (hashedPin && hashedPin.trim()) {
+    if (hashedPin && isHashedPin(hashedPin.trim())) {
       localStorage.setItem(SECURITY_PIN_HASH_STORAGE_KEY, hashedPin.trim());
     } else {
       localStorage.removeItem(SECURITY_PIN_HASH_STORAGE_KEY);
@@ -346,25 +274,54 @@ export function saveHashedSecurityPinToStorage(hashedPin: string | null): void {
   }
 }
 
-export interface BootCredentialMigrationResult<T extends { pin?: string; password?: string }> {
-  changed: boolean;
-  nextUser: T | null;
-  migratedLegacyStoragePin: boolean;
-  migratedUserPin: boolean;
-  migratedUserPassword: boolean;
+export interface LocalUserProfileShape {
+  name: string;
+  email?: string;
+  avatar: string;
+  createdAt?: number;
 }
 
 /**
- * Proactively hashes any legacy plaintext PIN (in `user.pin` or `glassium_security_pin`)
- * and plaintext `user.password` on OS startup, purging legacy plaintext keys immediately
- * without waiting for the user to unlock the screen.
+ * Strips any legacy secret fields (`password`, `pin`) from a local `UserProfile` object
+ * so settings JSON in `localStorage` never persists credentials.
  */
-export async function migrateLegacyCredentialsOnBoot<T extends { pin?: string; password?: string }>(
-  user: T | null
-): Promise<BootCredentialMigrationResult<T>> {
+export function sanitizeLocalUserProfile<T extends LocalUserProfileShape>(
+  rawUser: (T & { pin?: string; password?: string }) | null | undefined
+): LocalUserProfileShape | null {
+  if (!rawUser || typeof rawUser !== 'object') return null;
+  const clean: LocalUserProfileShape = {
+    name: typeof rawUser.name === 'string' && rawUser.name.trim() ? rawUser.name.trim() : 'Glassium User',
+    avatar: typeof rawUser.avatar === 'string' && rawUser.avatar.trim() ? rawUser.avatar : 'User',
+  };
+  if (typeof rawUser.email === 'string' && rawUser.email.trim()) {
+    clean.email = rawUser.email.trim();
+  }
+  if (typeof rawUser.createdAt === 'number' && Number.isFinite(rawUser.createdAt)) {
+    clean.createdAt = rawUser.createdAt;
+  }
+  return clean;
+}
+
+export interface BootCredentialMigrationResult {
+  changed: boolean;
+  nextUser: LocalUserProfileShape | null;
+  migratedLegacyStoragePin: boolean;
+  migratedUserPin: boolean;
+  purgedUserPassword: boolean;
+}
+
+/**
+ * Proactively migrates any legacy plaintext/profile PIN into device-local salted hash storage
+ * (`glassium_security_pin_hash`), immediately deletes `glassium_security_pin`, and strips both
+ * `user.pin` and `user.password` from the user profile so neither localStorage settings JSON nor
+ * cloud profile sync can ever carry credentials.
+ */
+export async function migrateLegacyCredentialsOnBoot(
+  user: (LocalUserProfileShape & { pin?: string; password?: string }) | null
+): Promise<BootCredentialMigrationResult> {
   let migratedLegacyStoragePin = false;
   let migratedUserPin = false;
-  let migratedUserPassword = false;
+  let purgedUserPassword = false;
   let resolvedStoragePinHash = '';
 
   try {
@@ -396,41 +353,35 @@ export async function migrateLegacyCredentialsOnBoot<T extends { pin?: string; p
       nextUser: null,
       migratedLegacyStoragePin,
       migratedUserPin,
-      migratedUserPassword,
+      purgedUserPassword,
     };
   }
 
-  const nextUser: T = { ...user };
   let changed = false;
+  const hasLegacyPinProp = 'pin' in user && user.pin !== undefined;
+  const hasLegacyPasswordProp = 'password' in user && user.password !== undefined;
 
-  const rawUserPin = (user.pin || '').trim();
-  if (rawUserPin && !isHashedPin(rawUserPin)) {
-    const hashedPin = await hashSecurityPin(rawUserPin);
-    nextUser.pin = hashedPin;
+  const rawUserPin = typeof user.pin === 'string' ? user.pin.trim() : '';
+  if (rawUserPin && !resolvedStoragePinHash) {
+    const hashedPin = isHashedPin(rawUserPin) ? rawUserPin : await hashSecurityPin(rawUserPin);
     saveHashedSecurityPinToStorage(hashedPin);
     migratedUserPin = true;
+  }
+  if (hasLegacyPinProp) {
     changed = true;
-  } else if (rawUserPin && isHashedPin(rawUserPin) && !resolvedStoragePinHash) {
-    saveHashedSecurityPinToStorage(rawUserPin);
-  } else if (!rawUserPin && resolvedStoragePinHash) {
-    nextUser.pin = resolvedStoragePinHash;
+  }
+  if (hasLegacyPasswordProp) {
+    purgedUserPassword = true;
     changed = true;
   }
 
-  const rawUserPassword = (user.password || '').trim();
-  if (rawUserPassword && !isHashedPassword(rawUserPassword)) {
-    const hashedPassword = await hashSecurityPassword(rawUserPassword);
-    nextUser.password = hashedPassword;
-    migratedUserPassword = true;
-    changed = true;
-  }
-
+  const sanitizedUser = sanitizeLocalUserProfile(user);
   return {
     changed,
-    nextUser: changed ? nextUser : user,
+    nextUser: changed ? sanitizedUser : user,
     migratedLegacyStoragePin,
     migratedUserPin,
-    migratedUserPassword,
+    purgedUserPassword,
   };
 }
 

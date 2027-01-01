@@ -58,12 +58,58 @@ service cloud.firestore {
     // ===============================================================
     // Domain Validation Blueprints
     // ===============================================================
+    function isValidUserProfile(profile) {
+      return profile is map
+        && profile.keys().hasAll(['name', 'avatar'])
+        && profile.keys().hasOnly(['name', 'avatar', 'email', 'createdAt'])
+        && isValidString(profile.name, 1, 80)
+        && isValidString(profile.avatar, 1, 200000)
+        && isOptionalString(profile, 'email', 160)
+        && isOptionalNumber(profile, 'createdAt');
+    }
+
+    function isValidShellLayout(layout) {
+      return layout is map
+        && layout.keys().hasOnly(['dockEdge', 'hideMode', 'floating', 'byMode'])
+        && (!('dockEdge' in layout) || layout.dockEdge in ['bottom', 'top', 'left', 'right'])
+        && (!('hideMode' in layout) || layout.hideMode in ['always', 'auto-hide', 'smart-hide'])
+        && isOptionalBool(layout, 'floating')
+        && (!('byMode' in layout) || (layout.byMode is map && layout.byMode.keys().size() <= 16));
+    }
+
+    function isValidMusicTaste(mt) {
+      return mt is map
+        && mt.keys().hasOnly(['tasteRerankEnabled', 'tasteCloudSyncOptIn'])
+        && isOptionalBool(mt, 'tasteRerankEnabled')
+        && isOptionalBool(mt, 'tasteCloudSyncOptIn');
+    }
+
+    function isValidUserSettings(settings) {
+      return settings is map
+        && settings.keys().hasOnly([
+          'version', 'updatedAt', 'shellMode', 'uiStyle', 'theme',
+          'accentColor', 'language', 'taskbarAlign', 'shellLayout',
+          'dockPinnedApps', 'musicTaste'
+        ])
+        && isOptionalNumber(settings, 'version')
+        && isOptionalNumber(settings, 'updatedAt')
+        && isOptionalString(settings, 'shellMode', 32)
+        && isOptionalString(settings, 'uiStyle', 64)
+        && (!('theme' in settings) || settings.theme in ['dark', 'light'])
+        && isOptionalString(settings, 'accentColor', 64)
+        && (!('language' in settings) || settings.language in ['ja', 'en'])
+        && (!('taskbarAlign' in settings) || settings.taskbarAlign in ['center', 'left'])
+        && (!('shellLayout' in settings) || isValidShellLayout(settings.shellLayout))
+        && isOptionalStringList(settings, 'dockPinnedApps', 24)
+        && (!('musicTaste' in settings) || isValidMusicTaste(settings.musicTaste));
+    }
+
     function isValidUserDoc(data) {
       return data.keys().hasAll(['profile'])
         && data.keys().hasOnly(['profile', 'settings', 'updatedAt'])
-        && data.profile is map
-        && isValidString(data.profile.name, 1, 80)
-        && isValidString(data.profile.avatar, 1, 200000);
+        && isValidUserProfile(data.profile)
+        && (!('settings' in data) || isValidUserSettings(data.settings))
+        && isOptionalNumber(data, 'updatedAt');
     }
 
     function isValidLiveClipDoc(data) {
@@ -161,6 +207,27 @@ service cloud.firestore {
         && isOptionalString(data, 'localAssetId', 128)
         && (!('syncStatus' in data) || data.syncStatus in ['local', 'syncing', 'synced'])
         && data.updatedAt is number;
+    }
+
+    function isValidSyncDomainDoc(data, domainId) {
+      return data.keys().hasAll(['domainId', 'version', 'updatedAt', 'payload', 'itemCount'])
+        && data.keys().hasOnly(['domainId', 'version', 'updatedAt', 'payload', 'itemCount'])
+        && domainId in [
+          'music_library',
+          'music_history',
+          'entertainment_watchlist',
+          'music_taste_events',
+          'ai_conversations'
+        ]
+        && data.domainId == domainId
+        && data.version is number
+        && data.version >= 1
+        && data.version <= 10
+        && data.updatedAt is number
+        && data.itemCount is number
+        && data.itemCount >= 0
+        && data.itemCount <= 1000
+        && isValidString(data.payload, 2, 250000);
     }
 
     function isValidChatMessage(data) {
@@ -277,6 +344,25 @@ service cloud.firestore {
             'tags', 'storageUrl', 'localAssetId', 'syncStatus', 'updatedAt'
           ]);
         allow delete: if isOwner(userId) && isValidId(fileId);
+      }
+
+      match /syncDomains/{domainId} {
+        allow get: if isOwner(userId) && isValidId(domainId)
+          && domainId in [
+            'music_library',
+            'music_history',
+            'entertainment_watchlist',
+            'music_taste_events',
+            'ai_conversations'
+          ];
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(domainId)
+          && isValidSyncDomainDoc(incoming(), domainId);
+        allow update: if isOwner(userId) && isValidId(domainId)
+          && isValidSyncDomainDoc(incoming(), domainId)
+          && incoming().domainId == existing().domainId
+          && incoming().diff(existing()).affectedKeys().hasOnly(['version', 'updatedAt', 'payload', 'itemCount']);
+        allow delete: if isOwner(userId) && isValidId(domainId);
       }
     }
 

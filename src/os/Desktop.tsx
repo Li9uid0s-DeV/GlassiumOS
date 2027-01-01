@@ -1,6 +1,6 @@
 import React, { Component, ErrorInfo, ReactNode, Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { useOS, Theme } from './OSContext';
+import { useOS } from './OSContext';
 import { MaterialSymbol } from './MaterialSymbols';
 import { DesktopUniqueIcon } from './DesktopUniqueIcons';
 import { WindowFrame } from './WindowFrame';
@@ -28,7 +28,6 @@ import {
   TASKBAR_APPS,
   DESKTOP_ICON_SIZE_PRESETS,
   DesktopIconSize,
-  UIStyle,
   UserProfile,
   OSLanguage,
   getLocalizedAppTitle,
@@ -59,6 +58,7 @@ import { glassiumConnect } from './glassiumConnectService';
 import { globalAudio } from './globalAudioManager';
 import { isMusicAppMounted } from './musicBridge';
 import { getSavedLiteModeDecision, saveLiteModeDecision } from './devicePerformance';
+import { sanitizeLocalUserProfile } from './pinSecurity';
 
 // Automatic multi-retry for dynamic chunks so transient network/SW hiccups never break app launch
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -576,7 +576,9 @@ export function Desktop() {
     return () => window.removeEventListener('open-glassium-setup', handleReopenSetup);
   }, []);
 
-  // Restore saved Firebase account settings (and provision users/{uid} for new accounts) when signed in
+  // Restore non-secret Firebase profile (and provision/scrub users/{uid}) when signed in.
+  // Cloud `settings` sync is owned exclusively by OSContext's LWW `subscribeShellSettingsSync`
+  // so Desktop never double-applies or races against shellSettingsSync.
   useEffect(() => {
     void consumeRedirectSignInResult();
     const unsub = onAuthStateChanged(auth, async (fbUser) => {
@@ -584,15 +586,10 @@ export function Desktop() {
       try {
         const ensured = await ensureUserDocument(fbUser);
         const data = ensured.data as {
-          profile?: UserProfile;
-          settings?: { uiStyle?: UIStyle; theme?: Theme; accentColor?: string };
+          profile?: UserProfile & { pin?: string; password?: string };
         };
-        if (data.profile) setUser(data.profile);
-        if (data.settings) {
-          if (data.settings.uiStyle) setUiStyle(data.settings.uiStyle);
-          if (data.settings.theme) setTheme(data.settings.theme);
-          if (data.settings.accentColor) setAccentColor(data.settings.accentColor as string);
-        }
+        const cleanProfile = sanitizeLocalUserProfile(data.profile);
+        if (cleanProfile) setUser(cleanProfile);
         localStorage.setItem('glassium_setup_completed', 'true');
         setSetupWizardOpen(false);
       } catch {
@@ -600,7 +597,7 @@ export function Desktop() {
       }
     });
     return () => unsub();
-  }, [setAccentColor, setTheme, setUiStyle, setUser]);
+  }, [setUser]);
   const [draggingIcon, setDraggingIcon] = useState<{ id: string; x: number; y: number } | null>(null);
   const [selectedIconId, setSelectedIconId] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
@@ -865,12 +862,12 @@ export function Desktop() {
           try {
             await globalAudio.playTrack(incomingTrack, payload.currentTime || 0);
             const st = globalAudio.getState();
-            const startedOk = Boolean(
+            const loadedOk = Boolean(
               st.track?.id === incomingTrack.id &&
                 !st.error &&
-                !st.playbackFailure &&
-                st.isPlaying
+                !st.playbackFailure
             );
+            const startedOk = payload.isPlaying ? loadedOk && st.isPlaying : loadedOk;
             if (!startedOk) {
               glassiumConnect.setPendingTransfer(null);
               glassiumConnect.sendTransferAck(
@@ -1254,14 +1251,6 @@ export function Desktop() {
         <LockScreen
           locked={locked}
           onUnlock={unlockSystem}
-          expectedPassword={user?.password}
-          expectedPin={user?.pin}
-          onMigratePinHash={(hashedPin) => {
-            if (user) setUser({ ...user, pin: hashedPin });
-          }}
-          onMigratePasswordHash={(hashedPassword) => {
-            if (user) setUser({ ...user, password: hashedPassword });
-          }}
           userName={user?.name}
           userEmail={user?.email}
           userAvatar={user?.avatar}
@@ -1516,22 +1505,24 @@ export function Desktop() {
                 : {};
             const dockHiddenCls =
               macUbuntuDockEdge === 'left'
-                ? '-translate-x-24 opacity-0'
+                ? '-translate-x-20 scale-[0.94] opacity-0'
                 : macUbuntuDockEdge === 'right'
-                ? 'translate-x-24 opacity-0'
+                ? 'translate-x-20 scale-[0.94] opacity-0'
                 : macUbuntuDockEdge === 'top'
-                ? '-translate-y-24 opacity-0'
-                : 'translate-y-24 opacity-0';
+                ? '-translate-y-20 scale-[0.94] opacity-0'
+                : 'translate-y-20 scale-[0.94] opacity-0';
             return (
               <div
                 style={dockContainerStyle}
-                className={`${dockContainerPos} z-[600] pointer-events-none transition-all duration-200 ${
-                  macUbuntuDockVisible ? 'translate-x-0 translate-y-0 opacity-100' : dockHiddenCls
+                className={`${dockContainerPos} z-[600] pointer-events-none os-hyper-dock-surface ${
+                  macUbuntuDockVisible
+                    ? 'translate-x-0 translate-y-0 scale-100 opacity-100'
+                    : dockHiddenCls
                 }`}
               >
                 <div
                   {...macUbuntuDockEdgeReveal.barProps}
-                  className={`liquid-glass-card px-2.5 py-2 rounded-[22px] border border-white/25 bg-slate-950/45 backdrop-blur-2xl flex items-center gap-2 shadow-[0_18px_48px_rgba(0,0,0,0.5)] no-scrollbar ${
+                  className={`liquid-glass-card px-2.5 py-2 rounded-[24px] border border-white/25 bg-slate-950/45 backdrop-blur-2xl flex items-center gap-2 shadow-[0_18px_48px_rgba(0,0,0,0.5),inset_0_1px_0_rgba(255,255,255,0.22)] no-scrollbar ${
                     isMacVertical
                       ? 'flex-col max-h-full overflow-y-auto'
                       : 'flex-row max-w-full overflow-x-auto'
@@ -5033,14 +5024,6 @@ export function Desktop() {
       <LockScreen
         locked={locked}
         onUnlock={unlockSystem}
-        expectedPassword={user?.password}
-        expectedPin={user?.pin}
-        onMigratePinHash={(hashedPin) => {
-          if (user) setUser({ ...user, pin: hashedPin });
-        }}
-        onMigratePasswordHash={(hashedPassword) => {
-          if (user) setUser({ ...user, password: hashedPassword });
-        }}
         userName={user?.name}
         userEmail={user?.email}
         userAvatar={user?.avatar}

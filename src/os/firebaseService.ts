@@ -280,6 +280,132 @@ export interface EnsureUserDocResult {
   data: Record<string, unknown>;
 }
 
+export interface CloudUserProfilePayload {
+  name: string;
+  avatar: string;
+  email?: string;
+  createdAt?: number;
+}
+
+const ALLOWED_CLOUD_PROFILE_KEYS: ReadonlySet<string> = new Set([
+  'name',
+  'avatar',
+  'email',
+  'createdAt',
+]);
+
+/**
+ * Strict allowlist builder for `users/{uid}.profile` written to Firestore.
+ * Never uses object spread and explicitly excludes PIN, password, API keys, tokens, and cookies.
+ */
+export function buildCloudUserProfilePayload(
+  input: { name?: unknown; avatar?: unknown; email?: unknown; createdAt?: unknown },
+  fallback?: { name?: string; avatar?: string; email?: string }
+): CloudUserProfilePayload {
+  const rawName =
+    typeof input.name === 'string' && input.name.trim()
+      ? input.name
+      : fallback?.name || 'Glassium User';
+  const safeName = rawName.trim().slice(0, 80) || 'Glassium User';
+
+  const rawAvatar =
+    typeof input.avatar === 'string' && input.avatar.trim()
+      ? input.avatar.trim()
+      : (fallback?.avatar || 'avatar-1').trim();
+  const safeAvatar =
+    rawAvatar.length > 0 && rawAvatar.length <= 200000 ? rawAvatar : 'avatar-1';
+
+  const payload: CloudUserProfilePayload = {
+    name: safeName,
+    avatar: safeAvatar,
+  };
+
+  const rawEmail =
+    typeof input.email === 'string' && input.email.trim()
+      ? input.email.trim()
+      : (fallback?.email || '').trim();
+  if (rawEmail && rawEmail.length <= 160) {
+    payload.email = rawEmail;
+  }
+
+  if (typeof input.createdAt === 'number' && Number.isFinite(input.createdAt) && input.createdAt > 0) {
+    payload.createdAt = Math.round(input.createdAt);
+  } else {
+    payload.createdAt = Date.now();
+  }
+
+  return payload;
+}
+
+const ALLOWED_CLOUD_SETTINGS_KEYS: ReadonlySet<string> = new Set([
+  'version',
+  'updatedAt',
+  'shellMode',
+  'uiStyle',
+  'theme',
+  'accentColor',
+  'language',
+  'taskbarAlign',
+  'shellLayout',
+  'dockPinnedApps',
+  'musicTaste',
+]);
+
+/**
+ * Removes legacy secret fields (e.g. `profile.pin`, `profile.password`, `settings.liteMode`,
+ * or any non-allowlisted keys) from an existing Firestore `users/{uid}` document by rewriting
+ * affected fields using strict allowlists. Returns true if a scrub write was performed.
+ */
+export async function scrubLegacyCloudProfileSecrets(
+  uid: string,
+  docData: Record<string, unknown> | null | undefined,
+  fallback?: { name?: string; avatar?: string; email?: string }
+): Promise<boolean> {
+  const rawProfile = docData?.profile;
+  if (!rawProfile || typeof rawProfile !== 'object' || Array.isArray(rawProfile)) return false;
+  const profileRec = rawProfile as Record<string, unknown>;
+  const hasDisallowedProfileKey = Object.keys(profileRec).some(
+    (key) => !ALLOWED_CLOUD_PROFILE_KEYS.has(key)
+  );
+
+  const rawSettings = docData?.settings;
+  let hasDisallowedSettingsKey = false;
+  let cleanSettings: Record<string, unknown> | undefined;
+  if (rawSettings && typeof rawSettings === 'object' && !Array.isArray(rawSettings)) {
+    const settingsRec = rawSettings as Record<string, unknown>;
+    hasDisallowedSettingsKey = Object.keys(settingsRec).some(
+      (key) => !ALLOWED_CLOUD_SETTINGS_KEYS.has(key)
+    );
+    if (hasDisallowedSettingsKey) {
+      cleanSettings = {};
+      for (const key of Object.keys(settingsRec)) {
+        if (ALLOWED_CLOUD_SETTINGS_KEYS.has(key)) {
+          cleanSettings[key] = settingsRec[key];
+        }
+      }
+    }
+  }
+
+  if (!hasDisallowedProfileKey && !hasDisallowedSettingsKey) return false;
+
+  const cleanProfile = buildCloudUserProfilePayload(profileRec, fallback);
+  const updatePayload: Record<string, unknown> = {
+    profile: cleanProfile,
+    updatedAt: Date.now(),
+  };
+  if (cleanSettings !== undefined) {
+    updatePayload.settings = cleanSettings;
+  }
+
+  try {
+    await updateDoc(doc(db, 'users', uid), updatePayload);
+    return true;
+  } catch (err) {
+    logFirestoreError(err, OperationType.UPDATE, `users/${uid}`);
+    return false;
+  }
+}
+
 export async function ensureUserDocument(
   fbUser: FirebaseUser,
   fallback?: { name?: string; avatar?: string; email?: string }
@@ -287,31 +413,39 @@ export async function ensureUserDocument(
   const userRef = doc(db, 'users', fbUser.uid);
   const snap = await getDoc(userRef);
   if (snap.exists()) {
-    return { created: false, data: snap.data() as Record<string, unknown> };
+    const existingData = snap.data() as Record<string, unknown>;
+    const cleanProfile = buildCloudUserProfilePayload(
+      (existingData.profile as Record<string, unknown>) || {},
+      {
+        name: fallback?.name || fbUser.displayName || fbUser.email?.split('@')[0] || 'Glassium User',
+        avatar: fallback?.avatar || fbUser.photoURL || 'avatar-1',
+        email: fbUser.email || fallback?.email || '',
+      }
+    );
+    // Proactively scrub any legacy `profile.pin` / `profile.password` or disallowed settings keys
+    // BEFORE returning so subsequent updates satisfy strict firestore.rules allowlists.
+    await scrubLegacyCloudProfileSecrets(fbUser.uid, existingData, {
+      name: cleanProfile.name,
+      avatar: cleanProfile.avatar,
+      email: cleanProfile.email,
+    });
+    return {
+      created: false,
+      data: {
+        ...existingData,
+        profile: cleanProfile,
+      },
+    };
   }
 
-  const resolvedName = (
-    fallback?.name ||
-    fbUser.displayName ||
-    fbUser.email?.split('@')[0] ||
-    'Glassium User'
-  )
-    .trim()
-    .slice(0, 80) || 'Glassium User';
-
-  const rawAvatar = (fallback?.avatar || fbUser.photoURL || 'avatar-1').trim();
-  const resolvedAvatar =
-    rawAvatar.length > 0 && rawAvatar.length <= 200000 ? rawAvatar : 'avatar-1';
-
-  const profilePayload: Record<string, unknown> = {
-    name: resolvedName,
-    avatar: resolvedAvatar,
-    createdAt: Date.now(),
-  };
-  const resolvedEmail = (fbUser.email || fallback?.email || '').trim();
-  if (resolvedEmail) {
-    profilePayload.email = resolvedEmail;
-  }
+  const profilePayload = buildCloudUserProfilePayload(
+    {
+      name: fallback?.name || fbUser.displayName || fbUser.email?.split('@')[0] || 'Glassium User',
+      avatar: fallback?.avatar || fbUser.photoURL || 'avatar-1',
+      email: fbUser.email || fallback?.email || '',
+      createdAt: Date.now(),
+    }
+  );
 
   const docPayload = {
     profile: profilePayload,

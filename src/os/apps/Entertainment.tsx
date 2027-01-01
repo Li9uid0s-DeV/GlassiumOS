@@ -3,6 +3,11 @@ import { backendFetch, resolveBackendUrl } from '../backendConfig';
 import { useOS } from '../OSContext';
 import { useWindowMorphDock } from '../WindowMorphDock';
 import { Icon } from '../Icon';
+import {
+  CLOUD_DOMAIN_UPDATED_EVENT,
+  scheduleDomainSyncPush,
+  type CloudDomainUpdatedDetail,
+} from '../cloudSyncDomains';
 
 export type EntertainmentTab = 'movies' | 'anime' | 'youtube';
 export type StreamingProvider = 'toustream' | 'mapple-fun' | 'vidlink' | 'streamex' | 'flixhd' | 'mapletv' | 'youtube';
@@ -659,7 +664,7 @@ function formatViewCount(views: number | undefined, isJa: boolean): string {
 const ENT_STATE_KEY = 'glassium_entertainment_saved_state_v4';
 
 export function EntertainmentApp({ initialTab, payload }: { initialTab?: string; payload?: { videoId?: string; mode?: string } }) {
-  const { language, theme } = useOS();
+  const { language, theme, acquireWakeLock, releaseWakeLock } = useOS();
   const isJa = language === 'ja';
   const isLight = theme === 'light';
 
@@ -733,6 +738,15 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
     setHeroImgFailed(false);
   }, [selectedMedia?.id, selectedMedia?.backdropUrl, selectedMedia?.posterUrl]);
 
+  // Screen Wake Lock: keep screen awake during active cinema video playback
+  useEffect(() => {
+    if (!isPlayingCinema) return;
+    acquireWakeLock('video');
+    return () => {
+      releaseWakeLock('video');
+    };
+  }, [isPlayingCinema, acquireWakeLock, releaseWakeLock]);
+
   // YouTube Search & URL Playback State (Shorts tab removed; unified on search + URL paste)
   const [customYoutubeUrl, setCustomYoutubeUrl] = useState('');
   const [youtubeUrlError, setYoutubeUrlError] = useState<string | null>(null);
@@ -762,10 +776,31 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
   useEffect(() => {
     try {
       localStorage.setItem('glassium_entertainment_watchlist', JSON.stringify(watchlist));
+      scheduleDomainSyncPush('entertainment_watchlist');
     } catch {
       // ignore
     }
   }, [watchlist]);
+
+  useEffect(() => {
+    const onDomainUpdated = (e: Event) => {
+      const detail = (e as CustomEvent<CloudDomainUpdatedDetail>).detail;
+      if (!detail || detail.domainId !== 'entertainment_watchlist') return;
+      try {
+        const saved = localStorage.getItem('glassium_entertainment_watchlist');
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed)) setWatchlist(parsed);
+        }
+      } catch {
+        // ignore
+      }
+    };
+    window.addEventListener(CLOUD_DOMAIN_UPDATED_EVENT, onDomainUpdated as EventListener);
+    return () => {
+      window.removeEventListener(CLOUD_DOMAIN_UPDATED_EVENT, onDomainUpdated as EventListener);
+    };
+  }, []);
 
   const toggleWatchlist = useCallback((id: string, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
@@ -779,6 +814,7 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
   const [isSearchingOnline, setIsSearchingOnline] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [searchRetryNonce, setSearchRetryNonce] = useState(0);
+  const lastHandledRetryNonceRef = useRef(0);
 
   // Fetch movies from mapple.fun API (with in-memory cache)
   const fetchMappleMovies = useCallback(async (q?: string) => {
@@ -845,16 +881,20 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
     }
 
     const cacheKey = q.toLowerCase();
+    const isManualRetry = searchRetryNonce !== lastHandledRetryNonceRef.current;
+    if (isManualRetry) {
+      lastHandledRetryNonceRef.current = searchRetryNonce;
+    }
     const cached = cachedSearchQueries.get(cacheKey);
     const cacheTtl = cached && cached.items.length === 0 ? SEARCH_EMPTY_CACHE_TTL_MS : SEARCH_CACHE_TTL_MS;
     const isCacheFresh = Boolean(cached && Date.now() - cached.cachedAt < cacheTtl);
-    if (cached && isCacheFresh && searchRetryNonce === 0) {
+    if (cached && isCacheFresh && !isManualRetry) {
       setOnlineSearchResults(cached.items);
       setSearchError(null);
       setIsSearchingOnline(false);
       return;
     }
-    if (cached && (!isCacheFresh || searchRetryNonce > 0)) {
+    if (cached && (!isCacheFresh || isManualRetry)) {
       cachedSearchQueries.delete(cacheKey);
     }
 
@@ -1030,8 +1070,10 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
     };
   }, [selectedMedia, selectedMediaPlayable, provider, currentEpisode]);
 
-  // Non-blocking preflight check: catches confirmed 404/5xx without blocking CORS-restricted playable
-  // streams or double-downloading full stream bodies on GET fallback.
+  // Always mount the player directly without blocking on preflight fetch.
+  // - Direct <video> streams skip preflight completely (avoiding extra requests / double download; <video onError> handles failures).
+  // - Backend iframe players mount immediately and run a strictly non-blocking HEAD-only advisory probe
+  //   (no GET fallback) that surfaces a dismissible notice if 404/5xx is confirmed.
   useEffect(() => {
     if (!isPlayingCinema) {
       setPlaybackStatus('idle');
@@ -1051,22 +1093,16 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
       return;
     }
 
-    if (currentEmbedInfo.kind === 'direct-youtube') {
-      setPlaybackStatus('ready');
-      setPlaybackErrorMsg(null);
-      setPlaybackNotice(null);
+    // Mount immediately for direct-youtube, video, and backend-player so CORS or HEAD-405 never blocks playback
+    setPlaybackStatus('ready');
+    setPlaybackErrorMsg(null);
+    setPlaybackNotice(null);
+
+    if (currentEmbedInfo.kind !== 'backend-player') {
       return;
     }
 
     const effectController = new AbortController();
-    const bodyAbortController = new AbortController();
-    const onEffectAbort = () => bodyAbortController.abort();
-    effectController.signal.addEventListener('abort', onEffectAbort);
-
-    setPlaybackStatus('loading');
-    setPlaybackErrorMsg(null);
-    setPlaybackNotice(null);
-
     (async () => {
       try {
         const timeoutSignal = AbortSignal.timeout(4500);
@@ -1075,91 +1111,30 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
             ? AbortSignal.any([effectController.signal, timeoutSignal])
             : effectController.signal;
 
-        let res = await fetch(currentEmbedInfo.url, {
+        const res = await fetch(currentEmbedInfo.url, {
           method: 'HEAD',
           signal: headSignal,
         });
         if (effectController.signal.aborted) return;
 
-        if (res.status === 405) {
-          // For direct video streams, avoid double-downloading via GET; let <video> handle playback & onError
-          if (currentEmbedInfo.kind === 'video') {
-            setPlaybackStatus('ready');
-            setPlaybackErrorMsg(null);
-            return;
-          }
-          const getTimeout = AbortSignal.timeout(4500);
-          const getSignal =
-            typeof AbortSignal.any === 'function'
-              ? AbortSignal.any([bodyAbortController.signal, getTimeout])
-              : bodyAbortController.signal;
-          res = await fetch(currentEmbedInfo.url, {
-            method: 'GET',
-            headers: { Range: 'bytes=0-0' },
-            signal: getSignal,
-          });
-          // Capture status then immediately abort/cancel response body so the stream is never downloaded twice
-          const getOk = res.ok || res.status === 206;
-          const getStatus = res.status;
-          try {
-            await res.body?.cancel();
-          } catch {
-            // ignore cancel error
-          }
-          bodyAbortController.abort();
-          if (effectController.signal.aborted) return;
-          if (!getOk && (getStatus === 404 || getStatus >= 500)) {
-            setPlaybackStatus('error');
-            setPlaybackErrorMsg(
-              getStatus === 404
-                ? isJa
-                  ? '再生できませんでした（バックエンドのプレイヤーAPIが未対応 / 404）。YouTube公式予告編または別のサーバーをお試しください。'
-                  : 'Playback failed (backend player endpoint returned 404 / not available). Try the YouTube trailer or switch server.'
-                : isJa
-                ? `再生ストリームの取得に失敗しました (HTTP ${getStatus})。サーバー切替または再試行してください。`
-                : `Failed to load playback stream (HTTP ${getStatus}). Try switching servers or retrying.`
-            );
-            return;
-          }
-          setPlaybackStatus('ready');
-          setPlaybackErrorMsg(null);
-          return;
-        }
-
         if (!res.ok && (res.status === 404 || res.status >= 500)) {
-          setPlaybackStatus('error');
-          setPlaybackErrorMsg(
+          setPlaybackNotice(
             res.status === 404
               ? isJa
-                ? '再生できませんでした（バックエンドのプレイヤーAPIが未対応 / 404）。YouTube公式予告編または別のサーバーをお試しください。'
-                : 'Playback failed (backend player endpoint returned 404 / not available). Try the YouTube trailer or switch server.'
+                ? 'バックエンドのプレイヤーAPIが404を返しました。映像が出ない場合は上部からサーバー切替またはYouTube公式予告編をお試しください。'
+                : 'Backend player endpoint returned 404. If video does not appear, switch servers above or try the YouTube trailer.'
               : isJa
-              ? `再生ストリームの取得に失敗しました (HTTP ${res.status})。サーバー切替または再試行してください。`
-              : `Failed to load playback stream (HTTP ${res.status}). Try switching servers or retrying.`
+              ? `バックエンドのプレイヤー応答が不安定です (HTTP ${res.status})。映像が出ない場合はサーバー切替または再試行してください。`
+              : `Backend player responded with HTTP ${res.status}. Switch servers above or retry if playback does not start.`
           );
-          return;
         }
-
-        setPlaybackStatus('ready');
-        setPlaybackErrorMsg(null);
       } catch {
-        if (effectController.signal.aborted) return;
-        // Preflight fetch can fail due to CORS even when iframe/<video> playback works.
-        // Proceed directly to player mount instead of blocking playable titles.
-        setPlaybackStatus('ready');
-        setPlaybackErrorMsg(null);
-        setPlaybackNotice(
-          isJa
-            ? '事前確認がCORS等で制限されたため、プレイヤーを直接試行しています。映らない場合は上部からサーバー切替またはYouTube予告編をお試しください。'
-            : 'Preflight skipped due to CORS/network policy — attempting direct playback. Switch servers above or try the YouTube trailer if it does not load.'
-        );
+        // Advisory HEAD probe failed (CORS/timeout/network); keep mounted iframe unobstructed.
       }
     })();
 
     return () => {
-      effectController.signal.removeEventListener('abort', onEffectAbort);
       effectController.abort();
-      bodyAbortController.abort();
     };
   }, [isPlayingCinema, selectedMedia, selectedMediaPlayable, currentEmbedInfo, playbackRetryNonce, isJa]);
 
@@ -1821,7 +1796,10 @@ export function EntertainmentApp({ initialTab, payload }: { initialTab?: string;
                 </div>
                 <button
                   type="button"
-                  onClick={() => setSearchRetryNonce((n) => n + 1)}
+                  onClick={() => {
+                    cachedSearchQueries.delete(searchQuery.trim().toLowerCase());
+                    setSearchRetryNonce((n) => n + 1);
+                  }}
                   className="px-2.5 py-1 rounded-lg bg-amber-500/25 hover:bg-amber-500/35 text-amber-100 font-bold text-[11px] cursor-pointer"
                 >
                   {isJa ? '再検索' : 'Retry'}
